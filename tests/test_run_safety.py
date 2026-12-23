@@ -51,6 +51,27 @@ class SafetyTest(unittest.TestCase):
             with self.assertRaises(ConfirmationRequired):
                 approvals.check(None, [Call("Fight", {"stone": 2})], changed.exception.token, interactive=True)
 
+    def test_approval_cannot_follow_a_changed_device_account_or_reordered_queue(self):
+        target = Call("daily", {"address": "a", "account": "one"})
+        queue = [Call("StartUp", {}), Call("Fight", {"stone": 1})]
+        for other, calls in [(Call("daily", {"address": "b", "account": "one"}), queue),
+                             (Call("daily", {"address": "a", "account": "two"}), queue),
+                             (target, queue[::-1])]:
+            approvals = RunApprovals()
+            with self.subTest(target=other, queue=calls):
+                with self.assertRaises(ConfirmationRequired) as initial:
+                    approvals.check(target, queue, interactive=True)
+                with self.assertRaises(ConfirmationRequired):
+                    approvals.check(other, calls, initial.exception.token, interactive=True)
+                with self.assertRaises(ConfirmationRequired):
+                    approvals.check(target, queue, initial.exception.token, interactive=True)
+
+    def test_custom_task_cannot_invoke_the_update_click_outside_startup(self):
+        for name in ["StartUp@WebGameUpdateConfirm", "webgameupdateprompt", "WebGameUpdateWait#next"]:
+            for interactive in (True, False):
+                with self.subTest(name=name, interactive=interactive), self.assertRaisesRegex(ValueError, "开始唤醒"):
+                    RunApprovals().check(None, [Call("Custom", {"task_names": [name]})], interactive=interactive)
+
     def test_scheduled_aliases_and_disabled_tasks(self):
         for key in ("free_gacha", "recruit"):
             task = SimpleNamespace(type="Award", enabled=True, params={key: True})

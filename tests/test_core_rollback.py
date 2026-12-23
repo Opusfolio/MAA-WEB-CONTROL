@@ -58,6 +58,15 @@ class CoreRollbackTest(unittest.TestCase):
                 core_package_path(self.core, name)
         self.assertEqual(self.version(), "old")
 
+    def test_windows_full_update_preserves_local_state_regardless_of_case(self):
+        live, package = self.root / "windows", self.root / "full"
+        for base in [live, package]:
+            for name in ["Config/settings.json", "DATA/private", "maa.updater.EXE", "MaaCore.dll"]:
+                write(base / name, "fixture")
+        plan = update_plan(live, package, "release.zip")
+        self.assertEqual(plan["removeList"], ["MaaCore.dll"])
+        self.assertEqual(plan["moveList"], ["MaaCore.dll"])
+
     def test_windows_ota_lists_cannot_target_parent_or_local_state(self):
         root = self.root / "ota"
         package = "MAAComponent-OTA-1_2.zip"

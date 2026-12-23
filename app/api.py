@@ -802,10 +802,11 @@ def _resolve_run_profile(request: RunRequest, store: ProfileStore) -> Profile:
 
 def _resolve_tool_profile(store: ProfileStore, runner: MaaRunnerService, profile_name: str = "") -> Profile | None:
     """小工具/自动战斗要连接模拟器时用哪套配置：优先前端指定，其次运行器当前配置。"""
-    name = (profile_name or "").strip()
-    if name:
+    # An empty string is the legacy no-selection sentinel. Do not turn a
+    # malformed explicit target into that sentinel or another valid name.
+    if profile_name:
         try:
-            return store.load(name)
+            return store.load(profile_name)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail="指定配置不存在，拒绝改用其他设备。") from exc
         except ValueError as exc:

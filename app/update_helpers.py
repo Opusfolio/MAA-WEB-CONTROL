@@ -362,17 +362,17 @@ def payload_root_from_extract(extract_dir: Path) -> Path:
 
 
 def update_plan(core_dir: Path, payload_root: Path, package_name: str) -> dict[str, Any]:
+    keep = {name.casefold() for name in FULL_PACKAGE_KEEP}
     if package_name.lower().startswith("maacomponent-ota-"):
         remove, move = ota_remove_list(payload_root), payload_files(payload_root)
-        keep = {name.casefold() for name in FULL_PACKAGE_KEEP}
         for name in [*remove, *move]:
             _check_archive_member(name, False)
             parts = PureWindowsPath(name).parts
             if not parts or parts[0].casefold() in keep:
                 raise RuntimeError("增量包不能替换本地配置、缓存或更新器。")
         return {"packageType": "ota", "removeList": remove, "moveList": move}
-    remove = [entry.name for entry in core_dir.iterdir() if entry.name not in FULL_PACKAGE_KEEP]
-    move = [entry.name for entry in payload_root.iterdir() if entry.name not in FULL_PACKAGE_KEEP]
+    remove = [entry.name for entry in core_dir.iterdir() if entry.name.casefold() not in keep]
+    move = [entry.name for entry in payload_root.iterdir() if entry.name.casefold() not in keep]
     return {"packageType": "full", "removeList": remove, "moveList": move}
 
 

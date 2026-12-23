@@ -316,7 +316,7 @@ class CopilotRuntimeContractTest(unittest.TestCase):
 
     def test_named_profiles_never_fall_back_to_a_different_account(self):
         adapter, client = self._client()
-        for name, status in [("missing", 404), ("../invalid", 400)]:
+        for name, status in [("missing", 404), ("../invalid", 400), ("   ", 400), (" daily ", 400)]:
             for url, request in [("/api/tools/run", {"tool": "depot"}),
                                  ("/api/copilot/start", {"name": "test", "filename": "a.json"})]:
                 with self.subTest(name=name, url=url):
