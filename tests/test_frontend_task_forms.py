@@ -33,7 +33,7 @@ const context = {
 };
 vm.createContext(context);
 for (const file of ["web/core/storage.js", "web/core/state.js", "web/views/settings/state.js", "web/views/basement/profiles.js",
-                    "web/tasks/index.js", "web/tasks/fight.js", "web/tasks/recruit.js", "web/tasks/mall.js", "web/tasks/award.js",
+                    "web/tasks/index.js", "web/tasks/startup.js", "web/tasks/fight.js", "web/tasks/recruit.js", "web/tasks/mall.js", "web/tasks/award.js",
                     "web/tasks/roguelike.js", "web/tasks/roguelike-modern.js", "web/tasks/progression.js", "web/tasks/inventory.js"]) {
   vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: file });
 }
@@ -66,6 +66,7 @@ class FrontendTaskFormTest(unittest.TestCase):
     def test_new_profile_uses_safe_fallbacks_without_capabilities(self):
         profile = run_collect({}, "buildProfile('fresh')")
         tasks = {task["id"]: task["params"] for task in profile["tasks"]}
+        self.assertIs(tasks["startup"]["auto_update_game"], False)
         for task_id in ("fight", "remaining-sanity"):
             fight = tasks[task_id]
             self.assertEqual(fight["stage"], "")
@@ -87,6 +88,16 @@ class FrontendTaskFormTest(unittest.TestCase):
         self.assertEqual(tasks["roguelike"]["starts_count"], 1)
         self.assertEqual(tasks["roguelike"]["difficulty"], "不切换 (-1)")
         self.assertFalse(tasks["roguelike"]["investment_enabled"])
+
+    def test_startup_uses_the_same_account_as_the_ledger_and_clears_both_aliases(self):
+        rendered, edited = run_collect({"paramAccount": ""}, """
+            const old = {account_name:'1234', account:'9999'};
+            [renderStartUpGeneral(old, escapeHtml), collectParams('StartUp', old)]
+        """)
+        self.assertIn('value="1234"', rendered)
+        self.assertNotIn('value="9999"', rendered)
+        self.assertEqual(edited, {"account": "", "account_name": ""})
+        self.assertEqual(run_collect({}, "collectParams('StartUp', {account_name:'1234'})"), {})
 
     def test_fight_form_round_trips_empty_stage_and_old_current_alias(self):
         result = run_collect({}, """

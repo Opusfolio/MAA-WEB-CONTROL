@@ -289,7 +289,7 @@ class CopilotRuntimeContractTest(unittest.TestCase):
         adapter = RecordingAdapter(connected=connected)
         events = EventBus()
         runner = MaaRunnerService(adapter, events)
-        directory = tempfile.mkdtemp()
+        directory = self.enterContext(tempfile.TemporaryDirectory())
         store = ProfileStore(Path(directory) / "profiles")
         store.save(Profile(name="daily"))
         app = FastAPI()
@@ -314,18 +314,37 @@ class CopilotRuntimeContractTest(unittest.TestCase):
         self.assertTrue(payload["ok"])
         self.assertEqual(adapter.connect_calls, 1)
 
+    def test_named_profiles_never_fall_back_to_a_different_account(self):
+        adapter, client = self._client()
+        for name, status in [("missing", 404), ("../invalid", 400)]:
+            for url, request in [("/api/tools/run", {"tool": "depot"}),
+                                 ("/api/copilot/start", {"name": "test", "filename": "a.json"})]:
+                with self.subTest(name=name, url=url):
+                    response = client.post(url, json={**request, "profile_name": name})
+                    self.assertEqual(response.status_code, status)
+        self.assertEqual(adapter.connect_calls, 0)
+        self.assertFalse(adapter.append_calls)
+
     def test_tools_run_uses_core_task_types_only(self):
         adapter, client = self._client()
         core_types = {
             "Fight", "StartUp", "CloseDown", "Award", "Mall", "Infrast", "Recruit", "Roguelike",
             "Copilot", "SSSCopilot", "ParadoxCopilot", "SingleStep", "VideoRecognition",
-            "Depot", "OperBox", "Reclamation", "Custom",
+            "Depot", "OperBox", "Reclamation", "Custom", "StrongholdProtocol",
         }
 
-        for tool in ("recruit_calc", "depot", "operbox", "gacha_once"):
-            client.post("/api/tools/run", json={"tool": tool, "profile_name": "daily"})
+        for tool in ("recruit_calc", "depot", "operbox", "stronghold_protocol", "gacha_once"):
+            body = {"tool": tool, "profile_name": "daily"}
+            response = client.post("/api/tools/run", json=body)
+            if tool == "gacha_once":
+                self.assertEqual(response.status_code, 428)
+                self.assertEqual(len(adapter.append_calls), 4)
+                response = client.post("/api/tools/run", json=body, headers={
+                    "X-MAA-Confirmation": response.json()["detail"]["confirmation"],
+                })
+            self.assertTrue(response.json()["ok"])
 
-        self.assertTrue(adapter.append_calls)
+        self.assertEqual(len(adapter.append_calls), 5)
         for call in adapter.append_calls:
             self.assertIn(call.type, core_types, f"{call.type} 不是 MaaCore 支持的任务类型")
         self.assertIs(adapter.last_start_wait, False)

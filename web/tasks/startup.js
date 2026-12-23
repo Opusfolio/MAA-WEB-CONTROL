@@ -8,7 +8,7 @@ function renderStartUpGeneral(p, escapeHtml) {
   const updateTip = "仅限官服、B 服，且「开始唤醒」须为首项。识别到强制资源包更新时自动确认并等待下载，不检查 Wi-Fi，可能消耗移动流量。";
   return `
     <div class="maaParams wideForm">
-      <span>账号切换${hint("需要切换至的账号，留空以禁用。输入登录界面显示的内容，如 123****4567，可输入 123****4567、4567 或 23****45。仅支持官服、B服，不支持登录账号。", escapeHtml)}</span><input id="paramAccount" class="accountInput" value="${escapeHtml(p.account || "")}" placeholder="留空则不切换账号" />
+      <span>账号切换${hint("需要切换至的账号，留空以禁用。输入登录界面显示的内容，如 123****4567，可输入 123****4567、4567 或 23****45。仅支持官服、B服，不支持登录账号。", escapeHtml)}</span><input id="paramAccount" class="accountInput" value="${escapeHtml(p.account_name ?? p.account ?? "")}" placeholder="留空则不切换账号" />
       ${checkRow("auto_update_game", `自动更新游戏资源包（官服、B 服）${hint(updateTip, escapeHtml)}`, supported && p.auto_update_game === true, "", !supported)}
       <strong class="sectionTitle">以下选项为多任务共用</strong>
       ${checkRow("start_game_enabled", "是否启动客户端", p.start_game_enabled ?? true)}
@@ -30,7 +30,7 @@ function renderStartUpAdvanced(p, escapeHtml) {
       <input id="paramStartupRetryCommandA" class="wideInput" value="${escapeHtml(p.startup_retry_command_a || "")}" placeholder="docker stop redroid" />
       <span>命令 A 后等待</span>
       <div><input id="paramStartupRetryWaitA" type="number" min="0" max="3600" value="${numberValue(p.startup_retry_wait_a_seconds, 60)}" /><span class="unitLabel">秒</span></div>
-      <span>恢复命令 B${hint("等待 A 后执行，例如 docker start redroid 或 docker compose up -d。命令为空时跳过。", escapeHtml)}</span>
+      <span>恢复命令 B${hint("等待 A 后执行，例如 docker start redroid。命令为空时跳过；其他 Shell 命令默认禁用。", escapeHtml)}</span>
       <input id="paramStartupRetryCommandB" class="wideInput" value="${escapeHtml(p.startup_retry_command_b || "")}" placeholder="docker start redroid" />
       <span>命令 B 后等待</span>
       <div><input id="paramStartupRetryWaitB" type="number" min="0" max="3600" value="${numberValue(p.startup_retry_wait_b_seconds, 60)}" /><span class="unitLabel">秒</span></div>
@@ -38,9 +38,10 @@ function renderStartUpAdvanced(p, escapeHtml) {
   `;
 }
 
-function collectStartUpParams() {
+function collectStartUpParams(previous = {}) {
   const params = {};
   addValue(params, "account", "paramAccount", "");
+  if (Object.hasOwn(previous, "account_name") && Object.hasOwn(params, "account")) params.account_name = params.account;
   addValue(params, "client_type", "paramClientType", "Official");
   addValue(params, "connection", "paramConnection", "雷电模拟器");
   addValue(params, "touch_mode", "paramTouchMode", "Minitouch（默认）");

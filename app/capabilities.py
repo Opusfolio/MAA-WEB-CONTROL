@@ -38,11 +38,7 @@ CAPABILITIES: dict[str, Any] = {
             "enabled": True,
             "title": "开始唤醒",
             "supports_advanced": True,
-            "default_params": {
-                "account": "",
-                "start_game_enabled": True,
-                "client_type": "Official",
-            },
+            "default_params": builtin_task_params("startup"),
         },
         "Fight": {
             "enabled": True,

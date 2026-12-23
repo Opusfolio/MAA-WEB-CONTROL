@@ -33,9 +33,10 @@ class DefaultProfilesTest(unittest.TestCase):
         capabilities = build_capabilities()["tasks"]
         for profile in build_default_profiles():
             for task in profile.tasks:
-                if task.type in {"Fight", "Recruit", "Infrast", "Mall", "Award", "Roguelike"}:
+                if task.type in {"StartUp", "Fight", "Recruit", "Infrast", "Mall", "Award", "Roguelike"}:
                     self.assertEqual(task.params, capabilities[task.type]["default_params"], task.id)
 
+        self.assertIs(capabilities["StartUp"]["default_params"]["auto_update_game"], False)
         fight = capabilities["Fight"]["default_params"]
         self.assertEqual(fight["stage_plan"], [""])
         self.assertEqual(fight["stage"], "")

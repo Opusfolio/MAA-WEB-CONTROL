@@ -229,7 +229,7 @@ function builtinDefaultParams(type) {
     has_times_limited: false, times: 99999, series: 0, report_to_penguin: false, penguin_id: ""
   };
   if (type === "Custom") return { task_names: [] };
-  if (type === "StartUp") return { client_type: "Official", start_game_enabled: true, connection: "雷电模拟器", touch_mode: "Minitouch（默认）" };
+  if (type === "StartUp") return { client_type: "Official", start_game_enabled: true, auto_update_game: false, connection: "雷电模拟器", touch_mode: "Minitouch（默认）" };
   if (type === "Recruit") return {
     auto_expedited: false, refresh: true, force_refresh: true, confirm_3: true, confirm_4: true,
     max_times: 4, report_to_penguin: false, penguin_id: ""
@@ -364,7 +364,7 @@ function syncProfileClientFromStartup(task) {
 function collectParams(type, previous) {
   if (type === "Fight") return collectFightParams(previous);
   if (type === "Custom") return collectCustomParams();
-  if (type === "StartUp") return collectStartUpParams();
+  if (type === "StartUp") return collectStartUpParams(previous);
   if (type === "Recruit") return collectRecruitParams();
   if (type === "Infrast") return collectInfrastParams();
   if (type === "Mall") return collectMallParams();

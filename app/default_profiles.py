@@ -124,6 +124,7 @@ def _startup_params() -> dict[str, object]:
     return {
         "account": "",
         "start_game_enabled": True,
+        "auto_update_game": False,
         "client_type": "Official",
         "auto_detect": True,
         "detect_every_time": True,

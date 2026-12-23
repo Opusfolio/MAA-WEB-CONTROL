@@ -210,6 +210,8 @@ def create_api_router(
     async def update_adapter_config(config: AdapterConfig):
         if project_root is None:
             raise HTTPException(status_code=501, detail="Project root not configured")
+        if runner.is_running():
+            raise HTTPException(status_code=409, detail="正在执行任务或维护核心，未改动适配器配置。")
         if config.adapter in {"official", "real"} and not config.core_dir.strip():
             raise HTTPException(status_code=400, detail="MAA_CORE_DIR 不能为空（adapter 为 official 时必须填写）")
         config_file = project_root / "data" / "adapter.json"
@@ -425,6 +427,8 @@ def create_api_router(
             return {**result, "tool": tool}
         except ConfirmationRequired as exc:
             raise _confirmation_response(exc) from exc
+        except HTTPException:
+            raise
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except Exception as exc:
@@ -802,8 +806,10 @@ def _resolve_tool_profile(store: ProfileStore, runner: MaaRunnerService, profile
     if name:
         try:
             return store.load(name)
-        except (FileNotFoundError, ValueError):
-            pass
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="指定配置不存在，拒绝改用其他设备。") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="指定配置无效，拒绝改用其他设备。") from exc
     return _resolve_status_profile(store, runner)
 
 

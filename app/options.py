@@ -188,13 +188,18 @@ def fight_series_max(source: Path, client_type: str) -> int:
     new_list = False
     for base in [source, *resource_incremental_roots(source, client)]:
         root = base / "resource"
-        for path in (root / "tasks.json", root / "tasks" / "tasks.json"):
-            if not path.is_file():
-                continue
-            data = _read_json(path)
-            if not isinstance(data, dict) or "FightSeries-OldMethodFlag" in data:
+        # As in the Core resource loader, a tasks/ directory supersedes the
+        # legacy file. A stale tasks.json alone must not unlock the new UI.
+        path = (root / "tasks" if (root / "tasks").is_dir() else root) / "tasks.json"
+        if not path.is_file():
+            continue
+        data = _read_json(path)
+        if not isinstance(data, dict) or "FightSeries-OldMethodFlag" in data:
+            return 6
+        if "FightSeries-List-Multiply" in data:
+            if not isinstance(data["FightSeries-List-Multiply"], dict):
                 return 6
-            if base == source and "FightSeries-List-Multiply" in data:
+            if base == source:
                 new_list = True
     return 10 if new_list else 6
 
@@ -270,6 +275,7 @@ def _stage_client_data(source: Path, client_type: str) -> dict[str, Any]:
 
 def activity_medicine_days(source: Path, client_type: str, now: datetime) -> int:
     """WPF FightTaskUserControlModel.GetActivityExpireMedicineDays, server day at 04:00."""
+    now = _aware_utc(now)
     groups = _stage_client_data(source, client_type).get("sideStoryStage")
     if not isinstance(groups, dict):
         return 0
@@ -347,10 +353,7 @@ def _stage_option(stage: dict[str, Any]) -> dict[str, str]:
 def _load_stage_tips(source: Path, client_type: str, *, now_utc: datetime | None = None) -> dict[str, Any]:
     now = _aware_utc(now_utc)
     client = normalize_client_type(client_type)
-    data = _read_stage_activity_data(source)
-    client_data = data.get(client) if isinstance(data, dict) else None
-    if not isinstance(client_data, dict):
-        client_data = {}
+    client_data = _stage_client_data(source, client)
     lines = _activity_tip_lines(source, client_data, now)
     lines.extend(_permanent_stage_tip_lines(_maa_day_of_week(client, now)))
     resource_line = _resource_collection_tip_line(client_data.get("resourceCollection"), now)

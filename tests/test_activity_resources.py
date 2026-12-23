@@ -4,7 +4,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from app.options import activity_medicine_days, fight_series_max
+from app.options import activity_medicine_days, fight_series_max, stage_availability
 
 
 class ActivityResourceTest(unittest.TestCase):
@@ -35,6 +35,29 @@ class ActivityResourceTest(unittest.TestCase):
             self.assertEqual(fight_series_max(self.root, client), 6)
         (self.root / "cache/resource/tasks.json").write_bytes(b"\xff")
         self.assertEqual(fight_series_max(self.root, "Official"), 6)
+
+    def test_only_effective_tasks_table_can_unlock_ten_runs(self):
+        marker = "FightSeries-List-Multiply"
+        self.write("resource/tasks.json", {marker: {}})
+        self.assertEqual(fight_series_max(self.root, "Official"), 10)
+        for table in [{}, {marker: None}, {marker: []}, {marker: {}, "FightSeries-OldMethodFlag": {}}]:
+            self.write("resource/tasks/tasks.json", table)
+            self.assertEqual(fight_series_max(self.root, "Official"), 6)
+
+    def test_all_six_clients_reset_on_their_own_monday_at_four(self):
+        for client, offset in [("Official", 8), ("Bilibili", 8), ("YoStarJP", 9), ("YoStarKR", 9),
+                               ("txwy", 8), ("YoStarEN", -7)]:
+            region = "Official" if client == "Bilibili" else client
+            local = timezone(timedelta(hours=offset))
+            monday = datetime(2026, 11, 9, 4, tzinfo=local)
+            activity = {"UtcStartTime": "2026/11/07 04:00:00", "UtcExpireTime": "2026/11/10 04:00:00", "TimeZone": offset}
+            data = {"sideStoryStage": {"act": {"Activity": activity}}}
+            self.write("cache/gui/StageActivityV2.json", {region: data})
+            for delta, days, ce_open in [(-1, 1, True), (0, 7, False)]:
+                now = monday + timedelta(seconds=delta)
+                with self.subTest(client=client, at=now):
+                    self.assertEqual(activity_medicine_days(self.root, client, now), days)
+                    self.assertEqual(stage_availability(self.root, client, now.astimezone(timezone.utc))["CE-6"], ce_open)
 
     def test_strict_48_hour_boundary_and_client_week(self):
         # Sunday 20:00 UTC = Monday 04:00 CN; still Sunday on EN.
