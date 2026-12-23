@@ -27,23 +27,24 @@ const elements = Object.fromEntries(
 );
 
 const context = {
-  console,
-  state: { profile: { adb: { client_type: "Official" }, tasks: [] } },
+  console, window: {},
+  localStorage: { getItem: () => null },
   document: { querySelectorAll: () => [], getElementById: (id) => elements[id] || null },
 };
-context.$ = (id) => elements[id] || null;
 vm.createContext(context);
-for (const file of ["web/tasks/index.js", "web/tasks/fight.js", "web/tasks/recruit.js", "web/tasks/roguelike.js", "web/tasks/roguelike-modern.js", "web/tasks/progression.js", "web/tasks/inventory.js"]) {
+for (const file of ["web/core/storage.js", "web/core/state.js", "web/views/settings/state.js", "web/views/basement/profiles.js",
+                    "web/tasks/index.js", "web/tasks/fight.js", "web/tasks/recruit.js", "web/tasks/mall.js", "web/tasks/award.js",
+                    "web/tasks/roguelike.js", "web/tasks/roguelike-modern.js", "web/tasks/progression.js", "web/tasks/inventory.js"]) {
   vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: file });
 }
-vm.runInContext("$ = (id) => __elements[id] || null;", Object.assign(context, { __elements: elements }));
-const result = vm.runInContext("__CALL__", context);
+vm.runInContext("state.profile = { adb: { client_type: 'Official' }, tasks: [] };", context);
+const result = vm.runInContext(__CALL__, context);
 console.log(JSON.stringify(result));
 """
 
 
 def run_collect(fields: dict, call: str):
-    script = HARNESS.replace("__FIELDS__", json.dumps(fields, ensure_ascii=False)).replace("__CALL__", call)
+    script = HARNESS.replace("__FIELDS__", json.dumps(fields, ensure_ascii=False)).replace("__CALL__", json.dumps(call))
     completed = subprocess.run(
         ["node", "-e", textwrap.dedent(script)],
         capture_output=True,
@@ -61,6 +62,80 @@ class FrontendTaskFormTest(unittest.TestCase):
     def setUp(self):
         if shutil.which("node") is None:
             self.skipTest("node is not available")
+
+    def test_new_profile_uses_safe_fallbacks_without_capabilities(self):
+        profile = run_collect({}, "buildProfile('fresh')")
+        tasks = {task["id"]: task["params"] for task in profile["tasks"]}
+        for task_id in ("fight", "remaining-sanity"):
+            fight = tasks[task_id]
+            self.assertEqual(fight["stage"], "")
+            self.assertEqual(fight["stage_plan"], [""])
+            self.assertFalse(fight["use_expiring_medicine"])
+            self.assertFalse(fight["report_to_penguin"])
+            self.assertEqual(fight["penguin_id"], "")
+            self.assertEqual((fight["medicine"], fight["stone"]), (0, 0))
+        self.assertEqual(tasks["recruit"]["max_times"], 4)
+        self.assertTrue(tasks["recruit"]["refresh"] and tasks["recruit"]["force_refresh"])
+        self.assertTrue(tasks["infrast"]["dorm_trust"])
+        self.assertEqual(len(tasks["infrast"]["facilities"]), 11)
+        self.assertTrue(tasks["mall"]["credit_fight_once"])
+        self.assertFalse(tasks["mall"]["credit_fight"])
+        self.assertTrue(tasks["mall"]["exclude_operators"])
+        self.assertEqual(tasks["mall"]["buy_first"], ["招聘许可"])
+        self.assertEqual(tasks["mall"]["blacklist"], ["碳", "家具", "加急许可"])
+        self.assertEqual([k for k, v in tasks["award"].items() if v], ["daily"])
+        self.assertEqual(tasks["roguelike"]["starts_count"], 1)
+        self.assertEqual(tasks["roguelike"]["difficulty"], "不切换 (-1)")
+        self.assertFalse(tasks["roguelike"]["investment_enabled"])
+
+    def test_fight_form_round_trips_empty_stage_and_old_current_alias(self):
+        result = run_collect({}, """
+            document.querySelectorAll = () => [{value:'CurrentStage'}, {value:'1-7'}];
+            [collectParams('Fight', defaultParams('Fight')), collectParams('Fight', {stage_plan:['CurrentStage']})]
+        """)
+        for params, first in zip(result, ("", "CurrentStage")):
+            self.assertEqual(params["stage"], first)
+            self.assertEqual(params["stage_plan"], [first, "1-7"])
+
+    def test_missing_fields_render_safely_and_explicit_choices_survive(self):
+        default, custom = run_collect({}, """
+            const forms = p => [renderFightAdvanced(p, escapeHtml), renderAwardGeneral(p), renderRecruitGeneral(p),
+                                renderRoguelikeAdvanced(p), renderMallAdvanced(p, escapeHtml)].join('');
+            [forms({}), forms({max_times:99, starts_count:42, investment_enabled:true, use_expiring_medicine:true,
+                               orundum:true, exclude_operators:true})]
+        """)
+        for key in ("use_expiring_medicine", "orundum", "investment_enabled", "exclude_operators"):
+            self.assertNotIn(f'id="{key}" type="checkbox" checked', default)
+            self.assertIn(f'id="{key}" type="checkbox" checked', custom)
+        self.assertRegex(default, r'id="paramRecruitTimes"[^>]+value="4"')
+        self.assertRegex(default, r'id="paramRoguelikeStarts"[^>]+value="1"')
+        self.assertRegex(custom, r'id="paramRecruitTimes"[^>]+value="99"')
+        self.assertRegex(custom, r'id="paramRoguelikeStarts"[^>]+value="42"')
+        self.assertEqual(run_collect({"exclude_operators": False}, "collectMallParams()"), {"exclude_operators": False})
+
+    def test_timers_default_off_and_restore_only_saved_choices(self):
+        fresh, restored = run_collect({}, """
+            localStorage.getItem = () => JSON.stringify({forceStart:true, enablePenguin:true, timers:[
+                {enabled:true, hour:7, minute:30, once:true, weekdays:[6,6,2,0,-1,7,'3']},
+                {enabled:true}, {once:'true', weekdays:[]}
+            ]});
+            [SETTINGS_STATE, restoreSettingsState()]
+        """)
+        self.assertFalse(fresh["forceStart"])
+        self.assertFalse(fresh["enablePenguin"])
+        self.assertEqual(len(fresh["timers"]), 8)
+        for timer in fresh["timers"]:
+            self.assertFalse(timer["enabled"])
+            self.assertFalse(timer["once"])
+            self.assertEqual(timer["weekdays"], list(range(7)))
+        self.assertTrue(restored["forceStart"] and restored["enablePenguin"])
+        self.assertEqual(restored["timers"][0], {
+            "enabled": True, "hour": 7, "minute": 30, "config": "", "once": True, "weekdays": [0, 2, 6],
+        })
+        self.assertEqual(restored["timers"][1]["weekdays"], list(range(7)))
+        self.assertFalse(restored["timers"][2]["once"])
+        self.assertEqual(restored["timers"][2]["weekdays"], [])
+        self.assertFalse(any(t["enabled"] for t in restored["timers"][2:]))
 
     def test_roguelike_collects_official_award_keys(self):
         params = run_collect(
