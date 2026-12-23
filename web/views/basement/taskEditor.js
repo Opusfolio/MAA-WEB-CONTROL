@@ -71,7 +71,23 @@ function onTaskEditorChange(event) {
   }
 
   if (event.target.id !== "taskTypeInput") {
-    collectTaskForm();
+    const fight = selectedTask()?.type === "Fight";
+    if (fight && (event.target.dataset.fightDay !== undefined || event.target.dataset.fightStages !== undefined)) {
+      updateFightWeek(event.target);
+    }
+    try {
+      collectTaskForm();
+    } catch (error) {
+      // 严格校验失败时撤销本次输入，不能把无效/重复目标写入自动保存队列。
+      if (fight && event.target.closest("[data-drop-row], #paramSeries")) renderEditor();
+      showError(error);
+      return;
+    }
+    if (fight) {
+      if (event.target.id === "paramSeries") $("fightSeriesWarning")?.remove();
+      const note = $("fightReopenNote");
+      if (note) note.innerHTML = fightReopenNote(selectedTask().params);
+    }
     renderTasks();
     renderStageTips();
     scheduleSave();
@@ -89,6 +105,24 @@ function onTaskEditorChange(event) {
 function onTaskEditorClick(event) {
   if (isProfileEditingLocked()) {
     event.preventDefault();
+    return;
+  }
+  const dropButton = event.target.closest("[data-drop-action]");
+  const weekButton = event.target.closest("[data-fight-week]");
+  if (dropButton || weekButton) {
+    if (selectedTask()?.type !== "Fight") return;
+    try {
+      if (dropButton) editFightDrops(dropButton);
+      if (weekButton) {
+        updateFightWeek(weekButton);
+        collectTaskForm();
+        renderEditor();
+        scheduleSave();
+      }
+    } catch (error) {
+      renderEditor();
+      showError(error);
+    }
     return;
   }
   const progressButton = event.target.closest("[data-progress-action]");

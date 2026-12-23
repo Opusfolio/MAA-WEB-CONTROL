@@ -120,7 +120,12 @@ function scheduleSave() {
   clearTimeout(state.saveTimer);
   state.saveTimer = setTimeout(() => {
     if (isProfileEditingLocked()) return;
-    collectTaskForm();
+    try {
+      collectTaskForm();
+    } catch (error) {
+      showError(error);
+      return;
+    }
     persistProfile(false, editVersion).catch(showError);
   }, 500);
 }

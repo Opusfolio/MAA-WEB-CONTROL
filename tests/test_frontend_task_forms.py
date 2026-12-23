@@ -199,8 +199,10 @@ class FrontendTaskFormTest(unittest.TestCase):
             "collectFightParams()",
         )
 
+        self.assertTrue(params["use_activity_expire"])
+        self.assertTrue(params["weekly_schedule"])
+        self.assertNotIn("use_activity_expire", run_collect({}, "collectFightParams()"))
         for dead in (
-            "use_activity_expire",
             "hide_series",
             "allow_stone_save",
             "use_remaining_sanity_stage",

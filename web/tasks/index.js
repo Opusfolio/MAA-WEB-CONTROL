@@ -58,7 +58,6 @@ const STAGE_OPTIONS = [
   { label: "近/特芯片组", value: "PR-D-2" }
 ];
 const DROP_OPTIONS = [{ label: "不选择", value: "" }];
-const SERIES_OPTIONS = [{ label: "AUTO", value: 0 }, { label: "6", value: 6 }, { label: "5", value: 5 }, { label: "4", value: 4 }, { label: "3", value: 3 }, { label: "2", value: 2 }, { label: "1", value: 1 }, { label: "不切换", value: -1 }];
 const MEDICINE_EXPIRE_OPTIONS = ["24h", "48h", "72h", "96h", "120h", "144h", "168h"];
 const ROGUELIKE_THEMES = ["傀影", "水月", "萨米", "萨卡兹", "界园", "黑流树海"];
 const ROGUELIKE_STRATEGIES = ["刷等级，尽可能稳定地打更多层数", "刷源石锭，投资完成后自动退出", "刷开局，刷取热水壶或精二干员开局", "刷月度小队，尽可能稳定地打更多层数", "刷深入调查，尽可能稳定地打更多层数"];
@@ -91,9 +90,9 @@ const RECLAMATION_INCREMENT_MODES = ["连点", "长按"];
 const FIGHT_TOOLTIPS = {
   onceAsNull: "该选项右键选中时仅生效一次",
   once: "该选项仅生效一次",
-  drops: "该选项不会自动计算最优关卡",
-  series: "• AUTO:\n自动识别关卡最大代理倍率, 保持最大代理倍率且使用理智药后理智不溢出\n\n• 数值 (1~6):\n按设定倍率执行代理\n若当前理智不足完成设定倍率, 则无法进入战斗\n或者战斗次数不足完成设定倍率, 也将无法进入战斗\n\n• 不切换:\n不调整游戏内代理倍率设定",
-  customStage: "支持大部分主线关卡名与原列表的关卡名（如4-10、AP-5、H10-1-Hard）\n可在关卡结尾输入 Normal/Hard 表示需要切换标准与磨难难度\n可输入 SSReopen-XX 一次性代理 SS 复刻的普通关"
+  drops: "按本次任务掉落统计；不会自动计算最优关卡。勾选后请至少指定一种材料。",
+  series: "AUTO 按剩余次数和关卡上限调整倍率。固定倍率不会拆分不足一轮的剩余次数；不切换时沿用游戏内设置。",
+  customStage: "支持主线关卡名与列表关卡名（如 4-10、AP-5、H10-1-HARD）。\nSSReopen-XX 中 XX 为两个字母，如 SSReopen-IC；将连续代理复刻普通关，无固定关数上限。"
 };
 
 let UI_OPTIONS = null;
@@ -226,7 +225,7 @@ function taskSupportsAdvanced(type) {
 function builtinDefaultParams(type) {
   if (type === "Fight") return {
     stage: "", stage_plan: [""], use_alternate_stage: false, use_remaining_sanity_stage: false,
-    use_medicine: false, medicine: 0, use_stone: false, stone: 0, use_expiring_medicine: false,
+    use_medicine: false, medicine: 0, use_stone: false, stone: 0, use_expiring_medicine: false, use_activity_expire: false,
     has_times_limited: false, times: 99999, series: 0, report_to_penguin: false, penguin_id: ""
   };
   if (type === "Custom") return { task_names: [] };
@@ -342,6 +341,12 @@ function collectTaskEditor(task) {
   task.type = $("taskTypeInput").value;
   const params = collectParams(task.type, task.params);
   task.params = REPLACE_COLLECTED_PARAM_TASKS.has(task.type) ? params : { ...(task.params || {}), ...params };
+  if (task.type === "Fight" && Object.hasOwn(params, "drops")) {
+    // 多材料表单已成功收集；删空后也不能让旧单材料字段重新生效。
+    delete task.params.drop;
+    delete task.params.drop_count;
+    delete task.params.drop_quantity;
+  }
   syncProfileClientFromStartup(task);
   task.strategy = parseJsonField("taskStrategyInput");
 }
@@ -531,11 +536,26 @@ function taskTypeOptions(current) {
   }).join("");
 }
 
+function fightSeriesMax() {
+  // 不借用其他区服的资源能力。旧列表、繁中服和资源尚未加载时只开放到 6。
+  const client = activeClientType();
+  const profileClient = typeof state !== "undefined" && state.profile?.adb?.client_type;
+  if (client === "txwy" || (profileClient && canonicalClientType(profileClient) !== client)) return 6;
+  if (!UI_OPTIONS?.by_client && UI_OPTIONS?.resource?.default_client && UI_OPTIONS.resource.default_client !== client) return 6;
+  const options = UI_OPTIONS?.by_client ? UI_OPTIONS.by_client[client] : UI_OPTIONS;
+  return options?.fight?.series_max === 10 ? 10 : 6;
+}
+
+function validFightSeries(value) {
+  return (typeof value === "string" || typeof value === "number") && /^(?:-1|[0-9]|10)$/.test(String(value)) && Number(value) <= fightSeriesMax();
+}
+
 function seriesOptions(current, escapeHtmlFn) {
-  const max = activeClientOptions()?.fight?.series_max || 6;
+  const max = fightSeriesMax();
   const options = [{ label: "AUTO", value: 0 }, ...Array.from({ length: max }, (_, i) => ({ label: String(max - i), value: max - i })), { label: "不切换", value: -1 }];
-  return options.map((option) => {
-    const selected = Number(current ?? 0) === option.value ? " selected" : "";
+  const warning = validFightSeries(current ?? 0) ? "" : '<option value="" disabled selected>请重新选择</option>';
+  return warning + options.map((option) => {
+    const selected = !warning && Number(current ?? 0) === option.value ? " selected" : "";
     return `<option value="${option.value}"${selected}>${escapeHtmlFn(option.label)}</option>`;
   }).join("");
 }
