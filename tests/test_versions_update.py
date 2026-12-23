@@ -107,6 +107,16 @@ class VersionUpdateTest(unittest.TestCase):
         self.assertTrue(any("mirrorchyan.com" in url for url in seen_urls))
         self.assertTrue(any("api.maa.plus" in url for url in seen_urls))
 
+    def test_numeric_mirror_success_does_not_fall_back_to_another_source(self):
+        for code in (0, "0"):
+            def fetch(url):
+                self.assertIn("mirrorchyan.com", url)
+                return {"code": code, "data": {"version_name": "v6.23.5", "url": "https://example.test/asset"}}
+
+            result = UpdateChecker(UpdateConfig(update_source="MirrorChyan"), fetch).check_core("v6.22.0")
+            self.assertTrue(result["has_update"])
+            self.assertEqual(result["source"], "MirrorChyan")
+
     def test_linux_core_check_selects_linux_asset(self):
         assets = [
             {"name": "MAA-v6.10.7-win-x64.zip", "browser_download_url": "https://example.test/win.zip"},

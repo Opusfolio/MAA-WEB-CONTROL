@@ -59,7 +59,7 @@ class UpdateChecker:
         data = self._fetch_json(mirror_core_url(current_version, self._config))
         body = data.get("data", {}) if isinstance(data.get("data"), dict) else {}
         latest = str(body.get("version_name") or "")
-        if int(data.get("code") or -1) != 0 or not latest:
+        if str(data.get("code")) != "0" or not latest:
             return {"source": "MirrorChyan", "fallback": True}
         has_update = semver_less(current_version, latest)
         url = str(body.get("url") or "")

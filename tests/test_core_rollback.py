@@ -8,7 +8,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from app.core_rollback import rollback_core, rollback_status, validate_core_package
-from app.update_helpers import extract_archive, install_full_package, run_maa_cli_update, sync_maa_cli_install
+from app.update_helpers import (core_package_path, extract_archive, install_full_package, run_maa_cli_update,
+                                sync_maa_cli_install, update_plan)
 
 
 def write(path: Path, text: str) -> None:
@@ -48,6 +49,28 @@ class CoreRollbackTest(unittest.TestCase):
 
     def version(self, root=None):
         return ((root or self.core) / "libMaaCore.so").read_text(encoding="utf-8")
+
+    def test_downloads_can_only_name_local_archives_not_live_components_or_links(self):
+        self.assertEqual(core_package_path(self.core, "../core.tar.gz"), self.core / "core.tar.gz")
+        os.link(self.core / "libMaaCore.so", self.core / "old.zip")
+        for name in ["..", "", "MAA.Updater.exe", "old.zip", "NUL.zip", "name:ads.zip", "..\\MaaCore.dll"]:
+            with self.subTest(name=name), self.assertRaises((ValueError, RuntimeError)):
+                core_package_path(self.core, name)
+        self.assertEqual(self.version(), "old")
+
+    def test_windows_ota_lists_cannot_target_parent_or_local_state(self):
+        root = self.root / "ota"
+        package = "MAAComponent-OTA-1_2.zip"
+        write(root / "new.dll", "new")
+        for name in ["../outside", r"C:\other", "x:stream", r"config\a", "DATA/secret", "MAA.Updater.exe"]:
+            write(root / "changes.json", json.dumps({"deleted": [name]}))
+            with self.subTest(name=name), self.assertRaises(RuntimeError):
+                update_plan(self.core, root, package)
+        write(root / "changes.json", '{"deleted":["resource/old.json"]}')
+        self.assertEqual(update_plan(self.core, root, package)["moveList"], ["new.dll"])
+        write(root / "cache/old.json", "new")
+        with self.assertRaises(RuntimeError):
+            update_plan(self.core, root, package)
 
     def backup(self):
         return self.store / json.loads(self.pointer.read_text(encoding="utf-8"))["backup"]

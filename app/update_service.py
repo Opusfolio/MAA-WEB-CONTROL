@@ -9,6 +9,7 @@ import urllib.request
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import Lock
 from typing import Any
 from uuid import uuid4
 
@@ -24,6 +25,7 @@ from .update_helpers import (
     GUI_STAGE_ACTIVITY_URLS,
     INCREMENTAL_TASKS_URLS,
     MIRROR_USER_AGENT,
+    core_package_path,
     extract_archive,
     extract_zip,
     full_package_root,
@@ -71,6 +73,7 @@ class UpdateService:
         self._last_yj_key = ""
         self._last_result: dict[str, Any] = {}
         self._last_versions: dict[str, dict[str, Any]] = {}
+        self._version_lock = Lock()
         self.load_config()
 
     @property
@@ -93,15 +96,26 @@ class UpdateService:
         return self.config
 
     def version_info(self, client_type: str = DEFAULT_CLIENT_TYPE) -> dict[str, Any]:
-        if self._core_action.get("state") in {CORE_UPDATE_RUNNING, CORE_UPDATE_RESTARTING} or self._core_action.get("restart_required"):
-            # Version lookup can implicitly load the native library. Polling must not
-            # load a half-switched or newly installed binary into the old process.
+        # Version lookup can implicitly load the native library. Do not wait for
+        # downloads on a polling request or expose the new binary to the old process.
+        if not self._version_lock.acquire(blocking=False):
             return {**self._last_versions.get(client_type, {}), "update": self.state}
-        info = get_maa_version_info(self._runner, project_root=self._project_root, client_type=client_type)
-        self._last_versions[client_type] = dict(info)
-        info["update"] = self.state
-        info["update"]["rollback"] = rollback_status(resolve_maa_root(self._runner.adapter, self._project_root))
-        return info
+        try:
+            if (self._core_action.get("state") in {CORE_UPDATE_RUNNING, CORE_UPDATE_RESTARTING}
+                    or self._core_action.get("restart_required") or self._resource_action.get("state") == "running"):
+                return {**self._last_versions.get(client_type, {}), "update": self.state}
+            info = get_maa_version_info(self._runner, project_root=self._project_root, client_type=client_type)
+            self._last_versions[client_type] = dict(info)
+            info["update"] = self.state
+            info["update"]["rollback"] = rollback_status(resolve_maa_root(self._runner.adapter, self._project_root))
+            return info
+        finally:
+            self._version_lock.release()
+
+    def _exclusive_write(self, action: Callable, *args) -> dict[str, Any]:
+        # A poll already in progress must drain before switching any files.
+        with self._version_lock:
+            return action(*args)
 
     def load_config(self) -> None:
         if not self._config_path.exists():
@@ -141,10 +155,10 @@ class UpdateService:
                 await asyncio.gather(asyncio.shield(update_task), return_exceptions=True)
 
     async def check_updates(self, client_type: str = DEFAULT_CLIENT_TYPE) -> dict[str, Any]:
-        if self._checking or self._core_action.get("restart_required") or self._core_action.get("state") in {
-            CORE_UPDATE_RUNNING, CORE_UPDATE_RESTARTING,
-        }:
-            return {"checking": True, "message": "检查或核心维护正在进行，请稍候。"}
+        if (self._checking or self._core_action.get("restart_required")
+                or self._core_action.get("state") in {CORE_UPDATE_RUNNING, CORE_UPDATE_RESTARTING}
+                or self._resource_action.get("state") == "running"):
+            return {"checking": True, "message": "检查或维护正在进行，请稍候。"}
         self._checking = True
         try:
             result = await asyncio.to_thread(self._check_updates_sync, client_type)
@@ -201,7 +215,7 @@ class UpdateService:
 
     async def _run_resource_update(self, client_type: str, checked: dict[str, Any] | None) -> None:
         try:
-            result = await asyncio.to_thread(self._update_resource_sync, client_type, checked)
+            result = await asyncio.to_thread(self._exclusive_write, self._update_resource_sync, client_type, checked)
         except Exception as exc:
             # 后台任务必须交付终态；异常文本可能含有下载 URL 和凭据。
             result = {"ok": False, "message": f"资源更新失败（{type(exc).__name__}），请检查下载源和网络。"}
@@ -274,7 +288,7 @@ class UpdateService:
     async def _run_rollback(self) -> None:
         # No remote checks or user-supplied filesystem paths in the recovery path.
         root = resolve_maa_root(self._runner.adapter, self._project_root)
-        result = await asyncio.to_thread(rollback_core, root)
+        result = await asyncio.to_thread(self._exclusive_write, rollback_core, root)
         scheduled = self._schedule_restart() if result["ok"] else False
         result.update(rollback=True, restart_required=result["ok"], restart_scheduled=scheduled,
                       accepted=False, existing=False)
@@ -289,7 +303,7 @@ class UpdateService:
         checked: dict[str, Any] | None,
         manual: bool,
     ) -> None:
-        result = await asyncio.to_thread(self._update_core_sync, client_type, checked, manual)
+        result = await asyncio.to_thread(self._exclusive_write, self._update_core_sync, client_type, checked, manual)
         self._set_core_action({**result, "accepted": False, "existing": False, "state": _core_action_state(result)})
 
     def _handle_core_update_done(self, task: asyncio.Task[None]) -> None:
@@ -305,7 +319,8 @@ class UpdateService:
             "accepted": False,
             "existing": False,
             "state": CORE_UPDATE_FAILED,
-            "message": str(error) or "核心更新失败",
+            "message": str(error) if self._core_action.get("rollback") and isinstance(error, RuntimeError)
+                       else f"核心更新失败（{type(error).__name__}），请检查下载源、安装包和目录权限。",
         }
         self._set_core_action(action)
         self._events.publish(EventRecord.now("update.core.failed", action["message"], level="error", detail=action))
@@ -335,7 +350,7 @@ class UpdateService:
             except asyncio.CancelledError:
                 break
             except Exception as exc:
-                self._events.publish(EventRecord.now("update.error", f"Update check failed: {exc}", level="error"))
+                self._events.publish(EventRecord.now("update.error", f"更新检查失败（{type(exc).__name__}）", level="error"))
 
     def _check_updates_sync(self, client_type: str) -> dict[str, Any]:
         versions = get_maa_version_info(self._runner, project_root=self._project_root, client_type=client_type)
@@ -378,10 +393,7 @@ class UpdateService:
 
     def _install_core_package(self, core_dir: Path, core: dict[str, Any]) -> dict[str, Any]:
         asset = core.get("asset") or {}
-        package_name = Path(str(asset.get("name") or "MaaCorePackage")).name
-        if not package_name or package_name in {".", ".."} or ":" in package_name or "\\" in package_name:
-            raise ValueError("无效的核心包名称")
-        package_path = self._cache_dir / package_name
+        package_path = core_package_path(self._cache_dir, str(asset.get("name") or ""))
         extract_dir = self._cache_dir / f"core-update-{uuid4().hex}"
         self._download_file(asset["browser_download_url"], package_path)
         try:
@@ -417,14 +429,14 @@ class UpdateService:
 
     def _download_core_package(self, core_dir: Path, core: dict[str, Any], *, install: bool) -> dict[str, Any]:
         asset = core.get("asset") or {}
-        package_name = Path(str(asset.get("name") or "")).name
-        if not asset.get("browser_download_url") or not package_name or package_name == "..":
+        package_name = str(asset.get("name") or "")
+        if not asset.get("browser_download_url") or not package_name:
             return {"ok": False, "message": "发现核心更新，但没有可用的下载包", "url": core.get("url", "")}
-        package_path = core_dir / package_name
+        package_path = core_package_path(core_dir, package_name)
         self._download_file(asset["browser_download_url"], package_path)
         response = {"ok": True, "message": "核心更新包已下载", "package": str(package_path), "version": core.get("latest")}
         if install:
-            response.update(start_updater(core_dir, package_path, package_name, show_console=self._config.show_updater_console))
+            response.update(start_updater(core_dir, package_path, package_path.name, show_console=self._config.show_updater_console))
         self._events.publish(EventRecord.now("update.core.downloaded", response["message"], detail=response))
         return response
 

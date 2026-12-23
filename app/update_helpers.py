@@ -259,8 +259,25 @@ def extract_zip(zip_path: Path, extract_dir: Path) -> None:
 
 def _check_archive_member(name: str, is_link: bool) -> None:
     path = PureWindowsPath(name)
-    if is_link or path.anchor or ".." in path.parts or ":" in name:
+    if (is_link or path.anchor or ".." in path.parts or ":" in name
+            or any(part.endswith((" ", ".")) or PureWindowsPath(part).is_reserved() for part in path.parts)):
         raise RuntimeError("更新包包含链接或越界路径。")
+
+
+def core_package_path(directory: Path, name: str) -> Path:
+    # Preserve basename-only downloads, but never let release metadata name the
+    # live wrapper, updater or a Windows alternate stream as a download target.
+    filename = PureWindowsPath(name).name
+    if not filename.lower().endswith((".zip", ".tar.gz", ".tgz")) or filename.startswith(".") or ":" in name:
+        raise ValueError("核心包名称或格式无效。")
+    _check_archive_member(filename, False)
+    target = directory / filename
+    if os.path.lexists(target):
+        meta = target.lstat()
+        if (not stat.S_ISREG(meta.st_mode) or meta.st_nlink != 1
+                or getattr(meta, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise ValueError("核心包下载路径不是独立的普通文件。")
+    return target
 
 
 def extract_archive(package_path: Path, extract_dir: Path) -> None:
@@ -346,11 +363,14 @@ def payload_root_from_extract(extract_dir: Path) -> Path:
 
 def update_plan(core_dir: Path, payload_root: Path, package_name: str) -> dict[str, Any]:
     if package_name.lower().startswith("maacomponent-ota-"):
-        return {
-            "packageType": "ota",
-            "removeList": ota_remove_list(payload_root),
-            "moveList": payload_files(payload_root),
-        }
+        remove, move = ota_remove_list(payload_root), payload_files(payload_root)
+        keep = {name.casefold() for name in FULL_PACKAGE_KEEP}
+        for name in [*remove, *move]:
+            _check_archive_member(name, False)
+            parts = PureWindowsPath(name).parts
+            if not parts or parts[0].casefold() in keep:
+                raise RuntimeError("增量包不能替换本地配置、缓存或更新器。")
+        return {"packageType": "ota", "removeList": remove, "moveList": move}
     remove = [entry.name for entry in core_dir.iterdir() if entry.name not in FULL_PACKAGE_KEEP]
     move = [entry.name for entry in payload_root.iterdir() if entry.name not in FULL_PACKAGE_KEEP]
     return {"packageType": "full", "removeList": remove, "moveList": move}
@@ -364,7 +384,10 @@ def ota_remove_list(payload_root: Path) -> list[str]:
     changes = payload_root / "changes.json"
     if changes.exists():
         data = json.loads(changes.read_text(encoding="utf-8"))
-        values.extend(data.get("deleted", []) if isinstance(data, dict) else [])
+        deleted = data.get("deleted", []) if isinstance(data, dict) else None
+        if not isinstance(deleted, list) or not all(isinstance(item, str) for item in deleted):
+            raise RuntimeError("无效的增量包删除清单。")
+        values.extend(deleted)
     return [value for value in values if value and not value.endswith(("/", "\\"))]
 
 

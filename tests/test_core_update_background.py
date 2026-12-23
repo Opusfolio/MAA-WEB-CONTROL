@@ -221,7 +221,7 @@ class CoreUpdateBackgroundTest(unittest.TestCase):
                 service = make_service(Path(directory))
 
                 def update_core(_client_type: str, _checked: dict | None, _manual: bool) -> dict:
-                    raise KeyError("unexpected failure")
+                    raise KeyError("https://example.invalid/file?cdk=secret")
 
                 service._update_core_sync = update_core
                 service.start_core_update("Official")
@@ -232,7 +232,36 @@ class CoreUpdateBackgroundTest(unittest.TestCase):
 
         self.assertFalse(action["ok"])
         self.assertEqual(action["state"], "failed")
-        self.assertIn("unexpected failure", action["message"])
+        self.assertIn("KeyError", action["message"])
+        self.assertNotIn("secret", str(action))
+
+    def test_version_polls_do_not_reload_during_resource_or_core_writes(self):
+        async def run(root):
+            service = make_service(root)
+            version = {"core_version": "v1"}
+            with patch("app.update_service.get_maa_version_info", return_value=version.copy()) as read:
+                self.assertEqual(service.version_info()["core_version"], "v1")
+                for operation in ["core", "resource"]:
+                    entered, release = threading.Event(), threading.Event()
+
+                    def write(*args):
+                        entered.set()
+                        return {"ok": release.wait(2), "message": "done"}
+
+                    setattr(service, f"_update_{operation}_sync", write)
+                    start = getattr(service, f"start_{operation}_update")
+                    self.assertTrue(start()["accepted"])
+                    try:
+                        self.assertTrue(await asyncio.to_thread(entered.wait, 1))
+                        self.assertEqual(service.version_info()["core_version"], "v1")
+                        self.assertTrue((await service.check_updates())["checking"])
+                        self.assertEqual(read.call_count, 1)
+                    finally:
+                        release.set()
+                    await getattr(service, f"_{operation}_update_task")
+
+        with tempfile.TemporaryDirectory() as directory:
+            asyncio.run(run(Path(directory)))
 
     def test_automatic_update_joins_existing_manual_update(self):
         async def run() -> tuple[int, dict]:
