@@ -49,22 +49,12 @@ function buildProfile(name) {
 
 function builtInProfileTask(id) {
   const [, type, name] = BUILTIN_PROFILE_TASKS.find((task) => task[0] === id);
-  const params = defaultParams(type);
-  if (id === "remaining-sanity") {
-    Object.assign(params, {
-      stage: "1-7",
-      stage_plan: ["1-7", "CurrentStage"],
-      medicine: 0,
-      stone: 0,
-      times: 999
-    });
-  }
   return {
     id,
     type,
     enabled: DEFAULT_ENABLED_PROFILE_TASKS.has(id),
     name,
-    params,
+    params: defaultParams(type),
     strategy: {}
   };
 }

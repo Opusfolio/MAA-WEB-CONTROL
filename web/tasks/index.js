@@ -224,14 +224,32 @@ function taskSupportsAdvanced(type) {
 }
 
 function builtinDefaultParams(type) {
-  if (type === "Fight") return { stage: "CurrentStage", stage_plan: ["CurrentStage"], medicine: 999, stone: 999, times: 5, series: 0, use_alternate_stage: false };
+  if (type === "Fight") return {
+    stage: "", stage_plan: [""], use_alternate_stage: false, use_remaining_sanity_stage: false,
+    use_medicine: false, medicine: 0, use_stone: false, stone: 0, use_expiring_medicine: false,
+    has_times_limited: false, times: 99999, series: 0, report_to_penguin: false, penguin_id: ""
+  };
   if (type === "Custom") return { task_names: [] };
   if (type === "StartUp") return { client_type: "Official", start_game_enabled: true, connection: "雷电模拟器", touch_mode: "Minitouch（默认）" };
-  if (type === "Recruit") return { auto_expedited: false, refresh: true, confirm_3: true, confirm_4: true, max_times: 99 };
-  if (type === "Infrast") return { mode: "常规模式", drone: "贸易站-龙门币", mood: 30, facilities: allFacilities() };
-  if (type === "Mall") return { visit_friends: supportsVisitAsMallSubtask(), shopping: true, buy_first: ["招聘许可"], blacklist: ["碳素", "家具零件"] };
-  if (type === "Award") return { daily: true, orundum: true };
-  if (type === "Roguelike") return { theme: "萨卡兹", difficulty: "MAX (18)", strategy: ROGUELIKE_STRATEGIES[0], squad: "指挥分队", roles: "稳扎稳打（重装、术师、狙击）", starts_count: 99999, investment_enabled: true };
+  if (type === "Recruit") return {
+    auto_expedited: false, refresh: true, force_refresh: true, confirm_3: true, confirm_4: true,
+    max_times: 4, report_to_penguin: false, penguin_id: ""
+  };
+  if (type === "Infrast") return {
+    mode: "常规模式", drone: "贸易站-龙门币", mood: 30, facilities: allFacilities(), dorm_trust: true,
+    skip_entered: true, stone_fragment: true, collect_credit: true, clue_exchange: true, send_clue: true
+  };
+  if (type === "Mall") return {
+    visit_friends: supportsVisitAsMallSubtask(), shopping: true, credit_fight: false, credit_fight_once: true,
+    buy_first: ["招聘许可"], blacklist: ["碳", "家具", "加急许可"], exclude_operators: true
+  };
+  if (type === "Award") return {
+    daily: true, mail: false, free_gacha: false, orundum: false, limited_orundum: false, monthly_card: false, signinevent: false
+  };
+  if (type === "Roguelike") return {
+    theme: "萨卡兹", difficulty: "不切换 (-1)", strategy: ROGUELIKE_STRATEGIES[0], squad: "指挥分队",
+    roles: "稳扎稳打（重装、术师、狙击）", starts_count: 1, investment_enabled: false
+  };
   if (type === "Reclamation") return { theme: "沙洲遗闻", strategy: RECLAMATION_STRATEGIES[1], tool_to_craft: "荧光棒", increment_mode: "连点", max_craft_count: 16 };
   if (type === "SwitchTheme") return { themes: [] };
   if (type === "OperProgress") return { plans: [] };
@@ -322,7 +340,7 @@ function collectTaskEditor(task) {
   task.id = $("taskIdInput").value.trim();
   task.name = $("taskNameInput").value.trim();
   task.type = $("taskTypeInput").value;
-  const params = collectParams(task.type);
+  const params = collectParams(task.type, task.params);
   task.params = REPLACE_COLLECTED_PARAM_TASKS.has(task.type) ? params : { ...(task.params || {}), ...params };
   syncProfileClientFromStartup(task);
   task.strategy = parseJsonField("taskStrategyInput");
@@ -338,8 +356,8 @@ function syncProfileClientFromStartup(task) {
   if (typeof SETTINGS_STATE !== "undefined" && task.params?.touch_mode) SETTINGS_STATE.touchMode = task.params.touch_mode;
 }
 
-function collectParams(type) {
-  if (type === "Fight") return collectFightParams();
+function collectParams(type, previous) {
+  if (type === "Fight") return collectFightParams(previous);
   if (type === "Custom") return collectCustomParams();
   if (type === "StartUp") return collectStartUpParams();
   if (type === "Recruit") return collectRecruitParams();

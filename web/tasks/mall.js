@@ -16,6 +16,7 @@ function renderMallAdvanced(p, escapeHtml) {
     <div class="maaParams wideForm">
       <span>优先购买 子串即可 分号分隔</span><input class="wideInput" id="paramBuyFirst" value="${escapeHtml((p.buy_first || []).join(";"))}" />
       <span>黑名单 子串即可 分号分隔</span><input class="wideInput" id="paramBlacklist" value="${escapeHtml((p.blacklist || []).join(";"))}" />
+      ${checkRow("exclude_operators", "按当前区服将信用商店干员加入黑名单", p.exclude_operators)}
       <span>信用战斗编队号</span><input id="paramMallFormation" type="number" min="0" value="${numberValue(p.formation_index, 0)}" />
       ${checkRow("credit_fight_once", "信用战斗一日只执行一次", p.credit_fight_once)}
       ${checkRow("overflow_blacklist", "信用溢出时无视黑名单", p.overflow_blacklist)}
@@ -35,6 +36,7 @@ function collectMallParams() {
   addBool(params, "shopping", "shopping");
   addList(params, "buy_first", "paramBuyFirst");
   addList(params, "blacklist", "paramBlacklist");
+  addBool(params, "exclude_operators", "exclude_operators");
   addBool(params, "overflow_blacklist", "overflow_blacklist");
   addBool(params, "discount_only", "discount_only");
   addBool(params, "stop_if_low", "stop_if_low");

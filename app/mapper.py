@@ -9,6 +9,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
+from .default_profiles import MALL_OPERATORS
 from .models import AppendCall, Profile, TaskDefinition
 from .options import CLIENT_TIMEZONE_OFFSETS, EXCLUDED_DROP_IDS, stage_availability
 from .resource_paths import resolve_maa_root
@@ -337,6 +338,9 @@ def profile_to_append_calls(
     availability = None
     state_changed = False
     for task in profile.tasks:
+        if task.enabled and task.type == "Mall" and task.params.get("exclude_operators"):
+            task = task.model_copy(deep=True)
+            task.params["client_type"] = profile.adb.client_type
         if task.enabled and task.type == "Reclamation" and task.params.get("theme") in {"重启锚点", "RelaunchAnchor"} and profile.adb.client_type == "txwy":
             raise TaskMappingError("重启锚点尚未适配繁中服。")
         if task.enabled and task.type == "Roguelike" and task.params.get("theme") in {"黑流树海", "BlackFlow"} and profile.adb.client_type not in {"Official", "Bilibili"}:
@@ -513,8 +517,8 @@ def _map_recruit(params: dict[str, Any]) -> None:
     params["expedite"] = bool(params.get("expedite", params.get("auto_expedited", False)))
     params["expedite_times"] = int(params.get("expedite_times", params.get("times", params["times"])))
     params["refresh"] = bool(params.get("refresh", False))
-    # force_refresh = 无招聘许可时继续尝试刷新 Tags，与 refresh / skip_robot 相互独立。
-    params["force_refresh"] = bool(params.get("force_refresh", True))
+    # 关闭刷新必须覆盖旧配置残留的“无许可时继续刷新”。
+    params["force_refresh"] = params["refresh"] and bool(params.get("force_refresh", True))
     if "server" in params:
         params["server"] = str(params.get("server", "CN"))
     if "report_to_penguin" in params:
@@ -557,6 +561,9 @@ def _map_mall(params: dict[str, Any]) -> None:
     params["shopping"] = bool(params.get("shopping", True))
     params["buy_first"] = _split_tags(params.get("buy_first", []))
     params["blacklist"] = _split_tags(params.get("blacklist", []))
+    if params.pop("exclude_operators", False):
+        names = MALL_OPERATORS.get(params.get("client_type", "Official"), MALL_OPERATORS["Official"])
+        params["blacklist"] = list(dict.fromkeys([*params["blacklist"], *names]))
     params["force_shopping_if_credit_full"] = bool(params.get("force_shopping_if_credit_full", params.get("overflow_blacklist", False)))
     params["only_buy_discount"] = bool(params.get("only_buy_discount", params.get("discount_only", False)))
     params["reserve_max_credit"] = bool(params.get("reserve_max_credit", params.get("stop_if_low", False)))

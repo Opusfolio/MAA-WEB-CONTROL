@@ -3,6 +3,8 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any
 
+from .default_profiles import builtin_task_params
+
 
 CAPABILITIES: dict[str, Any] = {
     "version": 1,
@@ -46,83 +48,31 @@ CAPABILITIES: dict[str, Any] = {
             "enabled": True,
             "title": "理智作战",
             "supports_advanced": True,
-            "default_params": {
-                "stage": "CurrentStage",
-                "stage_plan": ["CurrentStage"],
-                "use_medicine": False,
-                "use_stone": False,
-                "has_times_limited": False,
-                "medicine": 0,
-                "stone": 0,
-                "times": 99999,
-                "series": 0,
-            },
+            "default_params": builtin_task_params("fight"),
         },
         "Recruit": {
             "enabled": True,
             "title": "自动公招",
             "supports_advanced": True,
-            "default_params": {
-                "refresh": True,
-                "force_refresh": True,
-                "confirm_3": True,
-                "confirm_4": True,
-                "confirm_5": False,
-                "confirm_6": False,
-                "max_times": 99,
-                "set_time": True,
-                "expedite": False,
-                "skip_robot": True,
-                "extra_tags_mode": 0,
-                "first_tags": [],
-                "recruitment_time": {"3": 540, "4": 540, "5": 540, "6": 540},
-            },
+            "default_params": builtin_task_params("recruit"),
         },
         "Infrast": {
             "enabled": True,
             "title": "基建换班",
             "supports_advanced": True,
-            "default_params": {
-                "mode": "常规模式",
-                "drone": "贸易站-龙门币",
-                "mood": 30,
-                "facilities": ["制造站", "贸易站", "控制中枢", "发电站", "会客室", "办公室", "宿舍", "加工站", "训练室"],
-                "dorm_trust": False,
-                "skip_entered": True,
-                "stone_fragment": True,
-                "collect_credit": True,
-                "clue_exchange": True,
-                "send_clue": True,
-                "continue_training": False,
-            },
+            "default_params": builtin_task_params("infrast"),
         },
         "Mall": {
             "enabled": True,
             "title": "信用收支",
             "supports_advanced": True,
-            "default_params": {
-                "visit_friends": True,
-                "shopping": True,
-                "buy_first": [],
-                "blacklist": ["家具零件"],
-                "overflow_blacklist": False,
-                "discount_only": False,
-                "stop_if_low": False,
-                "credit_fight": False,
-            },
+            "default_params": builtin_task_params("mall"),
         },
         "Award": {
             "enabled": True,
             "title": "领取奖励",
             "supports_advanced": False,
-            "default_params": {
-                "daily": True,
-                "mail": False,
-                "free_gacha": False,
-                "orundum": True,
-                "limited_orundum": False,
-                "monthly_card": False,
-            },
+            "default_params": builtin_task_params("award"),
         },
         "SwitchTheme": {
             "enabled": True,
@@ -140,11 +90,7 @@ CAPABILITIES: dict[str, Any] = {
             "enabled": True,
             "title": "自动肉鸽",
             "supports_advanced": True,
-            "default_params": {
-                "theme": "萨卡兹",
-                "difficulty": "MAX (18)",
-                "strategy": "刷等级，尽可能稳定地打更多层数",
-            },
+            "default_params": builtin_task_params("roguelike"),
         },
         "Reclamation": {
             "enabled": True,

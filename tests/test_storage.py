@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from app.default_profiles import build_default_profiles
 from app.models import Profile, TaskDefinition
 from app.storage import ProfileStore
 
@@ -31,23 +32,20 @@ class ProfileStoreTest(unittest.TestCase):
             existing = Profile(
                 name="daily-shoucai",
                 description="custom",
-                tasks=[TaskDefinition(id="award", type="Award")],
+                tasks=[TaskDefinition(id="award", type="Award", params={"orundum": True})],
+                hidden_builtins=["fight"],
             )
             store.save(existing)
+            path = Path(directory) / "daily-shoucai.json"
+            previous = path.read_bytes()
 
-            created = store.ensure_defaults(
-                [
-                    Profile(
-                        name="daily-shoucai",
-                        description="default",
-                        tasks=[TaskDefinition(id="award", type="Award")],
-                    ),
-                    Profile(name="daily-shualizhi", tasks=[TaskDefinition(id="fight", type="Fight")]),
-                ]
-            )
+            created = store.ensure_defaults(build_default_profiles())
 
             self.assertEqual(created, ["daily-shualizhi"])
-            self.assertEqual(store.load("daily-shoucai").description, "custom")
+            self.assertEqual(store.ensure_defaults(build_default_profiles()), [])
+            self.assertEqual(path.read_bytes(), previous)
+            self.assertEqual(store.load("daily-shoucai"), existing)
+            self.assertEqual(store.load("daily-shualizhi"), build_default_profiles()[1])
             self.assertEqual(store.list_names(), ["daily-shoucai", "daily-shualizhi"])
 
 

@@ -1,4 +1,10 @@
 const SETTINGS_STORAGE_KEY = "maa-web.settingsState";
+const SETTINGS_WRITE_SELECTOR = [
+  "[data-settings-field]", "[data-settings-flag]", "[data-timer-enabled]", "[data-timer-once]",
+  "[data-timer-weekday]", "[data-timer-hour]", "[data-timer-minute]", "[data-timer-config]",
+  "[data-settings-current-config]", "[data-settings-new-config]", "[data-settings-add-config]", "[data-settings-delete-config]"
+].join(", ");
+const TIMER_WEEKDAYS = [0, 1, 2, 3, 4, 5, 6]; // 周一到周日
 const SETTINGS_CONDITIONAL_FIELDS = new Set([
   "forceStart",
   "customConfig",
@@ -97,12 +103,12 @@ const SETTINGS_STATE = {
   selected: 0,
   expanded: Object.fromEntries(SETTINGS_SECTIONS.map((section) => [section.key, true])),
   customConfig: true,
-  forceStart: true,
+  forceStart: false,
   showBeforeForce: false,
   clientType: "Official",
   blockSleep: true,
   blockSleepScreenOn: true,
-  enablePenguin: true,
+  enablePenguin: false,
   connectConfig: "LDPlayer",
   adbAddress: "127.0.0.1:5555",
   adbPath: "adb",
@@ -154,7 +160,9 @@ const SETTINGS_STATE = {
   configsDirty: false,
   configsSource: "",
   timers: Array.from({ length: 8 }, (_, index) => ({
-    enabled: index >= 6,
+    enabled: false,
+    once: false,
+    weekdays: [...TIMER_WEEKDAYS],
     hour: index * 3,
     minute: 0,
     config: ""
@@ -264,6 +272,10 @@ function restoreTimers(timers) {
     if (!value || typeof value !== "object" || Array.isArray(value)) return timer;
     return {
       enabled: typeof value.enabled === "boolean" ? value.enabled : timer.enabled,
+      once: typeof value.once === "boolean" ? value.once : timer.once,
+      weekdays: Array.isArray(value.weekdays)
+        ? TIMER_WEEKDAYS.filter((day) => value.weekdays.includes(day))
+        : [...timer.weekdays],
       hour: clampNumber(value.hour, 0, 23, timer.hour),
       minute: clampNumber(value.minute, 0, 59, timer.minute),
       config: typeof value.config === "string" ? value.config : timer.config
@@ -284,9 +296,7 @@ function isSettingsEditingLocked() {
 }
 
 function isSettingsWriteTarget(target) {
-  return Boolean(target.closest(
-    "[data-settings-field], [data-settings-flag], [data-timer-enabled], [data-timer-hour], [data-timer-minute], [data-timer-config], [data-settings-current-config], [data-settings-new-config], [data-settings-add-config], [data-settings-delete-config]"
-  ));
+  return Boolean(target.closest(SETTINGS_WRITE_SELECTOR));
 }
 
 function syncSettingsEditingLock() {
@@ -294,9 +304,7 @@ function syncSettingsEditingLock() {
   if (!root) return;
   const locked = isSettingsEditingLocked();
   root.classList.toggle("settingsLocked", locked);
-  root.querySelectorAll(
-    "[data-settings-field], [data-settings-flag], [data-timer-enabled], [data-timer-hour], [data-timer-minute], [data-timer-config], [data-settings-current-config], [data-settings-new-config], [data-settings-add-config], [data-settings-delete-config]"
-  ).forEach((control) => {
+  root.querySelectorAll(SETTINGS_WRITE_SELECTOR).forEach((control) => {
     setSettingsLockDisabled(control, locked);
   });
 }

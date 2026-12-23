@@ -2,7 +2,7 @@ function renderRecruitGeneral(p) {
   return `
     <div class="maaParams wideForm">
       ${checkRow("auto_expedited", "自动使用加急许可*", p.auto_expedited)}
-      <span>每次执行时最大招募次数</span><input id="paramRecruitTimes" type="number" value="${numberValue(p.max_times, 99)}" />
+      <span>每次执行时最大招募次数</span><input id="paramRecruitTimes" type="number" value="${numberValue(p.max_times, 4)}" />
     </div>
   `;
 }
@@ -53,7 +53,7 @@ function renderRecruitAdvanced(p, escapeHtml) {
 function collectRecruitParams() {
   const params = {};
   addBool(params, "auto_expedited", "auto_expedited");
-  addNumber(params, "max_times", "paramRecruitTimes", 99);
+  addNumber(params, "max_times", "paramRecruitTimes", 4);
   addNumber(params, "extra_tags_mode", "paramRecruitStrategy", 0);
   addValue(params, "extra_tags", "paramExtraTags", "");
   addBool(params, "set_time", "set_time");

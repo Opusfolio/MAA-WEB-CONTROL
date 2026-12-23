@@ -3,7 +3,18 @@ from __future__ import annotations
 from .models import Profile, TaskDefinition
 
 
-ALL_FACILITIES = ["制造站", "贸易站", "控制中枢", "发电站", "会客室", "办公室", "宿舍", "加工站", "训练室"]
+ALL_FACILITIES = [
+    "制造站", "贸易站", "控制中枢", "发电站", "会客室", "办公室", "回收站", "宿舍", "加工站", "训练室", "更换助理",
+]
+# WPF MallTaskUserControlModel 在下发时按区服追加，避免切服后沿用旧区服的干员名。
+MALL_OPERATORS = {
+    "Official": ("讯使", "嘉维尔", "坚雷"),
+    "Bilibili": ("讯使", "嘉维尔", "坚雷"),
+    "YoStarEN": ("Courier", "Gavial", "Dur-nar"),
+    "YoStarJP": ("クーリエ", "ガヴィル", "ジュナー"),
+    "YoStarKR": ("쿠리어", "가비알", "듀나"),
+    "txwy": ("訊使", "嘉維爾", "堅雷"),
+}
 BUILTIN_TASK_ORDER = [
     "startup",
     "recruit",
@@ -62,7 +73,7 @@ def _builtin_task(task_id: str, enabled: bool) -> TaskDefinition:
         type=task_type,
         enabled=enabled,
         name=_task_name(task_id),
-        params=_task_params(task_id),
+        params=builtin_task_params(task_id),
     )
 
 
@@ -94,13 +105,14 @@ def _task_name(task_id: str) -> str:
     }.get(task_id, task_id)
 
 
-def _task_params(task_id: str) -> dict[str, object]:
+def builtin_task_params(task_id: str) -> dict[str, object]:
+    """仅用于新建任务和能力表，不合并到已保存的任务参数。"""
     return {
         "startup": _startup_params,
         "recruit": _recruit_params,
         "infrast": _infrast_params,
         "fight": _fight_params,
-        "remaining-sanity": _remaining_sanity_params,
+        "remaining-sanity": _fight_params,
         "mall": _mall_params,
         "award": _award_params,
         "roguelike": _roguelike_params,
@@ -123,9 +135,12 @@ def _startup_params() -> dict[str, object]:
 def _recruit_params() -> dict[str, object]:
     return {
         "auto_expedited": False,
-        "max_times": 99,
+        "max_times": 4,
         "extra_tags": "",
+        "extra_tags_mode": 0,
+        "set_time": True,
         "refresh": True,
+        "force_refresh": True,
         "skip_robot": True,
         "reserve_level_1": True,
         "confirm_3": True,
@@ -135,6 +150,8 @@ def _recruit_params() -> dict[str, object]:
         "confirm_5": False,
         "time5": "09:00",
         "confirm_6": False,
+        "report_to_penguin": False,
+        "penguin_id": "",
     }
 
 
@@ -144,7 +161,7 @@ def _infrast_params() -> dict[str, object]:
         "drone": "贸易站-龙门币",
         "mood": 30,
         "facilities": list(ALL_FACILITIES),
-        "dorm_trust": False,
+        "dorm_trust": True,
         "skip_entered": True,
         "stone_fragment": True,
         "collect_credit": True,
@@ -159,11 +176,12 @@ def _mall_params() -> dict[str, object]:
         "visit_friends": True,
         "visit_once": False,
         "credit_fight": False,
-        "credit_fight_once": False,
+        "credit_fight_once": True,
         "formation_index": 0,
         "shopping": True,
-        "buy_first": [],
-        "blacklist": ["家具零件"],
+        "buy_first": ["招聘许可"],
+        "blacklist": ["碳", "家具", "加急许可"],
+        "exclude_operators": True,
         "overflow_blacklist": False,
         "discount_only": False,
         "stop_if_low": False,
@@ -175,17 +193,18 @@ def _award_params() -> dict[str, object]:
         "daily": True,
         "mail": False,
         "free_gacha": False,
-        "orundum": True,
+        "orundum": False,
         "limited_orundum": False,
         "monthly_card": False,
+        "signinevent": False,
     }
 
 
 def _fight_params() -> dict[str, object]:
     return {
-        "stage_plan": ["CE-6", "1-7"],
-        "stage": "CE-6",
-        "use_remaining_sanity_stage": True,
+        "stage_plan": [""],
+        "stage": "",
+        "use_remaining_sanity_stage": False,
         "use_medicine": False,
         "medicine": 0,
         "use_stone": False,
@@ -197,46 +216,33 @@ def _fight_params() -> dict[str, object]:
         "series": 0,
         "custom_annihilation": False,
         "dr_grandet": False,
-        "use_expiring_medicine": True,
+        "use_expiring_medicine": False,
         "medicine_expire_hours": "48h",
         "use_activity_expire": False,
         "hide_series": False,
         "allow_stone_save": False,
         "custom_stage_code": False,
         "stage_reset": "CurrentStage",
-        "use_alternate_stage": True,
-        "hide_unavailable_stage": True,
+        "use_alternate_stage": False,
+        "hide_unavailable_stage": False,
         "weekly_schedule": False,
         "auto_restart": True,
-        "report_to_penguin": True,
-        "penguin_id": "614858333",
+        "report_to_penguin": False,
+        "penguin_id": "",
         "server": "CN",
     }
-
-
-def _remaining_sanity_params() -> dict[str, object]:
-    params = _fight_params()
-    params.update({
-        "stage_plan": ["1-7", "CurrentStage"],
-        "stage": "1-7",
-        "use_remaining_sanity_stage": False,
-        "medicine": 0,
-        "stone": 0,
-        "times": 999,
-    })
-    return params
 
 
 def _roguelike_params() -> dict[str, object]:
     return {
         "theme": "萨卡兹",
-        "difficulty": "MAX (18)",
+        "difficulty": "不切换 (-1)",
         "strategy": "刷等级，尽可能稳定地打更多层数",
         "squad": "指挥分队",
         "roles": "稳扎稳打（重装、术师、狙击）",
         "operator": "",
-        "starts_count": 99999,
-        "investment_enabled": True,
+        "starts_count": 1,
+        "investment_enabled": False,
         "use_support_unit": False,
         "stop_at_final_boss": False,
         "stop_at_max_level": False,

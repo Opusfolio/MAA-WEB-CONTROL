@@ -512,7 +512,7 @@ class TaskMapperTest(unittest.TestCase):
         self.assertEqual(call.params["confirm"], [4, 3])
         self.assertEqual(call.params["select"], [4])
 
-    def test_recruit_force_refresh_is_independent_of_refresh(self):
+    def test_recruit_force_refresh_requires_refresh(self):
         task = TaskDefinition(
             id="recruit",
             type="Recruit",
@@ -523,6 +523,9 @@ class TaskMapperTest(unittest.TestCase):
 
         self.assertFalse(call.params["refresh"])
         self.assertFalse(call.params["force_refresh"])
+        for refresh, force in [(False, True), (True, False), (True, True)]:
+            task.params.update(refresh=refresh, force_refresh=force)
+            self.assertIs(task_to_append_call(task).params["force_refresh"], refresh and force)
 
     def test_switch_theme_maps_candidates_in_queue_order(self):
         task = TaskDefinition(

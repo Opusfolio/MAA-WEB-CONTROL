@@ -30,8 +30,8 @@ function renderRoguelikeAdvanced(p) {
   );
   return `
     <div class="maaParams wideForm roguelikeAdvanced">
-      <span>开始探索 N 次后停止任务</span><input id="paramRoguelikeStarts" type="number" min="0" max="99999" value="${numberValue(p.starts_count, 99999)}" />
-      ${checkRow("investment_enabled", "投资源石锭", p.investment_enabled ?? true)}
+      <span>开始探索 N 次后停止任务</span><input id="paramRoguelikeStarts" type="number" min="0" max="99999" value="${numberValue(p.starts_count, 1)}" />
+      ${checkRow("investment_enabled", "投资源石锭", p.investment_enabled)}
       <span>最大投资次数${hint("0 = 不限制", escapeHtmlFallback)}</span><input id="paramRoguelikeInvestCount" type="number" min="0" max="99999" value="${numberValue(p.investments_count, 0)}" />
       ${checkRow("stop_when_investment_full", "投资满后停止探索", p.stop_when_investment_full)}
       ${checkRow("investment_with_more_score", `投资后顺带购物${hint("仅刷源石锭策略有效", escapeHtmlFallback)}`, p.investment_with_more_score ?? p.invest_with_more_score)}
@@ -74,12 +74,12 @@ function collectRoguelikeParams() {
   const params = {};
   const hasGeneralFields = Boolean($("paramRoguelikeTheme"));
   addValue(params, "theme", "paramRoguelikeTheme", "萨卡兹");
-  addValue(params, "difficulty", "paramRoguelikeDifficulty", "MAX (18)");
+  addValue(params, "difficulty", "paramRoguelikeDifficulty", "不切换 (-1)");
   addValue(params, "strategy", "paramRoguelikeStrategy", "刷等级，尽可能稳定地打更多层数");
   addValue(params, "squad", "paramRoguelikeSquad", "指挥分队");
   addValue(params, "roles", "paramRoguelikeRoles", "稳扎稳打（重装、术师、狙击）");
   addValue(params, "operator", "paramRoguelikeOperator", "");
-  addNumber(params, "starts_count", "paramRoguelikeStarts", 99999);
+  addNumber(params, "starts_count", "paramRoguelikeStarts", 1);
   addBool(params, "investment_enabled", "investment_enabled");
   addNumber(params, "investments_count", "paramRoguelikeInvestCount", 0);
   addBool(params, "stop_when_investment_full", "stop_when_investment_full");

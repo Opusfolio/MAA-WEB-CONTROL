@@ -4,8 +4,8 @@ function renderFightGeneral(p, escapeHtml) {
   const addButton = '<button class="addStageButton" type="button" data-stage-action="add">添加候选</button>';
   return `
     <div class="maaParams fightForm">
-      ${checkNumberRow("use_medicine", `使用药剂${hint(FIGHT_TOOLTIPS.onceAsNull, escapeHtml)}`, "paramMedicine", p.use_medicine, p.medicine, 999)}
-      ${checkNumberRow("use_stone", `使用源石*${hint(FIGHT_TOOLTIPS.once, escapeHtml)}`, "paramStone", p.use_stone, p.stone, 999)}
+      ${checkNumberRow("use_medicine", `使用药剂${hint(FIGHT_TOOLTIPS.onceAsNull, escapeHtml)}`, "paramMedicine", p.use_medicine, p.medicine, 0)}
+      ${checkNumberRow("use_stone", `使用源石*${hint(FIGHT_TOOLTIPS.once, escapeHtml)}`, "paramStone", p.use_stone, p.stone, 0)}
       ${checkNumberRow("has_times_limited", `指定次数${hint(FIGHT_TOOLTIPS.onceAsNull, escapeHtml)}`, "paramTimes", p.has_times_limited, p.times, 6)}
       <div class="paramRow"><label class="checkLabel"><input id="paramUseDrops" type="checkbox" ${checked(p.use_drops)} />指定材料${hint(FIGHT_TOOLTIPS.drops, escapeHtml)}</label><select id="paramDrops">${selectOptions(dropOptions(), normalizeDropValue(p.drop), escapeHtml)}</select><input id="paramDropCount" type="number" min="1" max="999" class="shortInput" value="${p.drop_count ?? 1}" /></div>
       <div class="paramRow"><span>代理倍率${hint(FIGHT_TOOLTIPS.series, escapeHtml)}</span><select id="paramSeries">${seriesOptions(p.series, escapeHtml)}</select></div>
@@ -30,7 +30,7 @@ function renderFightAdvanced(p, escapeHtml) {
         { label: "龙门市区", value: "LungmenDowntown@Annihilation" }
       ], p.annihilation_stage || "Annihilation", escapeHtml)}</select></div>
       ${checkRow("dr_grandet", "饿朗台模式", p.dr_grandet)}
-      ${checkRow("use_expiring_medicine", "无限吃 N 小时内过期的理智药", p.use_expiring_medicine ?? true)}
+      ${checkRow("use_expiring_medicine", "无限吃 N 小时内过期的理智药", p.use_expiring_medicine ?? (p.medicine_expire_days > 0))}
       <div class="subLine">└ <select id="paramMedicineExpireHours">${selectOptions(MEDICINE_EXPIRE_OPTIONS, p.medicine_expire_hours || "48h", escapeHtml)}</select></div>
       ${unsupportedLine("过期理智药使用上限", "MaaCore 已废弃 expiring_medicine，改用上面的「N 小时内过期」时限控制。")}
       ${unsupportedRow("活动结束前 48H 吃当周过期理智药")}
@@ -42,7 +42,7 @@ function renderFightAdvanced(p, escapeHtml) {
       <div class="subLine"><span>一图流 ID（留空自动）</span><input id="paramYituliuId" class="wideInput" value="${escapeHtml(p.yituliu_id || "")}" /></div>
       ${checkRow("custom_stage_code", `手动输入关卡名${hint(FIGHT_TOOLTIPS.customStage, escapeHtml)}`, p.custom_stage_code)}
       ${unsupportedLine("过期关卡重置为", "原版 WPF 的关卡列表重置策略，不参与任务执行。")}
-      ${checkRow("use_alternate_stage", "使用备选关卡", p.use_alternate_stage ?? true)}
+      ${checkRow("use_alternate_stage", "使用备选关卡", p.use_alternate_stage ?? (p.stage_plan?.length > 1))}
       ${unsupportedLine("下拉框中隐藏当日不开关卡", "关卡下拉已按当日（04:00 日切）自动过滤，无需该开关。")}
       ${checkRow("weekly_schedule","启用周计划（按区服 04:00 换日）",p.weekly_schedule)}
       <p class="formNote">每行填写当日候选关卡，分号分隔；当天留空则跳过此作战任务。</p>
@@ -60,10 +60,10 @@ function renderFightAdvanced(p, escapeHtml) {
   `;
 }
 
-function collectFightParams() {
+function collectFightParams(previous) {
   const params = {};
-  addNumber(params, "medicine", "paramMedicine", 999);
-  addNumber(params, "stone", "paramStone", 999);
+  addNumber(params, "medicine", "paramMedicine", 0);
+  addNumber(params, "stone", "paramStone", 0);
   addNumber(params, "times", "paramTimes", 6);
   addNumber(params, "series", "paramSeries", 1);
   addBool(params, "use_medicine", "use_medicine");
@@ -72,12 +72,15 @@ function collectFightParams() {
   addBool(params, "use_drops", "paramUseDrops");
   addValue(params, "drop", "paramDrops", "");
   addNumber(params, "drop_count", "paramDropCount", 1);
-  const stagePlan = valuesByName("paramStagePlan")
-    .map((stage) => normalizeStageValue(stage.trim()))
-    .filter(Boolean);
+  // 下拉框用 CurrentStage 表示「当前/上次」；新配置存空串，旧配置保留原有别名。
+  const previousPlan = previous?.stage_plan ?? [previous?.stage];
+  const stagePlan = valuesByName("paramStagePlan").map((stage, index) => {
+    const value = normalizeStageValue(stage.trim());
+    return value === "CurrentStage" && previousPlan[index] !== "CurrentStage" ? "" : value;
+  });
   if (stagePlan.length) {
     params.stage_plan = stagePlan;
-    params.stage = stagePlan[0] || "CurrentStage";
+    params.stage = stagePlan[0];
   }
 
   addBool(params, "custom_annihilation", "custom_annihilation");
