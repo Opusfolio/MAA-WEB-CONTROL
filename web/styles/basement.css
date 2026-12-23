@@ -519,8 +519,14 @@ input[type="checkbox"] {
 }
 
 .wideForm {
-  width: 220px;
+  width: min(100%, 306px);
+  grid-template-columns: minmax(0, 1fr);
 }
+
+.wideForm .toggleRow { min-width: 0; }
+.wideForm .toggleRow > input:not([type="checkbox"]) { min-width: 0; flex: 1; }
+.wideForm .toggleRow .inlineCheck { flex-shrink: 0; }
+.wideForm .subLine { overflow-wrap: anywhere; }
 
 .infrastForm {
   gap: 9px;
@@ -578,6 +584,8 @@ input[type="checkbox"] {
   transition: opacity 120ms ease, transform 120ms ease;
   white-space: pre-line;
 }
+
+.hint:not(:hover):not(:focus)::after { content: none; }
 
 .hint:hover::after,
 .hint:focus::after {

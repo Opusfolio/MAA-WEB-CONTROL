@@ -6,6 +6,7 @@
 
 .toolsPanel {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
   height: 100%;
   border: 0;
@@ -13,16 +14,16 @@
 
 .toolsTabs {
   display: grid;
-  grid-template-columns: repeat(6, max-content);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   justify-self: center;
-  width: max-content;
+  width: min(100%, 660px);
   overflow: hidden;
   border-radius: 4px;
   background: transparent;
 }
 
 .toolsTab {
-  min-width: 108px;
+  min-width: 0;
   min-height: 30px;
   border: 1px solid var(--line);
   border-radius: 0;
@@ -36,7 +37,7 @@
   color: var(--blue-fg);
 }
 
-.toolsTab:not(:first-child) {
+.toolsTab:not(:nth-child(5n+1)) {
   border-left: 0;
 }
 
@@ -45,6 +46,8 @@
   margin-top: 10px;
   padding: 10px 20px 20px;
 }
+
+.toolsContent > .toolsScroll { max-height: 100%; }
 
 .toolsGrid {
   display: grid;
@@ -96,6 +99,7 @@
 
 .recruitBottom {
   justify-content: center;
+  flex-wrap: wrap;
   gap: 18px;
   padding-bottom: 18px;
 }
