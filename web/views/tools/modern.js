@@ -1,10 +1,49 @@
 const PIXEL_STATE = {image:"",preview:"",groups:null,fit:"cover",dither:false,brightness:1,contrast:1,saturation:1,swipe:true,grid_delay:0,generation:0};
+const STRONGHOLD_STATE = {mode: "badge", target: 3, runs: 60, attempts: 0};
 
 function availableMiniGames() {
-  const permanent = new Set(["SS@Store@Begin","GreenTicket@Store@Begin","YellowTicket@Store@Begin","RA@Store@Begin","MiniGame@SecretFront","MiniGame@SPA"]);
+  const permanent = new Set(["SS@Store@Begin","GreenTicket@Store@Begin","YellowTicket@Store@Begin","RA@Store@Begin","MiniGame@SecretFront",STRONGHOLD_GAME]);
   const base = MINI_GAMES.filter((item)=>permanent.has(item.value));
-  const dynamic = activeClientOptions()?.tools?.mini_games || [];
+  const dynamic = (activeClientOptions()?.tools?.mini_games || []).filter((item)=>!LEGACY_STRONGHOLD_GAMES.includes(item.value));
   return [...new Map([...base,...dynamic].map((item)=>[item.value,item])).values()];
+}
+
+function renderStrongholdOptions() {
+  const {mode, target, runs, attempts} = STRONGHOLD_STATE;
+  return `<label class="titleSelect"><span>模式</span><select data-stronghold-field="mode">
+      ${option("badge", "刷角标（完整通关）", mode)}${option("score", "刷分（放生速通）", mode)}
+    </select></label>
+    <div class="toolsScroll">
+      ${mode === "badge" ? `<div class="secretFront">
+        <label class="titleSelect"><span>角标目标</span><select data-stronghold-field="target">
+          ${option(3, "金色（每个策略通关 3 次）", target)}${option(6, "彩色（每个策略通关 6 次）", target)}
+        </select></label>
+        <label class="titleSelect"><span>目标胜场</span><input type="number" min="1" max="2147483647" step="1" required data-stronghold-field="runs" value="${runs}"/></label>
+        <label class="titleSelect"><span>尝试上限</span><input type="number" min="0" max="2147483647" step="1" required data-stronghold-field="attempts" value="${attempts}"/>0 不限</label>
+      </div>` : ""}
+      <p class="miniTip">请使用卫戍默认主题，在有「极速模拟」的活动主界面开始。已有存档请先手动放弃。\n${mode === "badge"
+        ? "胜负均计入尝试次数。达到目标胜场、用完尝试次数或所有策略达标后停止。"
+        : "刷分快速跳过回合，不干预对局，不使用角标目标或局数限制。"}</p>
+    </div>`;
+}
+
+function updateStrongholdField(input) {
+  const key = input.dataset.strongholdField;
+  if (key === "mode") {
+    STRONGHOLD_STATE.mode = input.value;
+    renderToolsView();
+  } else if (["target", "runs", "attempts"].includes(key)) {
+    STRONGHOLD_STATE[key] = input.value === "" ? "" : Number(input.value);
+  }
+}
+
+function buildStrongholdParams() {
+  const {mode, target, runs, attempts} = STRONGHOLD_STATE;
+  if (mode === "score") return {mode};
+  if (mode !== "badge" || ![3, 6].includes(target)) throw new Error("请选择有效的卫戍协议模式和角标目标");
+  if (!Number.isInteger(runs) || runs < 1 || runs > 2147483647) throw new Error("目标胜场须为 1–2147483647 的整数");
+  if (!Number.isInteger(attempts) || attempts < 0 || attempts > 2147483647) throw new Error("尝试上限须为 0–2147483647 的整数（0 不限）");
+  return {mode, theme: "Regulation", target, runs, attempts};
 }
 
 function renderModernTools() {

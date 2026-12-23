@@ -15,7 +15,33 @@ TOOL_TASKS = {
     "auto_potential": ("Custom", {"task_names": ["MiniGame@AutoRaisePotential@Begin"]}),
     "cursed_relic": ("Custom", {"task_names": ["MiniGame@CursedRelic@Begin"]}),
     "pixel_paint": ("Custom", {"task_names": ["MiniGame@PixelPaint@Begin"]}),
+    "stronghold_protocol": ("StrongholdProtocol", {}),
 }
+
+
+def _stronghold_params(params: dict[str, Any]) -> dict[str, Any]:
+    mode = params.get("mode", "badge")
+    if mode == "score":
+        if params.keys() - {"mode"}:
+            raise ValueError("卫戍协议刷分仅支持 mode 参数")
+        return {"mode": "score"}
+    if mode != "badge":
+        raise ValueError("卫戍协议模式须为 badge 或 score")
+    if params.keys() - {"mode", "theme", "target", "runs", "attempts"}:
+        raise ValueError("卫戍协议刷角标含不支持的参数")
+    # v6.23.5 accepts Alliance but immediately stops without playing.
+    if params.get("theme", "Regulation") != "Regulation":
+        raise ValueError("卫戍协议仅支持第 3 期「规程」（Regulation）")
+    target = params.get("target", 3)
+    runs = params.get("runs", 60)
+    attempts = params.get("attempts", 0)
+    if type(target) is not int or target not in (3, 6):
+        raise ValueError("卫戍协议角标目标须为 3（金色）或 6（彩色）")
+    if type(runs) is not int or not 1 <= runs <= 2_147_483_647:
+        raise ValueError("卫戍协议目标胜场须为 1–2147483647 的整数")
+    if type(attempts) is not int or not 0 <= attempts <= 2_147_483_647:
+        raise ValueError("卫戍协议尝试上限须为 0–2147483647 的整数（0 不限）")
+    return {"mode": "badge", "theme": "Regulation", "target": target, "runs": runs, "attempts": attempts}
 
 
 def tool_append_call(request: ToolRequest) -> AppendCall:
@@ -23,6 +49,8 @@ def tool_append_call(request: ToolRequest) -> AppendCall:
         raise ValueError(f"Unknown tool: {request.tool}")
     task_type, defaults = TOOL_TASKS[request.tool]
     params: dict[str, Any] = {**defaults, **request.params}
+    if request.tool == "stronghold_protocol":
+        params = _stronghold_params(request.params)
     if request.tool == "auto_potential":
         params = {**defaults, "params": {"auto_raise_potential": {"use_normal_token": request.params.get("use_normal_token") is True}}}
     if request.tool in {"material_synthesis", "cursed_relic"}:

@@ -31,10 +31,12 @@ const GACHA_TIPS = [
   "这对角可能会不小心撞倒些家具，我会尽量小心。"
 ];
 
+const STRONGHOLD_GAME = "StrongholdProtocol@Farm@Begin";
+const LEGACY_STRONGHOLD_GAMES = ["MiniGame@SPA", "MiniGame@SPA@Begin"];
 const MINI_GAMES = [
   { label: "争锋频道：绿藤城", value: "MiniGame@ALL@IvyVine", tip: "手动跳过教程对话，然后可以直接退出。\n在活动主界面（右下角有 ｢加入赛事｣ 处）开始任务。\n\n跟着鸭总喝口汤。" },
   { label: "PV-烟花筹委会", value: "MiniGame@PV", tip: "从所选关卡开始并自动通关。若选择第一关，则从活动页最左侧开始；若选择其他关卡，请先进入上一关再返回以校准位置。" },
-  { label: "卫戍协议：盟约", value: "MiniGame@SPA", tip: "在活动主界面（有 ｢独立模拟｣ 处开始任务）\n在有存档时需要先手动放弃\n最高只测试过 ｢险境模拟｣" },
+  { label: "卫戍协议：规程（第 3 期）", value: STRONGHOLD_GAME },
   { label: "OS-喀兰贸易技术研发部", value: "MiniGame@OS", tip: "在活动主界面（右下角有 ｢开始重建｣ 处）开始任务。" },
   { label: "次生预案 RM-TR-1", value: "MiniGame@RM-TR-1", tip: "过完新手教程后进入前哨支点，滑动到界面最左侧。" },
   { label: "次生预案 RM-1", value: "MiniGame@RM-1", tip: "刷 RM-TR-1 大约 3 小时，营建策略中，石材开采线点到底。\n手动进入关卡并退出，让 RM-1 位于屏幕中央后运行。" },
@@ -114,6 +116,7 @@ function restoreToolsState() {
   if (Number.isInteger(parsed.tab) && parsed.tab >= 0 && parsed.tab < TOOL_TABS.length) restored.tab = parsed.tab;
   ["autoTime", "showPotential", "gachaDisclaimer"].forEach((field) => MaaStorage.copyBoolean(parsed, restored, field));
   ["operListTab", "miniGame", "secretEnding", "secretEvent"].forEach((field) => MaaStorage.copyString(parsed, restored, field));
+  if (LEGACY_STRONGHOLD_GAMES.includes(restored.miniGame)) restored.miniGame = STRONGHOLD_GAME;
   if (Number.isFinite(Number(parsed.fps))) restored.fps = clampInt(parsed.fps, 1, PEEP_MAX_FPS);
   if (MaaStorage.isObject(parsed.levels)) {
     restored.levels = { 3: true, 4: true, 5: true, 6: true };
@@ -357,7 +360,7 @@ function renderMiniGameTool() {
       </div>
       ${TOOLS_STATE.miniGame === "MiniGame@SecretFront" ? renderSecretFrontOptions() : ""}
       ${TOOLS_STATE.miniGame === "SS@Store@Begin" ? `<label>活动商店黑名单（分号分隔）<input data-tools-field="eventShopBlacklist" value="${escapeHtml(TOOLS_STATE.eventShopBlacklist || "")}"/></label>` : ""}
-      <p class="miniTip">${escapeHtml(selected?.tip || TOOL_TEXT.miniEmptyTip)}</p>
+      ${TOOLS_STATE.miniGame === STRONGHOLD_GAME ? renderStrongholdOptions() : `<p class="miniTip">${escapeHtml(selected?.tip || TOOL_TEXT.miniEmptyTip)}</p>`}
       <button class="miniStart" type="button" data-tools-action="startMini"${!TOOLS_STATE.miniRunning && (!selected || selected.enabled === false) ? " disabled" : unavailableAttr("tools")}>${TOOLS_STATE.miniRunning ? "Stop!" : "Link Start!"}</button>
     </div>
   `;
@@ -417,6 +420,10 @@ function onToolsClick(event) {
 }
 
 function onToolsChange(event) {
+  if (event.target.dataset.strongholdField) {
+    updateStrongholdField(event.target);
+    return;
+  }
   if (event.target.id === "pixelSource") {
     loadPixelSource(event.target.files?.[0]).catch(showError);
     return;
@@ -898,12 +905,22 @@ function manageMiniGameTask() {
     api("/api/tools/stop", { method: "POST" }).catch(showError);
     return;
   }
+  let request;
+  try {
+    request = TOOLS_STATE.miniGame === STRONGHOLD_GAME
+      ? { tool: "stronghold_protocol", params: buildStrongholdParams() }
+      : { tool: "custom", params: {
+          task_names: [miniGameTaskName()],
+          ...(TOOLS_STATE.miniGame === "SS@Store@Begin" ? {params:{event_shop:{blacklist:(TOOLS_STATE.eventShopBlacklist || "").split(/[;\n]/).map((s)=>s.trim()).filter(Boolean)}}} : {})
+        } };
+  } catch (error) {
+    TOOLS_STATE.miniRunning = false;
+    showError(error);
+    return;
+  }
   api("/api/tools/run", {
     method: "POST",
-    body: JSON.stringify({ tool: "custom", profile_name: state.profile?.name || "", params: {
-      task_names: [miniGameTaskName()],
-      ...(TOOLS_STATE.miniGame === "SS@Store@Begin" ? {params:{event_shop:{blacklist:(TOOLS_STATE.eventShopBlacklist || "").split(/[;\n]/).map((s)=>s.trim()).filter(Boolean)}}} : {})
-    } })
+    body: JSON.stringify({ ...request, profile_name: state.profile?.name || "" })
   }).then((result) => {
     if (result && result.ok) {
       showNotice("小游戏任务已发送", "success");
