@@ -4,13 +4,16 @@ import json
 import os
 import platform
 import shutil
+import stat
 import subprocess
 import tarfile
 import zipfile
 from datetime import datetime, timezone
-from pathlib import Path
-from typing import Any
+from pathlib import Path, PureWindowsPath
+from typing import Any, Callable
 from uuid import uuid4
+
+from .core_rollback import FULL_PACKAGE_KEEP, install_package
 
 
 MAA_API_BASE = "https://api.maa.plus/MaaAssistantArknights/api"
@@ -33,7 +36,6 @@ INCREMENTAL_TASKS_URLS = (
 )
 MIRROR_USER_AGENT = "MaaWpfGui"
 MIRROR_SP_ID = "maa-web-control"
-FULL_PACKAGE_KEEP = {"cache", "config", "data", "debug", "MAA.Updater.exe"}
 MAA_CLI_UPDATE_TIMEOUT_SECONDS = 1800
 PROCESS_OUTPUT_LIMIT = 4000
 
@@ -135,20 +137,15 @@ def package_arch_tokens() -> tuple[str, ...]:
 
 
 def run_maa_cli_update(core_dir: Path, channel: str) -> dict[str, Any]:
-    response = _run_maa_cli(core_dir, ["update", "--batch", "-t", "0", channel], "maa-cli 更新完成")
-    if _needs_force_install(response):
-        forced = _run_maa_cli(core_dir, ["install", "--force", "--batch", "-t", "0", channel], "maa-cli 强制安装完成")
-        forced["fallback_from_update"] = response
-        return _with_synced_maa_cli_install(core_dir, forced)
-    return _with_synced_maa_cli_install(core_dir, response) if response.get("ok") else response
+    def update() -> dict[str, Any]:
+        response = _run_maa_cli(core_dir, ["update", "--batch", "-t", "0", channel], "maa-cli 更新完成")
+        if _needs_force_install(response):
+            forced = _run_maa_cli(core_dir, ["install", "--force", "--batch", "-t", "0", channel], "maa-cli 强制安装完成")
+            forced["fallback_from_update"] = response
+            return forced
+        return response
 
-
-def _with_synced_maa_cli_install(core_dir: Path, response: dict[str, Any]) -> dict[str, Any]:
-    sync = sync_maa_cli_install(core_dir)
-    response["sync"] = sync
-    if not sync.get("ok"):
-        return {**response, "ok": False, "message": sync["message"]}
-    return response
+    return sync_maa_cli_install(core_dir, update=update)
 
 
 def _run_maa_cli(core_dir: Path, args: list[str], success_message: str) -> dict[str, Any]:
@@ -183,24 +180,28 @@ def _needs_force_install(response: dict[str, Any]) -> bool:
     return not response.get("ok") and "not installed by maa" in output
 
 
-def sync_maa_cli_install(core_dir: Path) -> dict[str, Any]:
-    library_dir = _maa_cli_dir(core_dir, "library")
-    resource_dir = _maa_cli_dir(core_dir, "resource")
-    if library_dir is None or resource_dir is None:
-        return {"ok": False, "message": "maa-cli 更新完成，但无法读取安装目录"}
-    if not (library_dir / "libMaaCore.so").exists():
-        return {"ok": False, "message": f"maa-cli library 目录缺少 libMaaCore.so：{library_dir}"}
-    if library_dir.resolve() != core_dir.resolve():
-        merge_dir(library_dir, core_dir)
-    target_resource = core_dir / "resource"
-    if resource_dir.is_dir() and resource_dir.resolve() != target_resource.resolve():
-        merge_dir(resource_dir, core_dir / "resource")
-    return {
-        "ok": True,
-        "message": "maa-cli 安装产物已同步到 MaaCore 目录",
-        "library_dir": str(library_dir),
-        "resource_dir": str(resource_dir),
-    }
+def sync_maa_cli_install(core_dir: Path, *, update: Callable[[], dict[str, Any]] | None = None) -> dict[str, Any]:
+    response: dict[str, Any] = {}
+    sync: dict[str, Any] = {}
+
+    def locate() -> tuple[Path, Path]:
+        if update is not None:
+            response.update(update())
+            if not response.get("ok"):
+                raise RuntimeError(response["message"])
+        library = _maa_cli_dir(core_dir, "library")
+        resource = _maa_cli_dir(core_dir, "resource")
+        if library is None or resource is None:
+            raise RuntimeError("maa-cli 更新完成，但无法读取安装目录")
+        sync.update(library_dir=str(library), resource_dir=str(resource))
+        return library, resource
+
+    try:
+        install_package(core_dir, cli_update=locate)
+    except RuntimeError as exc:
+        return {**response, "ok": False, "message": str(exc)}
+    sync.update(ok=True, message="maa-cli 安装产物已校验并同步到 MaaCore 目录")
+    return {**response, "sync": sync} if update is not None else sync
 
 
 def _maa_cli_dir(core_dir: Path, name: str) -> Path | None:
@@ -251,7 +252,15 @@ def merge_dir(source: Path, target: Path) -> None:
 def extract_zip(zip_path: Path, extract_dir: Path) -> None:
     clean_dir(extract_dir)
     with zipfile.ZipFile(zip_path) as package:
+        for item in package.infolist():
+            _check_archive_member(item.filename, stat.S_ISLNK(item.external_attr >> 16))
         package.extractall(extract_dir)
+
+
+def _check_archive_member(name: str, is_link: bool) -> None:
+    path = PureWindowsPath(name)
+    if is_link or path.anchor or ".." in path.parts or ":" in name:
+        raise RuntimeError("更新包包含链接或越界路径。")
 
 
 def extract_archive(package_path: Path, extract_dir: Path) -> None:
@@ -262,6 +271,8 @@ def extract_archive(package_path: Path, extract_dir: Path) -> None:
         return
     if name.endswith((".tar.gz", ".tgz")):
         with tarfile.open(package_path) as package:
+            for member in package.getmembers():
+                _check_archive_member(member.name, member.issym() or member.islnk())
             package.extractall(extract_dir, filter="data")
         return
     raise RuntimeError(f"不支持的核心更新包格式：{package_path.name}")
@@ -277,19 +288,7 @@ def full_package_root(extract_dir: Path) -> Path:
 
 
 def install_full_package(payload_root: Path, core_dir: Path) -> None:
-    core_dir.mkdir(parents=True, exist_ok=True)
-    for item in payload_root.iterdir():
-        if item.name in FULL_PACKAGE_KEEP:
-            continue
-        destination = core_dir / item.name
-        if destination.is_dir():
-            shutil.rmtree(destination)
-        elif destination.exists():
-            destination.unlink()
-        if item.is_dir():
-            shutil.copytree(item, destination)
-        else:
-            shutil.copy2(item, destination)
+    install_package(core_dir, payload=payload_root)
 
 
 def _looks_like_full_package_root(path: Path) -> bool:

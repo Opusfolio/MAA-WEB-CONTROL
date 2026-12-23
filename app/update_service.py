@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from .core_rollback import rollback_core, rollback_status
 from .events import EventBus
 from .maa_versions import get_maa_version_info
 from .models import AdbConfig, EventRecord, Profile, UpdateConfig
@@ -69,6 +70,7 @@ class UpdateService:
         self._checking = False
         self._last_yj_key = ""
         self._last_result: dict[str, Any] = {}
+        self._last_versions: dict[str, dict[str, Any]] = {}
         self.load_config()
 
     @property
@@ -91,8 +93,14 @@ class UpdateService:
         return self.config
 
     def version_info(self, client_type: str = DEFAULT_CLIENT_TYPE) -> dict[str, Any]:
+        if self._core_action.get("state") in {CORE_UPDATE_RUNNING, CORE_UPDATE_RESTARTING} or self._core_action.get("restart_required"):
+            # Version lookup can implicitly load the native library. Polling must not
+            # load a half-switched or newly installed binary into the old process.
+            return {**self._last_versions.get(client_type, {}), "update": self.state}
         info = get_maa_version_info(self._runner, project_root=self._project_root, client_type=client_type)
+        self._last_versions[client_type] = dict(info)
         info["update"] = self.state
+        info["update"]["rollback"] = rollback_status(resolve_maa_root(self._runner.adapter, self._project_root))
         return info
 
     def load_config(self) -> None:
@@ -133,8 +141,10 @@ class UpdateService:
                 await asyncio.gather(asyncio.shield(update_task), return_exceptions=True)
 
     async def check_updates(self, client_type: str = DEFAULT_CLIENT_TYPE) -> dict[str, Any]:
-        if self._checking:
-            return {**self.state, "checking": True}
+        if self._checking or self._core_action.get("restart_required") or self._core_action.get("state") in {
+            CORE_UPDATE_RUNNING, CORE_UPDATE_RESTARTING,
+        }:
+            return {"checking": True, "message": "检查或核心维护正在进行，请稍候。"}
         self._checking = True
         try:
             result = await asyncio.to_thread(self._check_updates_sync, client_type)
@@ -179,11 +189,14 @@ class UpdateService:
             self._core_update_task and not self._core_update_task.done()
         ):
             return {"ok": False, "accepted": False, "state": "failed", "message": "核心正在更新，请稍后再更新资源"}
+        if self._checking or not self._runner.begin_maintenance():
+            return {"ok": False, "accepted": False, "state": "failed", "message": "任务或更新检查正在运行，无法更新资源"}
         self._resource_action = {
             "ok": True, "accepted": True, "existing": False, "state": "running",
             "job_id": uuid4().hex, "message": "资源正在后台更新……",
         }
         self._resource_update_task = asyncio.create_task(self._run_resource_update(client_type, checked))
+        self._resource_update_task.add_done_callback(lambda _: self._runner.end_maintenance())
         return dict(self._resource_action)
 
     async def _run_resource_update(self, client_type: str, checked: dict[str, Any] | None) -> None:
@@ -223,6 +236,7 @@ class UpdateService:
         *,
         checked: dict[str, Any] | None = None,
         manual: bool = True,
+        rollback: bool = False,
     ) -> dict[str, Any]:
         if self._stopping:
             return {
@@ -232,24 +246,42 @@ class UpdateService:
                 "state": CORE_UPDATE_FAILED,
                 "message": "服务正在停止，无法启动核心更新",
             }
-        if self._core_action.get("state") == CORE_UPDATE_RESTARTING:
+        if self._core_action.get("state") == CORE_UPDATE_RESTARTING or self._core_action.get("restart_required"):
             return {"ok": False, "accepted": False, "state": CORE_UPDATE_FAILED, "message": "核心已安装，等待服务重启"}
         if self._core_update_task and not self._core_update_task.done():
+            if bool(self._core_action.get("rollback")) != rollback:
+                return {"ok": False, "accepted": False, "state": CORE_UPDATE_FAILED, "message": "正在执行其他核心维护操作"}
             return {**self._core_action, "accepted": True, "existing": True, "message": "核心更新正在进行"}
         if self._resource_update_task and not self._resource_update_task.done():
             return {"ok": False, "accepted": False, "state": CORE_UPDATE_FAILED, "message": "资源正在更新，请稍后再更新核心"}
+        if self._checking or self._runner.status().state in CORE_UPDATE_BUSY_STATES or not self._runner.begin_maintenance():
+            return {"ok": False, "accepted": False, "state": CORE_UPDATE_FAILED, "message": "任务正在运行或正在检查更新，无法切换核心"}
         action = {
             "ok": True,
             "accepted": True,
             "existing": False,
             "state": CORE_UPDATE_RUNNING,
-            "message": "核心更新已开始",
+            "rollback": rollback,
+            "message": "核心回滚已开始" if rollback else "核心更新已开始",
         }
         self._set_core_action(action)
         self._events.publish(EventRecord.now("update.core.started", action["message"], detail=action))
-        self._core_update_task = asyncio.create_task(self._run_core_update(client_type, checked, manual))
+        job = self._run_rollback() if rollback else self._run_core_update(client_type, checked, manual)
+        self._core_update_task = asyncio.create_task(job)
         self._core_update_task.add_done_callback(self._handle_core_update_done)
         return dict(action)
+
+    async def _run_rollback(self) -> None:
+        # No remote checks or user-supplied filesystem paths in the recovery path.
+        root = resolve_maa_root(self._runner.adapter, self._project_root)
+        result = await asyncio.to_thread(rollback_core, root)
+        scheduled = self._schedule_restart() if result["ok"] else False
+        result.update(rollback=True, restart_required=result["ok"], restart_scheduled=scheduled,
+                      accepted=False, existing=False)
+        if result["ok"]:
+            result["message"] += "；服务将自动重启" if scheduled else "；请重启服务加载上一版核心"
+        self._set_core_action({**result, "state": _core_action_state(result)})
+        self._events.publish(EventRecord.now("update.core.rollback", result["message"], detail=result))
 
     async def _run_core_update(
         self,
@@ -261,6 +293,8 @@ class UpdateService:
         self._set_core_action({**result, "accepted": False, "existing": False, "state": _core_action_state(result)})
 
     def _handle_core_update_done(self, task: asyncio.Task[None]) -> None:
+        if not (self._core_action.get("restart_required") or self._core_action.get("restart_scheduled")):
+            self._runner.end_maintenance()
         if task.cancelled():
             return
         error = task.exception()
@@ -345,12 +379,17 @@ class UpdateService:
     def _install_core_package(self, core_dir: Path, core: dict[str, Any]) -> dict[str, Any]:
         asset = core.get("asset") or {}
         package_name = Path(str(asset.get("name") or "MaaCorePackage")).name
+        if not package_name or package_name in {".", ".."} or ":" in package_name or "\\" in package_name:
+            raise ValueError("无效的核心包名称")
         package_path = self._cache_dir / package_name
         extract_dir = self._cache_dir / f"core-update-{uuid4().hex}"
         self._download_file(asset["browser_download_url"], package_path)
-        extract_archive(package_path, extract_dir)
-        install_full_package(full_package_root(extract_dir), core_dir)
-        shutil.rmtree(extract_dir, ignore_errors=True)
+        try:
+            extract_archive(package_path, extract_dir)
+            install_full_package(full_package_root(extract_dir), core_dir)
+        finally:
+            if extract_dir.resolve().parent == self._cache_dir.resolve() and extract_dir.name.startswith("core-update-"):
+                shutil.rmtree(extract_dir, ignore_errors=True)
         response = {
             "ok": True,
             "message": f"核心已更新到 {core.get('latest') or '最新版本'}；服务将自动重启以加载新核心",

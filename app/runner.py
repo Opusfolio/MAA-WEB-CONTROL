@@ -131,6 +131,7 @@ class MaaRunnerService:
         self._verified_identity: str | None = None
         self._ownership = asyncio.Lock()
         self._switching = False
+        self._maintenance = False
         self._approvals = RunApprovals()
         self._external_reserved = False
         self._external_task: asyncio.Task[None] | None = None
@@ -185,7 +186,7 @@ class MaaRunnerService:
 
     async def run(self, profile: Profile, *, context_profile: Profile | None = None,
                   confirmation: str | None = None, force_start: bool = False) -> RunnerStatus:
-        if self._switching or (self.is_running() and not force_start):
+        if self._maintenance or self._switching or (self.is_running() and not force_start):
             raise RuntimeError("Runner is busy.")
         # Validate before interrupting a live run. Freeze the exact approved queue,
         # including stage fallback and day-dependent plans, across any await below.
@@ -246,7 +247,17 @@ class MaaRunnerService:
         return self.status()
 
     def is_running(self) -> bool:
-        return self._switching or self._ownership.locked()
+        return self._maintenance or self._switching or self._ownership.locked()
+
+    def begin_maintenance(self) -> bool:
+        # Synchronous event-loop reservation: no gap before the worker is scheduled.
+        if self.is_running():
+            return False
+        self._maintenance = True
+        return True
+
+    def end_maintenance(self) -> None:
+        self._maintenance = False
 
     async def wait_for_completion(self) -> RunnerStatus:
         status = self._status
@@ -256,6 +267,8 @@ class MaaRunnerService:
         return status.model_copy()
 
     async def capture_image(self, profile: Profile) -> bytes | None:
+        if self._maintenance:
+            raise RuntimeError("核心维护期间不能截图。")
         getter = getattr(self._adapter, "capture_image", None)
         if getter is None:
             raise RuntimeError("当前适配器不支持截图")

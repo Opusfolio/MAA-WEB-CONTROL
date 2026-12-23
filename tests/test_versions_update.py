@@ -48,6 +48,19 @@ class FakeAdapter:
         return True
 
 
+def make_static_core(root: Path):
+    # Shape-only fixture: the package contract must never import this wrapper.
+    wrapper = root / "Python" / "asst" / "asst.py"
+    wrapper.parent.mkdir(parents=True, exist_ok=True)
+    wrapper.write_text('raise RuntimeError("no imports during preflight")\nclass Asst:\n' + ''.join(
+        f'    def {method}(self): pass\n' for method in (
+            "load", "get_version", "connect", "append_task", "start", "running", "stop",
+        )), encoding="utf-8")
+    (root / "libMaaCore.so").write_text("old core", encoding="utf-8")
+    write_json(root / "resource" / "tasks" / "tasks.json", {"StartUp": {}})
+    write_json(root / "resource" / "version.json", resource_json("CN", "Pool", "2026-05-12 01:02:03.456"))
+
+
 class VersionUpdateTest(unittest.TestCase):
     def test_core_version_accepts_official_wrapper_instance_signature(self):
         self.assertEqual(read_core_version(FakeAdapter(Path("."))), "v6.9.5")
@@ -115,7 +128,7 @@ class VersionUpdateTest(unittest.TestCase):
             with tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 core_dir = root / "MAA"
-                write_json(core_dir / "resource" / "version.json", resource_json("CN", "Pool", "2026-05-12 01:02:03.456"))
+                make_static_core(core_dir)
                 maa_cli = core_dir / "maa"
                 maa_cli.write_text("#!/bin/sh\n", encoding="utf-8")
                 maa_cli.chmod(0o755)
@@ -157,17 +170,16 @@ class VersionUpdateTest(unittest.TestCase):
             with tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 core_dir = root / "MAA"
+                make_static_core(core_dir)
                 write_json(core_dir / "resource" / "tasks" / "stale.json", {"old": True})
                 package_root = root / "package"
-                (package_root / "resource").mkdir(parents=True)
-                (package_root / "Python").mkdir()
+                make_static_core(package_root)
                 (package_root / "libMaaCore.so").write_text("new core", encoding="utf-8")
-                (package_root / "Python" / "asst.py").write_text("wrapper", encoding="utf-8")
                 write_json(package_root / "resource" / "version.json", resource_json("New", "Pool", "2026-05-13 01:02:03.456"))
                 package = root / "MAA-v6.10.7-linux-x86_64.tar.gz"
                 with tarfile.open(package, "w:gz") as archive:
                     for item in package_root.rglob("*"):
-                        archive.add(item, arcname=item.relative_to(package_root))
+                        archive.add(item, arcname=item.relative_to(package_root), recursive=False)
                 service = make_service(root, core_dir, restart_callback=lambda: None)
                 checked = {
                     "core": {
@@ -188,7 +200,7 @@ class VersionUpdateTest(unittest.TestCase):
                 with patch("app.update_service.platform.system", return_value="Linux"):
                     result = await service.update_core("Official", checked=checked)
                 result["core_text"] = (core_dir / "libMaaCore.so").read_text(encoding="utf-8")
-                result["wrapper_exists"] = (core_dir / "Python" / "asst.py").exists()
+                result["wrapper_exists"] = (core_dir / "Python" / "asst" / "asst.py").exists()
                 result["stale_exists"] = (core_dir / "resource" / "tasks" / "stale.json").exists()
                 return result
 
@@ -204,7 +216,7 @@ class VersionUpdateTest(unittest.TestCase):
             with tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 core_dir = root / "MAA"
-                write_json(core_dir / "resource" / "version.json", resource_json("CN", "Pool", "2026-05-12 01:02:03.456"))
+                make_static_core(core_dir)
                 maa_cli = core_dir / "maa"
                 maa_cli.write_text("#!/bin/sh\n", encoding="utf-8")
                 maa_cli.chmod(0o755)
@@ -226,6 +238,7 @@ class VersionUpdateTest(unittest.TestCase):
                 managed_resource = root / "managed" / "resource"
                 (managed_lib / "libMaaCore.so").parent.mkdir(parents=True, exist_ok=True)
                 (managed_lib / "libMaaCore.so").write_text("new core", encoding="utf-8")
+                write_json(managed_resource / "tasks" / "tasks.json", {"StartUp": {}})
                 write_json(managed_resource / "version.json", resource_json("New", "Pool", "2026-05-13 01:02:03.456"))
                 library_dir = subprocess.CompletedProcess(
                     [str(maa_cli), "dir", "library"],

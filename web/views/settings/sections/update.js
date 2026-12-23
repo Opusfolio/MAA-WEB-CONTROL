@@ -46,6 +46,8 @@ function renderUpdateSection() {
           <button class="settingsButtonSmall" type="button" data-settings-action="coreUpdate"${busy ? " disabled" : ""}>核心更新</button>
         </div>
         <button class="settingsButtonSmall" type="button" data-settings-action="resourceUpdate"${busy ? " disabled" : ""}>资源更新</button>
+        <button class="settingsButtonSmall" type="button" data-settings-action="coreRollback"${busy || !SETTINGS_STATE.rollbackAvailable ? " disabled" : ""}>回滚上一版核心</button>
+        <p class="settingsLineText">${escapeHtml(SETTINGS_STATE.rollbackMessage || "仅可恢复本机已校验的核心备份，回滚后需重启服务。")}</p>
       </div>
     </div>
   `);
@@ -126,17 +128,18 @@ async function checkUpdateNow() {
   }
 }
 
-async function updateCoreNow() {
+async function updateCoreNow(rollback = false) {
   if (typeof api !== "function" || SETTINGS_STATE.updateBusy) return;
+  if (rollback && (!SETTINGS_STATE.rollbackAvailable || !window.confirm("将用上次本地备份替换当前核心和资源，服务将重启。确认回滚？"))) return;
   const previousVersion = SETTINGS_STATE.coreVersion;
   SETTINGS_STATE.updateBusy = "core";
-  SETTINGS_STATE.updateStatus = "正在启动核心更新……";
+  SETTINGS_STATE.updateStatus = rollback ? "正在核验并回滚上一版核心……" : "正在启动核心更新……";
   SETTINGS_STATE.updateStatusLevel = "";
   renderSettingsView();
   try {
-    const result = await api("/api/update/core", {
+    const result = await api(rollback ? "/api/update/core/rollback" : "/api/update/core", {
       method: "POST",
-      body: JSON.stringify({ client_type: updateClientType() })
+      body: JSON.stringify(rollback ? { confirm: true } : { client_type: updateClientType() })
     });
     if (result?.accepted === false) throw new Error(result.message || "无法启动核心更新");
     applyUpdateResult("core", result);
@@ -230,6 +233,8 @@ async function waitForCoreUpdate(previousVersion) {
 
 function applyVersionInfo(data) {
   if (!data || typeof data !== "object") return;
+  SETTINGS_STATE.rollbackAvailable = data.update?.rollback?.rollback_available === true;
+  SETTINGS_STATE.rollbackMessage = data.update?.rollback?.message || "";
   if (data.web_version) SETTINGS_STATE.webVersion = data.web_version;
   if (data.core_version) SETTINGS_STATE.coreVersion = data.core_version;
   if (data.maa_version) SETTINGS_STATE.maaVersion = data.maa_version;

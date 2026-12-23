@@ -86,6 +86,10 @@ function onSettingsClick(event) {
     updateCoreNow();
     return;
   }
+  if (event.target.closest("[data-settings-action='coreRollback']")) {
+    updateCoreNow(true);
+    return;
+  }
   if (event.target.closest("[data-settings-action='resourceUpdate']")) {
     updateResourceNow();
   }

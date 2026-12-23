@@ -572,6 +572,14 @@ def create_api_router(
             raise HTTPException(status_code=501, detail="Update service not initialized")
         return update_service.start_core_update((request or UpdateRequest()).client_type)
 
+    @router.post("/update/core/rollback", status_code=202)
+    async def post_core_rollback(payload: dict[str, Any]):
+        if update_service is None:
+            raise HTTPException(status_code=501, detail="Update service not initialized")
+        if payload.keys() != {"confirm"} or payload["confirm"] is not True:
+            raise HTTPException(status_code=400, detail="请确认回滚至上一次备份并重启服务。")
+        return update_service.start_core_update(rollback=True)
+
     # ── Notifications ──────────────────────────────────────────────
 
     @router.get("/notifications")

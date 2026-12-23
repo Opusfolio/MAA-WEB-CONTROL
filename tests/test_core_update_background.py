@@ -13,12 +13,66 @@ from fastapi.testclient import TestClient
 
 from app.api import create_api_router
 from app.events import EventBus
+from app.models import Profile
 from app.runner import DryRunMaaAdapter, MaaRunnerService
 from app.storage import ProfileStore
 from app.update_service import UpdateService
 
 
 class CoreUpdateBackgroundTest(unittest.TestCase):
+    def test_rollback_requires_confirmation_and_is_exclusive_until_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            service = make_service(root)
+            service._runner.adapter._core_dir = root / "core"
+            service._restart_callback = Mock()
+            service._check_updates_sync = Mock(side_effect=AssertionError("offline recovery only"))
+            app = FastAPI()
+            app.include_router(create_api_router(
+                ProfileStore(root / "profiles"), service._runner, EventBus(), update_service=service,
+            ))
+            url = "/api/update/core/rollback"
+            entered, release = threading.Event(), threading.Event()
+
+            def restore(target):
+                self.assertEqual(target, root / "core")
+                entered.set()
+                self.assertTrue(release.wait(4))
+                return {"ok": True, "message": "restored"}
+
+            with patch("app.update_service.rollback_core", side_effect=restore) as recovery, TestClient(app) as client:
+                for payload in [{}, {"confirm": 1}, {"confirm": True, "path": ".."}]:
+                    self.assertEqual(client.post(url, json=payload).status_code, 400)
+                try:
+                    self.assertTrue(client.post(url, json={"confirm": True}).json()["accepted"])
+                    self.assertTrue(entered.wait(2))
+                    self.assertTrue(client.post(url, json={"confirm": True}).json()["existing"])
+                    self.assertFalse(client.post("/api/update/core", json={}).json()["accepted"])
+                    self.assertFalse(client.post("/api/update/resource", json={}).json()["accepted"])
+                    with self.assertRaises(RuntimeError):
+                        client.portal.call(lambda: service._runner.run(Profile(name="test"), force_start=True))
+                finally:
+                    release.set()
+                client.portal.call(service.stop)
+                self.assertEqual(service.state["core_action"]["state"], "restarting")
+                service._restart_callback.assert_called_once()
+                recovery.assert_called_once()
+                service._check_updates_sync.assert_not_called()
+
+    def test_invalid_backup_does_not_restart_and_releases_ownership(self):
+        async def run(root):
+            service = make_service(root)
+            service._restart_callback = Mock()
+            with patch("app.update_service.rollback_core", side_effect=RuntimeError("invalid snapshot")):
+                self.assertTrue(service.start_core_update(rollback=True)["accepted"])
+                await service.stop()
+            self.assertEqual(service.state["core_action"]["state"], "failed")
+            self.assertFalse(service._runner.is_running())
+            service._restart_callback.assert_not_called()
+
+        with tempfile.TemporaryDirectory() as directory:
+            asyncio.run(run(Path(directory)))
+
     def test_resource_api_does_not_wait_or_start_a_second_writer(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
