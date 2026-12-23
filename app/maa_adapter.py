@@ -13,6 +13,7 @@ from threading import Lock
 from typing import Any, Mapping
 
 from .events import EventBus
+from .game_update import load_game_update
 from .host_commands import validate_adb_path
 from .image_codec import encode_log_preview
 from .inference import prepare_inference, read_inference_config
@@ -61,6 +62,10 @@ _MSG_SUB_TASK_EXTRA_INFO = 20003
 
 
 class OfficialMaaAdapter:
+    # TaskData is process-global, not scoped to one Asst handle. Once enabled,
+    # every later connection must explicitly restore the correct client chain.
+    _game_overlay_loaded = False
+
     def __init__(
         self,
         core_dir: Path,
@@ -90,6 +95,8 @@ class OfficialMaaAdapter:
         self._last_image_error: str | None = None
         self._screenshot_benchmark: dict[str, Any] | None = None
         self._connected = False
+        self._update_requested = False
+        self._update_connection = False
         self.inference_config = inference_config or InferenceConfig()
         self._inference_library: Any = None
         self._inference_prepared = False
@@ -131,7 +138,7 @@ class OfficialMaaAdapter:
     def is_connected(self) -> bool:
         # 不能只看 _asst 是否创建：_connect_sync 在真正 connect 之前就已经赋值，
         # 连接失败后仍为非 None，会让小工具/自动战斗永远跳过重连。
-        return self._asst is not None and self._connected
+        return self._asst is not None and self._connected and not self._update_connection
 
     @property
     def screenshot_benchmark(self) -> dict[str, Any] | None:
@@ -142,6 +149,13 @@ class OfficialMaaAdapter:
     @property
     def last_image_error(self) -> str | None:
         return self._last_image_error
+
+    async def connect_for_game_update(self, profile: Profile) -> bool:
+        self._update_requested = True
+        try:
+            return await self.connect(profile)
+        finally:
+            self._update_requested = False
 
     async def connect(self, profile: Profile) -> bool:
         self._loop = asyncio.get_running_loop()
@@ -270,6 +284,7 @@ class OfficialMaaAdapter:
 
     def _connect_sync(self, profile: Profile) -> bool:
         validate_adb_path(profile.adb.adb_path)
+        self._update_connection = self._update_requested
         if self._faulted:
             raise RuntimeError("MaaCore 上次停止结果未知，请重启服务后再连接。")
         self._queued_ids.clear()
@@ -417,6 +432,11 @@ class OfficialMaaAdapter:
         for root in resource_incremental_roots(self._core_dir, profile.adb.client_type):
             if not asst_cls.load(self._core_dir, incremental_path=root):
                 return False
+        if self._update_requested or OfficialMaaAdapter._game_overlay_loaded:
+            OfficialMaaAdapter._game_overlay_loaded = True
+            if not load_game_update(asst_cls, self._core_dir, self._user_dir, self._update_requested,
+                                    client_type=normalize_client_type(profile.adb.client_type)):
+                raise RuntimeError("无法加载或恢复游戏更新识别链；请检查核心资源版本。")
         self.resources_loaded = True
         return True
 

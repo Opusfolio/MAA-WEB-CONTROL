@@ -14,7 +14,7 @@ from .events import EventBus
 from .execution_ledger import ExecutionLedger, profile_identity
 from .host_commands import arbitrary_shell_allowed, spawn_command, validate_command
 from .inventory import inventory_context, stock_with_dual_chips
-from .resource_paths import resolve_maa_root
+from .resource_paths import normalize_client_type, resolve_maa_root
 from .logs import MaaLogService
 from .mapper import profile_to_append_calls
 from .models import AppendCall, EventRecord, PostAction, Profile, RunnerStatus
@@ -25,6 +25,7 @@ RunEventCallback = Callable[[str, dict[str, Any]], Awaitable[None]]
 CommandRunner = Callable[[str, int], Any]
 SleepRunner = Callable[[float], Any]
 STARTUP_RETRY_PARAM_KEYS = {
+    "auto_update_game",
     "startup_retry_times",
     "startup_retry_command_a",
     "startup_retry_wait_a_seconds",
@@ -33,11 +34,13 @@ STARTUP_RETRY_PARAM_KEYS = {
 }
 STARTUP_RETRY_COMMAND_TIMEOUT_SECONDS = 60
 STARTUP_RETRY_MAX_ATTEMPTS = 10
+GAME_UPDATE_TIMEOUT_SECONDS = 30 * 60
 
 
 @dataclass(frozen=True)
 class StartupRetryConfig:
     attempts: int = 1
+    auto_update_game: bool = False
     command_a: str = ""
     wait_a_seconds: int = 60
     command_b: str = ""
@@ -76,6 +79,12 @@ class DryRunMaaAdapter:
         await asyncio.sleep(0.05)
         self._connected = True
         return True
+
+    async def connect_for_game_update(self, profile: Profile) -> bool:
+        return await self.connect(profile)
+
+    def task_completed(self, task_id: int) -> bool:
+        return self.task_chain_status == "Completed"
 
     async def append_task(self, call: AppendCall) -> int:
         await asyncio.sleep(0.02)
@@ -188,8 +197,13 @@ class MaaRunnerService:
             source_dir=resolve_maa_root(adapter=self._adapter), report_stage=warnings.append,
             defer_save=saves,
         )
-        for call in calls:
+        for index, call in enumerate(calls):
             if call.type == "StartUp":
+                if call.params.get("auto_update_game") is True:
+                    client = normalize_client_type(profile.adb.client_type)
+                    if index != 0 or client not in {"Official", "Bilibili"} or normalize_client_type(
+                            call.params.get("client_type") or client) != client:
+                        raise ValueError("游戏资源自动更新仅支持首项开始唤醒，且须与连接的官服或 B 服一致。")
                 for key in ("startup_retry_command_a", "startup_retry_command_b"):
                     command = str(call.params.get(key) or "").strip()
                     if command:
@@ -355,13 +369,14 @@ class MaaRunnerService:
             if self.ledger:
                 context = self._profile or profile
                 self.ledger.begin(context, account_verified=self._verified_identity == profile_identity(context))
-            if not calls and any(task.enabled and task.type == "Fight" for task in profile.tasks):
+            if not calls and any(task.enabled and task.type in ("Fight", "Infrast") for task in profile.tasks):
                 run_post_action = False
-                self._stop("今日无可执行的作战关卡。")
-                await self._fire_run_event("stopped", "今日无可执行的作战关卡。")
+                self._stop("今日无可执行的关卡或班次。")
+                await self._fire_run_event("stopped", "今日无可执行的关卡或班次。")
                 return
             await self._fire_run_event("start", "任务即将开始。")
-            await self._connect(profile)
+            update_game = bool(calls and calls[0].type == "StartUp" and calls[0].params.get("auto_update_game") is True)
+            await self._connect(profile, update_game=update_game)
             if self._task_timeout_minutes > 0:
                 try:
                     await asyncio.wait_for(
@@ -531,10 +546,16 @@ class MaaRunnerService:
         self._events.publish(EventRecord.now("runner.timeout", message, level="error"))
         await self._fire_run_event("timeout", message)
 
-    async def _connect(self, profile: Profile) -> None:
+    async def _connect(self, profile: Profile, *, update_game: bool = False) -> None:
         self._logs.append("正在连接模拟器……", color_key="MessageLogBrush")
         self._events.publish(EventRecord.now("runner.connecting", "Connecting to emulator."))
-        if not await self._adapter.connect(profile):
+        connect = self._adapter.connect
+        if update_game:
+            connect = getattr(self._adapter, "connect_for_game_update", None)
+            if not callable(connect):
+                raise RuntimeError("适配器不支持游戏资源更新识别。")
+            self._logs.append("已启用游戏内资源包确认，等待唤醒成功后再继续任务。", color_key="WarningLogBrush")
+        if not await connect(profile):
             raise RuntimeError("MaaCore connect failed.")
 
     async def _append_tasks(self, calls: list[AppendCall]) -> None:
@@ -585,7 +606,7 @@ class MaaRunnerService:
         if not calls or calls[0].type != "StartUp":
             return None, StartupRetryConfig(), calls
         cfg = _startup_retry_config(calls[0])
-        if cfg.attempts <= 1:
+        if cfg.attempts <= 1 and not cfg.auto_update_game:
             return None, StartupRetryConfig(), calls
         startup = calls[0].model_copy(deep=True)
         startup.params = _strip_startup_retry_params(startup.params)
@@ -595,10 +616,23 @@ class MaaRunnerService:
         for attempt in range(1, cfg.attempts + 1):
             if self._stop_requested:
                 raise RunStopped("Run stopped before start.")
-            status = await self._run_single_startup(startup, attempt, cfg.attempts)
+            if cfg.auto_update_game:
+                try:
+                    status = await asyncio.wait_for(
+                        self._run_single_startup(startup, attempt, cfg.attempts, require_receipt=True),
+                        timeout=GAME_UPDATE_TIMEOUT_SECONDS,
+                    )
+                except TimeoutError as exc:
+                    raise RuntimeError("游戏资源更新或登录超过 30 分钟，已取消后续任务。") from exc
+            else:
+                status = await self._run_single_startup(startup, attempt, cfg.attempts)
+            if status == "Stopped" or self._stop_requested:
+                raise RunStopped("开始唤醒已停止。")
             if status != "Failed":
                 return
             if attempt >= cfg.attempts:
+                if cfg.auto_update_game:
+                    raise RuntimeError("未确认游戏资源更新及唤醒成功，停止后续任务；请检查网络或客户端版本。")
                 self._events.publish(EventRecord.now(
                     "runner.startup_retry.exhausted",
                     "StartUp retry attempts exhausted; continuing remaining tasks.",
@@ -610,7 +644,8 @@ class MaaRunnerService:
                 return
             await self._run_startup_recovery(profile, cfg, attempt)
 
-    async def _run_single_startup(self, call: AppendCall, attempt: int, attempts: int) -> str:
+    async def _run_single_startup(self, call: AppendCall, attempt: int, attempts: int, *,
+                                  require_receipt: bool = False) -> str:
         self._status.state = "AppendingTasks"
         self._status.total_tasks = max(self._status.total_tasks, 1)
         self._status.current_task = call.task_id
@@ -630,6 +665,11 @@ class MaaRunnerService:
         ))
         if not await self._adapter.start():
             raise RuntimeError("MaaCore start failed.")
+        if require_receipt and self._adapter.task_chain_status != "Stopped":
+            completed = getattr(self._adapter, "task_completed", None)
+            if self._adapter.task_chain_status != "Completed" or not callable(completed) or not completed(task_id):
+                return "Failed"
+            self._logs.append("已确认开始唤醒成功，继续原任务队列。", color_key="InfoLogBrush")
         return self._adapter.task_chain_status or "Completed"
 
     async def _run_startup_recovery(self, profile: Profile, cfg: StartupRetryConfig, attempt: int) -> None:
@@ -644,7 +684,7 @@ class MaaRunnerService:
         await self._wait_retry_interval("A", cfg.wait_a_seconds)
         await self._run_retry_command("B", cfg.command_b)
         await self._wait_retry_interval("B", cfg.wait_b_seconds)
-        await self._connect(profile)
+        await self._connect(profile, update_game=cfg.auto_update_game)
 
     async def _run_retry_command(self, label: str, command: str) -> None:
         command = (command or "").strip()
@@ -849,6 +889,7 @@ def _startup_retry_config(call: AppendCall) -> StartupRetryConfig:
     attempts = _int_in_range(params.get("startup_retry_times"), 1, STARTUP_RETRY_MAX_ATTEMPTS, 1)
     return StartupRetryConfig(
         attempts=attempts,
+        auto_update_game=params.get("auto_update_game") is True,
         command_a=str(params.get("startup_retry_command_a", "") or ""),
         wait_a_seconds=_int_in_range(params.get("startup_retry_wait_a_seconds"), 0, 3600, 60),
         command_b=str(params.get("startup_retry_command_b", "") or ""),
