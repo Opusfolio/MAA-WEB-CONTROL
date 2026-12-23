@@ -108,7 +108,7 @@ class NotificationService:
             return False
         if event_type == "start" and not config.send_on_start:
             return False
-        if event_type == "complete" and not config.send_on_complete:
+        if event_type in {"complete", "completed_with_errors"} and not config.send_on_complete:
             return False
         if event_type == "error" and not config.send_on_error:
             return False
@@ -180,7 +180,7 @@ class NotificationService:
 
     async def _send(self, config: NotificationConfig, body: dict[str, Any], *, force: bool = False) -> bool:
         webhook = config.webhook
-        title = f"MAA {body.get('event', '')}"
+        title = body.get("title") or f"MAA {body.get('event', '')}"
         content = "\n".join([str(body.get("profile") or ""), str(body.get("message") or ""), *body.get("history", [])]).strip()
         if any(word and word in content for word in config.blacklist):
             return False
@@ -247,6 +247,13 @@ class NotificationService:
         message = payload.get("message")
         if message is not None:
             body["message"] = str(message)
+        if event_type == "completed_with_errors":
+            # The default webhook, custom templates and all providers share this wording.
+            label = "任务完成（含错误）"
+            body["title"] = f"MAA {label}"
+            summary = body.get("message", "")
+            if "含错" not in summary:
+                body["message"] = f"{label}：{summary}" if summary else label
         if include_details:
             body["details"] = {k: v for k, v in payload.items() if k not in {"profile", "message"}}
         return body

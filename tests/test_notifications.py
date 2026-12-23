@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from app.events import EventBus
-from app.models import NotificationConfig, WebhookNotificationConfig
+from app.models import NotificationChannel, NotificationConfig, WebhookNotificationConfig
 from app.notifications import NotificationService
 
 
@@ -156,6 +156,81 @@ class NotificationServiceTest(unittest.TestCase):
             path.write_text("not-json", encoding="utf-8")
             service = NotificationService(path, EventBus())
             self.assertFalse(service.config.enabled)
+
+
+class CompletionWithErrorsTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.config = NotificationConfig(
+            enabled=True, send_on_complete=True, send_on_error=False,
+            webhook=WebhookNotificationConfig(enabled=True, url="https://hook.test/notify"),
+        )
+        with patch.object(NotificationService, "_load_config", return_value=self.config):
+            self.service = NotificationService(Path("unused.json"))
+        self.post = self.enterContext(patch.object(self.service, "_post_sync"))
+
+    async def test_disabled_complete_policy_is_not_overridden_by_error_policy(self):
+        self.config.send_on_complete = False
+        self.config.send_on_error = True
+        self.assertFalse(await self.service.dispatch_run_event("completed_with_errors", {"profile": "daily"}))
+        self.post.assert_not_called()
+
+    async def test_default_webhook_keeps_event_and_details_even_when_error_notifications_are_off(self):
+        payload = {"profile": "daily", "message": "Fight failed", "state": "Completed", "appended_tasks": 2}
+        self.assertTrue(await self.service.dispatch_run_event("completed_with_errors", payload))
+        self.post.assert_called_once()
+        body = self.post.call_args.args[3]
+        self.assertEqual(body["event"], "completed_with_errors")
+        self.assertEqual(body["profile"], "daily")
+        self.assertIn("含错", body["title"])
+        self.assertIn("含错", body["message"])
+        self.assertIn("Fight failed", body["message"])
+        self.assertEqual(body["details"], {"state": "Completed", "appended_tasks": 2})
+        self.assertEqual(payload["message"], "Fight failed")
+
+    async def test_webhook_template_marks_title_and_body_once_and_escapes_the_summary(self):
+        self.config.webhook.body_template = json.dumps({"subject": "{title}", "text": "{content}", "at": "{time}"})
+        summary = '任务完成（含错误）："Fight"\n请查看日志'
+        self.assertTrue(await self.service.dispatch_run_event("completed_with_errors", {"profile": "daily", "message": summary}))
+        body = self.post.call_args.args[3]
+        self.assertIn("含错", body["subject"])
+        self.assertEqual(body["text"], f"daily\n{summary}")
+        self.assertTrue(body["at"])
+
+    async def test_all_eight_channels_mark_title_and_body_without_a_runner_message(self):
+        self.config.include_details = False
+        options = {
+            "smtp": {"server": "mail.test", "from": "a@test", "to": "b@test", "use_ssl": False,
+                     "starttls": False, "requires_authentication": False},
+            "telegram": {"bot_token": "t", "chat_id": "c"},
+            "bark": {"send_key": "k"},
+            "gotify": {"server": "https://gotify.test", "token": "t"},
+            "qmsg": {"key": "k", "user": "u", "bot": "b"},
+            "serverchan": {"send_key": "k"},
+            "discord": {"bot_token": "t", "user_id": "1"},
+            "dingtalk": {"access_token": "t"},
+        }
+        self.config.channels = [NotificationChannel(type=kind, enabled=True, options=data) for kind, data in options.items()]
+        responses = [{"ok": True}, {"code": 200}, {"id": 1}, {"success": True}, {"code": 0},
+                     {"id": "123"}, {"id": "456"}, {"errcode": 0}]
+        with (
+            patch("app.notification_channels.smtplib.SMTP") as smtp,
+            patch("app.notification_channels.post_json", side_effect=responses) as http,
+        ):
+            payload = {"profile": "daily", "last_error": "private"}
+            self.assertTrue(await self.service.dispatch_run_event("completed_with_errors", payload))
+        self.assertNotIn("details", self.post.call_args.args[3])
+        email = smtp.return_value.__enter__.return_value.send_message.call_args.args[0]
+        telegram, bark, gotify, qmsg, serverchan, _, discord, dingtalk = [call.args[1] for call in http.call_args_list]
+        for title, content in (
+            (email["Subject"], email.get_content()), (bark["title"], bark["body"]),
+            (gotify["title"], gotify["message"]), (serverchan["text"], serverchan["desp"]),
+            telegram["text"].split("\n", 1), qmsg["msg"].split("\n", 1),
+            discord["content"].split("\n", 1), dingtalk["text"]["content"].split("\n", 1),
+        ):
+            self.assertIn("含错", title)
+            self.assertIn("含错", content)
+            self.assertIn("daily", content)
+            self.assertNotIn("private", content)
 
 
 if __name__ == "__main__":

@@ -47,6 +47,24 @@ class CallbackBarrierTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(RuntimeError):
                 await self.adapter.start()
 
+    async def test_partial_success_requires_complete_queue_and_correct_task_ids(self):
+        self.adapter._queued_ids.add(18)
+        await self.adapter.start(wait=False)
+        for message, task_id in ((10000, 17), (10002, 42), (10002, 18)):
+            self.adapter._handle_callback(message, json.dumps({"taskid": task_id}))
+        self.assertFalse(self.adapter.completed_with_errors)
+        self.assertFalse(self.adapter.task_completed(42))
+        self.assertFalse(self.adapter.task_completed(17))
+        self.assertTrue(self.adapter.task_completed(18))
+        self.adapter._handle_callback(3, json.dumps({"finished_tasks": [17, 18]}))
+        await asyncio.wait_for(self.adapter.wait_until_idle(), 1)
+        self.assertTrue(self.adapter.completed_with_errors)
+        self.adapter._queued_ids.add(19)
+        await self.adapter.start(wait=False)
+        self.assertFalse(self.adapter.completed_with_errors)
+        self.assertFalse(self.adapter.task_completed(18))
+        await self.adapter.stop()
+
     async def test_native_fatal_error_followed_by_stopped_keeps_failure(self):
         await self.adapter.start(wait=False)
         self.adapter._handle_callback(10000, json.dumps({"taskid": 17, "details": {"error": "OutOfMemory"}}))

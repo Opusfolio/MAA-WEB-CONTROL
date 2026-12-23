@@ -95,6 +95,9 @@ class OfficialMaaAdapter:
         self._inference_prepared = False
         self._queued_ids: set[int] = set()
         self._active_ids: set[int] = set()
+        self._succeeded: set[int] = set()
+        self._failed: set[int] = set()
+        self._queue_finished = False
         self._terminal = asyncio.Event()
         self.connection_target: tuple[str, str, str] | None = None
         self.resources_loaded = False
@@ -111,6 +114,18 @@ class OfficialMaaAdapter:
     def task_chain_status(self) -> str | None:
         with self._status_lock:
             return self._task_chain_status
+
+    def task_completed(self, task_id: int) -> bool:
+        with self._status_lock:
+            return task_id in self._succeeded and task_id not in self._failed
+
+    @property
+    def completed_with_errors(self) -> bool:
+        # AllTasksCompleted alone can follow a wholly failed queue. Require both
+        # outcomes, all IDs accounted for, and an actual queue-drained callback.
+        with self._status_lock:
+            return bool(self._queue_finished and self._failed and self._succeeded - self._failed
+                        and self._active_ids <= self._failed | self._succeeded)
 
     @property
     def is_connected(self) -> bool:
@@ -471,6 +486,9 @@ class OfficialMaaAdapter:
             return
         if message == 10004 and details.get("taskid") not in self._active_ids and details.get("taskid") is not None:
             return
+        if message == 3:
+            with self._status_lock:
+                self._queue_finished = True
         # 与原始事件按同一回调线程顺序入 loop；置位时账本已消费此前回调。
         self._terminal.set()
 
@@ -491,6 +509,9 @@ class OfficialMaaAdapter:
         if msg_name in TASK_CHAIN_EVENTS:
             if self._active_ids and isinstance(details, dict) and details.get("taskid") is not None and details["taskid"] not in self._active_ids:
                 return []
+            if message in (10000, 10002) and isinstance(details, dict) and details.get("taskid") in self._active_ids:
+                with self._status_lock:
+                    (self._failed if message == 10000 else self._succeeded).add(details["taskid"])
             if self._log_service is not None:
                 self._append_task_chain_log(msg_name, details, detail)
             event_type, final_status, text, level = TASK_CHAIN_EVENTS[msg_name]
@@ -657,6 +678,16 @@ class OfficialMaaAdapter:
             count = int(d.get("count") or 0)
             label = "临期理智药" if is_expiring else "理智药"
             ls.append(f"已使用{label} +{count}", color_key="InfoLogBrush", raw=raw_detail)
+            return
+
+        if extra_what == "StageQueueStageNotFound":
+            ls.append(f"关卡队列未找到 {d.get('stage_code', '')}", color_key="WarningLogBrush", raw=raw_detail)
+            return
+        if extra_what in ("StrongholdStrategy", "StrongholdStrategiesCompleted", "StrongholdSettlement"):
+            fields = (("name", "策略"), ("strategy", "策略"), ("target", "目标"), ("passed", "通过"),
+                      ("progress", "进度"), ("total", "总数"), ("cleared", "通关"), ("attempted", "尝试"))
+            text = "，".join(f"{label}: {d[key]}" for key, label in fields if key in d)
+            ls.append(f"卫戍协议：{text}", color_key="InfoLogBrush", raw=raw_detail)
             return
 
         if extra_what == "StageQueueUnableToAgent":
@@ -983,6 +1014,9 @@ class OfficialMaaAdapter:
     def _start_sync(self, asst: Any) -> bool:
         with self._status_lock:
             self._task_chain_status = None
+            self._queue_finished = False
+            self._succeeded.clear()
+            self._failed.clear()
         return bool(asst.start())
 
     async def wait_until_idle(self) -> None:

@@ -211,6 +211,7 @@ class MaaRunnerService:
         self._timed_out = False
         self._profile = (context_profile or profile).model_copy(deep=True)
         self._status = RunnerStatus(state="Connecting", current_profile=profile.name)
+        self._run_had_errors = False
         self._logs.clear()
         self._logs.append(_build_resource_log(), color_key="TraceLogBrush")
         for warning in warnings:
@@ -420,7 +421,7 @@ class MaaRunnerService:
         userdata = {t.id: t for t in profile.tasks if t.enabled and t.type == "UserDataUpdate"}
         batch: list[AppendCall] = []
         userdata_sources: set[str] = set()
-        async def flush() -> None:
+        async def flush(*, final: bool = False) -> None:
             if not batch:
                 return
             status = await self._run_batch(batch)
@@ -430,7 +431,9 @@ class MaaRunnerService:
                 if expected and all(self.ledger.task_succeeded(task_id) for task_id in expected):
                     self.ledger.mark_userdata(source)
             userdata_sources.clear()
-            if status != "Completed":
+            if final and status == "Failed" and getattr(self._adapter, "completed_with_errors", False) is True:
+                self._run_had_errors = True
+            elif status != "Completed":
                 raise RuntimeError("任务队列执行失败，未启动后续动态任务。")
 
         for call in calls:
@@ -452,7 +455,7 @@ class MaaRunnerService:
             batch.append(self.ledger.prepare(call))
             if source:
                 userdata_sources.add(source)
-        await flush()
+        await flush(final=True)
         await self._finish_from_status("Completed")
 
     async def _run_segment(self, call: AppendCall) -> str:
@@ -603,6 +606,7 @@ class MaaRunnerService:
                     detail={"attempts": cfg.attempts},
                 ))
                 self._logs.append("开始唤醒重试次数已用完，继续后续任务。", color_key="WarningLogBrush")
+                self._run_had_errors = True
                 return
             await self._run_startup_recovery(profile, cfg, attempt)
 
@@ -673,6 +677,9 @@ class MaaRunnerService:
             await result
 
     async def _finish_from_status(self, final_status: str) -> None:
+        if final_status == "Failed" and getattr(self._adapter, "completed_with_errors", False) is True:
+            self._run_had_errors = True
+            final_status = "Completed"
         if final_status == "Failed":
             self._fail("MaaCore task chain failed.")
             await self._fire_run_event("error", "MaaCore task chain failed.")
@@ -683,6 +690,13 @@ class MaaRunnerService:
             return
         self._status.state = "Completed"
         self._status.current_task = None
+        if self._run_had_errors:
+            message = "任务队列已完成，但部分任务失败，请检查日志。"
+            self._status.last_error = message
+            self._logs.complete_run(f"{message}\n(用时 {self._logs.elapsed_text()})")
+            self._events.publish(EventRecord.now("runner.completed_with_errors", message, level="warning"))
+            await self._fire_run_event("completed_with_errors", message)
+            return
         self._logs.complete_run(f"任务已全部完成！\n(用时 {self._logs.elapsed_text()})")
         self._events.publish(EventRecord.now("runner.completed", "Run completed."))
         await self._fire_run_event("complete", "Run completed.")

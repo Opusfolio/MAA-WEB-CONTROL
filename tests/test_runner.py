@@ -170,6 +170,20 @@ class RunnerStateTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([event for event, _ in captured], ["start", "timeout"])
         self.assertEqual(runner.status().state, "Failed")
 
+    async def test_mixed_queue_uses_only_error_marked_completion(self):
+        adapter = FakeRunnerAdapter("Failed")
+        adapter.completed_with_errors = True
+        captured = []
+
+        async def callback(kind, payload):
+            captured.append((kind, payload))
+
+        runner = MaaRunnerService(adapter, EventBus(), run_event_callback=callback)
+        await runner.run(profile_with_task())
+        self.assertEqual((await runner.wait_for_completion()).state, "Completed")
+        self.assertEqual([kind for kind, _ in captured], ["start", "completed_with_errors"])
+        self.assertIn("失败", captured[-1][1]["last_error"])
+
     @patch.dict("os.environ", MAA_WEB_ALLOW_ARBITRARY_SHELL="1")
     async def test_post_action_run_command_executes_shell(self):
         events = EventBus()
