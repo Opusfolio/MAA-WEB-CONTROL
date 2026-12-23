@@ -70,6 +70,33 @@
   padding: 0;
 }
 
+#accessWarning {
+  color: var(--warning-fg);
+  white-space: nowrap;
+}
+
+#accessLogout {
+  width: auto;
+  padding: 0 8px;
+  white-space: nowrap;
+}
+
+#accessDialog {
+  width: min(360px, 92vw);
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  color: var(--text);
+}
+
+#accessDialog::backdrop { background: var(--workspace-bg, #101215); }
+#accessForm { display: grid; gap: 10px; line-height: var(--lh); }
+#accessToken { width: 100%; }
+#accessHint { color: var(--muted); overflow-wrap: anywhere; }
+#accessError { color: var(--danger-fg); }
+#accessError:empty { display: none; }
+
 #layoutToggle {
   display: grid;
   place-items: center;

@@ -30,6 +30,27 @@ class SchedulerServiceTest(unittest.IsolatedAsyncioTestCase):
 
 
 class SchedulerApiConfigTest(unittest.TestCase):
+    def test_history_route_returns_only_dispatch_entries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_path = root / "scheduler.json"
+            entry = {
+                "scheduled_at": "2026-01-05 08:30", "slot_index": 0,
+                "profile_name": "daily", "status": "dispatched", "message": "已派发",
+            }
+            config_path.write_text(json.dumps({
+                "_runtime": {"history": [entry], "fired": {entry["scheduled_at"]: [0]}},
+            }), encoding="utf-8")
+            events = EventBus()
+            app = FastAPI()
+            app.include_router(create_api_router(
+                ProfileStore(root / "profiles"), MaaRunnerService(DryRunMaaAdapter(), events), events,
+                scheduler=SchedulerService(events, config_path), project_root=root,
+            ))
+            client = TestClient(app)
+            self.assertEqual(client.get("/api/scheduler/history").json(), [entry])
+            self.assertNotIn("_runtime", client.get("/api/scheduler").json())
+
     def test_post_action_endpoint_persists_in_scheduler_config(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

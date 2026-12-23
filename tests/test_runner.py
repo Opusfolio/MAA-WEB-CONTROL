@@ -3,6 +3,7 @@ import platform
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from app.events import EventBus
 from app.models import AppendCall, PostAction, Profile, TaskDefinition
@@ -169,6 +170,7 @@ class RunnerStateTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([event for event, _ in captured], ["start", "timeout"])
         self.assertEqual(runner.status().state, "Failed")
 
+    @patch.dict("os.environ", MAA_WEB_ALLOW_ARBITRARY_SHELL="1")
     async def test_post_action_run_command_executes_shell(self):
         events = EventBus()
         runner = MaaRunnerService(FakeRunnerAdapter("Completed"), events)
@@ -186,6 +188,7 @@ class RunnerStateTest(unittest.IsolatedAsyncioTestCase):
         event_types = [event.type for event in events.recent()]
         self.assertNotIn("runner.post_action.error", event_types)
 
+    @patch.dict("os.environ", MAA_WEB_ALLOW_ARBITRARY_SHELL="1")
     async def test_post_action_run_command_reports_failure(self):
         events = EventBus()
         runner = MaaRunnerService(FakeRunnerAdapter("Completed"), events)

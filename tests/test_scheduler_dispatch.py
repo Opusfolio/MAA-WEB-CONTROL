@@ -1,0 +1,218 @@
+import asyncio
+import json
+import tempfile
+import unittest
+from datetime import datetime, timedelta
+from pathlib import Path
+from unittest.mock import AsyncMock, Mock, call, patch
+
+from app.events import EventBus
+from app.models import EmulatorLaunchConfig, SchedulerConfig, TimerSlot
+from app.scheduler import SchedulerService
+
+
+MONDAY = datetime(2026, 1, 5, 8, 30)
+
+
+def slot(name="daily", **options):
+    return TimerSlot(enabled=True, time="08:30", profile_name=name, **options)
+
+
+def config(*slots, launch=False):
+    return SchedulerConfig(
+        enabled=True, slots=list(slots),
+        emulator_launch=EmulatorLaunchConfig(enabled=launch, command="docker start test", wait_seconds=0),
+    )
+
+
+class SchedulerDispatchTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / "scheduler.json"
+        self.events = EventBus()
+        self.run_profile = AsyncMock()
+        self.scheduler = self.service()
+        self.spawn = self.enterContext(patch("app.scheduler.spawn_command", new_callable=AsyncMock))
+
+    def service(self, **kwargs):
+        service = SchedulerService(self.events, self.path, self.run_profile, **kwargs)
+        self.addAsyncCleanup(service.stop)
+        return service
+
+    async def drain(self, service):
+        await asyncio.gather(*service._dispatches, return_exceptions=True)
+        self.assertFalse(service._dispatches)
+
+    async def test_claim_survives_settings_updates_restart_and_clock_rollback(self):
+        scheduler = self.scheduler
+        scheduler.update_config(config(slot(force_start=True)))
+        scheduler._tick(MONDAY)
+        self.run_profile.assert_not_awaited()
+        # Claim and snapshot precede all callbacks and any subsequent settings PUT.
+        scheduler.update_config(config(slot("edited")))
+        scheduler._tick(MONDAY.replace(second=59))
+        await self.drain(scheduler)
+        self.run_profile.assert_awaited_once_with("daily", force_start=True)
+        self.assertEqual(scheduler.history[0]["scheduled_at"], "2026-01-05 08:30")
+        self.assertEqual(scheduler.history[0]["status"], "dispatched")
+        self.assertNotIn("_runtime", scheduler.config.model_dump())
+
+        restarted = self.service()
+        restarted._tick(MONDAY)
+        self.assertFalse(restarted._dispatches)
+        updated = restarted.config
+        updated.slots[0].time = "08:31"
+        restarted.update_config(updated)
+        restarted._tick(MONDAY + timedelta(minutes=1))
+        await self.drain(restarted)
+        restarted.update_config(config(slot()))
+        restarted._tick(MONDAY)
+        restarted._tick(MONDAY + timedelta(days=1))
+        await self.drain(restarted)
+        self.assertEqual(self.run_profile.await_args_list, [
+            call("daily", force_start=True), call("edited", force_start=False), call("daily", force_start=False),
+        ])
+
+    async def test_weekday_default_empty_and_missed_minutes(self):
+        legacy = {"enabled": True, "time": "08:30", "profile_name": "legacy"}
+        self.path.write_text(json.dumps({"enabled": True, "slots": [legacy]}), encoding="utf-8")
+        scheduler = self.service()
+        updated = scheduler.config
+        self.assertEqual(updated.slots[0].weekdays, list(range(7)))
+        self.assertFalse(updated.slots[0].once)
+        updated.slots.extend([slot("empty", weekdays=[]), slot("sun", weekdays=[6]),
+                              TimerSlot(enabled=True, time="08:30:oops", profile_name="invalid")])
+        scheduler.update_config(updated)
+        scheduler._tick(MONDAY - timedelta(seconds=1))
+        scheduler._tick(MONDAY + timedelta(minutes=1))
+        self.assertFalse(scheduler._dispatches)
+        scheduler._tick(MONDAY + timedelta(days=6))
+        await self.drain(scheduler)
+        self.assertEqual([item["profile_name"] for item in scheduler.history], ["legacy", "sun"])
+        for day in (-1, 7, True, 1.5):
+            with self.assertRaises(ValueError):
+                TimerSlot(weekdays=[day])
+
+    async def test_once_is_disabled_atomically_before_busy_callback(self):
+        self.run_profile.side_effect = RuntimeError("busy")
+        self.scheduler.update_config(config(slot(once=True, weekdays=[0])))
+        self.scheduler._tick(MONDAY - timedelta(days=1))
+        self.assertTrue(self.scheduler.config.slots[0].enabled)
+        self.scheduler._tick(MONDAY)
+        self.assertFalse(self.scheduler.config.slots[0].enabled)
+        on_disk = self.service()
+        self.assertFalse(on_disk.config.slots[0].enabled)
+        self.assertEqual(on_disk.history[0]["status"], "interrupted")
+        self.run_profile.assert_not_awaited()
+        await self.drain(self.scheduler)
+        restarted = self.service()
+        self.assertEqual(restarted.history[0]["status"], "busy")
+        restarted._tick(MONDAY + timedelta(days=7))
+        self.assertFalse(restarted._dispatches)
+        self.run_profile.assert_awaited_once()
+
+    async def test_failed_atomic_replace_neither_dispatches_nor_consumes_the_slot(self):
+        initial = self.scheduler.update_config(config(slot(once=True)))
+        previous = self.path.read_bytes()
+        with patch("app.scheduler._replace_with_retry", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                self.scheduler._tick(MONDAY)
+            with self.assertRaises(OSError):
+                self.scheduler.update_config(config(slot("edited")))
+        self.assertEqual(self.path.read_bytes(), previous)
+        self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+        self.assertEqual(self.scheduler.config, initial)
+        self.assertFalse(self.scheduler._dispatches)
+        self.assertEqual(self.scheduler.history, [])
+        self.scheduler._tick(MONDAY)
+        await self.drain(self.scheduler)
+        self.run_profile.assert_awaited_once()
+
+    async def test_callback_results_are_categorized_and_history_is_a_copy(self):
+        async def run(name, *, force_start):
+            if name != "ok":
+                raise {"busy": RuntimeError, "gone": FileNotFoundError, "blocked": ValueError, "err": OSError}[name]()
+
+        self.run_profile.side_effect = run
+        names = ["ok", "busy", "gone", "blocked", "err", ""]
+        self.scheduler.update_config(config(*(slot(name) for name in names)))
+        self.scheduler._tick(MONDAY)
+        await self.drain(self.scheduler)
+        history = self.scheduler.history
+        self.assertEqual([entry["status"] for entry in history], [
+            "dispatched", "busy", "missing_profile", "policy_rejected", "error", "missing_profile",
+        ])
+        history[0]["status"] = "changed"
+        self.assertEqual(self.scheduler.history[0]["status"], "dispatched")
+        self.assertEqual(self.run_profile.await_count, 5)
+
+    async def test_preflight_rejection_precedes_any_host_side_effect(self):
+        preflight = Mock(side_effect=[FileNotFoundError(), ValueError()])
+        scheduler = self.service(preflight=preflight)
+        scheduler.update_config(config(slot("missing"), slot("forbidden"), launch=True))
+        scheduler._tick(MONDAY)
+        await self.drain(scheduler)
+        self.assertEqual(preflight.call_args_list, [call("missing"), call("forbidden")])
+        self.assertEqual([entry["status"] for entry in scheduler.history], ["missing_profile", "policy_rejected"])
+        self.spawn.assert_not_awaited()
+        self.run_profile.assert_not_awaited()
+
+    async def test_unsafe_missing_or_unsuccessful_launch_never_starts_run(self):
+        proc = Mock(returncode=None)
+
+        async def wait():
+            proc.returncode = 1
+            return 1
+
+        proc.wait = AsyncMock(side_effect=wait)
+        self.spawn.side_effect = [ValueError(), FileNotFoundError(), proc]
+        self.scheduler.update_config(config(slot("a"), slot("b"), slot("c"), launch=True))
+        self.scheduler._tick(MONDAY)
+        await self.drain(self.scheduler)
+        proc.wait.assert_awaited_once()
+        self.assertEqual([entry["status"] for entry in self.scheduler.history], [
+            "policy_rejected", "launch_failed", "launch_failed",
+        ])
+        self.run_profile.assert_not_awaited()
+
+    async def test_blocked_docker_wait_does_not_delay_other_slots_or_ticks_and_is_reaped(self):
+        waiting, killed = asyncio.Event(), asyncio.Event()
+        proc = Mock(returncode=None)
+
+        async def wait():
+            waiting.set()
+            await killed.wait()
+            proc.returncode = -9
+            return -9
+
+        proc.wait = AsyncMock(side_effect=wait)
+        proc.kill.side_effect = killed.set
+        self.spawn.return_value = proc
+        self.scheduler.update_config(config(slot("slow"), slot("fast", start_emulator=False), launch=True))
+        self.scheduler._tick(MONDAY)
+        await asyncio.wait_for(waiting.wait(), timeout=2)
+        self.run_profile.assert_awaited_once_with("fast", force_start=False)
+        updated = self.scheduler.config
+        updated.slots[1].time = "08:31"
+        self.scheduler.update_config(updated)
+        self.scheduler._tick(MONDAY + timedelta(minutes=1))
+        await asyncio.sleep(0)
+        self.assertEqual(self.run_profile.await_count, 2)
+        await asyncio.wait_for(self.scheduler.stop(), timeout=2)
+        self.assertFalse(self.scheduler._dispatches)
+        proc.kill.assert_called_once()
+        self.assertEqual(proc.returncode, -9)
+        self.assertEqual([entry["status"] for entry in self.service().history], [
+            "dispatched", "cancelled", "dispatched",
+        ])
+
+    async def test_history_limit_is_independent_of_current_minute_claims(self):
+        self.scheduler.update_config(config(*(slot(str(index)) for index in range(51))))
+        self.scheduler._tick(MONDAY)
+        await self.drain(self.scheduler)
+        restarted = self.service()
+        self.assertEqual(len(restarted.history), 50)
+        restarted._tick(MONDAY.replace(second=50))
+        self.assertFalse(restarted._dispatches)
+        self.assertEqual(self.run_profile.await_count, 51)

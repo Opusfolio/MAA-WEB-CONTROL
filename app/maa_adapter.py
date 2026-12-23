@@ -13,6 +13,7 @@ from threading import Lock
 from typing import Any, Mapping
 
 from .events import EventBus
+from .host_commands import validate_adb_path
 from .image_codec import encode_log_preview
 from .inference import prepare_inference, read_inference_config
 from .logs import MaaLogService
@@ -253,6 +254,7 @@ class OfficialMaaAdapter:
         return image
 
     def _connect_sync(self, profile: Profile) -> bool:
+        validate_adb_path(profile.adb.adb_path)
         if self._faulted:
             raise RuntimeError("MaaCore 上次停止结果未知，请重启服务后再连接。")
         self._queued_ids.clear()

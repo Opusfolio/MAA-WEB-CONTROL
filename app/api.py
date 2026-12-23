@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Response, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Header, HTTPException, Response, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 
@@ -16,6 +16,7 @@ from .copilot_resolver import CopilotResolveError, resolve as resolve_copilot
 from .default_profiles import complete_profile_tasks
 from .diagnostics import build_log_archive
 from .events import EventBus
+from .host_commands import validate_adb_path, validate_command
 from .image_codec import encode_peep_frame
 from .logs import MaaLogService
 from .inference import inference_config_error, read_inference_config, save_inference_config
@@ -48,6 +49,7 @@ from .models import (
 from .notifications import NotificationService
 from .options import build_ui_options
 from .runner import MaaRunnerService
+from .run_safety import ConfirmationRequired, check_scheduled_profile
 from .remote_control import RemoteControlService
 from .scheduler import SchedulerService
 from .storage import ProfileStore, _replace_with_retry
@@ -254,17 +256,21 @@ def create_api_router(
     # ── Run & Stop ─────────────────────────────────────────────────
 
     @router.post("/profiles/{name}/run")
-    async def run_profile(name: str):
+    async def run_profile(name: str, x_maa_confirmation: str = Header(default="")):
         try:
             profile = store.load(name)
-            return await runner.run(profile)
+            return await runner.run(profile, confirmation=x_maa_confirmation)
+        except ConfirmationRequired as exc:
+            raise _confirmation_response(exc) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except RuntimeError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @router.post("/run")
-    async def run_request(request: RunRequest):
+    async def run_request(request: RunRequest, x_maa_confirmation: str = Header(default="")):
         try:
             profile = _resolve_run_profile(request, store)
             context = profile
@@ -275,7 +281,9 @@ def create_api_router(
                         context = saved
                 except FileNotFoundError:
                     pass
-            return await runner.run(profile, context_profile=context)
+            return await runner.run(profile, context_profile=context, confirmation=x_maa_confirmation)
+        except ConfirmationRequired as exc:
+            raise _confirmation_response(exc) from exc
         except (FileNotFoundError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except RuntimeError as exc:
@@ -404,12 +412,15 @@ def create_api_router(
         return Response(path.read_bytes(), media_type="image/jpeg", headers={"Cache-Control": "no-cache"})
 
     @router.post("/tools/run")
-    async def run_tool(request: ToolRequest):
+    async def run_tool(request: ToolRequest, x_maa_confirmation: str = Header(default="")):
         tool = request.tool
         try:
             call = tool_append_call(request)
-            result = await runner.run_external(_resolve_tool_profile(store, runner, request.profile_name), call)
+            result = await runner.run_external(_resolve_tool_profile(store, runner, request.profile_name), call,
+                                               confirmation=x_maa_confirmation)
             return {**result, "tool": tool}
+        except ConfirmationRequired as exc:
+            raise _confirmation_response(exc) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except Exception as exc:
@@ -483,11 +494,25 @@ def create_api_router(
             return SchedulerConfig()
         return scheduler.config
 
+    @router.get("/scheduler/history")
+    async def get_scheduler_history():
+        return scheduler.history if scheduler else []
+
     @router.put("/scheduler")
     async def update_scheduler_config(config: SchedulerConfig):
         if scheduler is None:
             raise HTTPException(status_code=501, detail="Scheduler not initialized")
-        updated = scheduler.update_config(config)
+        try:
+            if config.emulator_launch.enabled and config.emulator_launch.command.strip():
+                validate_command(config.emulator_launch.command)
+            if config.post_action.type == "run_command" and config.post_action.command.strip():
+                validate_command(config.post_action.command)
+            for slot in config.slots:
+                if slot.enabled and slot.profile_name:
+                    check_scheduled_profile(store.load(slot.profile_name))
+            updated = scheduler.update_config(config)
+        except (FileNotFoundError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         runner.set_post_action(updated.post_action)
         return updated
 
@@ -583,12 +608,22 @@ def create_api_router(
 
     @router.put("/post-action")
     async def set_post_action(action: PostAction):
+        if action.type == "run_command" and action.command.strip():
+            try:
+                validate_command(action.command)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
         if scheduler is not None:
             config = scheduler.config
             scheduler.update_config(config.model_copy(update={"post_action": action}, deep=True))
         return runner.set_post_action(action)
 
     return router
+
+
+def _confirmation_response(exc: ConfirmationRequired) -> HTTPException:
+    return HTTPException(status_code=428, detail={"confirmation": exc.token, "message": str(exc)},
+                         headers={"Cache-Control": "no-store"})
 
 
 async def adapter_stop_safe(runner: MaaRunnerService) -> None:
@@ -790,6 +825,10 @@ def _inspect_adb_status(profile: Profile | None) -> AdbStatus:
     if not address:
         return AdbStatus(message="ADB 未配置")
     try:
+        validate_adb_path(adb_path)
+    except ValueError as exc:
+        return AdbStatus(message=str(exc))
+    try:
         result = subprocess.run(
             [adb_path, "devices"],
             capture_output=True,
@@ -842,6 +881,10 @@ def _detect_adb_devices(profile: Profile | None) -> dict[str, Any]:
     """「自动检测连接」：先看 adb devices，再对常见模拟器端口探测一次。"""
     adb_path = ((profile.adb.adb_path if profile else "") or "adb").strip() or "adb"
     found: list[str] = []
+    try:
+        validate_adb_path(adb_path)
+    except ValueError as exc:
+        return {"ok": False, "devices": [], "message": str(exc)}
     try:
         listed = subprocess.run(
             [adb_path, "devices"],

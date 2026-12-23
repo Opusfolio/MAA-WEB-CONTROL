@@ -11,7 +11,6 @@ function settingsCheck(key, label, title = "") {
 
 function timerRow(timer, index) {
   const checked = timer.enabled ? " checked" : "";
-  const disabled = timer.enabled ? "" : " disabled";
   const configSelect = SETTINGS_STATE.customConfig ? timerConfigSelect(timer, index) : "";
   return `<div class="timerItem">
     <label class="settingsCheck">
@@ -19,11 +18,16 @@ function timerRow(timer, index) {
       <span>定时 ${index + 1}</span>
     </label>
     <span class="timerTime">
-      <input type="number" min="0" max="23" value="${timer.hour}" data-timer-hour="${index}"${disabled} />
+      <input type="number" min="0" max="23" aria-label="定时 ${index + 1} 时" value="${escapeHtml(timer.hour)}" data-timer-hour="${index}" />
       <span>:</span>
-      <input type="number" min="0" max="59" value="${timer.minute}" data-timer-minute="${index}"${disabled} />
+      <input type="number" min="0" max="59" aria-label="定时 ${index + 1} 分" value="${escapeHtml(timer.minute)}" data-timer-minute="${index}" />
     </span>
+    <label class="settingsCheck">
+      <input type="checkbox" data-timer-once="${index}"${timer.once ? " checked" : ""} />
+      <span>仅一次</span>
+    </label>
     ${configSelect}
+    ${renderTimerWeekdays(timer, index)}
   </div>`;
 }
 

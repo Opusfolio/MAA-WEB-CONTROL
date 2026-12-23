@@ -329,6 +329,7 @@ def profile_to_append_calls(
     state_path: Path | None = None,
     source_dir: Path | None = None,
     report_stage: Callable[[str], None] | None = None,
+    defer_save: list[Callable[[], None]] | None = None,
 ) -> list[AppendCall]:
     state = _load_interval_state(state_path) if state_path else {}
     calls: list[AppendCall] = []
@@ -372,8 +373,19 @@ def profile_to_append_calls(
             calls.extend(expanded)
             continue
         calls.extend(task_to_append_calls(task))
+    if any(c.type == "Fight" and (not c.params.get("stage") or
+           (c.params.get("use_remaining_sanity_stage") and not c.params.get("remaining_sanity_stage")))
+           for c in calls):
+        for call in calls:
+            if call.type == "Mall" and call.params.get("credit_fight"):
+                call.params["credit_fight"] = False
+                if report_stage:
+                    report_stage("理智作战可能使用当前/上次关卡，本次跳过信用作战 OF-1，避免改变上次关卡。")
     if state_path is not None and state_changed:
-        _save_interval_state(state_path, state)
+        if defer_save is None:
+            _save_interval_state(state_path, state)
+        else:
+            defer_save.append(lambda: _save_interval_state(state_path, state))
     return calls
 
 
@@ -451,8 +463,9 @@ def _apply_custom_annihilation(params: dict[str, Any]) -> None:
 def _map_fight_resources(params: dict[str, Any]) -> None:
     if "use_medicine" in params:
         params["medicine"] = _int_or_default(params.get("medicine"), 0) if params.get("use_medicine") else 0
-    if "use_stone" in params:
-        params["stone"] = _int_or_default(params.get("stone"), 0) if params.get("use_stone") else 0
+    if "use_stone" in params or "stone" in params:
+        params["stone"] = (_require_int(params.get("stone", 0), 0, 999, "源石数量")
+                           if params.get("use_stone", True) is True else 0)
     if "has_times_limited" in params:
         params["times"] = (
             _int_or_default(params.get("times"), UNLIMITED_TASK_TIMES)

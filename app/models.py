@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -127,6 +127,11 @@ class TimerSlot(BaseModel):
     profile_name: str = ""
     force_start: bool = False
     start_emulator: bool = True
+    # datetime.weekday(): Monday=0, Sunday=6. Legacy slots run every day.
+    weekdays: list[Annotated[int, Field(strict=True, ge=0, le=6)]] = Field(
+        default_factory=lambda: list(range(7))
+    )
+    once: bool = False
 
 
 class EmulatorLaunchConfig(BaseModel):

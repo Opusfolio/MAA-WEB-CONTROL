@@ -1,4 +1,8 @@
 function onSettingsClick(event) {
+  if (event.target.closest("[data-scheduler-refresh]")) {
+    loadSchedulerConfig().then(renderSettingsView).catch(showError);
+    return;
+  }
   if (event.target.closest("[data-settings-action='saveInference']")) {
     saveInferenceConfig();
     return;
@@ -109,7 +113,7 @@ function onSettingsChange(event) {
     SETTINGS_STATE[flag.dataset.settingsFlag] = flag.checked;
     persistSettingsState();
     saveSettingsProfile();
-    if (["forceStart", "emulatorLaunchEnabled"].includes(flag.dataset.settingsFlag)) syncTimersToScheduler();
+    if (["forceStart", "emulatorLaunchEnabled"].includes(flag.dataset.settingsFlag)) syncTimersToScheduler(flag);
     renderSettingsView();
     return;
   }
@@ -120,7 +124,7 @@ function onSettingsChange(event) {
   }
   if (updateTimerField(event.target)) {
     persistSettingsState();
-    syncTimersToScheduler();
+    syncTimersToScheduler(event.target);
     renderSettingsView();
   }
 }
@@ -169,8 +173,15 @@ function updateTimerField(target) {
   if (!timerKey) return false;
   const index = Number(target.dataset[timerKey]);
   const field = timerKey.replace("timer", "").toLowerCase();
-  if (!SETTINGS_STATE.timers[index]) return false;
-  SETTINGS_STATE.timers[index][field] = target.type === "checkbox" ? target.checked : target.value;
+  const timer = SETTINGS_STATE.timers[index];
+  if (!timer) return false;
+  if (field === "weekday") {
+    const selected = timerWeekdays(timer);
+    const day = Number(target.value);
+    timer.weekdays = TIMER_WEEKDAYS.filter((value) => value === day ? target.checked : selected.includes(value));
+  } else {
+    timer[field] = target.type === "checkbox" ? target.checked : target.value;
+  }
   return true;
 }
 

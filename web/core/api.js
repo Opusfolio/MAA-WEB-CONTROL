@@ -1,5 +1,17 @@
 async function api(path, options = {}) {
-  const response = await fetch(path, { headers: { "Content-Type": "application/json" }, ...options });
+  const headers = { "Content-Type": "application/json", ...options.headers };
+  let response = await fetch(path, { ...options, headers });
+  // Challenges are bound to this exact request and are never saved with profiles.
+  if (response.status === 428 && options.method === "POST") {
+    const { detail } = await response.json();
+    if (!detail?.confirmation || !window.confirm(`${detail.message}\n\n仅批准本次执行？`)) {
+      throw new Error("已取消高风险操作，未执行任务。");
+    }
+    headers["X-MAA-Confirmation"] = detail.confirmation;
+    response = await fetch(path, { ...options, headers });
+    if (response.status === 428) throw new Error("确认已失效或配置已变化，请重新检查后启动。");
+  }
+  if (response.status === 401 && typeof promptForAccess === "function") promptForAccess();
   if (!response.ok) throw new Error(await response.text() || response.statusText);
   return response.json();
 }

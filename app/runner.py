@@ -12,11 +12,13 @@ from typing import Any, Awaitable, Callable, Protocol
 
 from .events import EventBus
 from .execution_ledger import ExecutionLedger, profile_identity
+from .host_commands import arbitrary_shell_allowed, spawn_command, validate_command
 from .inventory import inventory_context, stock_with_dual_chips
 from .resource_paths import resolve_maa_root
 from .logs import MaaLogService
-from .mapper import TaskMappingError, profile_to_append_calls
+from .mapper import profile_to_append_calls
 from .models import AppendCall, EventRecord, PostAction, Profile, RunnerStatus
+from .run_safety import RunApprovals
 
 
 RunEventCallback = Callable[[str, dict[str, Any]], Awaitable[None]]
@@ -118,6 +120,9 @@ class MaaRunnerService:
         self._sleep = sleep or asyncio.sleep
         self.ledger = ledger if ledger is not None and ledger.available else None
         self._verified_identity: str | None = None
+        self._ownership = asyncio.Lock()
+        self._switching = False
+        self._approvals = RunApprovals()
         self._external_reserved = False
         self._external_task: asyncio.Task[None] | None = None
 
@@ -163,20 +168,61 @@ class MaaRunnerService:
         self._post_action = action.model_copy()
         return self.post_action
 
-    async def run(self, profile: Profile, *, context_profile: Profile | None = None) -> RunnerStatus:
+    async def _claim(self) -> None:
+        # Fail fast rather than queueing requests that may no longer be safe later.
         if self.is_running():
             raise RuntimeError("Runner is busy.")
+        await self._ownership.acquire()
+
+    async def run(self, profile: Profile, *, context_profile: Profile | None = None,
+                  confirmation: str | None = None, force_start: bool = False) -> RunnerStatus:
+        if self._switching or (self.is_running() and not force_start):
+            raise RuntimeError("Runner is busy.")
+        # Validate before interrupting a live run. Freeze the exact approved queue,
+        # including stage fallback and day-dependent plans, across any await below.
+        profile = profile.model_copy(deep=True)
+        warnings: list[str] = []
+        saves: list[Callable[[], None]] = []
+        calls = profile_to_append_calls(
+            profile, state_path=None if self.ledger else self._userdata_state_path,
+            source_dir=resolve_maa_root(adapter=self._adapter), report_stage=warnings.append,
+            defer_save=saves,
+        )
+        for call in calls:
+            if call.type == "StartUp":
+                for key in ("startup_retry_command_a", "startup_retry_command_b"):
+                    command = str(call.params.get(key) or "").strip()
+                    if command:
+                        validate_command(command)
+        self._approvals.check(profile, calls, confirmation or "", interactive=confirmation is not None)
+        if self.is_running():
+            if not calls or (self._external_reserved and not self._external_task):
+                raise RuntimeError("Runner is busy.")
+            self._switching = True
+            try:
+                await self.stop()
+                await asyncio.wait_for(self.wait_for_completion(), timeout=30)
+            except TimeoutError as exc:
+                raise RuntimeError("未确认旧任务退出，拒绝强制启动。") from exc
+            finally:
+                self._switching = False
+        await self._claim()
         self._stop_requested = False
         self._timed_out = False
         self._profile = (context_profile or profile).model_copy(deep=True)
         self._status = RunnerStatus(state="Connecting", current_profile=profile.name)
         self._logs.clear()
         self._logs.append(_build_resource_log(), color_key="TraceLogBrush")
-        self._task = asyncio.create_task(self._run_profile(profile))
+        for warning in warnings:
+            self._logs.append(warning, color_key="WarningLogBrush")
+        for save in saves:
+            save()
+        self._task = asyncio.create_task(self._run_profile(profile, calls))
+        self._task.add_done_callback(lambda _: self._ownership.release())
         return self.status()
 
     def is_running(self) -> bool:
-        return self._external_reserved or (self._task is not None and not self._task.done())
+        return self._switching or self._ownership.locked()
 
     async def wait_for_completion(self) -> RunnerStatus:
         status = self._status
@@ -195,6 +241,8 @@ class MaaRunnerService:
             if not matched:
                 raise RuntimeError("当前运行连接与远控配置不同或尚未连接，无法截图")
             return await getter()
+        await self._claim()
+        self._external_task = None
         self._external_reserved = True
         try:
             if not matched:
@@ -202,19 +250,24 @@ class MaaRunnerService:
             return await getter()
         finally:
             self._external_reserved = False
+            self._ownership.release()
 
-    async def run_external(self, profile: Profile | None, call: AppendCall) -> dict[str, Any]:
+    async def run_external(self, profile: Profile | None, call: AppendCall, *,
+                           confirmation: str | None = None) -> dict[str, Any]:
         # 在首次 await 之前占用，同样保护连接/追加期间，不能只检查 Core.running。
         if self.is_running():
             raise RuntimeError("已有任务正在运行，请先停止。")
         if profile is None and not self._adapter.is_connected:
             raise RuntimeError("没有可用的配置，无法连接模拟器。")
+        self._approvals.check(profile, [call], confirmation or "", interactive=confirmation is not None)
+        await self._claim()
         self._external_reserved = True
         self._stop_requested = False
         self._profile = profile.model_copy(deep=True) if profile else None
         self._status = RunnerStatus(state="Connecting", current_profile=profile.name if profile else None, current_task=call.task_id, total_tasks=1)
         started: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
         self._external_task = asyncio.create_task(self._run_external(profile, call, started))
+        self._external_task.add_done_callback(lambda _: self._ownership.release())
         try:
             return await asyncio.shield(started)
         except asyncio.CancelledError:
@@ -246,8 +299,8 @@ class MaaRunnerService:
             wait_idle = getattr(self._adapter, "wait_until_idle", None)
             if wait_idle:
                 await wait_idle()
-            else:
-                await asyncio.sleep(0)
+            elif self._adapter.task_chain_status is None:
+                raise RuntimeError("适配器未提供任务结束屏障。")
             if ledger_active:
                 self.ledger.check()
             status = "Stopped" if self._stop_requested else self._adapter.task_chain_status
@@ -256,7 +309,8 @@ class MaaRunnerService:
             self._status.state = status
             self._status.current_task = None
             self._events.publish(EventRecord.now("tool.finished", status))
-        except (RuntimeError, ValueError, OSError) as exc:
+        except Exception as exc:
+            # Always settle the start handshake, even on an unexpected adapter error.
             try:
                 await self._adapter.stop()
             except (RuntimeError, OSError) as stop_exc:
@@ -271,12 +325,11 @@ class MaaRunnerService:
             self._external_reserved = False
 
     async def stop(self) -> RunnerStatus:
-        # 小工具 / 自动战斗直接驱动 adapter，没有 _run_profile 协程会把 Stopping 改回来；
-        # 此时置状态会让「一键长草」永久变成忙碌态。
-        running = self.is_running()
-        if running:
-            self._stop_requested = True
-            self._status.state = "Stopping"
+        # An idle stop must not race a subsequent start or stop a capture-only lease.
+        if not self._ownership.locked() or (self._external_reserved and self._external_task is None):
+            return self.status()
+        self._stop_requested = True
+        self._status.state = "Stopping"
         self._logs.append("正在停止……", color_key="WarningLogBrush", split_mode="Before")
         self._events.publish(EventRecord.now("runner.stopping", "Stop requested."))
         await self._adapter.stop()
@@ -295,18 +348,12 @@ class MaaRunnerService:
         with suppress(Exception):
             await task
 
-    async def _run_profile(self, profile: Profile) -> None:
+    async def _run_profile(self, profile: Profile, calls: list[AppendCall]) -> None:
         run_post_action = True
         try:
             if self.ledger:
                 context = self._profile or profile
                 self.ledger.begin(context, account_verified=self._verified_identity == profile_identity(context))
-            calls = profile_to_append_calls(
-                profile,
-                state_path=None if self.ledger else self._userdata_state_path,
-                source_dir=resolve_maa_root(adapter=self._adapter),
-                report_stage=lambda message: self._logs.append(message, color_key="WarningLogBrush"),
-            )
             if not calls and any(task.enabled and task.type == "Fight" for task in profile.tasks):
                 run_post_action = False
                 self._stop("今日无可执行的作战关卡。")
@@ -343,7 +390,7 @@ class MaaRunnerService:
             if self.ledger:
                 self._verified_identity = profile_identity(self._profile) if self.ledger.account_verified and self._profile else None
                 self.ledger.end()
-            if run_post_action:
+            if run_post_action and not self._switching:
                 await self._execute_post_action()
 
     async def _run_calls_and_finish(self, profile: Profile, calls: list[AppendCall]) -> None:
@@ -719,13 +766,14 @@ class MaaRunnerService:
         await self._execute_shell_command(command, timeout)
 
     async def _execute_shell_command(self, command: str, timeout: int) -> None:
+        validate_command(command)
         if self._command_runner is not None:
             result = self._command_runner(command, timeout)
             if isawaitable(result):
                 await result
             return
         try:
-            proc = await asyncio.create_subprocess_shell(
+            proc = await spawn_command(
                 command,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
@@ -750,6 +798,8 @@ class MaaRunnerService:
             raise RuntimeError(f"自定义命令退出码 {rc}")
 
     async def _run_power_action(self, action: str) -> None:
+        if not arbitrary_shell_allowed():
+            raise ValueError("默认禁止执行宿主机电源操作。")
         system = platform.system()
         LINUX_COMMANDS = {
             "shutdown": ["shutdown", "-h", "now"],

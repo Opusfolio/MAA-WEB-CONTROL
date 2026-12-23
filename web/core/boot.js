@@ -211,7 +211,15 @@ function connectEvents() {
     }
     scheduleRefreshStatus();
   };
-  socket.onclose = () => setTimeout(connectEvents, 2000);
+  socket.onclose = () => setTimeout(reconnectEvents, 2000);
+}
+
+async function reconnectEvents() {
+  try {
+    if (await checkAccess()) connectEvents();
+  } catch {
+    setTimeout(reconnectEvents, 2000);
+  }
 }
 
 async function boot() {
@@ -234,8 +242,14 @@ async function boot() {
   renderAll();
 }
 
-patchSettingsInternalScroll();
-registerAppFeatures();
-wireEvents();
-connectEvents();
-boot().catch(showError);
+async function startConsole() {
+  wireAccess();
+  if (!await checkAccess()) return;
+  patchSettingsInternalScroll();
+  registerAppFeatures();
+  wireEvents();
+  connectEvents();
+  await boot();
+}
+
+startConsole().catch(showError);

@@ -8,6 +8,7 @@ from pathlib import Path
 from fastapi import FastAPI, WebSocket
 from fastapi.staticfiles import StaticFiles
 
+from .access import AccessMiddleware
 from .api import create_api_router, events_socket, peep_socket
 from .default_profiles import build_default_profiles
 from .events import EventBus
@@ -16,6 +17,7 @@ from .logs import MaaLogService
 from .maa_adapter import create_maa_adapter
 from .notifications import NotificationService
 from .runner import MaaRunnerService
+from .run_safety import check_scheduled_profile
 from .remote_control import RemoteControlService
 from .scheduler import SchedulerService
 from .storage import ProfileStore
@@ -65,19 +67,19 @@ runner = MaaRunnerService(
 )
 
 
-async def _scheduler_run_callback(profile_name: str) -> None:
-    try:
-        profile = profile_store.load(profile_name)
-        await runner.run(profile)
-    except (FileNotFoundError, RuntimeError):
-        pass
+async def _scheduler_run_callback(profile_name: str, *, force_start: bool = False) -> None:
+    profile = profile_store.load(profile_name)
+    check_scheduled_profile(profile)
+    await runner.run(profile, force_start=force_start)
 
 
-scheduler = SchedulerService(event_bus, SCHEDULER_CONFIG, run_callback=_scheduler_run_callback)
+scheduler = SchedulerService(event_bus, SCHEDULER_CONFIG, run_callback=_scheduler_run_callback,
+                             preflight=lambda name: check_scheduled_profile(profile_store.load(name)))
 remote_service = RemoteControlService(PROJECT_ROOT / "data" / "remote_control.json", profile_store, runner, event_bus)
 update_service = UpdateService(UPDATE_CONFIG, UPDATE_CACHE, runner, event_bus, restart_callback=_schedule_process_restart)
 
 app = FastAPI(title="MAA Web Control", version=WEB_VERSION)
+app.add_middleware(AccessMiddleware)
 app.include_router(create_api_router(
     profile_store,
     runner,
