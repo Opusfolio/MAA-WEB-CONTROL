@@ -601,7 +601,10 @@ def _map_infrast(params: dict[str, Any]) -> None:
     elif "custom_infrast_file" in params:
         params["filename"] = str(params.get("custom_infrast_file", ""))
     if "plan_index" in params:
-        params["plan_index"] = _require_int(params["plan_index"], 0, 2147483647, "基建班次索引")
+        index = params["plan_index"]
+        if isinstance(index, str) and re.fullmatch(r"[0-9]{1,10}", index):
+            index = int(index)
+        params["plan_index"] = _require_int(index, 0, 2147483647, "基建班次索引")
     if params.get("plan_mode", "fixed") not in ("fixed", "rotate", "period"):
         raise TaskMappingError("未知的基建排班方式。")
 

@@ -198,6 +198,11 @@ class MaaRunnerService:
             defer_save=saves,
         )
         for index, call in enumerate(calls):
+            if not self.ledger and (
+                (call.type == "Infrast" and call.params.get("mode") == 10000)
+                or (call.type == "Mall" and (call.params.get("visit_friends_once") or call.params.get("credit_fight_once")))
+            ):
+                raise ValueError("执行记录不可用，无法安全处理自定义排班或每日限次。")
             if call.type == "StartUp":
                 if call.params.get("auto_update_game") is True:
                     client = normalize_client_type(profile.adb.client_type)
@@ -221,18 +226,22 @@ class MaaRunnerService:
             finally:
                 self._switching = False
         await self._claim()
-        self._stop_requested = False
-        self._timed_out = False
-        self._profile = (context_profile or profile).model_copy(deep=True)
-        self._status = RunnerStatus(state="Connecting", current_profile=profile.name)
-        self._run_had_errors = False
-        self._logs.clear()
-        self._logs.append(_build_resource_log(), color_key="TraceLogBrush")
-        for warning in warnings:
-            self._logs.append(warning, color_key="WarningLogBrush")
-        for save in saves:
-            save()
-        self._task = asyncio.create_task(self._run_profile(profile, calls))
+        try:
+            for save in saves:
+                save()
+            self._stop_requested = False
+            self._timed_out = False
+            self._profile = (context_profile or profile).model_copy(deep=True)
+            self._run_had_errors = False
+            self._logs.clear()
+            self._logs.append(_build_resource_log(), color_key="TraceLogBrush")
+            for warning in warnings:
+                self._logs.append(warning, color_key="WarningLogBrush")
+            self._status = RunnerStatus(state="Connecting", current_profile=profile.name)
+            self._task = asyncio.create_task(self._run_profile(profile, calls))
+        except BaseException:
+            self._ownership.release()
+            raise
         self._task.add_done_callback(lambda _: self._ownership.release())
         return self.status()
 
@@ -275,13 +284,19 @@ class MaaRunnerService:
         if profile is None and not self._adapter.is_connected:
             raise RuntimeError("没有可用的配置，无法连接模拟器。")
         self._approvals.check(profile, [call], confirmation or "", interactive=confirmation is not None)
+        target = profile.model_copy(deep=True) if profile else None
+        status = RunnerStatus(state="Connecting", current_profile=profile.name if profile else None, current_task=call.task_id, total_tasks=1)
+        started: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
         await self._claim()
+        try:
+            self._external_task = asyncio.create_task(self._run_external(target, call, started))
+        except BaseException:
+            self._ownership.release()
+            raise
         self._external_reserved = True
         self._stop_requested = False
-        self._profile = profile.model_copy(deep=True) if profile else None
-        self._status = RunnerStatus(state="Connecting", current_profile=profile.name if profile else None, current_task=call.task_id, total_tasks=1)
-        started: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
-        self._external_task = asyncio.create_task(self._run_external(profile, call, started))
+        self._profile = target
+        self._status = status
         self._external_task.add_done_callback(lambda _: self._ownership.release())
         try:
             return await asyncio.shield(started)
@@ -395,7 +410,7 @@ class MaaRunnerService:
                 self._events.publish(EventRecord.now("runner.stop_failed", str(stop_exc), level="error"))
             self._stop(str(exc))
             await self._fire_run_event("stopped", str(exc))
-        except (RuntimeError, ValueError, OSError) as exc:
+        except Exception as exc:
             try:
                 await self._adapter.stop()
             except (RuntimeError, OSError) as stop_exc:
@@ -406,7 +421,9 @@ class MaaRunnerService:
             if self.ledger:
                 self._verified_identity = profile_identity(self._profile) if self.ledger.account_verified and self._profile else None
                 self.ledger.end()
-            if run_post_action and not self._switching:
+            if run_post_action and not self._switching and not (
+                calls and calls[0].params.get("auto_update_game") is True and self._status.state != "Completed"
+            ):
                 await self._execute_post_action()
 
     async def _run_calls_and_finish(self, profile: Profile, calls: list[AppendCall]) -> None:
@@ -463,11 +480,11 @@ class MaaRunnerService:
                 await flush()
                 await self._maintain_inventory(call)
                 continue
-            if call.type == "Mall":
+            if call.type in {"Mall", "Infrast"}:
                 # 重复的每日任务需要先消费此前同类的成功回调，再应用每日限次。
-                if any(previous.type == "Mall" for previous in batch):
+                if any(previous.type == call.type for previous in batch):
                     await flush()
-            batch.append(self.ledger.prepare(call))
+            batch.append(self.ledger.prepare(call, source_dir=resolve_maa_root(adapter=self._adapter)))
             if source:
                 userdata_sources.add(source)
         await flush(final=True)

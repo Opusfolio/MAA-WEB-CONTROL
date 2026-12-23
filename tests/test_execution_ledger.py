@@ -105,18 +105,102 @@ class ExecutionLedgerTest(unittest.TestCase):
 
     def test_credit_once_requires_success_callback_and_resets_at_server_four(self):
         call = AppendCall(task_id="mall", type="Mall", params={"visit_friends": True, "visit_friends_once": True, "credit_fight": True, "credit_fight_once": True})
-        self.start("Mall")
+        self.start("Mall", credit_fight=True)
         self.emit(10002)
-        self.assertTrue(self.ledger.prepare(call).params["credit_fight"])
         self.emit(20002, subtask="ProcessTask", details={"task": "StageDrops-Stars-3"})
-        self.emit(20002, subtask="ProcessTask", details={"task": "VisitLimited"})
+        self.assertTrue(self.ledger.prepare(call).params["credit_fight"])
+        self.start("Mall", 2, visit_friends=True, credit_fight=True)
+        self.emit(20002, 2, subtask="ProcessTask", details={"task": "Copilot@StageDrops-Stars-3"})
         self.assertFalse(self.ledger.prepare(call).params["credit_fight"])
+        self.assertTrue(self.ledger.prepare(call).params["visit_friends"])
+        self.emit(20002, 2, subtask="ProcessTask", details={"task": "VisitLimited"})
         self.assertFalse(self.ledger.prepare(call).params["visit_friends"])
+        before_reset = ExecutionLedger(self.path, EventBus(), now=lambda: self.clock)
+        before_reset.begin(self.profile)
+        self.assertFalse(before_reset.prepare(call).params["credit_fight"])
         self.clock = datetime(2026, 11, 10, 20, 0, tzinfo=timezone.utc)
         self.assertTrue(self.ledger.prepare(call).params["visit_friends"])
         reloaded = ExecutionLedger(self.path, EventBus(), now=lambda: self.clock)
         reloaded.begin(self.profile)
         self.assertTrue(reloaded.prepare(call).params["credit_fight"])
+
+    def test_mall_success_is_scoped_to_enabled_subtask_account_and_active_binding(self):
+        call = AppendCall(task_id="mall", type="Mall", params={
+            "visit_friends": True, "visit_once": True, "credit_fight": True, "mall_fight_once": True, "shopping": True,
+        })
+        self.start("Mall", visit_friends=True, credit_fight=False)
+        self.emit(20001, subtask="ProcessTask", details={"task": "VisitLimited"})
+        self.emit(20002, subtask="ProcessTask", taskchain="Fight", details={"task": "VisitLimited"})
+        self.emit(20002, subtask="ProcessTask", details={"task": "StageDrops-Stars-3"})
+        self.emit(20002, subtask="ProcessTask", details={"task": "VisitFriendsFailed"})
+        self.assertNotIn("daily", self.ledger.snapshot(self.profile))
+        self.emit(20002, subtask="ProcessTask", details={"task": "Mall@VisitNextBlack"})
+        self.emit(10000)  # A later failure cannot undo a confirmed subtask.
+        self.assertEqual(self.ledger.prepare(call).params, {"visit_friends": False, "credit_fight": True, "shopping": True})
+        self.assertTrue(call.params["visit_friends"])
+        self.profile.tasks = [TaskDefinition(id="startup", type="StartUp", params={"account_name": "other"})]
+        self.ledger.begin(self.profile)
+        self.start("Mall", visit_friends=True)
+        self.emit(20002, subtask="ProcessTask", details={"task": "VisitNextBlack"})
+        self.assertTrue(self.ledger.prepare(call).params["visit_friends"])
+
+    def test_rotate_only_on_matching_verified_success_and_resume_by_task_file_and_profile(self):
+        root = self.path.parent
+        plans = root / "resource" / "custom_infrast"
+        plans.mkdir(parents=True)
+        for filename in ("a.json", "b.json"):
+            (plans / filename).write_text('{"plans": [{}, {}, {}]}', encoding="utf-8")
+        call = AppendCall(task_id="base", type="Infrast", params={
+            "mode": 10000, "filename": "a.json", "plan_mode": "rotate", "plan_index": 1,
+            "weekly_schedule": True, "weekdays": [0],
+        })
+        for core_id, terminal in enumerate((10000, 10004, 10002), start=1):
+            prepared = self.ledger.prepare(call, source_dir=root)
+            self.assertEqual(prepared.params["plan_index"], 1)
+            self.assertEqual(Path(prepared.params["filename"]), (plans / "a.json").resolve())
+            self.assertFalse({"plan_mode", "weekly_schedule", "weekdays"} & prepared.params.keys())
+            self.ledger.bind(core_id, prepared)
+            self.emit(10002, core_id)  # Not started.
+            self.emit(10001, core_id)
+            self.emit(10002, core_id + 10)
+            self.emit(10002, core_id, taskchain="Mall")
+            self.emit(terminal, core_id, taskchain="Infrast")
+            self.emit(10002, core_id)  # Never advance on a duplicate or late completion.
+        restarted = ExecutionLedger(self.path, EventBus())
+        restarted.begin(self.profile)
+        self.assertEqual(restarted.prepare(call, source_dir=root).params["plan_index"], 2)
+        other = call.model_copy(deep=True)
+        other.task_id = "other"
+        self.assertEqual(restarted.prepare(other, source_dir=root).params["plan_index"], 1)
+        other.task_id = call.task_id
+        other.params["filename"] = "b.json"
+        self.assertEqual(restarted.prepare(other, source_dir=root).params["plan_index"], 1)
+        restarted.begin(Profile(name="other"))
+        self.assertEqual(restarted.prepare(call, source_dir=root).params["plan_index"], 1)
+        self.profile.tasks = [TaskDefinition(id="startup", type="StartUp", params={"account_name": "unverified"})]
+        self.ledger.begin(self.profile)
+        self.ledger.bind(5, self.ledger.prepare(call, source_dir=root))
+        self.emit(10001, 5)
+        self.emit(10002, 5)
+        self.assertNotIn("infrast", self.ledger.snapshot(self.profile))
+
+    def test_reopen_multidigit_queue_receipts_and_drops_count_once_in_either_order(self):
+        self.start("Fight", stage="SSReopen-XX")
+        stages = ["XX-10", "XX-11", "XX-12", "XX-24", "XX-100"]
+        for index, stage in enumerate(stages):
+            self.emit(20003, what="FightTimes", details={"sanity_cost": 18, "series": 1})
+            drops = {"stage": {"stageCode": stage}, "drops": [{"itemId": "A", "quantity": 2}]}
+            if index % 2 == 0:
+                self.emit(20003, what="StageDrops", details=drops)
+            self.emit(20003, what="StageQueueMissionCompleted", details={"stage_code": stage, "stars": 3})
+            if index == 1:
+                self.emit(20003, what="StageDrops", details=drops)
+        self.emit(10002)
+        reports = self.ledger.snapshot(self.profile)["reports"]
+        self.assertEqual([row["stage"] for row in reports], stages)
+        self.assertEqual(sum(row["drops"].get("A", {}).get("quantity", 0) for row in reports), 8)
+        for row in reports:
+            self.assertEqual((row["battles"], row["rounds"], row["stars"], row["sanity"]), (1, 1, 3, 18))
 
     def test_fight_counts_per_round_not_cumulative_and_consumes_multiplier(self):
         self.depot()

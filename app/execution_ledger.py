@@ -10,7 +10,9 @@ from typing import Any, Callable
 from uuid import uuid4
 
 from .events import EventBus
+from .infrast_plans import InfrastPlan, select_infrast_plan
 from .models import AppendCall, EventRecord, Profile
+from .resource_paths import resolve_maa_root
 from .storage import _replace_with_retry
 
 
@@ -55,6 +57,8 @@ class ExecutionLedger:
         self._succeeded: dict[str, bool] = {}
         self._complete_depots: set[int] = set()
         self._depot_pending: dict[int, dict[str, int]] = {}
+        self._prepared_plans: dict[str, tuple[str, InfrastPlan]] = {}
+        self._rotations: dict[int, InfrastPlan] = {}
         self._pending_fights: dict[int, dict[str, Any]] = {}
         self._sessions: dict[int, dict[str, Any]] = {}
         self._error: str | None = None
@@ -69,6 +73,8 @@ class ExecutionLedger:
         self._succeeded.clear()
         self._complete_depots.clear()
         self._depot_pending.clear()
+        self._prepared_plans.clear()
+        self._rotations.clear()
         self._pending_fights.clear()
         self._sessions.clear()
         self._error = None
@@ -78,9 +84,21 @@ class ExecutionLedger:
         self._profile = None
         self._bindings.clear()
         self._depot_pending.clear()
+        self._prepared_plans.clear()
+        self._rotations.clear()
 
     def bind(self, core_id: int, call: AppendCall) -> None:
         self._bindings[core_id] = call.model_copy(deep=True)
+        self._started.discard(core_id)
+        self._pending_fights.pop(core_id, None)
+        self._sessions.pop(core_id, None)
+        self._rotations.pop(core_id, None)
+        if call.type == "Infrast":
+            prepared = self._prepared_plans.pop(call.task_id, None)
+            if prepared:
+                filename, plan = prepared
+                if call.params.get("filename") == filename and call.params.get("plan_index") == plan.index:
+                    self._rotations[core_id] = plan
 
     def snapshot(self, profile: Profile) -> dict[str, Any]:
         return deepcopy(self._data["profiles"].get(profile_identity(profile), {}))
@@ -102,15 +120,30 @@ class ExecutionLedger:
         if self._error:
             raise RuntimeError(self._error)
 
-    def prepare(self, call: AppendCall) -> AppendCall:
+    def prepare(self, call: AppendCall, *, source_dir: Path | None = None) -> AppendCall:
         self.check()
         result = call.model_copy(deep=True)
         if call.type == "Mall":
             daily = self._state().get("daily", {}).get(self._day(), {})
-            for flag in ("visit_friends", "credit_fight"):
-                once = bool(result.params.pop(f"{flag}_once", False))
+            for flag, alias in (("visit_friends", "visit_once"), ("credit_fight", "mall_fight_once")):
+                legacy = result.params.pop(alias, False)
+                once = bool(result.params.pop(f"{flag}_once", legacy))
                 if once and daily.get(flag):
                     result.params[flag] = False
+        if call.type == "Infrast":
+            self._prepared_plans.pop(call.task_id, None)
+            if result.params.get("mode") == 10000 and result.params.get("enable", True):
+                root = source_dir or resolve_maa_root()
+                cursors = self._state().get("infrast", {}).get(call.task_id, {})
+                plan = select_infrast_plan(root, result.params, self._now().astimezone(), cursors)
+                result.params["filename"] = str((root / "resource" / "custom_infrast" / plan.filename).resolve())
+                result.params["plan_index"] = plan.index
+                if plan.next_index is not None:
+                    if not self.available:
+                        raise RuntimeError("执行记录不可用，不能安全轮换基建计划。")
+                    self._prepared_plans[call.task_id] = (result.params["filename"], plan)
+            for key in ("plan_mode", "weekly_schedule", "weekdays", "custom_infrast_file"):
+                result.params.pop(key, None)
         return result
 
     def userdata_due(self, task_id: str, interval: str) -> bool:
@@ -142,6 +175,8 @@ class ExecutionLedger:
         return (local - timedelta(hours=GAME_DAY_START_HOUR)).date().isoformat()
 
     def _save(self) -> None:
+        if not self.available:
+            return  # Do not overwrite a corrupt ledger with partial run data.
         with self._lock:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_suffix(".json.tmp")
@@ -165,6 +200,8 @@ class ExecutionLedger:
         core_id = outer.get("taskid")
         call = self._bindings.get(core_id)
         if call is None:
+            return
+        if call.type in ("Mall", "Infrast") and outer.get("taskchain", call.type) != call.type:
             return
         message = raw.get("message")
         detail = outer.get("details", {})
@@ -203,10 +240,11 @@ class ExecutionLedger:
                 self._depot_pending.pop(core_id, None)
                 state["inventory"] = {"trusted": False, "items": {}}
                 changed = True
-        if call.type == "Mall" and message == 20002 and outer.get("subtask") == "ProcessTask":
+        if (call.type == "Mall" and message == 20002 and outer.get("subtask") == "ProcessTask"
+                and self.account_verified and call.params.get("enable", True)):
             task = str(detail.get("task", "")).split("@")[-1]
             flag = "credit_fight" if task == "StageDrops-Stars-3" else "visit_friends" if task in {"VisitLimited", "VisitNextBlack"} else ""
-            if flag:
+            if flag and call.params.get(flag, flag == "visit_friends"):
                 state.setdefault("daily", {}).setdefault(self._day(), {})[flag] = True
                 # 只保留最近 8 个游戏日，不影响每日限次。
                 state["daily"] = dict(sorted(state["daily"].items())[-8:])
@@ -227,7 +265,15 @@ class ExecutionLedger:
         if call.type == "Fight":
             changed = self._consume_fight(core_id, message, outer, detail) or changed
         if message in (10000, 10002, 10004):
+            plan = self._rotations.pop(core_id, None)
+            if plan and message == 10002 and self.account_verified and call.params.get("enable", True):
+                state.setdefault("infrast", {}).setdefault(call.task_id, {})[plan.filename] = plan.next_index
+                changed = True
             self._succeeded[call.task_id] = message == 10002 and (call.type != "Depot" or core_id in self._complete_depots)
+            # Terminal events close this binding: no late subtask or duplicate
+            # completion may consume another daily allowance or rotation.
+            self._started.discard(core_id)
+            self._bindings.pop(core_id, None)
         if changed:
             self._save()
 
@@ -235,6 +281,7 @@ class ExecutionLedger:
         pending = self._pending_fights.setdefault(core_id, {"medicine": 0, "expiring_medicine": 0, "stone": 0})
         what = outer.get("what")
         if message == 20003 and what == "FightTimes":
+            pending.pop("unpaired", None)
             if isinstance(detail.get("sanity_cost"), int) and detail["sanity_cost"] >= 0:
                 pending["sanity_cost"] = detail["sanity_cost"]
                 pending["series"] = max(1, int(detail.get("series", 1)))
@@ -256,23 +303,43 @@ class ExecutionLedger:
                     session["status"] = {10000: "failed", 10002: "completed", 10004: "stopped"}[message]
                 return True
             return False
-        if message != 20003 or what != "StageDrops":
+        if message != 20003 or what not in ("StageDrops", "StageQueueMissionCompleted"):
             return False
-        stage_info = detail.get("stage", {})
-        previous = self._sessions.get(core_id, {})
-        stage = str(stage_info.get("stageCode") or stage_info.get("stageId") or previous.get("stage") or "未知关卡") if isinstance(stage_info, dict) else str(stage_info)
-        state = self._state()
-        session = self._report_session(core_id, stage)
-        series = pending.pop("series", 1)
-        actual = max(1, int(detail.get("cur_times", series)))
-        session["battles"] += actual
-        session["rounds"] += 1
-        cost = pending.pop("sanity_cost", None)
-        if cost is not None:
-            session["sanity"] += cost if actual == series else cost // series * actual
+        if what == "StageQueueMissionCompleted":
+            stage = detail.get("stage_code")
+            if not isinstance(stage, str) or not stage.strip():
+                return False
+            stage = stage.strip()
         else:
-            session["sanity_known"] = False
-        self._flush_consumables(session, pending)
+            stage_info = detail.get("stage", {})
+            previous = self._sessions.get(core_id, {})
+            stage = str(stage_info.get("stageCode") or stage_info.get("stageId") or previous.get("stage") or "未知关卡") if isinstance(stage_info, dict) else str(stage_info)
+
+        # A queue completion and its drop report can arrive in either order.
+        # Pair only opposite receipt types for the same task and full stage code;
+        # repeated StageDrops alone are separate rounds.
+        unpaired = pending.setdefault("unpaired", {})
+        receipt = unpaired.get(stage)
+        if receipt and receipt[0] != what:
+            _, session = unpaired.pop(stage)
+        else:
+            session = self._report_session(core_id, stage)
+            unpaired[stage] = (what, session)
+            series = pending.pop("series", 1)
+            actual = max(1, int(detail.get("cur_times", series)))
+            session["battles"] += actual
+            session["rounds"] += 1
+            cost = pending.pop("sanity_cost", None)
+            if cost is not None:
+                session["sanity"] += cost if actual == series else cost // series * actual
+            else:
+                session["sanity_known"] = False
+            self._flush_consumables(session, pending)
+        if what == "StageQueueMissionCompleted":
+            if type(detail.get("stars")) is int:
+                session["stars"] = detail["stars"]
+            return True
+        state = self._state()
         # drops 是单次结算；stats.quantity 是整段累计，绝不能相加。
         for drop in detail.get("drops", []):
             item_id = str(drop.get("itemId", ""))

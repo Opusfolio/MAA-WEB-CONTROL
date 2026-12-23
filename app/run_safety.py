@@ -53,6 +53,8 @@ def risk_reasons(calls: list[AppendCall]) -> list[str]:
             if not isinstance(names, list) or any(not isinstance(n, str) for n in names):
                 raise ValueError("自定义任务名必须是字符串列表。")
             for name in names:
+                if "webgameupdate" in name.casefold():
+                    raise ValueError("资源包识别仅允许通过开始唤醒运行。")
                 for key, label in (("GreenTicket", "绿票商店"), ("YellowTicket", "黄票商店"),
                                    ("Gacha", "干员寻访"), ("FreeRecruit", "免费单抽")):
                     if key.casefold() in name.casefold():
