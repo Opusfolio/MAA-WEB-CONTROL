@@ -11,8 +11,9 @@ from typing import Any
 
 from .default_profiles import MALL_OPERATORS
 from .models import AppendCall, Profile, TaskDefinition
-from .options import CLIENT_TIMEZONE_OFFSETS, EXCLUDED_DROP_IDS, stage_availability
-from .resource_paths import resolve_maa_root
+from .options import (CLIENT_TIMEZONE_OFFSETS, EXCLUDED_DROP_IDS, activity_medicine_days,
+                      fight_series_max, stage_availability)
+from .resource_paths import normalize_client_type, resolve_maa_root
 from .inventory import CORE_UNLIMITED_TIMES
 
 
@@ -39,7 +40,7 @@ SUPPORTED_TASK_TYPES = {
 
 UNLIMITED_TASK_TIMES = 99999
 # 原版 StageManager 对已从活动表移除的两字母关卡按过期处理。
-ACTIVITY_STAGE_CODE = re.compile(r"[a-zA-Z]{2}-[0-9]{1,2}")
+ACTIVITY_STAGE_CODE = re.compile(r"[a-zA-Z]{2}-[0-9]+")
 HIDDEN_PERMANENT_STAGES = {"OF-1", "OF-F3"}
 
 STARTUP_CLIENT_TYPES = {
@@ -245,6 +246,9 @@ def _single_append_call(
     *,
     availability: dict[str, bool] | None = None,
     report_stage: Callable[[str], None] | None = None,
+    source_dir: Path | None = None,
+    client_type: str | None = None,
+    now: datetime | None = None,
 ) -> AppendCall | None:
     if task.type not in SUPPORTED_TASK_TYPES:
         raise TaskMappingError(f"Unsupported task type: {task.type}")
@@ -254,13 +258,25 @@ def _single_append_call(
 
     mapped_type = task.type
     if task.type == "Fight":
+        source = source_dir or resolve_maa_root()
+        client = normalize_client_type(client_type or params.get("client_type"))
+        now = now or datetime.now(timezone.utc)
         if availability is None:
-            availability = stage_availability(
-                resolve_maa_root(), params.get("client_type") or "Official", datetime.now(timezone.utc),
-            )
+            availability = stage_availability(source, client, now)
         if not _select_fight_stage(params, availability, report_stage):
             return None
         _map_fight(params)
+        if params["series"] > 6 and params["series"] > fight_series_max(source, client):
+            raise TaskMappingError(f"{client} 当前资源仅支持最高 6 倍代理。")
+        if params.pop("use_activity_expire", False) is True:
+            params["medicine_expire_days"] = max(params["medicine_expire_days"], activity_medicine_days(source, client, now))
+        stage = params["stage"]
+        if stage.lower().startswith("ssreopen"):
+            if not re.fullmatch(r"SSReopen-[A-Za-z]{2}", stage):
+                raise TaskMappingError("复刻连战关卡应为 SSReopen-XX，末尾为两个活动字母。")
+            params["stage"] = "SSReopen-" + stage[-2:].upper()
+            if report_stage:
+                report_stage("SS 复刻按地图连续代理，不受普通次数上限约束；缺地图数据时核心最多尝试 12 关。")
     elif task.type == "StartUp":
         _map_startup(params)
     elif task.type == "Recruit":
@@ -335,7 +351,8 @@ def profile_to_append_calls(
     calls: list[AppendCall] = []
     today = datetime.now().date()
     now = datetime.now(timezone.utc)
-    weekday = (now + timedelta(hours=CLIENT_TIMEZONE_OFFSETS.get(profile.adb.client_type, 8) - 4)).weekday()
+    client = normalize_client_type(profile.adb.client_type)
+    weekday = (now + timedelta(hours=CLIENT_TIMEZONE_OFFSETS.get(client, 8) - 4)).weekday()
     availability = None
     state_changed = False
     for task in profile.tasks:
@@ -346,11 +363,21 @@ def profile_to_append_calls(
             raise TaskMappingError("重启锚点尚未适配繁中服。")
         if task.enabled and task.type == "Roguelike" and task.params.get("theme") in {"黑流树海", "BlackFlow"} and profile.adb.client_type not in {"Official", "Bilibili"}:
             raise TaskMappingError("黑流树海目前仅适配官服和 B 服。")
+        if task.enabled and task.type == "Infrast" and task.params.get("weekly_schedule"):
+            days = task.params.get("weekdays", list(range(7)))
+            if not isinstance(days, list) or any(type(d) is not int or not 0 <= d <= 6 for d in days):
+                raise TaskMappingError("基建周计划只接受 0–6 的星期列表。")
+            if weekday not in days:
+                if report_stage:
+                    report_stage("今日不在基建周计划内，跳过本项换班。")
+                continue
         if task.enabled and task.type == "Fight" and task.params.get("weekly_schedule"):
             plan = task.params.get("weekly_plan", {})
-            stages = plan.get(str(weekday), []) if isinstance(plan, dict) else []
-            if not isinstance(stages, list) or any(not isinstance(stage, str) for stage in stages):
+            if not isinstance(plan, dict) or any(day not in set("0123456") for day in plan):
+                raise TaskMappingError("作战周计划只接受 0–6 的星期键。")
+            if any(not isinstance(row, list) or any(not isinstance(stage, str) for stage in row) for row in plan.values()):
                 raise TaskMappingError("周计划须为每日关卡列表。")
+            stages = plan.get(str(weekday), [])
             if not stages:
                 continue
             task = task.model_copy(deep=True)
@@ -358,7 +385,8 @@ def profile_to_append_calls(
         if task.enabled and task.type == "Fight":
             if availability is None:
                 availability = stage_availability(source_dir or resolve_maa_root(), profile.adb.client_type, now)
-            call = _single_append_call(task, availability=availability, report_stage=report_stage)
+            call = _single_append_call(task, availability=availability, report_stage=report_stage,
+                                       source_dir=source_dir, client_type=client, now=now)
             if call is not None:
                 calls.append(call)
             continue
@@ -472,7 +500,7 @@ def _map_fight_resources(params: dict[str, Any]) -> None:
             if params.get("has_times_limited")
             else UNLIMITED_TASK_TIMES
         )
-    params["series"] = int(params.get("series", 0))
+    params["series"] = _require_int(params.get("series", 0), -1, 10, "代理倍率")
     params["DrGrandet"] = bool(params.get("DrGrandet", params.get("dr_grandet", False)))
     # MaaCore FightTask::set_params 优先读 medicine_expire_days，只有该键缺失时才回退到
     # 已废弃的 expiring_medicine（且只区分 0/非 0）。原版 WPF 也只下发 medicine_expire_days。
@@ -481,7 +509,13 @@ def _map_fight_resources(params: dict[str, Any]) -> None:
 
     drops = _build_drops(params)
     if drops:
-        params["drops"] = drops
+        if len(drops) > 100 or any(not key.isascii() or not key.isdigit() or key in EXCLUDED_DROP_IDS for key in drops):
+            raise TaskMappingError("作战掉落须为最多 100 个有效材料 ID。")
+        params["drops"] = {key: _require_int(value, 1, 999999, "掉落数量") for key, value in drops.items()}
+    elif params.get("use_drops"):
+        raise TaskMappingError("已启用指定材料，请至少选择一个有效掉落目标。")
+    else:
+        params.pop("drops", None)
 
 
 def _map_fight_reporting(params: dict[str, Any]) -> None:
@@ -549,6 +583,8 @@ def _map_recruit(params: dict[str, Any]) -> None:
 
 
 def _map_infrast(params: dict[str, Any]) -> None:
+    params.pop("weekly_schedule", None)
+    params.pop("weekdays", None)
     params["mode"] = _normalize_infrast_mode(params.get("mode", 0))
     params["facility"] = _normalize_facilities(params.get("facilities", params.get("facility", [])))
     params["drones"] = _normalize_drone(params.get("drone", params.get("drones", "_NotUse")))
@@ -565,7 +601,9 @@ def _map_infrast(params: dict[str, Any]) -> None:
     elif "custom_infrast_file" in params:
         params["filename"] = str(params.get("custom_infrast_file", ""))
     if "plan_index" in params:
-        params["plan_index"] = _int_or_default(params.get("plan_index"), 0)
+        params["plan_index"] = _require_int(params["plan_index"], 0, 2147483647, "基建班次索引")
+    if params.get("plan_mode", "fixed") not in ("fixed", "rotate", "period"):
+        raise TaskMappingError("未知的基建排班方式。")
 
 
 def _map_mall(params: dict[str, Any]) -> None:
@@ -1119,11 +1157,11 @@ def _recruitment_minutes(value: Any) -> int:
 
 
 def _medicine_expire_days(params: dict[str, Any]) -> int:
-    if not bool(params.get("use_expiring_medicine", True)):
+    if not params.get("use_expiring_medicine", "medicine_expire_days" in params):
         return 0
     value = params.get("medicine_expire_days")
-    if isinstance(value, int):
-        return value
+    if value is not None:
+        return _require_int(value, 0, 999, "临期药天数")
     raw = str(params.get("medicine_expire_hours", "48h")).lower().replace("小时", "h")
     digits = "".join(ch for ch in raw if ch.isdigit())
     if not digits:
@@ -1168,8 +1206,12 @@ def _drop_name_to_id_map() -> dict[str, str]:
 
 
 def _build_drops(params: dict[str, Any]) -> dict[str, int]:
-    if isinstance(params.get("drops"), dict):
-        return {str(key): int(value) for key, value in params["drops"].items()}
+    if params.get("use_drops") is False:
+        return {}
+    if "drops" in params:
+        if not isinstance(params["drops"], dict):
+            raise TaskMappingError("作战掉落必须是材料 ID 到数量的字典。")
+        return {str(key): value for key, value in params["drops"].items()}
     if not bool(params.get("use_drops", False)):
         return {}
 

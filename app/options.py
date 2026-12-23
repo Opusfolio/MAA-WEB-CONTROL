@@ -13,6 +13,7 @@ from .resource_paths import (
     normalize_client_type,
     resolve_maa_root,
     resource_client_type,
+    resource_incremental_roots,
 )
 
 DEFAULT_STAGE_OPTION = {"label": "当前/上次", "value": "CurrentStage"}
@@ -125,7 +126,7 @@ def _build_client_options(source: Path, client_type: str, *, now_utc: datetime |
         "infrast": {"custom_files": _load_custom_infrast_files(source)},
         "operators": _load_operator_options(source, resource_client),
         "recruit": {"tags": _load_recruit_tags(source, resource_client)},
-        "fight": {"series_max": _load_series_max(source, resource_client)},
+        "fight": {"series_max": fight_series_max(source, resource_client)},
         "tools": {"mini_games": _load_mini_games(source, resource_client, now_utc)},
     }
 
@@ -179,22 +180,23 @@ def _load_mini_games(source: Path, client: str, now: datetime | None) -> list[di
     return result
 
 
-def _load_series_max(source: Path, client_type: str) -> int:
-    roots = [source / "resource"]
-    if client_type != "Official":
-        roots.append(_client_resource_dir(source, client_type))
-    roots.append(source / "cache" / "resource")
-    if client_type != "Official":
-        roots.append(source / "cache" / "resource" / "global" / client_type / "resource")
-    loaded = False
-    old_method = False
-    for root in roots:
+def fight_series_max(source: Path, client_type: str) -> int:
+    """Only offer the new list when the selected resource stack contains it."""
+    client = resource_client_type(client_type)
+    if client not in {"Official", "YoStarEN", "YoStarJP", "YoStarKR"}:
+        return 6
+    new_list = False
+    for base in [source, *resource_incremental_roots(source, client)]:
+        root = base / "resource"
         for path in (root / "tasks.json", root / "tasks" / "tasks.json"):
+            if not path.is_file():
+                continue
             data = _read_json(path)
-            if isinstance(data, dict):
-                loaded = True
-                old_method = old_method or "FightSeries-OldMethodFlag" in data
-    return 6 if not loaded or old_method else 10
+            if not isinstance(data, dict) or "FightSeries-OldMethodFlag" in data:
+                return 6
+            if base == source and "FightSeries-List-Multiply" in data:
+                new_list = True
+    return 10 if new_list else 6
 
 
 def _load_drop_options(source: Path, client_type: str) -> list[dict[str, str]]:
@@ -264,6 +266,26 @@ def _stage_client_data(source: Path, client_type: str) -> dict[str, Any]:
     data = _read_stage_activity_data(source)
     client_data = data.get(resource_client_type(client_type)) if isinstance(data, dict) else None
     return client_data if isinstance(client_data, dict) else {}
+
+
+def activity_medicine_days(source: Path, client_type: str, now: datetime) -> int:
+    """WPF FightTaskUserControlModel.GetActivityExpireMedicineDays, server day at 04:00."""
+    groups = _stage_client_data(source, client_type).get("sideStoryStage")
+    if not isinstance(groups, dict):
+        return 0
+    for group in groups.values():
+        if not isinstance(group, dict):
+            continue
+        activity = group.get("Activity") or group.get("activity")
+        if not isinstance(activity, dict):
+            continue
+        start = _parse_activity_time(activity, "UtcStartTime")
+        end = _parse_activity_time(activity, "UtcExpireTime")
+        if start and end and start <= now < end:
+            if end - now >= timedelta(hours=48):
+                return 0
+            return (7 - _maa_day_of_week(client_type, now)) % 7 + 1
+    return 0
 
 
 def stage_availability(source: Path, client_type: str, now: datetime) -> dict[str, bool]:
@@ -533,7 +555,7 @@ def _read_json(path: Path) -> Any:
         return None
     try:
         return json.loads(path.read_text(encoding="utf-8-sig"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError):
         return None
 
 
