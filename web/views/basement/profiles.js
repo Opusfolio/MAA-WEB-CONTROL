@@ -18,6 +18,7 @@ function persistSelectedTask() {
 
 async function loadProfile(name) {
   state.profile = await api(`/api/profiles/${encodeURIComponent(name)}`);
+  if (typeof loadToolsStateFromServer === "function") loadToolsStateFromServer();
   bumpProfileEditVersion();
   state.selectedTask = preferredTaskIndex(state.profile.tasks, restoreSelectedTask(state.profile));
   persistSelectedTask();
@@ -106,6 +107,7 @@ async function persistProfile(withFeedback, editVersion = profileEditVersion) {
   const applied = editVersion === profileEditVersion && state.profile?.name === name;
   if (applied) {
     state.profile = savedProfile;
+    if (typeof refreshToolsIdentity === "function") refreshToolsIdentity();
   }
   if (withFeedback) {
     await loadProfiles();

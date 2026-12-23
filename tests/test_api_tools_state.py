@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from app.api import create_api_router
 from app.events import EventBus
+from app.models import Profile
 from app.runner import DryRunMaaAdapter, MaaRunnerService
 from app.storage import ProfileStore
 
@@ -23,6 +24,39 @@ def build_client(root: Path):
 
 
 class ToolsStateApiTest(unittest.TestCase):
+    def test_scope_is_derived_from_saved_profile_and_rejects_stale_results(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = ProfileStore(root / "data" / "profiles")
+            profile = store.save(Profile(name="test"))
+            client = build_client(root)
+            url = "/api/tools/state?profile_name=test"
+            first = client.get(url).json()["identity"]
+            result = client.put(url, json={"depot": {"items": []}, "recruit": {"tags": ["治疗"]}})
+            self.assertEqual(result.json(), {"recruit": {"tags": ["治疗"]}})
+            profile.adb.client_type = "YoStarJP"
+            store.save(profile)
+            self.assertEqual(client.put(url + "&identity=" + first, json={"recruit": {}}).status_code, 409)
+            self.assertNotIn("recruit", client.get(url).json())
+            self.assertEqual(client.get("/api/tools/state").json(), {})
+            self.assertEqual(client.get("/api/tools/state?profile_name=missing").status_code, 404)
+
+    def test_offline_recruit_never_dispatches_an_adapter_run(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(MaaRunnerService, "run_external") as run:
+            root = Path(directory)
+            client = build_client(root)
+            (root / "resource").mkdir()
+            (root / "resource" / "recruitment.json").write_text(json.dumps({
+                "tags": {"治疗": "治疗"},
+                "operators": [{"id": "1", "name": "测试", "rarity": 3, "tags": ["治疗"]}],
+            }), encoding="utf-8")
+            with patch("app.api.resolve_maa_root", return_value=root):
+                url = "/api/tools/recruit/calculate"
+                data = client.post(url, json={"client_type": "Bilibili", "tags": ["治疗"]}).json()
+                self.assertEqual(data["combinations"][0]["level"], 3)
+                self.assertEqual(client.post(url, json={"tags": ["治疗", "治疗"]}).status_code, 400)
+            run.assert_not_called()
+
     def test_state_round_trips_and_merges(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

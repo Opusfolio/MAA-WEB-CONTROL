@@ -16,6 +16,7 @@ from .copilot_resolver import CopilotResolveError, resolve as resolve_copilot
 from .default_profiles import complete_profile_tasks
 from .diagnostics import build_log_archive
 from .events import EventBus
+from .execution_ledger import profile_identity
 from .host_commands import validate_adb_path, validate_command
 from .image_codec import encode_peep_frame
 from .logs import MaaLogService
@@ -48,11 +49,14 @@ from .models import (
 )
 from .notifications import NotificationService
 from .options import build_ui_options
+from .recruit_calc import calculate_recruit
+from .resource_paths import resolve_maa_root
 from .runner import MaaRunnerService
 from .run_safety import ConfirmationRequired, check_scheduled_profile
 from .remote_control import RemoteControlService
 from .scheduler import SchedulerService
 from .storage import ProfileStore, _replace_with_retry
+from .tools_state import read_tools_state, write_tools_state
 from .update_service import UpdateService
 from .maa_versions import get_maa_version_info
 
@@ -431,14 +435,42 @@ def create_api_router(
         await runner.stop()
         return {"ok": True}
 
+    @router.post("/tools/recruit/calculate")
+    async def offline_recruit(payload: dict[str, Any]):
+        try:
+            root = resolve_maa_root(adapter=runner.adapter, project_root=project_root)
+            return await asyncio.to_thread(calculate_recruit, root, payload)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    def tools_identity(name: str) -> str:
+        if not name:
+            return ""  # Legacy, explicitly unscoped clients only.
+        try:
+            return profile_identity(store.load(name))
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="找不到识别配置。") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="识别配置无效。") from exc
+
     @router.get("/tools/state")
-    async def get_tools_state():
-        """识别结果持久化：刷新页面/换设备后仍能看到上次的仓库与干员数据。"""
-        return await asyncio.to_thread(_read_tools_state, project_root)
+    async def get_tools_state(profile_name: str = ""):
+        identity = tools_identity(profile_name)
+        try:
+            result = await asyncio.to_thread(read_tools_state, project_root, identity=identity)
+        except (ValueError, OSError) as exc:
+            raise HTTPException(status_code=500, detail="工具状态读取失败，请检查数据文件。") from exc
+        return {**result, "identity": identity} if identity else result
 
     @router.put("/tools/state")
-    async def put_tools_state(payload: dict[str, Any]):
-        return await asyncio.to_thread(_write_tools_state, project_root, payload)
+    async def put_tools_state(payload: dict[str, Any], profile_name: str = "", identity: str = ""):
+        current = tools_identity(profile_name)
+        if identity and current != identity:
+            raise HTTPException(status_code=409, detail="配置已变化，未保存旧识别结果。")
+        try:
+            return await asyncio.to_thread(write_tools_state, project_root, payload, identity=current)
+        except (ValueError, OSError) as exc:
+            raise HTTPException(status_code=500, detail="工具状态保存失败，未覆盖原文件。") from exc
 
     @router.post("/adb/detect")
     async def detect_adb():
@@ -924,33 +956,6 @@ def _detect_adb_devices(profile: Profile | None) -> dict[str, Any]:
     return {"ok": True, "devices": found, "address": found[0], "message": f"检测到 {len(found)} 个设备"}
 
 
-def _tools_state_path(project_root: Path | None) -> Path:
-    root = project_root or Path(".")
-    return root / "data" / "tools_state.json"
-
-
-def _read_tools_state(project_root: Path | None) -> dict[str, Any]:
-    path = _tools_state_path(project_root)
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def _write_tools_state(project_root: Path | None, payload: dict[str, Any]) -> dict[str, Any]:
-    path = _tools_state_path(project_root)
-    current = _read_tools_state(project_root)
-    current.update({key: value for key, value in payload.items() if key in TOOLS_STATE_KEYS})
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(current, ensure_ascii=False, indent=2), encoding="utf-8")
-    except OSError:
-        pass
-    return current
-
-
-TOOLS_STATE_KEYS = {"depot", "operbox", "recruit"}
 async def events_socket(websocket: WebSocket, events: EventBus) -> None:
     await websocket.accept()
     queue = events.add_subscriber()

@@ -13,6 +13,7 @@ from threading import Lock
 from typing import Any, Mapping
 
 from .events import EventBus
+from .execution_ledger import profile_identity
 from .game_update import load_game_update
 from .host_commands import validate_adb_path
 from .image_codec import encode_log_preview
@@ -97,6 +98,7 @@ class OfficialMaaAdapter:
         self._connected = False
         self._update_requested = False
         self._update_connection = False
+        self._tools_identity = ""
         self.inference_config = inference_config or InferenceConfig()
         self._inference_library: Any = None
         self._inference_prepared = False
@@ -285,6 +287,7 @@ class OfficialMaaAdapter:
     def _connect_sync(self, profile: Profile) -> bool:
         validate_adb_path(profile.adb.adb_path)
         self._update_connection = self._update_requested
+        self._tools_identity = profile_identity(profile)
         if self._faulted:
             raise RuntimeError("MaaCore 上次停止结果未知，请重启服务后再连接。")
         self._queued_ids.clear()
@@ -1022,6 +1025,8 @@ class OfficialMaaAdapter:
     def _publish_callback_event(self, event: EventRecord) -> None:
         if self._events is None:
             return
+        if event.type.startswith("maa.tools.") and self._tools_identity:
+            event.detail["identity"] = self._tools_identity
         loop = self._loop
         try:
             if loop is not None and loop.is_running():

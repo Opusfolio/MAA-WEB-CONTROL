@@ -14,7 +14,7 @@ from .default_profiles import build_default_profiles
 from .events import EventBus
 from .execution_ledger import ExecutionLedger
 from .logs import MaaLogService
-from .maa_adapter import create_maa_adapter
+from .maa_adapter import _item_id_to_name_map, create_maa_adapter
 from .notifications import NotificationService
 from .runner import MaaRunnerService
 from .run_safety import check_scheduled_profile
@@ -63,7 +63,8 @@ runner = MaaRunnerService(
     userdata_state_path=USERDATA_STATE_PATH,
     run_event_callback=notification_service.dispatch_run_event,
     task_timeout_minutes=_initial_task_timeout_minutes(),
-    ledger=ExecutionLedger(PROJECT_ROOT / "data" / "execution_ledger.json", event_bus),
+    ledger=ExecutionLedger(PROJECT_ROOT / "data" / "execution_ledger.json", event_bus,
+                           tools_root=PROJECT_ROOT, item_names=_item_id_to_name_map),
 )
 
 

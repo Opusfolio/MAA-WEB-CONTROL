@@ -1,4 +1,4 @@
-const TOOL_TABS = ["公招识别", "干员识别", "仓库识别", "牛牛抽卡", "牛牛监控", "小游戏", "作战日报与培养", "合成与升潜", "像素画"];
+const TOOL_TABS = ["公招识别", "干员识别", "仓库识别", "牛牛抽卡", "牛牛监控", "小游戏", "作战日报与培养", "合成与升潜", "像素画", "公招计算"];
 
 const TOOL_TEXT = {
   recruitTip: "小提示: 和主界面的自动公招是两个独立的功能，请手动打开游戏公招 Tags 界面后使用~",
@@ -163,6 +163,7 @@ function wireToolsView() {
   root.addEventListener("click", onToolsClick);
   root.addEventListener("change", onToolsChange);
   root.addEventListener("input", onToolsInput);
+  wireRecruitCalc(root);
   toolsWired = true;
 }
 
@@ -175,6 +176,7 @@ function renderToolTab() {
   if (TOOLS_STATE.tab === 6) return renderExecutionRecords();
   if (TOOLS_STATE.tab === 7) return renderModernTools();
   if (TOOLS_STATE.tab === 8) return renderPixelPaint();
+  if (TOOLS_STATE.tab === 9) return renderRecruitCalc();
   if (TOOLS_STATE.tab === 0) return renderRecruitTool();
   if (TOOLS_STATE.tab === 1) return renderOperBoxTool();
   if (TOOLS_STATE.tab === 2) return renderDepotTool();
@@ -296,7 +298,7 @@ function renderDepotTool() {
     <div class="toolsGrid resultTool">
       ${syncLine("上次同步时间", TOOLS_STATE.depotSyncTime)}
       <p class="toolsInfo centered">${escapeHtml(TOOLS_STATE.depotInfo)}</p>
-      ${depotGrid}
+      <div class="toolsScroll">${renderDepotDiff(TOOLS_STATE.depotSnapshot)}${depotGrid}</div>
       <div class="toolButtonRow wide">
         <button class="toolBigButton" type="button" data-tools-action="exportArkplanner"${unavailableAttr("tools")}>导出至企鹅物流刷图规划</button>
         <button class="toolBigButton" type="button" data-tools-action="exportLolicon"${unavailableAttr("tools")}>导出至明日方舟工具箱</button>
@@ -678,12 +680,42 @@ function onToolsChainEvent(type, stamp) {
   if (typeof state !== "undefined" && state.currentView === "tools") renderToolsView();
 }
 
-// 识别结果存到后端：刷新页面/换设备都不会丢（原版也是落盘的）。
+let toolsReadId = 0;
+let toolsScope = "";
+let toolsIdentity = "";
+
+function currentToolsScope() {
+  const p = state.profile;
+  const startup = p?.tasks?.find(task => task.type === "StartUp")?.params;
+  return JSON.stringify([p?.name, p?.adb?.address, p?.adb?.client_type, startup?.account_name ?? startup?.account]);
+}
+
+function refreshToolsIdentity() {
+  if (currentToolsScope() !== toolsScope) loadToolsStateFromServer();
+}
+
 async function loadToolsStateFromServer() {
   if (typeof api !== "function") return;
+  const request = ++toolsReadId;
+  const scope = currentToolsScope();
+  if (scope !== toolsScope) {
+    toolsScope = scope;
+    toolsIdentity = "";
+    Object.assign(TOOLS_STATE, {
+      depotItems: [], depotSnapshot: null, depotDone: false, depotSyncTime: "", depotInfo: TOOL_TEXT.depotTip,
+      operOwnList: [], operNotOwnList: [], operDone: false, operSyncTime: "", operInfo: TOOL_TEXT.operTip,
+      recruitTags: [], recruitCombinations: [], recruitSpecialTag: "", recruitSyncTime: "", recruitInfo: TOOL_TEXT.recruitTip
+    });
+  }
+  if (!state.profile?.name) return;
   try {
-    const data = await api("/api/tools/state");
-    if (!data || typeof data !== "object") return;
+    const data = await api(`/api/tools/state?profile_name=${encodeURIComponent(state.profile.name)}`);
+    if (request !== toolsReadId || scope !== currentToolsScope() || !data?.identity) return;
+    toolsIdentity = data.identity;
+    TOOLS_STATE.depotSnapshot = data.depot || null;
+    TOOLS_STATE.depotItems = [];
+    TOOLS_STATE.depotSyncTime = "";
+    TOOLS_STATE.depotDone = Boolean(data.depot);
     if (data.depot && Array.isArray(data.depot.items)) {
       TOOLS_STATE.depotItems = data.depot.items;
       TOOLS_STATE.depotSyncTime = data.depot.synced_at || "";
@@ -701,18 +733,30 @@ async function loadToolsStateFromServer() {
       TOOLS_STATE.recruitSyncTime = data.recruit.synced_at || "";
     }
     if (typeof state !== "undefined" && state.currentView === "tools") renderToolsView();
-  } catch {
-    // 后端没有历史数据时忽略
+  } catch (error) {
+    if (request === toolsReadId) addLocalLog("warning", "tools.read", error.message || "无法读取历史识别结果");
   }
 }
 
 function saveToolsStateToServer(payload) {
-  if (typeof api !== "function") return;
-  api("/api/tools/state", { method: "PUT", body: JSON.stringify(payload) }).catch(() => {});
+  if (typeof api !== "function" || !toolsIdentity || currentToolsScope() !== toolsScope) return;
+  const query = new URLSearchParams({profile_name: state.profile.name, identity: toolsIdentity});
+  api(`/api/tools/state?${query}`, { method: "PUT", body: JSON.stringify(payload) })
+    .catch(error => addLocalLog("warning", "tools.write", error.message || "无法保存识别结果"));
 }
 
 function handleToolEvent(event) {
   if (!event || !event.type) return;
+  if (event.detail?.identity && (event.detail.identity !== toolsIdentity || currentToolsScope() !== toolsScope)) return;
+  if (event.type === "maa.tools.depot_saved") {
+    loadToolsStateFromServer();
+    return;
+  }
+  if (event.type === "maa.tools.depot_skipped") {
+    TOOLS_STATE.depotInfo = event.message || "未保存，保留上次完整识别结果。";
+    if (state.currentView === "tools" && TOOLS_STATE.tab === 2) renderToolsView();
+    return;
+  }
   if (event.type === "maa.tools.recruit_calc") {
     const detail = event.detail || {};
     // MaaCore RecruitResult 回调带的组合结果才是公招识别真正要看的东西。
@@ -742,16 +786,8 @@ function handleToolEvent(event) {
     return;
   }
   if (event.type === "maa.tools.depot") {
-    const detail = event.detail || {};
-    TOOLS_STATE.depotItems = Array.isArray(detail.items) ? detail.items : [];
-    TOOLS_STATE.depotDone = Boolean(detail.done);
-    TOOLS_STATE.depotSyncTime = new Date().toLocaleTimeString();
-    TOOLS_STATE.depotInfo = TOOLS_STATE.depotDone
-      ? `识别完成，共 ${TOOLS_STATE.depotItems.length} 种物品`
-      : "识别中…";
-    if (TOOLS_STATE.depotDone) {
-      saveToolsStateToServer({ depot: { items: TOOLS_STATE.depotItems, synced_at: TOOLS_STATE.depotSyncTime } });
-    }
+    // DepotInfo.done is not TaskChainCompleted. Only the server can publish a snapshot.
+    TOOLS_STATE.depotInfo = event.detail?.done ? "已收到识别结果，等待任务成功及账号校验。" : "识别中…";
     if (typeof state !== "undefined" && state.currentView === "tools" && TOOLS_STATE.tab === 2) {
       renderToolsView();
     }

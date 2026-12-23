@@ -7,6 +7,7 @@ from app.events import EventBus
 from app.execution_ledger import ExecutionLedger, profile_identity
 from app.inventory import stock_with_dual_chips
 from app.models import AdbConfig, AppendCall, EventRecord, Profile, TaskDefinition
+from app.tools_state import read_tools_state
 
 
 class ExecutionLedgerTest(unittest.TestCase):
@@ -47,6 +48,22 @@ class ExecutionLedgerTest(unittest.TestCase):
         self.depot(2, terminal=10000)
         with self.assertRaises(RuntimeError):
             self.ledger.stock("30011")
+
+    def test_tool_snapshots_require_verified_complete_depot_and_survive_failed_scan(self):
+        root = Path(self.temp.name)
+        self.ledger._tools_root = root
+        identity = profile_identity(self.profile)
+        self.depot(1, {"A": 20})
+        self.depot(2, {"A": 14}, terminal=10000)
+        self.depot(3, {"A": 11})
+        self.emit(10002, 3)
+        self.ledger.account_verified = False
+        self.depot(4, {"B": 5})
+        data = read_tools_state(root, identity=identity)["depot"]
+        self.assertEqual(data["items"][0]["count"], 11)
+        self.assertEqual(data["previous"]["items"][0]["count"], 20)
+        self.assertNotIn("previous", data["previous"])
+        self.assertEqual(read_tools_state(root), {})
 
     def test_two_depots_bound_before_first_run_do_not_restore_failed_snapshot(self):
         for core_id in (1, 2):

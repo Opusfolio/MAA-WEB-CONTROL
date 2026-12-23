@@ -14,6 +14,7 @@ from .infrast_plans import InfrastPlan, select_infrast_plan
 from .models import AppendCall, EventRecord, Profile
 from .resource_paths import resolve_maa_root
 from .storage import _replace_with_retry
+from .tools_state import record_depot
 
 
 CLIENT_UTC_OFFSETS = {"Official": 8, "Bilibili": 8, "txwy": 8, "YoStarEN": -7, "YoStarJP": 9, "YoStarKR": 9}
@@ -34,8 +35,11 @@ def profile_identity(profile: Profile) -> str:
 class ExecutionLedger:
     """单一原始回调入口；库存、限次、培养和日报按配置/设备/区服/账号隔离。"""
 
-    def __init__(self, path: Path, events: EventBus, *, now: Callable[[], datetime] | None = None) -> None:
+    def __init__(self, path: Path, events: EventBus, *, now: Callable[[], datetime] | None = None,
+                 tools_root: Path | None = None, item_names: Callable[[], dict[str, str]] | None = None) -> None:
         self.path = path
+        self._tools_root = tools_root
+        self._item_names = item_names
         self._events = events
         self._now = now or (lambda: datetime.now(timezone.utc))
         self._lock = Lock()
@@ -90,6 +94,8 @@ class ExecutionLedger:
     def bind(self, core_id: int, call: AppendCall) -> None:
         self._bindings[core_id] = call.model_copy(deep=True)
         self._started.discard(core_id)
+        self._complete_depots.discard(core_id)
+        self._depot_pending.pop(core_id, None)
         self._pending_fights.pop(core_id, None)
         self._sessions.pop(core_id, None)
         self._rotations.pop(core_id, None)
@@ -220,6 +226,7 @@ class ExecutionLedger:
             elif message == 10002:
                 self.account_verified = str(call.params.get("account_name", "")) == configured_account(self._profile)
         if call.type == "Depot":
+            saved = False
             if message == 10001:
                 state["inventory"] = {"trusted": False, "items": {}}
                 changed = True
@@ -235,11 +242,25 @@ class ExecutionLedger:
                 self._complete_depots.add(core_id)
                 state["inventory"] = {"trusted": self.account_verified, "items": items if self.account_verified else {},
                                       "updated_at": self._now().isoformat() if self.account_verified else None}
+                if self.account_verified and self._tools_root is not None and not self._error:
+                    identity = profile_identity(self._profile)
+                    try:
+                        saved = record_depot(self._tools_root, identity, f"{self._run}:{core_id}", items,
+                                             state["inventory"]["updated_at"],
+                                             item_names=self._item_names() if self._item_names else None)
+                    except (OSError, ValueError, KeyError, TypeError):
+                        self._events.publish(EventRecord.now("ledger.error", "仓库历史写入失败，已保留原文件。", level="error"))
                 changed = True
             elif message in (10000, 10004):
                 self._depot_pending.pop(core_id, None)
                 state["inventory"] = {"trusted": False, "items": {}}
                 changed = True
+            if self._tools_root is not None and message in (10000, 10002, 10004):
+                self._events.publish(EventRecord.now(
+                    "maa.tools.depot_saved" if saved else "maa.tools.depot_skipped",
+                    "仓库快照已保存。" if saved else "识别未成功、未确认账号或保存失败，保留上次完整识别结果。",
+                    level="info" if saved else "warning", detail={"identity": profile_identity(self._profile)},
+                ))
         if (call.type == "Mall" and message == 20002 and outer.get("subtask") == "ProcessTask"
                 and self.account_verified and call.params.get("enable", True)):
             task = str(detail.get("task", "")).split("@")[-1]
