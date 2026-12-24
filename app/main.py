@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
 from fastapi import FastAPI, WebSocket
@@ -15,6 +16,7 @@ from .events import EventBus
 from .execution_ledger import ExecutionLedger
 from .logs import MaaLogService
 from .maa_adapter import _item_id_to_name_map, create_maa_adapter
+from .models import Profile
 from .notifications import NotificationService
 from .queue_preview import require_unattended_queue
 from .runner import MaaRunnerService
@@ -71,19 +73,18 @@ runner = MaaRunnerService(
 )
 
 
-def _scheduler_preflight(profile_name: str) -> None:
-    profile = profile_store.load(profile_name)
+def _scheduler_preflight(profile: Profile) -> None:
     require_unattended_queue(profile, runner.preview(profile))
 
 
-async def _scheduler_run_callback(profile_name: str, *, force_start: bool = False) -> None:
-    profile = profile_store.load(profile_name)
+async def _scheduler_run_callback(profile: Profile, *, force_start: bool = False,
+                                  before_claim: Callable[[], None] | None = None) -> None:
     check_scheduled_profile(profile)
-    await runner.run(profile, force_start=force_start)
+    await runner.run(profile, force_start=force_start, before_claim=before_claim)
 
 
 scheduler = SchedulerService(event_bus, SCHEDULER_CONFIG, run_callback=_scheduler_run_callback,
-                             preflight=_scheduler_preflight, guard=runner.guard)
+                             preflight=_scheduler_preflight, guard=runner.guard, profile_store=profile_store)
 remote_service = RemoteControlService(PROJECT_ROOT / "data" / "remote_control.json", profile_store, runner, event_bus)
 update_service = UpdateService(UPDATE_CONFIG, UPDATE_CACHE, runner, event_bus, restart_callback=_schedule_process_restart)
 

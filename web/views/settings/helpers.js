@@ -11,7 +11,13 @@ function settingsCheck(key, label, title = "") {
 
 function timerRow(timer, index) {
   const checked = timer.enabled ? " checked" : "";
-  const configSelect = SETTINGS_STATE.customConfig ? timerConfigSelect(timer, index) : "";
+  const configSelect = SETTINGS_STATE.customConfig ? timerConfigSelect(timer, index)
+    : `<button type="button" class="timerConfigSelect" data-timer-show-config="${index}" title="显示配置选择">
+        ${escapeHtml(timer.config || "选择配置")}
+      </button>`;
+  const binding = schedulerBindings[index];
+  const review = !schedulerLegacy && binding?.id !== undefined;
+  const disabled = schedulerEditingBlocked() || !binding?.name || binding.name !== timer.config;
   return `<div class="timerItem">
     <label class="settingsCheck">
       <input type="checkbox" data-timer-enabled="${index}"${checked} />
@@ -29,6 +35,10 @@ function timerRow(timer, index) {
     ${configSelect}
     ${renderTimerWeekdays(timer, index)}
     ${renderTimerStatus(timer)}
+    ${review ? `<button type="button" data-timer-snapshot="${index}" aria-haspopup="dialog"
+      aria-controls="timerSnapshotDialog"${disabled ? " disabled" : ""}>
+      ${binding.id ? "已固定快照" : "跟随配置"} · ${timer.config ? "核对计划" : "请先选择配置"}
+    </button>` : ""}
   </div>`;
 }
 
@@ -36,7 +46,7 @@ function timerConfigSelect(timer, index) {
   const current = timer.config || "";
   const names = SETTINGS_STATE.configs;
   const missing = current && !names.includes(current);
-  return `<select class="timerConfigSelect" data-timer-config="${index}" aria-label="定时 ${index + 1} 配置">
+  return `<select class="timerConfigSelect" data-timer-config="${index}" aria-label="定时 ${index + 1} 配置"${schedulerBindings[index]?.id ? " disabled" : ""}>
     <option value=""${current ? "" : " selected"}>未配置</option>
     ${missing ? `<option value="${escapeHtml(current)}" selected>${escapeHtml(current)}（缺失）</option>` : ""}
     ${names.map((name) => `<option value="${escapeHtml(name)}"${name === current ? " selected" : ""}>${escapeHtml(name)}</option>`).join("")}

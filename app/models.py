@@ -133,6 +133,7 @@ class TimerSlot(BaseModel):
     enabled: bool = False
     time: str = "00:00"
     profile_name: str = ""
+    snapshot_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     force_start: bool = False
     start_emulator: bool = True
     # datetime.weekday(): Monday=0, Sunday=6. Legacy slots run every day.
@@ -141,6 +142,14 @@ class TimerSlot(BaseModel):
     )
     once: bool = False
     once_at: str | None = None
+
+
+class SnapshotChange(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    revision: int = Field(ge=0)
+    action: Literal["pin", "sync", "follow"]
+    snapshot_id: str | None = Field(pattern=r"^[0-9a-f]{32}$")
+    source_etag: str | None = Field(pattern=r'^"[0-9a-f]{64}"$')
 
 
 class EmulatorLaunchConfig(BaseModel):

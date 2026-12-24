@@ -12,6 +12,7 @@ function renderSettingsView() {
     </section>
   `;
   syncSettingsEditingLock();
+  if ($("timerSnapshotDialog")?.open) return; // 弹窗关闭时聚焦新渲染的原槽位，不跳回分组顶部。
   const restored = restoreSettingsFocus(restore);
   if (!restored && typeof state !== "undefined" && state.currentView === "settings") {
     requestAnimationFrame(() => scrollSettingsSection(SETTINGS_STATE.selected, "auto"));
@@ -54,6 +55,7 @@ function wireSettingsView() {
   root.addEventListener("click", onSettingsClick);
   root.addEventListener("change", onSettingsChange);
   root.addEventListener("input", onSettingsInput);
+  wireTimerSnapshot();
   window.addEventListener("scroll", onSettingsScroll, { passive: true });
   settingsWired = true;
 }

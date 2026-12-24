@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from app.backup import BackupError, create_backup, main, restore_backup, verify_backup
+from app.schedule_snapshots import make_snapshot
 
 
 def encoded(value):
@@ -99,6 +100,33 @@ class BackupTest(unittest.TestCase):
         restore_backup(self.archive, self.target)
         self.assert_disabled(self.target)
         self.assertEqual((self.target / "notifications.json").read_bytes(), b"keep")
+
+    def test_backup_retains_fixed_tasks_but_never_activates_them_or_restores_a_run_marker(self):
+        key, record = make_snapshot(1, {"name": "daily", "tasks": [{"id": "a", "type": "Award"}]})
+        self.scheduler["slots"][1]["snapshot_id"] = key
+        self.scheduler["_snapshots"] = {key: record}
+        self.put(self.source, {"scheduler.json": encoded(self.scheduler), "run_guard.json": b"not part of backup"})
+        self.put(self.target, {"run_guard.json": b"existing review"})
+        self.assertEqual(create_backup(self.source, self.archive), 1)
+        self.assertEqual(restore_backup(self.archive, self.target), 1)
+        self.assert_disabled(self.target)
+        self.assertEqual((self.target / "run_guard.json").read_bytes(), b"existing review")
+        doc = json.loads((self.target / "scheduler.json").read_bytes())
+        self.assertEqual(doc["_snapshots"][key], record)
+
+    def test_reject_broken_timer_binding_even_with_recomputed_archive_digest(self):
+        key, record = make_snapshot(0, {"name": "daily", "tasks": [{"id": "a", "type": "Award"}]})
+        self.scheduler["slots"][0]["snapshot_id"] = key
+        self.bundle({"scheduler.json": encoded(self.scheduler)})
+        with self.assertRaisesRegex(BackupError, "快照"):
+            verify_backup(self.archive)
+        self.scheduler["_snapshots"] = {key: record}
+        record["profile"]["tasks"][0]["params"] = {"secret": "spoofed"}
+        self.bundle({"scheduler.json": encoded(self.scheduler)})
+        with self.assertRaisesRegex(BackupError, "快照") as failure:
+            restore_backup(self.archive, self.target)
+        self.assertNotIn("spoofed", str(failure.exception))
+        self.assertFalse((self.target / "scheduler.json").exists())
 
     def test_cli_requires_offline_confirmation_and_never_prints_credentials(self):
         self.put(self.source, self.files)

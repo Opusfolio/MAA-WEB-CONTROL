@@ -46,8 +46,33 @@ const tasks = ['StartUp', 'Recruit', 'Infrast', 'Fight', 'Mall', 'Award', 'Rogue
 const fixture = {name:'offline', adb:{address:'emulator.invalid:5555',client_type:'Official'}, tasks};
 let offlineRevision = 1;
 const profileTag = () => `"${offlineRevision.toString(16).padStart(64, '0')}"`;
+let snapshotWrites = 0;
+const schedule = {revision:4,enabled:true,slots:[
+  {enabled:true,once:true,profile_name:'offline',time:'07:00',once_at:'2026-12-25 07:00',snapshot_id:null},
+  {enabled:false,once:false,profile_name:'offline',time:'18:00',once_at:null,snapshot_id:'a'.repeat(32)}
+]};
+const timerView = {client_type:'Official',game_day:'2026-12-24',post_action:'无',
+  rows:tasks.map((task,i)=>({type:task.type,status:['ready','skipped','conditional'][i%3],detail:'模拟候选 · '+task.type})),
+  warnings:['模拟检查，不会启动设备'],risks:[],
+  budget:{medicine:2,stone:0,recruit:3,expiring:false,expedited:false,shopping:true,unlimited:true,unknown:true}};
 function mockApi(url, request) {
   const query = url.pathname.slice(5);
+  if (query === 'scheduler/slots/1/snapshot') {
+    const slot = schedule.slots[1];
+    if (request.method === 'GET') {
+      assert.equal(url.searchParams.get('revision'), String(schedule.revision));
+      return {revision:schedule.revision,slot_index:1,profile_name:'offline',snapshot_id:slot.snapshot_id,
+        source_etag:profileTag(),source_state:'available',can_sync:true,blockers:[],
+        changes:['作战次数 1 → 2 <img src="unexpected">','模拟差异'+'x'.repeat(90)],
+        created_at:'2026-12-24T01:02:03+00:00',current:timerView,source:timerView};
+    }
+    assert.equal(request.method,'POST');
+    assert.deepEqual(JSON.parse(request.postData),{revision:schedule.revision,action:'sync',
+      source_etag:profileTag(),snapshot_id:slot.snapshot_id});
+    schedule.revision++;
+    slot.snapshot_id=(++snapshotWrites).toString(16).padStart(32,'0');
+    return schedule;
+  }
   if (request.method !== 'GET') {
     if (query === 'runner/review' && request.method === 'POST') {
       assert.ok(activeReview?.can_acknowledge);
@@ -88,9 +113,7 @@ function mockApi(url, request) {
     'logs/cards':{cards:[]}, 'scheduler/history':[
       {slot_index:1,status:'conflict',profile_name:'offline',scheduled_at:'2026-12-23 07:00',message:'同一时刻已有计划'},
       {slot_index:2,status:'expired',profile_name:'offline',scheduled_at:'2026-12-22 07:00',message:'未补跑'}
-    ], scheduler:{revision:4,enabled:true,slots:[
-      {enabled:true,once:true,profile_name:'offline',time:'07:00',once_at:'2026-12-25 07:00'}
-    ]},
+    ], scheduler:schedule,
     'post-action':{type:'none'}, 'runner/config':{task_timeout_minutes:0},
     'tools/state':{identity:'simulation',depot:{items:[{itemId:'30011',itemName:'源岩',count:23}],
       synced_at:'2026-01-02',previous:{items:[{itemId:'30011',itemName:'源岩',count:19}],synced_at:'2026-01-01'}}},
@@ -277,6 +300,30 @@ async function exercise() {
   if (!document.querySelector('.timerReplica')?.textContent.includes('2026-12-25 07:00') ||
       !document.querySelector('[data-dispatch-status="conflict"]') ||
       !document.querySelector('[data-dispatch-status="expired"]')) throw Error('Missing fixed date or dispatch statuses');
+  const openTimer = '[data-timer-snapshot="1"]';
+  click(openTimer);
+  const sheet = document.querySelector('#timerSnapshotDialog');
+  const canSync = () => sheet.open && !document.querySelector('#timerSnapshotSync')?.hidden &&
+    !document.querySelector('#timerSnapshotSync')?.disabled && sheet.textContent.includes('模拟差异');
+  await until(canSync);
+  await inspect('timer snapshot');
+  if (sheet.querySelector('img') || !sheet.textContent.includes('模拟候选')) throw Error('Unsafe or empty snapshot');
+  for (const el of [sheet,document.querySelector('#timerSnapshotBody')]) {
+    if (el.scrollWidth>el.clientWidth+1 || el.getBoundingClientRect().bottom>innerHeight+1) issues.push('Snapshot overflow '+el.id);
+  }
+  let timerConfirm = 0;
+  try {
+    window.confirm = () => ++timerConfirm > 1;
+    click('#timerSnapshotSync');
+    await frame();
+    if (!canSync()) throw Error('Snapshot cancellation modified the draft');
+    click('#timerSnapshotSync');
+    await until(()=>!sheet.open);
+    await inspect('updated snapshot');
+    if (timerConfirm!==2 || document.activeElement!==document.querySelector(openTimer) ||
+        document.querySelector('[data-timer-enabled="1"]').checked || !document.querySelector('[data-timer-config="1"]').disabled ||
+        !document.querySelector('.timerReplica')?.textContent.includes('2026-12-25 07:00')) throw Error('Snapshot not safely applied');
+  } finally { window.confirm=originalConfirm; }
   for (const log of state.logs) if (log.level === 'error') issues.push(log.message);
   return {viewport:[innerWidth,innerHeight],checks,hits,issues:[...new Set(issues)].slice(0,18)};
 }
@@ -310,6 +357,7 @@ async function run() {
   }
   assert.equal(previewPosts,5);
   assert.equal(acknowledged,5);
+  assert.equal(snapshotWrites,5);
   console.log(`${requests.size} local fixture paths; ${errors.length} console/resource errors`);
   if (errors.length) process.exitCode=1;
 }

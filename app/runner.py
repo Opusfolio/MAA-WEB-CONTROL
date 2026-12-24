@@ -307,7 +307,8 @@ class MaaRunnerService:
                              now=plan.now, messages=plan.messages, post_action=self._post_action)
 
     async def run(self, profile: Profile, *, context_profile: Profile | None = None,
-                  confirmation: str | None = None, force_start: bool = False) -> RunnerStatus:
+                  confirmation: str | None = None, force_start: bool = False,
+                  before_claim: Callable[[], None] | None = None) -> RunnerStatus:
         self.guard.check()
         if self._maintenance or self._switching or (self.is_running() and not force_start):
             raise RuntimeError("Runner is busy.")
@@ -329,6 +330,15 @@ class MaaRunnerService:
                 raise RuntimeError("未确认旧任务退出，拒绝强制启动。") from exc
             finally:
                 self._switching = False
+            if before_claim is not None:
+                before_claim()
+                # Recompile an unattended queue only: the old run may just have
+                # advanced a daily limit, a shift, or the current game day.
+                plan = self._compile_queue(profile)
+                calls = plan.calls
+                self._approvals.check(profile, calls, "", interactive=False)
+                if not calls:
+                    raise ValueError("停止旧任务后已无可执行项，未启动。")
         await self._claim()
         try:
             run_id = self.guard.begin()

@@ -1,4 +1,17 @@
 function onSettingsClick(event) {
+  const snapshot = event.target.closest("[data-timer-snapshot]");
+  if (snapshot) return openTimerSnapshot(Number(snapshot.dataset.timerSnapshot));
+  const source = event.target.closest("[data-timer-show-config]");
+  if (source) {
+    if (isSettingsEditingLocked()) return;
+    const index = Number(source.dataset.timerShowConfig);
+    SETTINGS_STATE.customConfig = true;
+    persistSettingsState();
+    renderSettingsView();
+    const key = schedulerBindings[index]?.id ? "snapshot" : "config";
+    document.querySelector(`[data-timer-${key}="${index}"]`)?.focus();
+    return;
+  }
   if (event.target.closest("[data-scheduler-refresh]")) {
     loadSchedulerConfig().then(renderSettingsView).catch(showError);
     return;
@@ -186,12 +199,12 @@ function toggleSettingsSection(key) {
 }
 
 function updateTimerField(target) {
-  const timerKey = Object.keys(target.dataset).find((key) => key.startsWith("timer"));
+  const timerKey = Object.keys(target.dataset).find((key) => /^timer(Enabled|Once|Hour|Minute|Weekday|Config)$/.test(key));
   if (!timerKey) return false;
   const index = Number(target.dataset[timerKey]);
   const field = timerKey.replace("timer", "").toLowerCase();
   const timer = SETTINGS_STATE.timers[index];
-  if (!timer) return false;
+  if (!timer || schedulerSnapshotSaving || (field === "config" && schedulerBindings[index]?.id)) return false;
   if (field === "weekday") {
     const selected = timerWeekdays(timer);
     const day = Number(target.value);

@@ -12,17 +12,39 @@ from pydantic import BaseModel, Field
 
 from .events import EventBus
 from .host_commands import is_docker_command, spawn_command
-from .models import EmulatorLaunchConfig, EventRecord, SchedulerConfig, TimerSlot
+from .models import EmulatorLaunchConfig, EventRecord, Profile, SchedulerConfig, SnapshotChange, TimerSlot
 from .run_guard import ReviewRequired, RunGuard
 from .schedule_policy import plan_minute, requires_once_confirmation, resolve_once_at
-from .storage import _replace_with_retry
+from .schedule_snapshots import validate_snapshots, validate_transition
+from .slot_binding import DispatchSource, Inspect, SchedulerConflict, SlotBinding, Source
+from .storage import ProfileStore, _replace_with_retry
 
 
 _HISTORY_LIMIT = 50
 
 
-class SchedulerConflict(ValueError):
-    """The caller must refresh the schedule before applying this edit."""
+def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate fields")
+    return result
+
+
+def _slots(config: SchedulerConfig) -> list[dict]:
+    return [slot.model_dump(mode="json") for slot in config.slots]
+
+
+def profile_source(store: ProfileStore) -> Source:
+    def load(name: str) -> tuple[dict, str]:
+        try:
+            profile, etag = store.load_versioned(name)
+            return profile.model_dump(mode="json"), etag
+        except FileNotFoundError:
+            raise
+        except (OSError, ValueError, TypeError, RecursionError) as exc:
+            raise ValueError("来源配置无法读取或字段无效。") from exc
+
+    return load
 
 
 class _Dispatch(BaseModel):
@@ -47,14 +69,19 @@ class SchedulerService:
         events: EventBus,
         config_path: Path,
         run_callback: Any = None,
-        preflight: Callable[[str], None] | None = None,
+        preflight: Callable[..., None] | None = None,
         guard: RunGuard | None = None,
+        profile_store: ProfileStore | None = None,
     ) -> None:
         self._events = events
         self._config_path = config_path
         self._run_callback = run_callback
         self._preflight = preflight
         self._guard = guard or RunGuard()
+        self._load_source = profile_source(profile_store) if profile_store is not None else None
+        self._snapshots: dict[str, dict] = {}
+        self._edit_generation = 0
+        self._read_failed = False
         self._config = SchedulerConfig(revision=0)
         self._runtime = _Runtime()
         self._task: asyncio.Task[None] | None = None
@@ -69,10 +96,51 @@ class SchedulerService:
     def history(self) -> list[dict[str, Any]]:
         return [entry.model_dump(mode="json") for entry in self._runtime.history]
 
-    def update_config(self, config: SchedulerConfig) -> SchedulerConfig:
+    def check_readable(self) -> None:
+        if self._read_failed:
+            raise SchedulerConflict("定时配置、快照或运行记录损坏，已暂停定时且禁止覆盖。请保留原件并离线核查。")
+
+    def binding(self, index: int, revision: int) -> SlotBinding:
+        self.check_readable()
+        if revision != self._config.revision:
+            raise SchedulerConflict("定时配置已变更，请重新载入并核对。")
+        return SlotBinding(revision, index, _slots(self._config), self._snapshots)
+
+    def update_binding(self, index: int, change: SnapshotChange, load: Source, inspect: Inspect) -> SchedulerConfig:
+        binding = self.binding(index, change.revision)
+        slots, records = binding.change(action=change.action, snapshot_id=change.snapshot_id,
+                                        source_etag=change.source_etag, load=load, inspect=inspect)
+        updated = self.config
+        updated.slots = [TimerSlot.model_validate(slot) for slot in slots]
+        updated.enabled = updated.enabled and any(slot.enabled for slot in updated.slots)
+        updated.revision = change.revision + 1
+        self._save_config(updated, self._runtime, records=records)
+        self._config, self._snapshots = updated, records
+        self._edit_generation += 1
+        self._events.publish(EventRecord.now("scheduler.binding.updated", f"定时 {index + 1} 已变更绑定并停用。"))
+        return self.config
+
+    def check_update(self, config: SchedulerConfig) -> None:
+        self.check_readable()
         revision = self._config.revision or 0
-        if config.revision is not None and config.revision != revision:
+        if (config.revision is not None or self._snapshots) and config.revision != revision:
             raise SchedulerConflict("定时配置已变更，请刷新后重试")
+        try:
+            validate_transition(_slots(self._config), _slots(config))
+        except ValueError as exc:
+            raise SchedulerConflict("普通保存不能更改快照绑定，请先在对应定时项中核对。") from exc
+
+    def resolve(self, slot: TimerSlot, load: Source, *, generation: int | None = None,
+                previous_etag: str | None = None) -> tuple[Profile, str]:
+        self.check_readable()
+        binding = DispatchSource(slot.profile_name, slot.snapshot_id,
+                                 self._edit_generation if generation is None else generation)
+        payload, etag = binding.resolve(self._edit_generation, self._snapshots, load, previous_etag=previous_etag)
+        return Profile.model_validate(payload), etag
+
+    def update_config(self, config: SchedulerConfig) -> SchedulerConfig:
+        self.check_update(config)
+        revision = self._config.revision or 0
         updated = config.model_copy(deep=True)
         now = datetime.now()
         for index, slot in enumerate(updated.slots):
@@ -85,6 +153,7 @@ class SchedulerService:
         updated.revision = revision + 1
         self._save_config(updated, self._runtime)
         self._config = updated
+        self._edit_generation += 1
         self._events.publish(EventRecord.now("scheduler.config.updated", "Scheduler config updated."))
         return self.config
 
@@ -105,14 +174,19 @@ class SchedulerService:
         self._events.publish(EventRecord.now("scheduler.stopped", "Scheduler stopped."))
 
     def load_config(self) -> None:
-        if not self._config_path.exists():
-            return
         try:
-            data = json.loads(self._config_path.read_text(encoding="utf-8"))
+            data = json.loads(self._config_path.read_text(encoding="utf-8"), object_pairs_hook=_unique)
             config = SchedulerConfig.model_validate(data)
+            records = data.get("_snapshots", {})
+            validate_snapshots(_slots(config), records)
+            for record in records.values():
+                Profile.model_validate(record["profile"])
             runtime = _Runtime.model_validate(data.get("_runtime", {}))
-        except (OSError, ValueError):
-            self._events.publish(EventRecord.now("scheduler.error", "无法加载定时配置或触发记录", level="error"))
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError, TypeError, RecursionError):
+            self._read_failed = True
+            self._events.publish(EventRecord.now("scheduler.error", "无法加载定时配置、快照或触发记录，定时已暂停。", level="error"))
             return
         if config.revision is None:
             config.revision = 0
@@ -120,18 +194,29 @@ class SchedulerService:
         for entry in runtime.history:
             if entry.status == "pending":
                 entry.status, entry.message = "interrupted", "服务重启，派发结果未知，不再补跑"
-        self._config, self._runtime = config, runtime
+        self._config, self._runtime, self._snapshots = config, runtime, records
+        self._read_failed = False
+        self._edit_generation += 1
 
-    def _save_config(self, config: SchedulerConfig, runtime: _Runtime) -> None:
+    def _save_config(self, config: SchedulerConfig, runtime: _Runtime, *, records: dict | None = None) -> None:
         # Config (including once disablement) and claims must commit together.
+        self.check_readable()
         path = self._config_path
         path.parent.mkdir(parents=True, exist_ok=True)
         payload = config.model_dump(mode="json")
         payload["_runtime"] = runtime.model_dump(mode="json")
+        snapshots = self._snapshots if records is None else records
+        if snapshots:
+            payload["_snapshots"] = snapshots
         tmp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
         try:
             with tmp:
-                json.dump(payload, tmp, ensure_ascii=False, indent=2)
+                # Indentation can multiply a deeply nested queue far beyond the
+                # backup limit. Keep large embedded records in their bounded form.
+                if snapshots:
+                    json.dump(payload, tmp, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+                else:
+                    json.dump(payload, tmp, ensure_ascii=False, allow_nan=False, indent=2)
                 tmp.write("\n")
                 tmp.flush()
                 os.fsync(tmp.fileno())
@@ -148,7 +233,7 @@ class SchedulerService:
             await asyncio.sleep(15)
 
     def _tick(self, now: datetime) -> None:
-        if not self._config.enabled:
+        if self._read_failed or not self._config.enabled:
             return
         snapshot = self._config
         plan = plan_minute(snapshot.slots, now, self._runtime.fired)
@@ -193,7 +278,8 @@ class SchedulerService:
                 self._publish_result(entry)
                 continue
             slot = snapshot.slots[entry.slot_index]
-            task = asyncio.create_task(self._fire_slot(slot, snapshot.emulator_launch, self._guard.epoch))
+            task = asyncio.create_task(self._fire_slot(slot, snapshot.emulator_launch, self._guard.epoch,
+                                                       self._edit_generation))
             self._dispatches[task] = entry
             task.add_done_callback(self._finish_dispatch)
             self._events.publish(EventRecord.now(
@@ -211,7 +297,7 @@ class SchedulerService:
             entry.status, entry.message = "error", f"派发异常：{type(exc).__name__}"
         try:
             self._save_config(self._config, self._runtime)
-        except OSError:
+        except (OSError, SchedulerConflict):
             self._events.publish(EventRecord.now("scheduler.error", "无法保存定时派发结果", level="error"))
         self._publish_result(entry)
 
@@ -224,15 +310,26 @@ class SchedulerService:
             detail=entry.model_dump(),
         ))
 
-    async def _fire_slot(self, slot: TimerSlot, launch: EmulatorLaunchConfig, epoch: int) -> tuple[str, str]:
+    async def _fire_slot(self, slot: TimerSlot, launch: EmulatorLaunchConfig, epoch: int,
+                         generation: int) -> tuple[str, str]:
         if not slot.profile_name.strip():
             return "missing_profile", "未选择配置，已跳过"
         if self._run_callback is None:
             return "error", "未配置派发回调"
         try:
             self._guard.check(epoch)
+            self.check_readable()
+            # Production dispatch passes the actual checked profile, not a name
+            # the callback could silently load again. A legacy callback without
+            # a store may still run a follow slot, never a fixed one.
+            target: str | Profile = slot.profile_name
+            etag = None
+            if self._load_source:
+                target, etag = self.resolve(slot, self._load_source, generation=generation)
+            elif slot.snapshot_id:
+                raise SchedulerConflict()
             if self._preflight is not None:
-                self._preflight(slot.profile_name)
+                self._preflight(target)
             if slot.start_emulator and launch.enabled and launch.command.strip():
                 try:
                     await self._launch_emulator(launch)
@@ -240,10 +337,28 @@ class SchedulerService:
                     return "policy_rejected", "安全策略拒绝启动命令"
                 except Exception as exc:
                     return "launch_failed", f"模拟器或容器启动失败：{type(exc).__name__}"
+                self._guard.check(epoch)
+                if self._load_source:
+                    target, _ = self.resolve(slot, self._load_source, generation=generation, previous_etag=etag)
+                    if self._preflight is not None:
+                        self._preflight(target)
             self._guard.check(epoch)
-            await self._run_callback(slot.profile_name, force_start=slot.force_start)
+            if slot.force_start and self._load_source:
+                # Stopping the previously running task can take seconds. During
+                # that await, another tab may disable this timer or change devices.
+                def before_claim() -> None:
+                    self._guard.check(epoch)
+                    latest, _ = self.resolve(slot, self._load_source, generation=generation, previous_etag=etag)
+                    if self._preflight is not None:
+                        self._preflight(latest)
+
+                await self._run_callback(target, force_start=True, before_claim=before_claim)
+            else:
+                await self._run_callback(target, force_start=slot.force_start)
         except FileNotFoundError:
             return "missing_profile", "配置不存在，已跳过"
+        except SchedulerConflict:
+            return "review", "定时、来源或快照不再匹配，请复核后再执行"
         except ReviewRequired:
             return "review", "触发执行保护，已跳过，不会补跑"
         except RuntimeError:

@@ -44,6 +44,7 @@ from .models import (
     RunnerConfig,
     RunRequest,
     SchedulerConfig,
+    SnapshotChange,
     ToolRequest,
     UpdateConfig,
     UpdateRequest,
@@ -56,7 +57,7 @@ from .runner import MaaRunnerService
 from .run_guard import ReviewRequired
 from .run_safety import ConfirmationRequired, check_scheduled_profile
 from .remote_control import RemoteControlService
-from .scheduler import SchedulerConflict, SchedulerService
+from .scheduler import SchedulerConflict, SchedulerService, profile_source
 from .storage import ProfileConflict, ProfileStore, _replace_with_retry
 from .tools_state import read_tools_state, write_tools_state
 from .update_service import UpdateService
@@ -596,26 +597,68 @@ def create_api_router(
         response.headers["Cache-Control"] = "no-store"
         if scheduler is None:
             return SchedulerConfig()
+        try:
+            scheduler.check_readable()
+        except SchedulerConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         return scheduler.config
 
     @router.get("/scheduler/history")
     async def get_scheduler_history():
         return scheduler.history if scheduler else []
 
+    source = profile_source(store)
+
+    def inspect_source(payload: dict) -> tuple[dict, bool]:
+        profile = Profile.model_validate(payload)
+        preview = runner.preview(profile)
+        try:
+            check_scheduled_profile(profile)
+        except ValueError:
+            return preview, False
+        # Empty *today* isn't an error when reviewing a future weekly queue.
+        return preview, True
+
+    @router.get("/scheduler/slots/{index}/snapshot")
+    async def inspect_timer_snapshot(index: int, revision: int, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        if scheduler is None:
+            raise HTTPException(status_code=501, detail="Scheduler not initialized")
+        try:
+            return scheduler.binding(index, revision).compare(source, inspect_source)
+        except SchedulerConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="无法核对快照，请检查来源与定时配置。") from exc
+
+    @router.post("/scheduler/slots/{index}/snapshot")
+    async def change_timer_snapshot(index: int, request: SnapshotChange, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        if scheduler is None:
+            raise HTTPException(status_code=501, detail="Scheduler not initialized")
+        try:
+            return scheduler.update_binding(index, request, source, inspect_source)
+        except SchedulerConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="无法应用快照，请核对来源、定时限制和队列校验。") from exc
+        except OSError as exc:
+            raise HTTPException(status_code=503, detail="快照保存失败，请检查存储后重新载入。") from exc
+
     @router.put("/scheduler")
     async def update_scheduler_config(config: SchedulerConfig):
         if scheduler is None:
             raise HTTPException(status_code=501, detail="Scheduler not initialized")
         try:
-            if config.revision is not None and config.revision != scheduler.config.revision:
-                raise SchedulerConflict("定时配置已变更，请重新载入后再修改。")
+            scheduler.check_update(config)
             if config.emulator_launch.enabled and config.emulator_launch.command.strip():
                 validate_command(config.emulator_launch.command)
             if config.post_action.type == "run_command" and config.post_action.command.strip():
                 validate_command(config.post_action.command)
             for slot in config.slots:
-                if slot.enabled and slot.profile_name:
-                    check_scheduled_profile(store.load(slot.profile_name))
+                if config.enabled and slot.enabled and slot.profile_name:
+                    profile, _ = scheduler.resolve(slot, source)
+                    check_scheduled_profile(profile)
             updated = scheduler.update_config(config)
         except SchedulerConflict as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -734,7 +777,10 @@ def create_api_router(
             config = scheduler.config
             if x_maa_scheduler_revision is not None and config.revision != x_maa_scheduler_revision:
                 raise HTTPException(status_code=409, detail="定时或后置动作已变更，请重新载入后再修改。")
-            updated = scheduler.update_config(config.model_copy(update={"post_action": action}, deep=True))
+            try:
+                updated = scheduler.update_config(config.model_copy(update={"post_action": action}, deep=True))
+            except SchedulerConflict as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
             response.headers["X-MAA-Scheduler-Revision"] = str(updated.revision)
         return runner.set_post_action(action)
 

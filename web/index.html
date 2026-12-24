@@ -16,6 +16,7 @@
     <link rel="stylesheet" href="/styles/tools.css" />
     <link rel="stylesheet" href="/styles/copilot.css" />
     <link rel="stylesheet" href="/styles/settings.css" />
+    <link rel="stylesheet" href="/styles/timerSnapshot.css" />
     <link rel="stylesheet" href="/styles/appearance.css" />
     <link rel="stylesheet" href="/styles/mobile.css" />
   </head>
@@ -197,6 +198,26 @@
       </div>
     </dialog>
 
+    <dialog id="timerSnapshotDialog" aria-labelledby="timerSnapshotTitle" aria-describedby="timerSnapshotHint">
+      <header>
+        <h2 id="timerSnapshotTitle">核对定时计划</h2>
+        <button id="timerSnapshotClose" type="button" autofocus>关闭</button>
+      </header>
+      <div id="timerSnapshotBody" tabindex="0">
+        <p id="timerSnapshotHint">按现在的情况只读校验，不使用未保存的编辑，不连接设备、不执行任务，也不预授权。</p>
+        <p>快照只固定任务参数和连接。日期、库存、班次按执行时计算，后置动作沿用全局设置。来源缺失或设备、账号标识变化时，固定计划会暂停派发。</p>
+        <p id="timerSnapshotStatus" role="status"></p>
+        <div id="timerSnapshotResult"></div>
+        <div id="timerSnapshotActions" hidden>
+          <p>更改后会停用此定时并清除单次执行日期，需手动重新启用。其他定时不变。</p>
+          <p id="timerSnapshotLocked" hidden>任务运行中，暂不能更改快照。</p>
+          <button id="timerSnapshotPin" type="button" hidden>固定快照</button>
+          <button id="timerSnapshotSync" type="button" hidden>更新快照</button>
+          <button id="timerSnapshotFollow" type="button" hidden>改回跟随</button>
+        </div>
+      </div>
+    </dialog>
+
     <!-- Core infrastructure -->
     <script src="/core/storage.js"></script>
     <script src="/core/featureRegistry.js"></script>
@@ -252,6 +273,7 @@
     <script src="/views/settings/profileSync.js"></script>
     <script src="/views/settings/scroll.js"></script>
     <script src="/views/settings/scheduler.js"></script>
+    <script src="/views/settings/timerSnapshot.js"></script>
     <script src="/views/settings/events.js"></script>
     <script src="/views/settings/sections/config.js"></script>
     <script src="/views/settings/sections/timer.js"></script>

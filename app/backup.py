@@ -18,6 +18,7 @@ from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
+from .schedule_snapshots import validate_snapshots
 from .version import WEB_VERSION
 
 
@@ -112,6 +113,10 @@ def _validate(name: str, raw: bytes) -> dict:
             _fields(slot, enabled=bool, time=str, profile_name=str, weekdays=list, once=bool,
                     force_start=bool, start_emulator=bool)
             _check(all(type(day) is int and 0 <= day <= 6 for day in slot.get("weekdays", [])))
+        try:
+            validate_snapshots(doc.get("slots", []), doc.get("_snapshots", {}))
+        except ValueError:
+            raise BackupError("定时快照不完整或绑定异常") from None
         runtime = doc.get("_runtime", {})
         _fields(runtime, fired=dict, history=list)
         for indices in runtime.get("fired", {}).values():
@@ -143,6 +148,8 @@ def _validate(name: str, raw: bytes) -> dict:
             if name == "scheduler.json":
                 SchedulerConfig.model_validate(doc)
                 _Runtime.model_validate(doc.get("_runtime", {}))
+                for record in doc.get("_snapshots", {}).values():
+                    Profile.model_validate(record["profile"])
             elif name == "notifications.json":
                 NotificationConfig.model_validate(doc)
             else:
@@ -326,7 +333,8 @@ def restore_backup(archive: Path, data_dir: Path) -> int:
         doc["enabled"] = False
         for slot in doc.get("slots", []):
             slot["enabled"] = False
-        disabled = (json.dumps(doc, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        disabled = (json.dumps(doc, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+        _check(len(disabled) <= _MAX_FILE, "停用后的定时文件超过大小限制")
         files = {name: disabled, **{key: raw for key, raw in files.items() if key != name}}
     _install(root, files)
     return len(files)
