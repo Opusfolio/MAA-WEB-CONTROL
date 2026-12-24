@@ -132,6 +132,7 @@ class TimerSlot(BaseModel):
         default_factory=lambda: list(range(7))
     )
     once: bool = False
+    once_at: str | None = None
 
 
 class EmulatorLaunchConfig(BaseModel):
@@ -141,6 +142,7 @@ class EmulatorLaunchConfig(BaseModel):
 
 
 class SchedulerConfig(BaseModel):
+    revision: int | None = Field(default=None, ge=0)
     enabled: bool = False
     slots: list[TimerSlot] = Field(default_factory=list)
     post_action: PostAction = Field(default_factory=PostAction)

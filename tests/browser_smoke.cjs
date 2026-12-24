@@ -77,7 +77,12 @@ function mockApi(url, request) {
   const data = {
     access:{enabled:false}, profiles:{profiles:['offline']}, 'profiles/offline':fixture,
     status:{state:'Idle',appended_tasks:0,total_tasks:0}, 'adb/devices':{available:false},
-    'logs/cards':{cards:[]}, 'scheduler/history':[], scheduler:{slots:[],enabled:false},
+    'logs/cards':{cards:[]}, 'scheduler/history':[
+      {slot_index:1,status:'conflict',profile_name:'offline',scheduled_at:'2026-12-23 07:00',message:'同一时刻已有计划'},
+      {slot_index:2,status:'expired',profile_name:'offline',scheduled_at:'2026-12-22 07:00',message:'未补跑'}
+    ], scheduler:{revision:4,enabled:true,slots:[
+      {enabled:true,once:true,profile_name:'offline',time:'07:00',once_at:'2026-12-25 07:00'}
+    ]},
     'post-action':{type:'none'}, 'runner/config':{task_timeout_minutes:0},
     'tools/state':{identity:'simulation',depot:{items:[{itemId:'30011',itemName:'源岩',count:23}],
       synced_at:'2026-01-02',previous:{items:[{itemId:'30011',itemName:'源岩',count:19}],synced_at:'2026-01-01'}}},
@@ -243,6 +248,9 @@ async function exercise() {
     await inspect('settings-' + section.key);
   }
   if (!document.querySelector('[data-settings-action="coreRollback"]')?.disabled) throw Error('Missing or active rollback without backup');
+  if (!document.querySelector('.timerReplica')?.textContent.includes('2026-12-25 07:00') ||
+      !document.querySelector('[data-dispatch-status="conflict"]') ||
+      !document.querySelector('[data-dispatch-status="expired"]')) throw Error('Missing fixed date or dispatch statuses');
   for (const log of state.logs) if (log.level === 'error') issues.push(log.message);
   return {viewport:[innerWidth,innerHeight],checks,hits,issues:[...new Set(issues)].slice(0,18)};
 }

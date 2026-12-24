@@ -4,7 +4,7 @@ import asyncio
 import json
 import os
 import tempfile
-from datetime import datetime, time as dt_time, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
@@ -13,10 +13,15 @@ from pydantic import BaseModel, Field
 from .events import EventBus
 from .host_commands import is_docker_command, spawn_command
 from .models import EmulatorLaunchConfig, EventRecord, SchedulerConfig, TimerSlot
+from .schedule_policy import plan_minute, requires_once_confirmation, resolve_once_at
 from .storage import _replace_with_retry
 
 
 _HISTORY_LIMIT = 50
+
+
+class SchedulerConflict(ValueError):
+    """The caller must refresh the schedule before applying this edit."""
 
 
 class _Dispatch(BaseModel):
@@ -34,7 +39,7 @@ class _Runtime(BaseModel):
 
 
 class SchedulerService:
-    """Claim matching local minutes on the app loop; dispatch each slot independently."""
+    """Atomically claim each local minute and dispatch at most one slot."""
 
     def __init__(
         self,
@@ -47,7 +52,7 @@ class SchedulerService:
         self._config_path = config_path
         self._run_callback = run_callback
         self._preflight = preflight
-        self._config = SchedulerConfig()
+        self._config = SchedulerConfig(revision=0)
         self._runtime = _Runtime()
         self._task: asyncio.Task[None] | None = None
         self._dispatches: dict[asyncio.Task[tuple[str, str]], _Dispatch] = {}
@@ -62,7 +67,19 @@ class SchedulerService:
         return [entry.model_dump(mode="json") for entry in self._runtime.history]
 
     def update_config(self, config: SchedulerConfig) -> SchedulerConfig:
+        revision = self._config.revision or 0
+        if config.revision is not None and config.revision != revision:
+            raise SchedulerConflict("定时配置已变更，请刷新后重试")
         updated = config.model_copy(deep=True)
+        now = datetime.now()
+        for index, slot in enumerate(updated.slots):
+            old = self._config.slots[index] if index < len(self._config.slots) else None
+            if old == slot:
+                continue  # Includes post-action saves of an unchanged legacy rule.
+            slot.once_at = resolve_once_at(slot, old, now, self._runtime.fired)
+        if config.revision is None and requires_once_confirmation(self._config.slots, updated.slots):
+            raise SchedulerConflict("请刷新定时配置后再重新启用或修改单次定时")
+        updated.revision = revision + 1
         self._save_config(updated, self._runtime)
         self._config = updated
         self._events.publish(EventRecord.now("scheduler.config.updated", "Scheduler config updated."))
@@ -94,6 +111,8 @@ class SchedulerService:
         except (OSError, ValueError):
             self._events.publish(EventRecord.now("scheduler.error", "无法加载定时配置或触发记录", level="error"))
             return
+        if config.revision is None:
+            config.revision = 0
         runtime.history = runtime.history[:_HISTORY_LIMIT]
         for entry in runtime.history:
             if entry.status == "pending":
@@ -128,32 +147,48 @@ class SchedulerService:
     def _tick(self, now: datetime) -> None:
         if not self._config.enabled:
             return
-        minute = now.strftime("%Y-%m-%d %H:%M")
-        fired = self._runtime.fired.get(minute, set())
-        due = [
-            _Dispatch(scheduled_at=minute, slot_index=index, profile_name=slot.profile_name)
-            for index, slot in enumerate(self._config.slots)
-            if slot.enabled and index not in fired and now.weekday() in slot.weekdays
-            and _parse_time(slot.time) == dt_time(now.hour, now.minute)
-        ]
-        if not due:
+        snapshot = self._config
+        plan = plan_minute(snapshot.slots, now, self._runtime.fired)
+        if not plan.claimed and not plan.disable:
             return
 
-        # No await between checking, durably claiming, and scheduling. Only the
-        # observed minute is eligible, even after a pause or a clock jump.
-        snapshot = self._config
+        # Keep the pending winner ahead of skipped entries when history is full.
+        entries = []
+        if plan.dispatch is not None:
+            entries.append(_Dispatch(
+                scheduled_at=plan.minute, slot_index=plan.dispatch,
+                profile_name=snapshot.slots[plan.dispatch].profile_name,
+            ))
+        for indices, status, message in (
+            (plan.conflicts, "conflict", "同一分钟仅执行首个到期项，已跳过"),
+            (plan.expired, "expired", "已错过单次定时，已停用，不再补跑"),
+            (plan.review, "review", "单次定时缺少有效日期，已停用，请复核后重新启用"),
+        ):
+            for index in indices:
+                slot = snapshot.slots[index]
+                entries.append(_Dispatch(
+                    scheduled_at=slot.once_at if status == "expired" and slot.once_at else plan.minute,
+                    slot_index=index, profile_name=slot.profile_name, status=status, message=message,
+                ))
+
+        # No await between checking, durably claiming, and scheduling. Even a
+        # review/expiry-only tick must commit before a possible clock rollback.
         updated = self.config
-        for entry in due:
-            slot = updated.slots[entry.slot_index]
-            if slot.once:
-                slot.enabled = False
+        if plan.disable:
+            for index in plan.disable:
+                updated.slots[index].enabled = False
+            updated.revision = (snapshot.revision or 0) + 1
         cutoff = (now.date() - timedelta(days=7)).isoformat()
         claims = {key: value for key, value in self._runtime.fired.items() if key >= cutoff}
-        claims[minute] = fired.union(entry.slot_index for entry in due)
-        runtime = _Runtime(fired=claims, history=(due + self._runtime.history)[:_HISTORY_LIMIT])
+        if plan.claimed:
+            claims[plan.minute] = claims.get(plan.minute, set()).union(plan.claimed)
+        runtime = _Runtime(fired=claims, history=(entries + self._runtime.history)[:_HISTORY_LIMIT])
         self._save_config(updated, runtime)
         self._config, self._runtime = updated, runtime
-        for entry in due:
+        for entry in entries:
+            if entry.status != "pending":
+                self._publish_result(entry)
+                continue
             slot = snapshot.slots[entry.slot_index]
             task = asyncio.create_task(self._fire_slot(slot, snapshot.emulator_launch))
             self._dispatches[task] = entry
@@ -175,10 +210,13 @@ class SchedulerService:
             self._save_config(self._config, self._runtime)
         except OSError:
             self._events.publish(EventRecord.now("scheduler.error", "无法保存定时派发结果", level="error"))
+        self._publish_result(entry)
+
+    def _publish_result(self, entry: _Dispatch) -> None:
         self._events.publish(EventRecord.now(
             f"scheduler.fire.{entry.status}", f"定时 {entry.slot_index + 1}：{entry.message}",
             level="info" if entry.status == "dispatched" else (
-                "warning" if entry.status in ("busy", "cancelled") else "error"
+                "warning" if entry.status in ("busy", "cancelled", "conflict", "expired", "review") else "error"
             ),
             detail=entry.model_dump(),
         ))
@@ -240,13 +278,3 @@ class SchedulerService:
                     pass
                 await proc.wait()
         self._events.publish(EventRecord.now("scheduler.emulator.ready", "模拟器等待完成，开始执行任务"))
-
-
-def _parse_time(value: str) -> dt_time | None:
-    try:
-        parts = value.strip().split(":")
-        if len(parts) > 2:
-            return None
-        return dt_time(hour=int(parts[0]), minute=int(parts[1]) if len(parts) > 1 else 0)
-    except (ValueError, IndexError):
-        return None

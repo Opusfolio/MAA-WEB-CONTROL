@@ -54,7 +54,7 @@ from .resource_paths import resolve_maa_root
 from .runner import MaaRunnerService
 from .run_safety import ConfirmationRequired, check_scheduled_profile
 from .remote_control import RemoteControlService
-from .scheduler import SchedulerService
+from .scheduler import SchedulerConflict, SchedulerService
 from .storage import ProfileConflict, ProfileStore, _replace_with_retry
 from .tools_state import read_tools_state, write_tools_state
 from .update_service import UpdateService
@@ -566,7 +566,8 @@ def create_api_router(
     # ── Scheduler ──────────────────────────────────────────────────
 
     @router.get("/scheduler")
-    async def get_scheduler_config():
+    async def get_scheduler_config(response: Response):
+        response.headers["Cache-Control"] = "no-store"
         if scheduler is None:
             return SchedulerConfig()
         return scheduler.config
@@ -580,6 +581,8 @@ def create_api_router(
         if scheduler is None:
             raise HTTPException(status_code=501, detail="Scheduler not initialized")
         try:
+            if config.revision is not None and config.revision != scheduler.config.revision:
+                raise SchedulerConflict("定时配置已变更，请重新载入后再修改。")
             if config.emulator_launch.enabled and config.emulator_launch.command.strip():
                 validate_command(config.emulator_launch.command)
             if config.post_action.type == "run_command" and config.post_action.command.strip():
@@ -588,6 +591,8 @@ def create_api_router(
                 if slot.enabled and slot.profile_name:
                     check_scheduled_profile(store.load(slot.profile_name))
             updated = scheduler.update_config(config)
+        except SchedulerConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except (FileNotFoundError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         runner.set_post_action(updated.post_action)
@@ -692,7 +697,8 @@ def create_api_router(
         return runner.post_action
 
     @router.put("/post-action")
-    async def set_post_action(action: PostAction):
+    async def set_post_action(action: PostAction, response: Response,
+                              x_maa_scheduler_revision: int | None = Header(default=None, ge=0)):
         if action.type == "run_command" and action.command.strip():
             try:
                 validate_command(action.command)
@@ -700,7 +706,10 @@ def create_api_router(
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
         if scheduler is not None:
             config = scheduler.config
-            scheduler.update_config(config.model_copy(update={"post_action": action}, deep=True))
+            if x_maa_scheduler_revision is not None and config.revision != x_maa_scheduler_revision:
+                raise HTTPException(status_code=409, detail="定时或后置动作已变更，请重新载入后再修改。")
+            updated = scheduler.update_config(config.model_copy(update={"post_action": action}, deep=True))
+            response.headers["X-MAA-Scheduler-Revision"] = str(updated.revision)
         return runner.set_post_action(action)
 
     return router

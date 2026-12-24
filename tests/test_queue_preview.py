@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
-from app.queue_preview import queue_preview
+from app.queue_preview import queue_preview, require_unattended_queue
 from app.queue_rules import (
     game_day, mall_params, userdata_due, validate_compiled_calls, validate_queue_source,
 )
@@ -133,6 +133,16 @@ class ProjectionTest(unittest.TestCase):
                 self.preview(profile(task("x", "Fight")), [call("x", "Fight", medicine=n)])
         with self.assertRaisesRegex(ValueError, "仅允许通过开始唤醒"):
             self.preview(profile(task("x", "Custom")), [call("x", "Custom", task_names=["WebGameUpdateWait"])])
+
+    def test_unattended_requires_runnable_noninteractive_plan_before_launch(self):
+        draft = profile(task("t", "Fight"))
+        for calls in ([], [call("t", "Fight", stone=1)], [call("t", "Fight", stage="SSReopen-AB")]):
+            with self.assertRaises(ValueError):
+                require_unattended_queue(draft, self.preview(draft, calls))
+        require_unattended_queue(draft, self.preview(draft, [call("t", "Fight", stage="1-7")]))
+        award = profile(task("x", "Award", free_gacha=True))
+        with self.assertRaisesRegex(ValueError, "免费单抽"):
+            require_unattended_queue(award, self.preview(award, [call("x", "Award", recruit=False)]))
 
 
 class QueueRulesTest(unittest.TestCase):

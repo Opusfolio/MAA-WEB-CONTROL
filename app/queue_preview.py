@@ -24,6 +24,15 @@ POST_ACTIONS = {
 }
 
 
+def require_unattended_queue(profile: Profile, preview: dict[str, Any]) -> None:
+    """Before any scheduled host command, not instead of final run validation."""
+    check_scheduled_profile(profile)
+    if preview["risks"]:
+        raise ValueError("队列包含需手动确认的操作，已阻止定时派发。")
+    if not any(row["status"] in ("ready", "conditional") for row in preview["rows"]):
+        raise ValueError("本次没有可执行的定时任务。")
+
+
 def _fight(p: dict, budget: dict) -> str:
     for key, label in (("medicine", "药剂数量"), ("stone", "源石数量")):
         budget[key] += checked_count(p.get(key, 0), label)

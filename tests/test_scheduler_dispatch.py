@@ -8,14 +8,14 @@ from unittest.mock import AsyncMock, Mock, call, patch
 
 from app.events import EventBus
 from app.models import EmulatorLaunchConfig, SchedulerConfig, TimerSlot
-from app.scheduler import SchedulerService
+from app.scheduler import SchedulerConflict, SchedulerService
 
 
 MONDAY = datetime(2026, 1, 5, 8, 30)
 
 
-def slot(name="daily", **options):
-    return TimerSlot(enabled=True, time="08:30", profile_name=name, **options)
+def slot(name="daily", *, time="08:30", **options):
+    return TimerSlot(enabled=True, time=time, profile_name=name, **options)
 
 
 def config(*slots, launch=False):
@@ -33,6 +33,8 @@ class SchedulerDispatchTest(unittest.IsolatedAsyncioTestCase):
         self.events = EventBus()
         self.run_profile = AsyncMock()
         self.scheduler = self.service()
+        self.clock = self.enterContext(patch("app.scheduler.datetime"))
+        self.clock.now.return_value = MONDAY
         self.spawn = self.enterContext(patch("app.scheduler.spawn_command", new_callable=AsyncMock))
 
     def service(self, **kwargs):
@@ -43,6 +45,15 @@ class SchedulerDispatchTest(unittest.IsolatedAsyncioTestCase):
     async def drain(self, service):
         await asyncio.gather(*service._dispatches, return_exceptions=True)
         self.assertFalse(service._dispatches)
+
+    async def run_in_separate_minutes(self, service, names, *, launch=False):
+        # Each callback result needs its own winning minute, not a conflict.
+        times = [MONDAY + timedelta(minutes=i) for i in range(len(names))]
+        slots = [slot(name, time=when.strftime("%H:%M")) for name, when in zip(names, times)]
+        service.update_config(config(*slots, launch=launch))
+        for when in times:
+            service._tick(when)
+            await self.drain(service)
 
     async def test_claim_survives_settings_updates_restart_and_clock_rollback(self):
         scheduler = self.scheduler
@@ -90,6 +101,8 @@ class SchedulerDispatchTest(unittest.IsolatedAsyncioTestCase):
         scheduler._tick(MONDAY + timedelta(days=6))
         await self.drain(scheduler)
         self.assertEqual([item["profile_name"] for item in scheduler.history], ["legacy", "sun"])
+        self.assertEqual([item["status"] for item in scheduler.history], ["dispatched", "conflict"])
+        self.run_profile.assert_awaited_once_with("legacy", force_start=False)
         for day in (-1, 7, True, 1.5):
             with self.assertRaises(ValueError):
                 TimerSlot(weekdays=[day])
@@ -112,14 +125,110 @@ class SchedulerDispatchTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(restarted._dispatches)
         self.run_profile.assert_awaited_once()
 
+    async def test_conflicts_are_durable_and_never_promoted_when_the_winner_fails(self):
+        preflight = Mock(side_effect=FileNotFoundError())
+        scheduler = self.service(preflight=preflight)
+        scheduler.update_config(config(
+            slot("missing", once=True), slot("other", once=True, force_start=True), slot("weekly"), launch=True,
+        ))
+        scheduler._tick(MONDAY)
+        preflight.assert_not_called()
+        on_disk = self.service()
+        self.assertEqual(on_disk.config.revision, 2)  # One atomic change for both disablements.
+        self.assertEqual([s.enabled for s in on_disk.config.slots], [False, False, True])
+        self.assertEqual([h["status"] for h in on_disk.history], ["interrupted", "conflict", "conflict"])
+        self.assertEqual(on_disk._runtime.fired["2026-01-05 08:30"], {0, 1, 2})
+        await self.drain(scheduler)
+        self.assertEqual([h["status"] for h in scheduler.history], ["missing_profile", "conflict", "conflict"])
+        preflight.assert_called_once_with("missing")
+        self.spawn.assert_not_awaited()
+        self.run_profile.assert_not_awaited()
+
+    async def test_new_slot_cannot_win_an_already_claimed_minute_after_restart(self):
+        self.scheduler.update_config(config(slot("first")))
+        self.scheduler._tick(MONDAY)
+        await self.drain(self.scheduler)
+        restarted = self.service()
+        self.assertEqual(restarted.config.revision, 1)  # Runtime-only updates don't invalidate settings.
+        restarted.update_config(config(slot("first"), slot("late", force_start=True)))
+        restarted._tick(MONDAY.replace(second=50))
+        self.assertFalse(restarted._dispatches)
+        self.assertEqual([h["status"] for h in restarted.history], ["conflict", "dispatched"])
+        self.assertEqual(self.service()._runtime.fired["2026-01-05 08:30"], {0, 1})
+        self.run_profile.assert_awaited_once_with("first", force_start=False)
+
+    async def test_stale_and_legacy_clients_cannot_renew_or_reactivate_consumed_once(self):
+        self.assertEqual(self.scheduler.config.revision, 0)
+        first = self.scheduler.update_config(config(slot(once=True, once_at="2099-01-01 08:30")))
+        self.assertEqual((first.revision, first.slots[0].once_at), (1, "2026-01-05 08:30"))
+        with self.assertRaises(SchedulerConflict):
+            self.scheduler.update_config(config(slot(once=True, time="09:00")))
+        self.scheduler._tick(MONDAY)
+        await self.drain(self.scheduler)
+        restarted = self.service()
+        self.assertEqual(restarted.config.revision, 2)
+        previous = self.path.read_bytes()
+        for stale in (first, config(slot(once=True)), config(slot(once=False)), config(), config(TimerSlot())):
+            with self.subTest(stale=stale), self.assertRaises(SchedulerConflict):
+                restarted.update_config(stale)
+        self.assertEqual(self.path.read_bytes(), previous)
+        self.assertFalse(restarted.config.slots[0].enabled)
+        current = restarted.config
+        current.slots[0].enabled = True
+        rearmed = restarted.update_config(current)
+        self.assertEqual((rearmed.revision, rearmed.slots[0].once_at), (3, "2026-01-06 08:30"))
+        restarted._tick(MONDAY)
+        self.assertFalse(restarted._dispatches)
+        self.run_profile.assert_awaited_once()
+
+    async def test_late_save_does_not_move_deadline_and_expiry_alone_survives_rollback(self):
+        self.scheduler.update_config(config(slot(once=True, weekdays=[0])))
+        self.clock.now.return_value = MONDAY + timedelta(minutes=1)
+        edited = config(slot("renamed", once=True, weekdays=[0], once_at="2099-01-01 08:30"))
+        saved = self.scheduler.update_config(edited)
+        self.assertEqual(saved.slots[0].once_at, "2026-01-05 08:30")
+        self.scheduler._tick(self.clock.now.return_value)
+        restarted = self.service()
+        self.assertEqual(restarted.config.revision, 3)
+        self.assertFalse(restarted.config.slots[0].enabled)
+        self.assertEqual(restarted.history[0]["status"], "expired")
+        self.assertEqual(restarted.history[0]["scheduled_at"], "2026-01-05 08:30")
+        self.assertEqual(restarted._runtime.fired, {})
+        restarted._tick(MONDAY)
+        restarted._tick(MONDAY + timedelta(days=7))
+        self.assertFalse(restarted._dispatches)
+        self.assertEqual(len(restarted.history), 1)
+        self.run_profile.assert_not_awaited()
+
+    async def test_legacy_once_needs_review_but_empty_weekdays_remain_inert(self):
+        legacy = {"enabled": True, "time": "08:30", "once": True, "profile_name": "legacy"}
+        self.path.write_text(json.dumps({
+            "enabled": True, "slots": [legacy, {**legacy, "weekdays": []}],
+        }), encoding="utf-8")
+        scheduler = self.service()
+        updated = scheduler.config
+        self.assertEqual(updated.revision, 0)
+        updated.post_action.type = "exit_game"
+        self.assertIsNone(scheduler.update_config(updated).slots[0].once_at)
+        scheduler._tick(MONDAY)
+        self.assertFalse(scheduler._dispatches)
+        restarted = self.service()
+        self.assertEqual(restarted.config.revision, 2)
+        self.assertEqual([s.enabled for s in restarted.config.slots], [False, True])
+        self.assertEqual([h["status"] for h in restarted.history], ["review"])
+        self.assertEqual(restarted._runtime.fired, {})
+        self.run_profile.assert_not_awaited()
+
     async def test_failed_atomic_replace_neither_dispatches_nor_consumes_the_slot(self):
         initial = self.scheduler.update_config(config(slot(once=True)))
         previous = self.path.read_bytes()
         with patch("app.scheduler._replace_with_retry", side_effect=OSError("disk full")):
             with self.assertRaises(OSError):
                 self.scheduler._tick(MONDAY)
+            edited = config(slot("edited"))
+            edited.revision = initial.revision
             with self.assertRaises(OSError):
-                self.scheduler.update_config(config(slot("edited")))
+                self.scheduler.update_config(edited)
         self.assertEqual(self.path.read_bytes(), previous)
         self.assertEqual(list(self.path.parent.iterdir()), [self.path])
         self.assertEqual(self.scheduler.config, initial)
@@ -136,25 +245,21 @@ class SchedulerDispatchTest(unittest.IsolatedAsyncioTestCase):
 
         self.run_profile.side_effect = run
         names = ["ok", "busy", "gone", "blocked", "err", ""]
-        self.scheduler.update_config(config(*(slot(name) for name in names)))
-        self.scheduler._tick(MONDAY)
-        await self.drain(self.scheduler)
-        history = self.scheduler.history
+        await self.run_in_separate_minutes(self.scheduler, names)
+        history = self.scheduler.history[::-1]
         self.assertEqual([entry["status"] for entry in history], [
             "dispatched", "busy", "missing_profile", "policy_rejected", "error", "missing_profile",
         ])
         history[0]["status"] = "changed"
-        self.assertEqual(self.scheduler.history[0]["status"], "dispatched")
+        self.assertEqual(self.scheduler.history[-1]["status"], "dispatched")
         self.assertEqual(self.run_profile.await_count, 5)
 
     async def test_preflight_rejection_precedes_any_host_side_effect(self):
         preflight = Mock(side_effect=[FileNotFoundError(), ValueError()])
         scheduler = self.service(preflight=preflight)
-        scheduler.update_config(config(slot("missing"), slot("forbidden"), launch=True))
-        scheduler._tick(MONDAY)
-        await self.drain(scheduler)
+        await self.run_in_separate_minutes(scheduler, ["missing", "forbidden"], launch=True)
         self.assertEqual(preflight.call_args_list, [call("missing"), call("forbidden")])
-        self.assertEqual([entry["status"] for entry in scheduler.history], ["missing_profile", "policy_rejected"])
+        self.assertEqual([entry["status"] for entry in reversed(scheduler.history)], ["missing_profile", "policy_rejected"])
         self.spawn.assert_not_awaited()
         self.run_profile.assert_not_awaited()
 
@@ -167,11 +272,9 @@ class SchedulerDispatchTest(unittest.IsolatedAsyncioTestCase):
 
         proc.wait = AsyncMock(side_effect=wait)
         self.spawn.side_effect = [ValueError(), FileNotFoundError(), proc]
-        self.scheduler.update_config(config(slot("a"), slot("b"), slot("c"), launch=True))
-        self.scheduler._tick(MONDAY)
-        await self.drain(self.scheduler)
+        await self.run_in_separate_minutes(self.scheduler, ["a", "b", "c"], launch=True)
         proc.wait.assert_awaited_once()
-        self.assertEqual([entry["status"] for entry in self.scheduler.history], [
+        self.assertEqual([entry["status"] for entry in reversed(self.scheduler.history)], [
             "policy_rejected", "launch_failed", "launch_failed",
         ])
         self.run_profile.assert_not_awaited()
@@ -192,11 +295,18 @@ class SchedulerDispatchTest(unittest.IsolatedAsyncioTestCase):
         self.scheduler.update_config(config(slot("slow"), slot("fast", start_emulator=False), launch=True))
         self.scheduler._tick(MONDAY)
         await asyncio.wait_for(waiting.wait(), timeout=2)
-        self.run_profile.assert_awaited_once_with("fast", force_start=False)
+        self.run_profile.assert_not_awaited()
+        self.assertEqual(self.scheduler.history[1]["status"], "conflict")
         updated = self.scheduler.config
         updated.slots[1].time = "08:31"
         self.scheduler.update_config(updated)
         self.scheduler._tick(MONDAY + timedelta(minutes=1))
+        await asyncio.sleep(0)
+        self.run_profile.assert_awaited_once_with("fast", force_start=False)
+        updated = self.scheduler.config
+        updated.slots[1].time = "08:32"
+        self.scheduler.update_config(updated)
+        self.scheduler._tick(MONDAY + timedelta(minutes=2))
         await asyncio.sleep(0)
         self.assertEqual(self.run_profile.await_count, 2)
         await asyncio.wait_for(self.scheduler.stop(), timeout=2)
@@ -204,7 +314,7 @@ class SchedulerDispatchTest(unittest.IsolatedAsyncioTestCase):
         proc.kill.assert_called_once()
         self.assertEqual(proc.returncode, -9)
         self.assertEqual([entry["status"] for entry in self.service().history], [
-            "dispatched", "cancelled", "dispatched",
+            "dispatched", "dispatched", "cancelled", "conflict",
         ])
 
     async def test_history_limit_is_independent_of_current_minute_claims(self):
@@ -213,6 +323,10 @@ class SchedulerDispatchTest(unittest.IsolatedAsyncioTestCase):
         await self.drain(self.scheduler)
         restarted = self.service()
         self.assertEqual(len(restarted.history), 50)
+        self.assertEqual(restarted.history[0]["status"], "dispatched")
+        self.assertTrue(all(entry["status"] == "conflict" for entry in restarted.history[1:]))
+        self.assertEqual(restarted._runtime.fired["2026-01-05 08:30"], set(range(51)))
         restarted._tick(MONDAY.replace(second=50))
         self.assertFalse(restarted._dispatches)
-        self.assertEqual(self.run_profile.await_count, 51)
+        self.assertEqual(restarted.history, self.scheduler.history)
+        self.run_profile.assert_awaited_once_with("0", force_start=False)

@@ -16,6 +16,7 @@ from .execution_ledger import ExecutionLedger
 from .logs import MaaLogService
 from .maa_adapter import _item_id_to_name_map, create_maa_adapter
 from .notifications import NotificationService
+from .queue_preview import require_unattended_queue
 from .runner import MaaRunnerService
 from .run_safety import check_scheduled_profile
 from .remote_control import RemoteControlService
@@ -68,6 +69,11 @@ runner = MaaRunnerService(
 )
 
 
+def _scheduler_preflight(profile_name: str) -> None:
+    profile = profile_store.load(profile_name)
+    require_unattended_queue(profile, runner.preview(profile))
+
+
 async def _scheduler_run_callback(profile_name: str, *, force_start: bool = False) -> None:
     profile = profile_store.load(profile_name)
     check_scheduled_profile(profile)
@@ -75,7 +81,7 @@ async def _scheduler_run_callback(profile_name: str, *, force_start: bool = Fals
 
 
 scheduler = SchedulerService(event_bus, SCHEDULER_CONFIG, run_callback=_scheduler_run_callback,
-                             preflight=lambda name: check_scheduled_profile(profile_store.load(name)))
+                             preflight=_scheduler_preflight)
 remote_service = RemoteControlService(PROJECT_ROOT / "data" / "remote_control.json", profile_store, runner, event_bus)
 update_service = UpdateService(UPDATE_CONFIG, UPDATE_CACHE, runner, event_bus, restart_callback=_schedule_process_restart)
 

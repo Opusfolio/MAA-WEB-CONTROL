@@ -28,11 +28,19 @@ function timerRow(timer, index) {
     </label>
     ${configSelect}
     ${renderTimerWeekdays(timer, index)}
+    ${renderTimerStatus(timer)}
   </div>`;
 }
 
 function timerConfigSelect(timer, index) {
-  return `<select class="timerConfigSelect" data-timer-config="${index}">${configOptions(timer.config)}</select>`;
+  const current = timer.config || "";
+  const names = SETTINGS_STATE.configs;
+  const missing = current && !names.includes(current);
+  return `<select class="timerConfigSelect" data-timer-config="${index}" aria-label="定时 ${index + 1} 配置">
+    <option value=""${current ? "" : " selected"}>未配置</option>
+    ${missing ? `<option value="${escapeHtml(current)}" selected>${escapeHtml(current)}（缺失）</option>` : ""}
+    ${names.map((name) => `<option value="${escapeHtml(name)}"${name === current ? " selected" : ""}>${escapeHtml(name)}</option>`).join("")}
+  </select>`;
 }
 
 function settingsTip(text = "") {

@@ -54,20 +54,43 @@ async function savePostAction(type) {
   // Re-render first so the command/timeout inputs become visible when switching
   // to run_command, then sync with backend.
   renderPostActionControl();
-  state.postAction = normalizePostAction(await api("/api/post-action", {
-    method: "PUT",
-    body: JSON.stringify(state.postAction)
-  }));
-  renderPostActionControl();
+  return savePostActionFull();
 }
+
+let postActionEdit = 0;
 
 async function savePostActionFull() {
   if (isRunnerBusy()) return;
-  state.postAction = normalizePostAction(await api("/api/post-action", {
-    method: "PUT",
-    body: JSON.stringify(state.postAction)
-  }));
-  renderPostActionControl();
+  const edit = ++postActionEdit;
+  const body = JSON.stringify(state.postAction);
+  // This endpoint and the timer form update the same scheduler document.
+  // Queue both on one chain, but never send an entire timer draft here.
+  const save = schedulerSave.then(async () => {
+    if (schedulerEditingBlocked()) throw new Error("请先重新载入定时配置，再修改后置动作。");
+    const revision = schedulerRevision;
+    let next;
+    const action = await api("/api/post-action", {
+      method: "PUT", body, headers: { "X-MAA-Scheduler-Revision": String(revision) }
+    }, response => { next = response.headers.get("X-MAA-Scheduler-Revision"); });
+    if (!schedulerLegacy) {
+      if (schedulerRevision !== revision || next !== String(revision + 1)) {
+        throw new Error("后置动作的保存版本无法核实，请重新载入定时配置。");
+      }
+      schedulerRevision = revision + 1;
+    }
+    if (edit === postActionEdit) {
+      state.postAction = normalizePostAction(action);
+      renderPostActionControl();
+    }
+  });
+  schedulerSave = save.catch(async () => {
+    // A lost PUT response is also ambiguous. Do not let a later timer edit
+    // commit the unsaved action or overwrite another tab using a guessed revision.
+    schedulerConflict = true;
+    if (state.currentView === "settings") renderSettingsView();
+    await loadPostActionConfig();
+  });
+  return save;
 }
 
 function onPostActionChange(event) {

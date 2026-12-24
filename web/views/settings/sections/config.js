@@ -12,6 +12,6 @@ function renderConfigSection() {
       <input data-settings-new-config value="${escapeHtml(SETTINGS_STATE.newConfigName)}" autocomplete="off" aria-label="新配置名称" placeholder="新配置名称" />
       <button type="button" data-settings-add-config>添加</button>
     </div>
-    <button type="button" data-settings-copy-config${isSettingsEditingLocked() ? " disabled" : ""}>将当前配置另存为上面的名称</button>
+    <button type="button" data-settings-copy-config>将当前配置另存为上面的名称</button>
   </div>`;
 }

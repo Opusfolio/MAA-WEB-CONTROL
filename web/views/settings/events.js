@@ -129,8 +129,8 @@ function onSettingsChange(event) {
   if (flag) {
     SETTINGS_STATE[flag.dataset.settingsFlag] = flag.checked;
     persistSettingsState();
-    saveSettingsProfile();
     if (["forceStart", "emulatorLaunchEnabled"].includes(flag.dataset.settingsFlag)) syncTimersToScheduler(flag);
+    else if (flag.dataset.settingsFlag !== "customConfig") saveSettingsProfile();
     renderSettingsView();
     return;
   }
@@ -250,7 +250,7 @@ function updateSettingsField(target, { commit = true } = {}) {
     saveRunnerConfig();
     return true;
   }
-  saveSettingsProfile();
+  if (!field.startsWith("emulatorLaunch")) saveSettingsProfile();
   if (SETTINGS_CONDITIONAL_FIELDS.has(field)) renderSettingsView();
   return true;
 }

@@ -2,7 +2,8 @@ const SETTINGS_STORAGE_KEY = "maa-web.settingsState";
 const SETTINGS_WRITE_SELECTOR = [
   "[data-settings-field]", "[data-settings-flag]", "[data-timer-enabled]", "[data-timer-once]",
   "[data-timer-weekday]", "[data-timer-hour]", "[data-timer-minute]", "[data-timer-config]",
-  "[data-settings-current-config]", "[data-settings-new-config]", "[data-settings-add-config]", "[data-settings-delete-config]"
+  "[data-settings-current-config]", "[data-settings-new-config]", "[data-settings-add-config]", "[data-settings-delete-config]",
+  "[data-settings-copy-config]"
 ].join(", ");
 const TIMER_WEEKDAYS = [0, 1, 2, 3, 4, 5, 6]; // 周一到周日
 const SETTINGS_CONDITIONAL_FIELDS = new Set([
@@ -303,9 +304,15 @@ function syncSettingsEditingLock() {
   const root = $("settingsViewRoot");
   if (!root) return;
   const locked = isSettingsEditingLocked();
+  const schedulerLocked = typeof schedulerEditingBlocked === "function" && schedulerEditingBlocked();
   root.classList.toggle("settingsLocked", locked);
   root.querySelectorAll(SETTINGS_WRITE_SELECTOR).forEach((control) => {
-    setSettingsLockDisabled(control, locked);
+    const data = control.dataset;
+    const schedulerControl = schedulerLocked && (
+      ["forceStart", "emulatorLaunchEnabled"].includes(data.settingsFlag) || data.settingsField?.startsWith("emulatorLaunch") ||
+      Object.keys(data).some((key) => key.startsWith("timer"))
+    );
+    setSettingsLockDisabled(control, locked || schedulerControl);
   });
 }
 

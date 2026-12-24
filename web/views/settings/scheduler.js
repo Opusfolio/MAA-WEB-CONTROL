@@ -1,18 +1,22 @@
 let schedulerHistory = [];
 let schedulerHistoryError = "";
 let schedulerSave = Promise.resolve();
+let schedulerRevision = null; // Only a successful load establishes the initial revision.
+let schedulerLegacy = false;
+let schedulerConflict = false;
+let schedulerRequest = 0;
+const SCHEDULER_CONFLICT_MESSAGE = "定时配置版本冲突，修改未保存。请重新载入定时配置后再编辑。";
 
 function timerWeekdays(timer) {
   return Array.isArray(timer.weekdays) ? TIMER_WEEKDAYS.filter((day) => timer.weekdays.includes(day)) : [...TIMER_WEEKDAYS];
 }
 
-function syncTimersToScheduler(target) {
-  if (typeof api !== "function") return;
-  if (target?.dataset.settingsFlag === "forceStart") {
-    SETTINGS_STATE.timers.forEach((timer) => { timer.forceStart = SETTINGS_STATE.forceStart; });
-  }
-  const enabledIndex = Number(target?.dataset.timerEnabled);
-  const config = {
+function schedulerEditingBlocked() {
+  return schedulerConflict || schedulerRevision === null;
+}
+
+function schedulerPayload() {
+  return {
     slots: SETTINGS_STATE.timers.map((t) => ({
       enabled: t.enabled,
       time: `${String(clampNumber(t.hour, 0, 23, 0)).padStart(2, "0")}:${String(clampNumber(t.minute, 0, 59, 0)).padStart(2, "0")}`,
@@ -29,25 +33,67 @@ function syncTimersToScheduler(target) {
       wait_seconds: clampNumber(SETTINGS_STATE.emulatorLaunchWait, 0, 300, 60)
     }
   };
-  // Serialize quick edits. A tab left open overnight must not rearm a consumed
-  // one-shot when editing another timer or changing emulator settings.
+}
+
+function syncTimersToScheduler(target) {
+  if (typeof api !== "function" || schedulerEditingBlocked()) return schedulerSave;
+  const edit = target?.dataset || {};
+  if (edit.settingsFlag === "forceStart") {
+    SETTINGS_STATE.timers.forEach((timer) => { timer.forceStart = SETTINGS_STATE.forceStart; });
+  }
+  const changed = edit.timerEnabled ?? edit.timerOnce ?? edit.timerWeekday ?? edit.timerHour ?? edit.timerMinute;
+  if (changed !== undefined) SETTINGS_STATE.timers[changed].onceAt = null;
+  const request = ++schedulerRequest;
+  const config = schedulerPayload();
+  const timerInputs = JSON.stringify(SETTINGS_STATE.timers);
   schedulerSave = schedulerSave.then(async () => {
-    if (target?.dataset.timerOnce !== undefined || config.slots.some((slot) => slot.once && slot.enabled)) {
+    if (schedulerConflict) return;
+    // Use the revision of the loaded config or our previous successful write,
+    // never a fresh GET's revision with an older tab's contents.
+    const revision = schedulerRevision;
+    let slots = config.slots;
+    if (schedulerLegacy && (edit.timerOnce !== undefined || slots.some((slot) => slot.once && slot.enabled))) {
+      // Older servers have no revision guard. Only an explicit enable can rearm a consumed slot.
       const current = await api("/api/scheduler");
-      config.slots.forEach((slot, index) => {
+      slots = slots.map((slot, index) => {
         const saved = current.slots[index];
-        if (index !== enabledIndex && saved?.once && !saved.enabled && slot.enabled) {
-          slot.enabled = false;
-          SETTINGS_STATE.timers[index].enabled = false;
-          persistSettingsState();
-          if (state.currentView === "settings") renderSettingsView();
-        }
+        return index !== Number(edit.timerEnabled) && saved?.once && !saved.enabled ? { ...slot, enabled: false } : slot;
       });
     }
-    config.enabled = config.slots.some((slot) => slot.enabled);
-    await api("/api/scheduler", { method: "PUT", body: JSON.stringify(config) });
-  }).catch(showError);
+    const body = JSON.stringify({ ...config, slots, enabled: slots.some((slot) => slot.enabled), revision });
+    const saved = await api("/api/scheduler", { method: "PUT", body });
+    if (Number.isSafeInteger(saved?.revision) && saved.revision > revision) {
+      schedulerRevision = saved.revision;
+      schedulerLegacy = false;
+    }
+    // Input events change local fields before the change event queues the next save.
+    if (request !== schedulerRequest || timerInputs !== JSON.stringify(SETTINGS_STATE.timers)) return;
+    if (!Array.isArray(saved?.slots)) return;
+    let updated = false;
+    saved.slots.forEach((slot, index) => {
+      const timer = SETTINGS_STATE.timers[index];
+      if (timer && syncTimerStatus(timer, saved, slot)) updated = true;
+    });
+    if (updated) {
+      persistSettingsState();
+      if (state.currentView === "settings") renderSettingsView();
+    }
+  }).catch((error) => {
+    if (error?.status !== 409) return showError(error);
+    schedulerConflict = true;
+    if (state.currentView === "settings") renderSettingsView();
+    showError(new Error(SCHEDULER_CONFLICT_MESSAGE));
+  });
   return schedulerSave;
+}
+
+function syncTimerStatus(timer, config, slot) {
+  const enabled = Boolean(config.enabled && slot.enabled);
+  const onceAt = enabled && slot.once && typeof slot.once_at === "string" ? slot.once_at : null;
+  if (timer.enabled === enabled && timer.onceAt === onceAt) return false;
+  timer.enabled = enabled;
+  timer.onceAt = onceAt;
+  return true;
 }
 
 function currentPostActionPayload() {
@@ -61,15 +107,26 @@ function currentPostActionPayload() {
 
 async function loadSchedulerConfig() {
   if (typeof api !== "function") return;
+  const request = ++schedulerRequest;
+  const inputs = () => JSON.stringify([SETTINGS_STATE.timers, SETTINGS_STATE.emulatorLaunchCommand,
+    SETTINGS_STATE.emulatorLaunchWait, currentPostActionPayload()]);
+  const before = inputs();
   await schedulerSave;
-  await loadSchedulerHistory();
+  const loadedRevision = schedulerRevision;
+  await loadSchedulerHistory(request);
   try {
     const config = await api("/api/scheduler");
+    if (request !== schedulerRequest || loadedRevision !== schedulerRevision || before !== inputs()) return;
     if (!config || !Array.isArray(config.slots)) return;
-    SETTINGS_STATE.timers.forEach((timer) => { timer.enabled = false; });
+    const revision = config.revision ?? 0;
+    if (!Number.isSafeInteger(revision) || revision < 0) throw new Error("定时配置版本无效");
+    SETTINGS_STATE.timers.forEach((timer) => {
+      timer.enabled = false;
+      timer.onceAt = null;
+    });
     config.slots.forEach((slot, index) => {
       const timer = SETTINGS_STATE.timers[index] ||= {};
-      timer.enabled = Boolean(config.enabled && slot.enabled);
+      syncTimerStatus(timer, config, slot);
       timer.weekdays = timerWeekdays(slot);
       timer.once = Boolean(slot.once);
       timer.startEmulator = slot.start_emulator !== false;
@@ -93,17 +150,21 @@ async function loadSchedulerConfig() {
         SETTINGS_STATE.emulatorLaunchWait = Math.max(0, Math.min(300, Math.round(el.wait_seconds)));
       }
     }
+    schedulerRevision = revision;
+    schedulerLegacy = config.revision == null;
+    schedulerConflict = false;
     persistSettingsState();
   } catch (e) { showError(e); }
 }
 
-async function loadSchedulerHistory() {
+async function loadSchedulerHistory(request) {
   try {
     const history = await api("/api/scheduler/history");
+    if (request !== schedulerRequest) return;
     schedulerHistory = Array.isArray(history) ? history : [];
     schedulerHistoryError = "";
   } catch (e) {
-    schedulerHistoryError = e.message || "请求错误";
+    if (request === schedulerRequest) schedulerHistoryError = e.message || "请求错误";
   }
 }
 

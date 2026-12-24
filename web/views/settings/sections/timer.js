@@ -2,7 +2,12 @@ function renderTimerSection() {
   const forceStart = SETTINGS_STATE.forceStart;
   const mixed = forceStart && SETTINGS_STATE.timers.some((timer) => timer.forceStart === false);
   return `<div class="timerReplica">
-    <p class="timerHint">全局定时按服务器本地时间执行，错过不补跑。勾选星期决定执行日；仅一次在首次触发后关闭，即使派发失败或任务忙碌。</p>
+    <p class="timerHint">定时按服务器本地时间和勾选的星期执行，错过不补跑。“仅一次”在启用或更改时间、星期时绑定首个匹配日期，普通保存不会延期。到期即停用，忙碌、失败或冲突也不重试；错过即过期，不顺延。</p>
+    <p class="timerHint">同一分钟只尝试派发列表中第一条到期定时，即使未配置或派发失败也不补位。其余记为冲突，不启动模拟器或容器。旧版未绑定日期的单次定时会被停用，请复核后重新启用。</p>
+    ${schedulerEditingBlocked() ? `<div class="timerWarning" role="alert">
+      ${schedulerConflict ? SCHEDULER_CONFLICT_MESSAGE : "尚未载入定时配置。"}
+      <button type="button" class="settingsButtonSmall" data-scheduler-refresh>重新载入</button>
+    </div>` : ""}
     <div class="timerFlags">
       ${settingsCheck("forceStart", "强制定时启动", "切换此项会应用到所有定时。强启会中断当前任务，等待停止后再派发。")}
       ${settingsCheck("customConfig", "显示配置选择", "隐藏选择器不改变定时所用的配置。")}
@@ -28,13 +33,28 @@ function renderTimerWeekdays(timer, index) {
   </div>${!days.length ? `<span class="timerWarning">未选择执行日，不会触发</span>` : ""}`;
 }
 
+function renderTimerStatus(timer) {
+  let html = "";
+  if (timer.enabled && !timer.config) {
+    html += `<span class="timerWarning">未配置，无法派发</span>`;
+  } else if (timer.enabled && !SETTINGS_STATE.configs.includes(timer.config)) {
+    html += `<span class="timerWarning">配置缺失：${escapeHtml(timer.config)}</span>`;
+  }
+  if (timer.once && timer.enabled && timerWeekdays(timer).length) {
+    html += timer.onceAt
+      ? `<span class="timerHint">单次执行</span><time class="timerHint">${escapeHtml(timer.onceAt)}</time>`
+      : `<span class="timerWarning">单次时间待服务器确认</span>`;
+  }
+  return html;
+}
+
 function renderTimerHistory() {
   if (schedulerHistoryError) return `<p class="timerWarning">历史读取失败：${escapeHtml(schedulerHistoryError)}</p>`;
   if (!schedulerHistory.length) return `<p class="timerHint">暂无定时记录</p>`;
   const labels = {
     pending: "待派发", dispatched: "已派发", busy: "任务忙碌", missing_profile: "配置缺失",
     policy_rejected: "策略拒绝", launch_failed: "启动失败", error: "派发异常",
-    cancelled: "已取消", interrupted: "结果未知"
+    cancelled: "已取消", interrupted: "结果未知", conflict: "同分钟冲突", expired: "已过期", review: "待复核"
   };
   return `<ol class="timerHistoryList">${schedulerHistory.map((item) => `<li>
     <time>${escapeHtml(item.scheduled_at)}</time>
