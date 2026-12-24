@@ -6,23 +6,22 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 from uuid import uuid4
 
 from .events import EventBus
 from .infrast_plans import InfrastPlan
-from .models import AppendCall, EventRecord, Profile
 from .queue_rules import game_day, mall_params, selected_plan, userdata_due
-from .resource_paths import resolve_maa_root
+from .resource_paths import normalize_client_type, resolve_maa_root
+from .startup_policy import configured_account
 from .storage import _replace_with_retry
 from .tools_state import record_depot
 
+if TYPE_CHECKING:
+    from .models import AppendCall, EventRecord, Profile
+
 
 MAX_REPORT_SESSIONS = 1000
-
-
-def configured_account(profile: Profile) -> str:
-    return next((str(t.params.get("account_name", t.params.get("account", ""))) for t in profile.tasks if t.type == "StartUp"), "")
 
 
 def profile_identity(profile: Profile) -> str:
@@ -52,7 +51,7 @@ class ExecutionLedger:
                 self._data = loaded
             except (OSError, ValueError, TypeError):
                 self.available = False
-                events.publish(EventRecord.now("ledger.error", "执行记录无法读取，已保留原文件并停用账本功能；普通任务仍可运行。", level="error"))
+                events.emit("ledger.error", "执行记录无法读取，已保留原文件并停用账本功能；普通任务仍可运行。", level="error")
         self._profile: Profile | None = None
         self._run = ""
         self._bindings: dict[int, AppendCall] = {}
@@ -65,10 +64,11 @@ class ExecutionLedger:
         self._pending_fights: dict[int, dict[str, Any]] = {}
         self._sessions: dict[int, dict[str, Any]] = {}
         self._error: str | None = None
+        self._switch_task: str | None = None
         self.account_verified = False
         events.add_listener(self._on_event)
 
-    def begin(self, profile: Profile, *, account_verified: bool = False) -> None:
+    def begin(self, profile: Profile) -> None:
         self._profile = profile.model_copy(deep=True)
         self._run = uuid4().hex
         self._bindings.clear()
@@ -81,9 +81,13 @@ class ExecutionLedger:
         self._pending_fights.clear()
         self._sessions.clear()
         self._error = None
-        self.account_verified = account_verified or not configured_account(profile)
+        self._switch_task = (next(t.id for t in profile.tasks if t.type == "StartUp")
+                             if configured_account(profile) else None)
+        # A successful chain in another run never authorizes this run's records.
+        self.account_verified = self._switch_task is None
 
     def end(self) -> None:
+        self.account_verified = False
         self._profile = None
         self._bindings.clear()
         self._depot_pending.clear()
@@ -91,6 +95,18 @@ class ExecutionLedger:
         self._rotations.clear()
 
     def bind(self, core_id: int, call: AppendCall) -> None:
+        if call.type == "StartUp" and self._switch_task is not None:
+            self.account_verified = False
+            # No delayed receipt or pre-bound work may cross attempt boundaries.
+            self._bindings.clear()
+            self._started.clear()
+            self._succeeded.pop(self._switch_task, None)
+            if call.task_id != self._switch_task:
+                raise RuntimeError("唤醒编号与账本来源不一致。")
+        elif self._switch_task is not None and not self.account_verified:
+            self._rotations.pop(core_id, None)
+            self._bindings.pop(core_id, None)
+            return
         self._bindings[core_id] = call.model_copy(deep=True)
         self._started.discard(core_id)
         self._complete_depots.discard(core_id)
@@ -116,7 +132,7 @@ class ExecutionLedger:
     def stock(self, item_id: str) -> int:
         self.check()
         if not self.account_verified:
-            raise RuntimeError("尚未确认当前登录账号，请先成功运行该配置的启动唤醒，再执行库存保持。")
+            raise RuntimeError("本次未确认账号唤醒链，请将唤醒与库存保持放入同一队列。")
         inventory = self._state().get("inventory", {})
         if not inventory.get("trusted"):
             raise RuntimeError("没有成功识别的可信完整仓库，已停止库存保持。")
@@ -156,6 +172,8 @@ class ExecutionLedger:
         return userdata_due(last, self._day(), interval)
 
     def mark_userdata(self, task_id: str) -> None:
+        if self._switch_task is not None and not self.account_verified:
+            raise RuntimeError("未收到本次换号唤醒成功回执，不能更新识别周期。")
         self._state().setdefault("userdata", {})[task_id] = self._day()
         self._save()
 
@@ -188,16 +206,24 @@ class ExecutionLedger:
         except (OSError, ValueError, TypeError, KeyError) as exc:
             self._error = f"执行记录更新失败：{exc}"
             self._state().setdefault("inventory", {})["trusted"] = False
-            self._events.publish(EventRecord.now("ledger.error", self._error, level="error"))
+            self._events.emit("ledger.error", self._error, level="error")
 
     def _consume(self, raw: dict[str, Any]) -> None:
         outer = raw.get("details")
         if not isinstance(outer, dict):
             return
         core_id = outer.get("taskid")
+        if type(core_id) is not int:
+            return
         call = self._bindings.get(core_id)
         if call is None:
             return
+        if self._switch_task is not None:
+            if call.type == "StartUp":
+                if outer.get("taskchain") != "StartUp":
+                    return
+            elif not self.account_verified:
+                return
         if call.type in ("Mall", "Infrast") and outer.get("taskchain", call.type) != call.type:
             return
         message = raw.get("message")
@@ -211,11 +237,13 @@ class ExecutionLedger:
         what = outer.get("what", "")
         state = self._state()
         changed = False
-        if call.type == "StartUp" and call.params.get("enable", True):
+        if call.type == "StartUp" and call.params.get("enable", True) is True:
             if message == 10001:
                 self.account_verified = False
             elif message == 10002:
-                self.account_verified = str(call.params.get("account_name", "")) == configured_account(self._profile)
+                self.account_verified = (call.params.get("account_name", "") == configured_account(self._profile)
+                                         and (self._switch_task is None or call.params.get("client_type")
+                                              == normalize_client_type(self._profile.adb.client_type)))
         if call.type == "Depot":
             saved = False
             if message == 10001:
@@ -240,18 +268,18 @@ class ExecutionLedger:
                                              state["inventory"]["updated_at"],
                                              item_names=self._item_names() if self._item_names else None)
                     except (OSError, ValueError, KeyError, TypeError):
-                        self._events.publish(EventRecord.now("ledger.error", "仓库历史写入失败，已保留原文件。", level="error"))
+                        self._events.emit("ledger.error", "仓库历史写入失败，已保留原文件。", level="error")
                 changed = True
             elif message in (10000, 10004):
                 self._depot_pending.pop(core_id, None)
                 state["inventory"] = {"trusted": False, "items": {}}
                 changed = True
             if self._tools_root is not None and message in (10000, 10002, 10004):
-                self._events.publish(EventRecord.now(
+                self._events.emit(
                     "maa.tools.depot_saved" if saved else "maa.tools.depot_skipped",
                     "仓库快照已保存。" if saved else "识别未成功、未确认账号或保存失败，保留上次完整识别结果。",
                     level="info" if saved else "warning", detail={"identity": profile_identity(self._profile)},
-                ))
+                )
         if (call.type == "Mall" and message == 20002 and outer.get("subtask") == "ProcessTask"
                 and self.account_verified and call.params.get("enable", True)):
             task = str(detail.get("task", "")).split("@")[-1]
@@ -282,6 +310,8 @@ class ExecutionLedger:
                 state.setdefault("infrast", {}).setdefault(call.task_id, {})[plan.filename] = plan.next_index
                 changed = True
             self._succeeded[call.task_id] = message == 10002 and (call.type != "Depot" or core_id in self._complete_depots)
+            if call.task_id == self._switch_task:
+                self._succeeded[call.task_id] = self.account_verified
             # Terminal events close this binding: no late subtask or duplicate
             # completion may consume another daily allowance or rotation.
             self._started.discard(core_id)

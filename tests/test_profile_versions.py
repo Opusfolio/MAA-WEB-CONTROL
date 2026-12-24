@@ -131,6 +131,22 @@ class BrowserVersionTest(unittest.TestCase):
                                 cwd=Path(__file__).resolve().parents[1], capture_output=True, encoding="utf-8", timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_single_run_keeps_unsaved_login_context_disabled_but_visible_to_server(self):
+        self.run_js(r"""
+          state.profile.tasks.unshift({id:'login',type:'StartUp',enabled:true,params:{account:'draft-only'}});
+          state.profile.tasks.push({id:'extra',type:'Mall',enabled:true,params:{}});
+          state.selectedTask=0;
+          const before=JSON.stringify(state.profile);
+          const start=runTaskOnce(1);
+          assert.equal(requests.length,1);assert.equal(requests[0].path,'/api/run');
+          assert.equal(requests[0].headers['If-Match'],tag(1));
+          const submitted=JSON.parse(requests[0].body).profile;
+          assert.deepEqual(submitted.tasks.map(t=>[t.type,t.enabled]),[['StartUp',false],['Fight',true]]);
+          assert.equal(submitted.tasks[0].params.account,'draft-only');
+          reply(400,{detail:'换号不可跳过'});await start;
+          assert.match(errors[0].message,/换号/);assert.equal(before,JSON.stringify(state.profile));
+        """)
+
     def test_serialize_two_edits_and_do_not_revert_local_draft(self):
         self.run_js(r"""
           state.profile.tasks[0].params.times=2;

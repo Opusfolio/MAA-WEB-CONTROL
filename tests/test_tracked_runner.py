@@ -2,7 +2,7 @@ import asyncio
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from app.events import EventBus
 from app.execution_ledger import ExecutionLedger
@@ -11,11 +11,15 @@ from app.runner import MaaRunnerService
 
 
 class CallbackAdapter:
+    supports_switch_receipts = True
+
     def __init__(self, events):
         self.events = events
         self.calls = []
         self.queue = []
         self.starts = 0
+        self.completed = set()
+        self.batches = []
         self.is_connected = False
         self.task_chain_status = "Completed"
         self.depot_ok = True
@@ -34,10 +38,18 @@ class CallbackAdapter:
         return core_id
 
     def emit(self, message, core_id, **outer):
+        if message == 10002:
+            self.completed.add(core_id)
+        outer.setdefault("taskchain", self.calls[core_id - 1].type)
         self.events.publish(EventRecord.now("maa.callback", "", detail={"message": message, "details": {"taskid": core_id, **outer}}))
+
+    def task_completed(self, task_id):
+        return task_id in self.completed
 
     async def start(self, wait=True):
         self.starts += 1
+        self.completed.clear()
+        self.batches.append([call.type for _, call in self.queue])
         self.task_chain_status = "Completed"
         for core_id, call in self.queue:
             self.emit(10001, core_id)
@@ -212,11 +224,49 @@ class TrackedRunnerTest(unittest.IsolatedAsyncioTestCase):
         await self.run_profile([TaskDefinition(id="data", type="UserDataUpdate", params={"trigger_interval": "Daily"})])
         self.assertNotIn("data", self.ledger.snapshot(Profile(name="daily")).get("userdata", {}))
 
-    async def test_single_task_context_uses_full_profile_identity(self):
+    async def test_single_task_cannot_borrow_login_from_full_profile_or_previous_run(self):
         full = Profile(name="daily", tasks=[TaskDefinition(id="startup", type="StartUp", params={"account_name": "named-account"}), TaskDefinition(id="fight", type="Fight", params={"stage": "1-7"})])
         single = full.model_copy(deep=True)
         single.tasks = [single.tasks[-1]]
-        await self.runner.run(single, context_profile=full)
-        await self.runner.wait_for_completion()
+        with self.assertRaisesRegex(ValueError, "换号"):
+            await self.runner.run(single, context_profile=full)
+        with self.assertRaisesRegex(ValueError, "来源"):
+            await self.runner.run(full, context_profile=single)
+        self.assertFalse(self.adapter.is_connected)
+        self.assertFalse(self.ledger.path.exists())
+        self.runner._execute_post_action = AsyncMock()
+        await self.runner.run(full)
+        status = await self.runner.wait_for_completion()
+        self.assertEqual((status.state, status.total_tasks, status.appended_tasks), ("Completed", 2, 2))
+        self.assertEqual(self.adapter.batches, [["StartUp"], ["Fight"]])
+        self.runner._execute_post_action.assert_awaited_once()
+        self.assertFalse(self.ledger.account_verified)
+        with self.assertRaisesRegex(ValueError, "换号"):
+            await self.runner.run(single, context_profile=full)
+        for target in (full, None):
+            with self.assertRaisesRegex(ValueError, "换号"):
+                await self.runner.run_external(target, AppendCall(type="Depot", task_id="tool", params={}))
         self.assertEqual(len(self.ledger.snapshot(full)["reports"]), 1)
-        self.assertEqual([call.type for call in self.adapter.calls], ["Fight"])
+        self.assertEqual(self.ledger.snapshot(single), {})
+        self.assertEqual([call.type for call in self.adapter.calls], ["StartUp", "Fight"])
+
+    async def test_switch_only_and_dynamically_skipped_rest_do_not_invoke_post_action(self):
+        self.runner._execute_post_action = AsyncMock()
+        wake = TaskDefinition(id="w", type="StartUp", params={"account": "test"})
+        for tasks in ([wake], [wake, self.inventory_task(skip_during_activity=True)]):
+            with patch("app.runner.inventory_context", return_value={**CONTEXT, "activity_open": True}):
+                await self.runner.run(Profile(name="daily", tasks=tasks))
+                self.assertEqual((await self.runner.wait_for_completion()).state, "Completed")
+        self.assertEqual(self.adapter.batches, [["StartUp"], ["StartUp"]])
+        self.runner._execute_post_action.assert_not_awaited()
+
+    async def test_success_claim_without_ledger_callback_stops_before_real_work(self):
+        self.adapter.emit = lambda *_args, **_kw: None
+        self.adapter.task_completed = lambda key: True
+        self.runner._execute_post_action = AsyncMock()
+        status = await self.run_profile([TaskDefinition(id="w", type="StartUp", params={"account": "test"}),
+                                         TaskDefinition(id="a", type="Award")])
+        self.assertEqual(status.state, "Failed")
+        self.assertEqual(self.runner.status().review["reason"], "missing_receipt")
+        self.assertEqual(self.adapter.batches, [["StartUp"]])
+        self.runner._execute_post_action.assert_not_awaited()

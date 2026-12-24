@@ -1,6 +1,8 @@
 import asyncio
+import tempfile
 import unittest
-from unittest.mock import patch
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 from app.events import EventBus
 from app.models import Profile, TaskDefinition
@@ -15,6 +17,8 @@ def profile():
 
 
 class SimulatedUpdate(DryRunMaaAdapter):
+    supports_switch_receipts = True
+
     def __init__(self):
         super().__init__()
         self.waiting = asyncio.Event()
@@ -22,6 +26,11 @@ class SimulatedUpdate(DryRunMaaAdapter):
         self.receipt = 1
         self.calls = []
         self.modes = []
+        self.outcome = "Completed"
+
+    @property
+    def task_chain_status(self):
+        return self.outcome
 
     async def connect_for_game_update(self, profile):
         self.modes.append("update")
@@ -62,6 +71,46 @@ class ResourceUpdateRunnerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.runner.wait_for_completion()).state, "Completed")
         self.assertEqual(self.adapter.modes, ["update", "normal"])
         self.assertEqual([c.type for c in self.adapter.calls], ["StartUp", "Award"])
+
+    async def test_switch_without_update_keeps_handle_and_sends_only_canonical_target(self):
+        p = profile()
+        p.tasks[0].params = {"account": "demo", "switch_account": True}
+        await self.runner.run(p)
+        await asyncio.wait_for(self.adapter.waiting.wait(), 1)
+        self.assertEqual([c.type for c in self.adapter.calls], ["StartUp"])
+        self.assertEqual(self.adapter.calls[0].params, {"account_name": "demo", "client_type": "Official", "enable": True})
+        self.adapter.resume.set()
+        self.assertEqual((await self.runner.wait_for_completion()).state, "Completed")
+        self.assertEqual([c.type for c in self.adapter.calls], ["StartUp", "Award"])
+        self.assertEqual(self.adapter.modes, ["normal"])
+        self.assertEqual(p.tasks[0].params, {"account": "demo", "switch_account": True})
+
+    async def test_failed_switch_does_not_consume_legacy_interval_or_post_action(self):
+        state = Path(self.enterContext(tempfile.TemporaryDirectory())) / "interval.json"
+        self.runner = MaaRunnerService(self.adapter, EventBus(), sleep=lambda _: None, userdata_state_path=state)
+        self.runner._execute_post_action = AsyncMock()
+        p = profile()
+        p.tasks[0].params = {"account_name": "demo", "startup_retry_times": 2}
+        p.tasks.append(TaskDefinition(id="u", type="UserDataUpdate", params={"trigger_interval": "Daily"}))
+        self.adapter.outcome = "Failed"
+        self.adapter.resume.set()
+        await self.runner.run(p)
+        self.assertEqual((await self.runner.wait_for_completion()).state, "Failed")
+        self.assertEqual([c.type for c in self.adapter.calls], ["StartUp", "StartUp"])
+        self.assertFalse(self.runner.guard.blocked)
+        self.assertFalse(state.exists())
+        self.runner._execute_post_action.assert_not_awaited()
+
+    async def test_dry_run_does_not_impersonate_switch_receipt(self):
+        p = profile()
+        p.tasks[0].params = {"account": "demo"}
+        runner = MaaRunnerService(DryRunMaaAdapter(), EventBus())
+        self.assertIn("模拟", runner.preview(p)["blocker"])
+        with self.assertRaisesRegex(ValueError, "模拟"):
+            await runner.run(p)
+        self.assertFalse(runner.is_running())
+        self.assertFalse(runner.adapter.is_connected)
+        self.assertFalse(runner.guard.blocked)
 
     async def test_all_tasks_completed_without_specific_receipt_is_insufficient(self):
         self.adapter.receipt = 42

@@ -75,6 +75,31 @@ class PreviewEndpointTest(unittest.TestCase):
             self.assertIn("u:depot", response.text)
         self.assertEqual(before, self.files())
 
+    def test_skipped_or_replaced_named_wake_is_rejected_before_approval_or_connect(self):
+        self.open_app()
+        before = self.files()
+        for params in (None, {}, {"account_name": ""}, {"account": "private-other"}, "change_device"):
+            draft = self.profile.model_dump()
+            if params is None:
+                draft["tasks"].pop(0)
+            elif params == "change_device":
+                draft["adb"]["address"] = "private-different"
+            else:
+                draft["tasks"][0]["params"] = params
+            for path in ("/api/queue/preview", "/api/run"):
+                response = self.client.post(path, json={"profile": draft})
+                self.assertEqual(response.status_code, 400, response.text)
+                self.assertNotIn("private-", response.text)
+        for url, body in (("/api/copilot/start", {"name": "test", "filename": "fake.json"}),
+                          ("/api/tools/run", {"tool": "depot"})):
+            for selection in ({}, {"profile_name": "daily"}):
+                response = self.client.post(url, json={**body, **selection})
+                self.assertEqual(response.status_code, 400, response.text)
+                self.assertNotIn("private-", response.text)
+        self.assertEqual(before, self.files())
+        self.runner.adapter.connect.assert_not_awaited()
+        self.runner._approvals.check.assert_not_called()
+
     @patch.dict("os.environ", MAA_WEB_ALLOW_ARBITRARY_SHELL="0")
     def test_invalid_targets_protected_fields_and_host_command(self):
         self.open_app()
@@ -130,7 +155,8 @@ class ManualQueueApiTests(unittest.TestCase):
         self.assertEqual(self.start(result["plan_id"]).status_code, 200)
         self.assertEqual(self.start(result["plan_id"]).status_code, 409)
         self.runner._run_profile.assert_awaited_once()
-        submitted, calls, action = self.runner._run_profile.await_args.args
+        submitted, plan, action = self.runner._run_profile.await_args.args
+        calls = plan.calls
         self.assertFalse(submitted.tasks[0].enabled)
         self.assertEqual([c.task_id for c in calls], ["fight"])
         self.assertEqual((calls[0].params["times"], calls[0].params["medicine"], calls[0].params["stone"]), (2, 0, 0))

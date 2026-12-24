@@ -597,6 +597,54 @@ async function exercise() {
   await flushProfileSave();
   if (state.profile.hidden_builtins.length || JSON.stringify(state.profile.tasks)!==oldTasks) throw Error('Task list not restored');
   await inspect('undo built-in');
+  click('[data-task-select="0"]');
+  click('[data-setting-mode="general"]');
+  const beforeSwitch = JSON.stringify(state.profile);
+  const account = () => document.querySelector('#paramAccount');
+  const reveal = '[data-startup-account="reveal"]', clear = '[data-startup-account="clear"]';
+  const setValue = (element, value) => {
+    element.value=value;
+    if (element.value!==value) throw Error('Missing option '+value);
+    element.dispatchEvent(new Event('change',{bubbles:true}));
+  };
+  const fake = 'private-login-<img src="unexpected">';
+  if (account().type!=='password' || account().readOnly) throw Error('Login fragment not masked');
+  if (document.querySelector('#start_game_enabled').checked) throw Error('Absent startup flag must reflect native default');
+  setValue(account(),fake);
+  const v = profileEditVersion;
+  click(reveal);
+  if (account().type!=='text' || account().value!==fake || document.querySelector(reveal).getAttribute('aria-pressed')!=='true' ||
+      v!==profileEditVersion || Object.keys(state.profile.tasks[0].params).join(',')!=='account') throw Error('Reveal wrote unrelated settings');
+  click('details.startupSwitchHelp summary');
+  await inspect('switch help');
+  click('[data-setting-mode="advanced"]');
+  if (account() || document.querySelector('#taskEditor').textContent.includes('private-login-')) throw Error('Advanced mode leaked login');
+  click('[data-setting-mode="general"]');
+  if (account().type!=='password' || account().value!==fake || document.querySelector('#taskEditor img')) throw Error('Switch field lost masking or escaping');
+  const server=document.querySelector('#paramClientType');
+  setValue(server,'txwy');
+  if (!document.querySelector('#auto_update_game').disabled || account().readOnly || state.profile.adb.client_type!=='txwy') throw Error('Traditional client gate');
+  setValue(server,'YoStarJP');
+  if (!account().readOnly || account().value!==fake || state.profile.tasks[0].params.account!==fake) throw Error('Unsupported server lost login');
+  await inspect('switch unsupported');
+  let approvals=0;
+  try {
+    window.confirm=message=>{
+      if (message.includes('private-login-')) throw Error('Secret in login confirmation');
+      return ++approvals===2;
+    };
+    click(clear);
+    if (state.profile.tasks[0].params.account!==fake) throw Error('Cancelled clear lost login');
+    click(clear);
+  } finally { window.confirm=originalConfirm; }
+  if (approvals!==2 || account().value || account().type!=='password' || document.activeElement!==account() ||
+      state.profile.tasks[0].params.account!=='' || JSON.stringify(state.logs).includes('private-login-')) throw Error('Clear failed or fragment exposed');
+  await inspect('switch cleared');
+  cancelProfileTimers();
+  if (profileSession.pending) await profileSession.pending;
+  state.profile=JSON.parse(beforeSwitch);
+  syncSettingsFromProfile();renderEditor();
+  await flushProfileSave();
   for (const log of state.logs) if (log.level === 'error') issues.push(log.message);
   return {viewport:[innerWidth,innerHeight],checks,hits,issues:[...new Set(issues)].slice(0,18)};
 }

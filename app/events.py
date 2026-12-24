@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
-from typing import Callable
+from typing import TYPE_CHECKING, Any, Callable
 
-from .models import EventRecord
+if TYPE_CHECKING:
+    from .models import EventRecord
 
 
 class EventBus:
@@ -19,6 +20,11 @@ class EventBus:
             queue.put_nowait(event)
         for listener in self._listeners:
             listener(event)
+
+    def emit(self, event_type: str, message: str, **kwargs: Any) -> None:
+        from .models import EventRecord
+
+        self.publish(EventRecord.now(event_type, message, **kwargs))
 
     def add_listener(self, listener: Callable[[EventRecord], None]) -> None:
         self._listeners.append(listener)
@@ -35,4 +41,3 @@ class EventBus:
 
     def remove_subscriber(self, queue: asyncio.Queue[EventRecord]) -> None:
         self._subscribers.discard(queue)
-

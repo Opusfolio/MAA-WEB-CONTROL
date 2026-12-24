@@ -725,6 +725,18 @@ input[type="checkbox"] {
   border-radius: 0 4px 4px 0;
 }
 
+.startupAccount {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 6px;
+}
+
+.startupAccount #paramAccount { min-width: 0; width: 100%; }
+.startupAccount button { min-width: 44px; }
+.startupSwitchHelp { color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
+.startupSwitchHelp summary { color: var(--info-fg); cursor: pointer; }
+.startupSwitchHelp p { margin-top: 6px; }
+
 .timeRow {
   display: grid;
   grid-template-columns: 50px 16px 50px;

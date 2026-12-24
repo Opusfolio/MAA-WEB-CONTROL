@@ -11,6 +11,7 @@ from .inventory import CORE_UNLIMITED_TIMES
 from .options import CLIENT_TIMEZONE_OFFSETS, YJ_DAY_START_HOUR
 from .profile_metadata import task_step_ids
 from .resource_paths import normalize_client_type
+from .startup_policy import validate_switch, validate_switch_calls
 
 if TYPE_CHECKING:
     from .models import AppendCall, Profile
@@ -28,6 +29,9 @@ def validate_queue_source(profile: Profile) -> None:
     validate_adb_path(profile.adb.adb_path)
     if normalize_client_type(profile.adb.client_type) not in CLIENT_TIMEZONE_OFFSETS:
         raise ValueError("连接区服无法识别，请先检查客户端设置。")
+    first = next((t for t in profile.tasks if t.enabled), None)
+    validate_switch(((t.enabled, t is first, t.params) for t in profile.tasks if t.type == "StartUp"),
+                    profile.adb.client_type)
     # An expanded id must never be mistaken for a different task's receipt.
     occupied: set[str] = set()
     for task in profile.tasks:
@@ -40,6 +44,7 @@ def validate_queue_source(profile: Profile) -> None:
 
 
 def validate_compiled_calls(profile: Profile, calls: list[AppendCall], *, has_ledger: bool) -> None:
+    validate_switch_calls(profile, calls)
     for index, call in enumerate(calls):
         p = call.params
         if not has_ledger and (

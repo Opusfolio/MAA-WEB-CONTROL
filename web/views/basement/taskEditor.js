@@ -126,6 +126,8 @@ function onTaskEditorClick(event) {
     event.preventDefault();
     return;
   }
+  const accountAction = event.target.closest("[data-startup-account]");
+  if (accountAction && selectedTask()?.type === "StartUp") return editStartUpAccount(accountAction);
   const dropButton = event.target.closest("[data-drop-action]");
   const weekButton = event.target.closest("[data-fight-week]");
   if (dropButton || weekButton) {

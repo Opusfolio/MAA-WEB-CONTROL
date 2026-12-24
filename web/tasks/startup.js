@@ -2,22 +2,92 @@ function supportsGameUpdate(clientType) {
   return ["Official", "Bilibili"].includes(canonicalClientType(clientType));
 }
 
+function supportsAccountSwitch(clientType) {
+  return ["Official", "Bilibili", "txwy"].includes(canonicalClientType(clientType));
+}
+
+function startUpAccount(p) {
+  // An explicitly empty account_name must never revive a legacy account.
+  if (Object.hasOwn(p, "account_name")) return p.account_name;
+  return Object.hasOwn(p, "account") ? p.account : "";
+}
+
+function startUpAccountPatch(previous, value) {
+  const patch = {};
+  if (Object.hasOwn(previous, "account_name")) patch.account_name = value;
+  if (Object.hasOwn(previous, "account") || !Object.hasOwn(previous, "account_name")) patch.account = value;
+  if (!value && Object.hasOwn(previous, "switch_account")) patch.switch_account = false;
+  return patch;
+}
+
+function startUpSwitchNote(p, client, profileClient) {
+  if (!supportsAccountSwitch(client)) return "本控制台暂未开放此区服换号。如有旧片段，请清空或核对区服。";
+  if (profileClient && client !== canonicalClientType(profileClient)) return "唤醒区服与当前配置不一致，请先核对下方客户端类型。";
+  const account = startUpAccount(p);
+  if (typeof account !== "string" || (!account && p.switch_account)) return "旧换号设置无效，请填入唯一片段或点击清空。";
+  return "换号时须勾选「开始唤醒」，并将它排在所有有效任务之首。留空不换号。";
+}
+
 function renderStartUpGeneral(p, escapeHtml) {
-  const client = canonicalClientType(p.client_type || activeClientType());
+  const profileClient = typeof state !== "undefined" && state.profile?.adb?.client_type;
+  const client = canonicalClientType(p.client_type || profileClient || activeClientType());
+  const account = startUpAccount(p);
   const supported = supportsGameUpdate(client);
   const updateTip = "仅限官服、B 服，且「开始唤醒」须为首项。识别到强制资源包更新时自动确认并等待下载，不检查 Wi-Fi，可能消耗移动流量。";
   return `
     <div class="maaParams wideForm">
-      <span>账号切换${hint("需要切换至的账号，留空以禁用。输入登录界面显示的内容，如 123****4567，可输入 123****4567、4567 或 23****45。仅支持官服、B服，不支持登录账号。", escapeHtml)}</span><input id="paramAccount" class="accountInput" value="${escapeHtml(p.account_name ?? p.account ?? "")}" placeholder="留空则不切换账号" />
+      <label for="paramAccount">切换已登录账号 · 登录名唯一片段</label>
+      <div class="startupAccount">
+        <input id="paramAccount" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"
+          aria-describedby="startupSwitchNote" value="${escapeHtml(typeof account === "string" ? account : "")}" placeholder="留空不换号"${supportsAccountSwitch(client) ? "" : " readonly"} />
+        <button type="button" data-startup-account="reveal" aria-controls="paramAccount" aria-pressed="false">查看</button>
+        <button type="button" data-startup-account="clear" aria-controls="paramAccount">清空</button>
+      </div>
+      <p id="startupSwitchNote" class="startupSwitchHelp" role="status">${startUpSwitchNote(p, client, profileClient)}</p>
+      <details class="startupSwitchHelp">
+        <summary>换号规则与示例</summary>
+        <p>本控制台目前开放官服、B服、繁中服。官服可填手机号尾号，B服可填昵称片段，繁中服建议填不含星号的邮箱片段。片段保存在配置中，遮罩只隐藏屏幕显示。不要输入密码。</p>
+        <p>区服跟随配置。换号时，单项运行、从此处运行和远控都不能跳过唤醒。仅需换号时，在此任务的「更多」里选「单次运行」。</p>
+        <p>唤醒重试耗尽后不再继续。成功只表示核心唤醒链完成，不代表已核验实际登录账号。独立工具和作业不能沿用上次唤醒结果。</p>
+      </details>
       ${checkRow("auto_update_game", `自动更新游戏资源包（官服、B 服）${hint(updateTip, escapeHtml)}`, supported && p.auto_update_game === true, "", !supported)}
       <strong class="sectionTitle">以下选项为多任务共用</strong>
-      ${checkRow("start_game_enabled", "是否启动客户端", p.start_game_enabled ?? true)}
-      <span>客户端类型</span><select id="paramClientType">${selectOptions(clientTypeOptionsList(), client, escapeHtml)}</select>
+      ${checkRow("start_game_enabled", "是否启动客户端", p.start_game_enabled ?? false)}
+      <label for="paramClientType">客户端类型（与当前配置同步）</label><select id="paramClientType">${selectOptions(clientTypeOptionsList(), client, escapeHtml)}</select>
       ${unsupportedLine("自动检测连接", "已改到「设置 → 连接设置 → 自动检测连接」按钮，那里会真正扫描 adb 设备。")}
       <span>连接配置</span><select id="paramConnection">${selectOptions(CONNECTION_PRESETS, p.connection || "雷电模拟器", escapeHtml)}</select>
       <span>触控模式</span><select id="paramTouchMode">${selectOptions(TOUCH_MODES, p.touch_mode, escapeHtml)}</select>
     </div>
   `;
+}
+
+function editStartUpAccount(button) {
+  const input = $("paramAccount");
+  const task = selectedTask();
+  if (!input || task?.type !== "StartUp" || isProfileEditingLocked()) return;
+  if (button.dataset.startupAccount === "reveal") {
+    const reveal = input.type === "password";
+    input.type = reveal ? "text" : "password";
+    button.textContent = reveal ? "隐藏" : "查看";
+    button.setAttribute("aria-pressed", String(reveal));
+    return;
+  }
+  if (button.dataset.startupAccount !== "clear") return;
+  const previous = task.params;
+  if (!input.value && startUpAccount(previous) === "" && !previous.account && !previous.switch_account) return;
+  if (!window.confirm("清空换号片段并自动保存？之后跟随配置的任务将不再要求换号，请核对当前登录账号。")) return;
+  try {
+    collectTaskForm();
+  } catch (error) {
+    showError(error);
+    return;
+  }
+  // The visible field may already be empty with stale aliases or a legacy flag.
+  Object.assign(task.params, startUpAccountPatch(task.params, ""));
+  renderEditor();
+  renderTasks();
+  scheduleSave();
+  $("paramAccount").focus();
 }
 
 function renderStartUpAdvanced(p, escapeHtml) {
@@ -40,22 +110,46 @@ function renderStartUpAdvanced(p, escapeHtml) {
 
 function collectStartUpParams(previous = {}) {
   const params = {};
-  addValue(params, "account", "paramAccount", "");
-  if (Object.hasOwn(previous, "account_name") && Object.hasOwn(params, "account")) params.account_name = params.account;
-  addValue(params, "client_type", "paramClientType", "Official");
-  addValue(params, "connection", "paramConnection", "雷电模拟器");
-  addValue(params, "touch_mode", "paramTouchMode", "Minitouch（默认）");
-  addBool(params, "start_game_enabled", "start_game_enabled");
+  const profileClient = typeof state !== "undefined" && state.profile?.adb?.client_type;
+  const originalClient = canonicalClientType(previous.client_type || profileClient || activeClientType());
+  const client = canonicalClientType(valueOf("paramClientType", originalClient));
+  if (client !== originalClient) params.client_type = client;
+  const input = $("paramAccount");
+  const account = startUpAccount(previous);
+  if (input) {
+    input.readOnly = !supportsAccountSwitch(client);
+    if (input.value !== (typeof account === "string" ? account.replace(/[\r\n]/g, "") : "")) {
+      Object.assign(params, startUpAccountPatch(previous, input.value.trim()));
+    }
+    const note = $("startupSwitchNote");
+    if (note) note.textContent = startUpSwitchNote({ ...previous, ...params }, client, params.client_type || profileClient);
+  }
   const update = $("auto_update_game");
   if (update) {
-    update.disabled = !supportsGameUpdate(params.client_type);
+    update.disabled = !supportsGameUpdate(client);
     if (update.disabled) update.checked = false;
-    params.auto_update_game = update.checked === true;
+    if (params.client_type || update.checked !== (supportsGameUpdate(originalClient) && previous.auto_update_game === true)) {
+      params.auto_update_game = update.checked === true;
+    }
   }
-  addNumber(params, "startup_retry_times", "paramStartupRetryTimes", 1);
-  addValue(params, "startup_retry_command_a", "paramStartupRetryCommandA", "");
-  addNumber(params, "startup_retry_wait_a_seconds", "paramStartupRetryWaitA", 60);
-  addValue(params, "startup_retry_command_b", "paramStartupRetryCommandB", "");
-  addNumber(params, "startup_retry_wait_b_seconds", "paramStartupRetryWaitB", 60);
+  // Editing the account must not materialize unrelated connection or retry
+  // defaults, trim old commands or change touch mode on an existing profile.
+  const start = $("start_game_enabled");
+  if (start && start.checked !== Boolean(previous.start_game_enabled)) params.start_game_enabled = start.checked;
+  for (const [key, id, fallback] of [
+    ["connection", "paramConnection", "雷电模拟器"], ["touch_mode", "paramTouchMode", TOUCH_MODES[0]],
+    ["startup_retry_times", "paramStartupRetryTimes", 1],
+    ["startup_retry_command_a", "paramStartupRetryCommandA", ""], ["startup_retry_wait_a_seconds", "paramStartupRetryWaitA", 60],
+    ["startup_retry_command_b", "paramStartupRetryCommandB", ""], ["startup_retry_wait_b_seconds", "paramStartupRetryWaitB", 60]
+  ]) {
+    const field = $(id);
+    if (!field) continue;
+    if (typeof fallback === "number") {
+      const value = numberInput(id, fallback);
+      if (value !== numberValue(previous[key], fallback)) params[key] = value;
+    } else if (field.value !== String(previous[key] || fallback).replace(/[\r\n]/g, "")) {
+      params[key] = field.value.trim();
+    }
+  }
   return params;
 }

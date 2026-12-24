@@ -11,6 +11,7 @@ from .queue_rules import (
 )
 from .resource_paths import normalize_client_type
 from .run_safety import check_scheduled_profile, risk_reasons
+from .startup_policy import allow_post_action, switching
 
 if TYPE_CHECKING:
     from .models import AppendCall, PostAction, Profile
@@ -27,6 +28,8 @@ POST_ACTIONS = {
 def require_unattended_queue(profile: Profile, preview: dict[str, Any]) -> None:
     """Before any scheduled host command, not instead of final run validation."""
     check_scheduled_profile(profile)
+    if preview.get("blocker"):
+        raise ValueError(preview["blocker"])
     if preview["risks"]:
         raise ValueError("队列包含需手动确认的操作，已阻止定时派发。")
     if not any(row["status"] in ("ready", "conditional") for row in preview["rows"]):
@@ -121,7 +124,7 @@ def _describe(call: AppendCall, state: dict, day: str, root: Path, now: datetime
     if kind == "StartUp":
         parts = ["启动唤醒"]
         if p.get("account_name"):
-            parts.append("指定账号，未验证登录状态")
+            parts.append("指定账号，须本次唤醒链成功才继续，未验证登录状态")
         if p.get("auto_update_game") is True:
             parts.append("允许游戏内资源下载")
         if p.get("startup_retry_command_a") or p.get("startup_retry_command_b"):
@@ -173,7 +176,16 @@ def queue_preview(profile: Profile, calls: list[AppendCall], *, state: dict, sou
         warnings.append("临期药按期限使用，不受普通药剂数量限制。")
     if budget["shopping"]:
         warnings.append("信用点实际支出取决于商店、折扣和余额，无法离线计算金额。")
-    if post_action.type != "none":
+    action = post_action.type
+    if switching(calls):
+        warnings.append("只检查本次换号唤醒链的回执，不验证游戏内实际账号。请确认登录名片段唯一。")
+        if (not any(row["type"] != "StartUp" and row["status"] != "skipped" for row in rows)
+                or not allow_post_action(calls, "Completed", stopped=False, errors=False)):
+            action = "none"
+            warnings.append("仅换号唤醒，不执行全局后置动作。")
+        elif action != "none":
+            warnings.append("换号队列仅在后续任务也顺利完成时执行后置动作。")
+    elif action != "none":
         warnings.append("已设置全局后置动作，停止或失败后也可能触发，请在启动前核对。")
     return dict(client_type=client, game_day=day, rows=rows, warnings=list(dict.fromkeys(warnings)),
-                risks=risks, budget=budget, post_action=POST_ACTIONS[post_action.type])
+                risks=risks, budget=budget, post_action=POST_ACTIONS[action])

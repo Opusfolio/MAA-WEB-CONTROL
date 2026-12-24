@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 
 from .schedule_snapshots import snapshot_identity_changed, validate_candidate
+from .startup_policy import validate_switch
 
 
 class ManualQueueError(ValueError):
@@ -105,24 +106,6 @@ def _parameters(task: dict, edit: dict, notes: list[str]) -> None:
             notes.append(f"按普通连战计算为 {times // series} 整轮，余 {times % series} 次")
 
 
-def _check_switch(tasks: list[dict], first_selected: dict) -> None:
-    wakeups = [task for task in tasks if task["type"] == "StartUp"]
-    active = sum(task["enabled"] for task in wakeups)
-    for index, task in enumerate(wakeups):
-        # The first row defines the ledger account regardless of its switch.
-        # Later disabled wake-ups neither affect that identity nor run.
-        if index and not task["enabled"]:
-            continue
-        params = task.get("params", {})
-        account = params.get("account_name", params.get("account", ""))
-        if type(account) is not str or (account and not account.strip()):
-            raise ManualQueueError("唤醒账号格式无效，请先检查配置。")
-        if params.get("switch_account") and not account:
-            raise ManualQueueError("切换账号缺少目标，请先检查开始唤醒设置。")
-        if account and (index or task is not first_selected or active != 1 or params.get("enable", True) is not True):
-            raise ManualQueueError("配置了切换账号，须将对应的开始唤醒作为本次首项启用，不能跳过或重复唤醒。")
-
-
 def prepare_manual(source: dict, baseline: dict, scope: str, anchor: str | None,
                    overrides: list[dict]) -> tuple[dict, list[str]]:
     """Apply only in-scope overrides, validating even those outside this run."""
@@ -171,5 +154,9 @@ def prepare_manual(source: dict, baseline: dict, scope: str, anchor: str | None,
             changes.append(f"第 {index + 1} 项：{'，'.join(notes)}。")
     if first_selected is None:
         raise ManualQueueError("本次范围内没有启用的任务。")
-    _check_switch(tasks, first_selected)
+    try:
+        validate_switch(((t["enabled"], t is first_selected, t.get("params", {}))
+                         for t in tasks if t["type"] == "StartUp"), result.get("adb", {}).get("client_type", "Official"))
+    except ValueError as exc:
+        raise ManualQueueError(str(exc)) from exc
     return result, changes

@@ -27,8 +27,11 @@ class ExecutionLedgerTest(unittest.TestCase):
         }))
 
     def start(self, kind, core_id=1, **params):
-        self.ledger.bind(core_id, AppendCall(task_id=f"test-{core_id}", type=kind, params=params))
-        self.emit(10001, core_id)
+        key = "startup" if kind == "StartUp" else f"test-{core_id}"
+        if kind == "StartUp":
+            params.setdefault("client_type", "Official")
+        self.ledger.bind(core_id, AppendCall(task_id=key, type=kind, params=params))
+        self.emit(10001, core_id, taskchain=kind)
 
     def depot(self, core_id=1, items=None, terminal=10002):
         self.start("Depot", core_id)
@@ -96,7 +99,7 @@ class ExecutionLedgerTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "账号"):
             self.ledger.stock("30011")
         self.start("StartUp", 2, account_name="account-a")
-        self.emit(10002, 2)
+        self.emit(10002, 2, taskchain="StartUp")
         self.depot(3)
         self.assertEqual(self.ledger.stock("30011"), 10)
         other = self.profile.model_copy(deep=True)
@@ -105,17 +108,19 @@ class ExecutionLedgerTest(unittest.TestCase):
 
     def test_disabled_startup_does_not_verify_account_or_pollute_old_stock(self):
         self.profile.tasks = [TaskDefinition(id="startup", type="StartUp", params={"account_name": "account-b"})]
-        self.ledger.begin(self.profile, account_verified=True)
+        self.ledger.begin(self.profile)
+        self.start("StartUp", 8, account_name="account-b")
+        self.emit(10002, 8, taskchain="StartUp")
         self.depot()
         self.ledger.begin(self.profile)
         self.start("StartUp", 2, account_name="account-b", enable=False)
-        self.emit(10002, 2)
+        self.emit(10002, 2, taskchain="StartUp")
         self.assertFalse(self.ledger.account_verified)
         self.start("Fight", 3)
         self.emit(20003, 3, what="StageDrops", details={"stats": [{"itemId": "30011", "addQuantity": 100}]})
         self.assertEqual(self.ledger.snapshot(self.profile)["inventory"]["items"]["30011"], 10)
         self.start("StartUp", 4, account_name="account-b")
-        self.emit(10002, 4)
+        self.emit(10002, 4, taskchain="StartUp")
         self.assertTrue(self.ledger.account_verified)
         self.start("StartUp", 5, account_name="account-a")
         self.assertFalse(self.ledger.account_verified)

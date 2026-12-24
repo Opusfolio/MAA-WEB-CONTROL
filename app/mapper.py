@@ -357,6 +357,11 @@ def profile_to_append_calls(
     availability = None
     state_changed = False
     for task in profile.tasks:
+        if task.enabled and task.type == "StartUp" and "client_type" not in task.params:
+            # The integration protocol requires a client; never let a partial
+            # profile silently select a different default on the core side.
+            task = task.model_copy(deep=True)
+            task.params["client_type"] = client
         if task.enabled and task.type == "Mall" and task.params.get("exclude_operators"):
             task = task.model_copy(deep=True)
             task.params["client_type"] = profile.adb.client_type
@@ -463,6 +468,8 @@ def _normalize_common_fields(params: dict[str, Any]) -> None:
 
 def _map_startup(params: dict[str, Any]) -> None:
     _normalize_common_fields(params)
+    params.pop("account", None)
+    params.pop("switch_account", None)
     if "touch_mode" in params:
         mode = str(params.get("touch_mode", ""))
         params["touch_mode"] = TOUCH_MODE_VALUES.get(mode, mode)

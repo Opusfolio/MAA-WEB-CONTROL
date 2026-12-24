@@ -207,10 +207,14 @@ async function runTaskOnce(index) {
       return openManualQueue({ scope: "single", index, preview: true });
     }
     // 先收集屏幕上的表单，否则单次运行用的是上一次保存的旧参数。
-    if (index === state.selectedTask) collectTaskForm();
+    collectTaskForm();
     const task = state.profile?.tasks?.[index];
     if (!task) return;
-    const onceProfile = { ...state.profile, tasks: [{ ...task, enabled: true }] };
+    // Preserve the first configured StartUp even before autosave: the server
+    // must see a disabled named wake-up, not infer an anonymous single run.
+    const onceProfile = { ...state.profile, tasks: state.profile.tasks
+      .map((t, i) => ({ ...t, enabled: i === index }))
+      .filter(t => t.enabled || t.type === "StartUp") };
     const session = profileSession;
     checkProfileSession(session);
     const version = profileEditVersion;

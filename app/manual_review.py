@@ -29,7 +29,8 @@ class ManualReview:
                     [call.model_dump(mode="json") for call in calls], action.model_dump(mode="json")]
         digest = hashlib.sha256(json.dumps(material, ensure_ascii=False, sort_keys=True,
                                            allow_nan=False, separators=(",", ":")).encode()).hexdigest()
-        can_run = bool(calls) and any(row["status"] in ("ready", "conditional") for row in preview["rows"])
+        can_run = (bool(calls) and not preview.get("blocker")
+                   and any(row["status"] in ("ready", "conditional") for row in preview["rows"]))
         return {"plan_id": digest, "preview": preview, "changes": self.changes, "can_run": can_run}
 
     def verify(self, description: dict) -> None:

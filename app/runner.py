@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Protocol
 
 from .events import EventBus
-from .execution_ledger import ExecutionLedger, profile_identity
+from .execution_ledger import ExecutionLedger
 from .host_commands import arbitrary_shell_allowed, spawn_command, validate_command
 from .inventory import inventory_context, stock_with_dual_chips
 from .resource_paths import resolve_maa_root
@@ -23,6 +23,8 @@ from .queue_preview import queue_preview
 from .queue_rules import target_allowance, validate_compiled_calls, validate_queue_source
 from .run_guard import ReviewRequired, RunGuard
 from .run_safety import RunApprovals
+from .startup_policy import (RunStopped, StartupRetryConfig, allow_post_action, configured_account,
+                             run_startup_attempts, switching, validate_switch_context)
 
 
 RunEventCallback = Callable[[str, dict[str, Any]], Awaitable[None]]
@@ -37,30 +39,21 @@ STARTUP_RETRY_PARAM_KEYS = {
     "startup_retry_wait_b_seconds",
 }
 STARTUP_RETRY_COMMAND_TIMEOUT_SECONDS = 60
-STARTUP_RETRY_MAX_ATTEMPTS = 10
 GAME_UPDATE_TIMEOUT_SECONDS = 30 * 60
-
-
-@dataclass(frozen=True)
-class StartupRetryConfig:
-    attempts: int = 1
-    auto_update_game: bool = False
-    command_a: str = ""
-    wait_a_seconds: int = 60
-    command_b: str = ""
-    wait_b_seconds: int = 60
 
 
 @dataclass(frozen=True)
 class CompiledQueue:
     calls: list[AppendCall]
     messages: list[str]
-    on_claim: list[Callable[[], None]]
+    before_dispatch: list[Callable[[], None]]
     source_dir: Path
     now: datetime
 
 
 class MaaAdapter(Protocol):
+    supports_switch_receipts: bool
+
     @property
     def task_chain_status(self) -> str | None: ...
 
@@ -77,6 +70,8 @@ class MaaAdapter(Protocol):
 
 
 class DryRunMaaAdapter:
+    supports_switch_receipts = False
+
     def __init__(self) -> None:
         self._connected = False
 
@@ -143,7 +138,7 @@ class MaaRunnerService:
         self._sleep = sleep
         self._stop_wakeup = asyncio.Event()
         self.ledger = ledger if ledger is not None and ledger.available else None
-        self._verified_identity: str | None = None
+        self._appended_work = False
         self._ownership = asyncio.Lock()
         self._switching = False
         self._maintenance = False
@@ -177,13 +172,11 @@ class MaaRunnerService:
 
     def acknowledge_review(self, review_id: str) -> RunnerStatus:
         self.guard.acknowledge(review_id, idle=self._review_ready())
-        self._verified_identity = None
         self._events.publish(EventRecord.now("runner.review.cleared", "复核已确认，未重试任何任务。"))
         return self.status()
 
     def _announce_review(self) -> None:
         self._approvals = RunApprovals()
-        self._verified_identity = None
         message = "执行结果待复核，已暂停启动新任务。核查设备和消耗后，请在一键长草解除保护。"
         self._logs.append(message, color_key="WarningLogBrush", split_mode="Both")
         self._events.publish(EventRecord.now("runner.review", message, level="warning"))
@@ -263,7 +256,6 @@ class MaaRunnerService:
         if self.is_running():
             raise RuntimeError("Cannot change adapter while a run is in progress.")
         self._adapter = adapter
-        self._verified_identity = None
 
     @property
     def post_action(self) -> PostAction:
@@ -285,11 +277,11 @@ class MaaRunnerService:
         source_dir = resolve_maa_root(adapter=self._adapter)
         now = datetime.now(timezone.utc)
         messages: list[str] = []
-        on_claim: list[Callable[[], None]] = []
+        before_dispatch: list[Callable[[], None]] = []
         try:
             calls = profile_to_append_calls(
                 profile, state_path=None if self.ledger else self._userdata_state_path,
-                source_dir=source_dir, report_stage=messages.append, defer_save=on_claim, now_utc=now,
+                source_dir=source_dir, report_stage=messages.append, defer_save=before_dispatch, now_utc=now,
             )
         except TaskMappingError:
             raise
@@ -297,7 +289,7 @@ class MaaRunnerService:
             # Built-in conversion errors can contain raw values from private parameters.
             raise ValueError("任务参数格式无效，请检查数值、列表和开关。") from exc
         validate_compiled_calls(profile, calls, has_ledger=self.ledger is not None)
-        return CompiledQueue(calls, messages, on_claim, source_dir, now)
+        return CompiledQueue(calls, messages, before_dispatch, source_dir, now)
 
     def preview(self, profile: Profile, *, manual: ManualReview | None = None) -> dict[str, Any]:
         profile = profile.model_copy(deep=True)
@@ -310,12 +302,20 @@ class MaaRunnerService:
         # command. Hold this value on the execution task, not shared settings.
         return PostAction() if manual.request["post_action"] == "none" else self.post_action
 
+    def _switch_blocker(self, calls: list[AppendCall]) -> str:
+        if switching(calls) and getattr(self._adapter, "supports_switch_receipts", False) is not True:
+            return "当前适配器不能确认换号回执（含模拟模式），仅可预检。"
+        return ""
+
     def _describe_queue(self, profile: Profile, plan: CompiledQueue, action: PostAction,
                         manual: ManualReview | None) -> dict[str, Any]:
         # In particular, do not prepare on the live ledger or touch pending approvals.
         state = self.ledger.planning_state(profile) if self.ledger else {}
         preview = queue_preview(profile, plan.calls, state=state, source_dir=plan.source_dir,
                                 now=plan.now, messages=plan.messages, post_action=action)
+        if blocker := self._switch_blocker(plan.calls):
+            preview["blocker"] = blocker
+            preview["warnings"].append(blocker)
         if manual:
             return manual.describe(preview=preview, calls=plan.calls, action=action)
         return preview
@@ -329,8 +329,15 @@ class MaaRunnerService:
         # Validate before interrupting a live run. Freeze the exact approved queue,
         # including stage fallback and day-dependent plans, across any await below.
         profile = profile.model_copy(deep=True)
+        context = context_profile.model_copy(deep=True) if context_profile is not None else profile
+        if context_profile is not None:
+            validate_switch_context(profile, context)
+            if configured_account(profile) != configured_account(context):
+                raise ValueError("唤醒账号与执行记录来源不一致。")
         plan = self._compile_queue(profile)
         calls = plan.calls
+        if blocker := self._switch_blocker(calls):
+            raise ValueError(blocker)
         reviewed_action = None
         if manual:
             if force_start or context_profile is not None or confirmation is None:
@@ -362,19 +369,18 @@ class MaaRunnerService:
         await self._claim()
         try:
             run_id = self.guard.begin()
-            for save in plan.on_claim:
-                save()
             self._stop_requested = False
             self._stop_wakeup.clear()
             self._timed_out = False
-            self._profile = (context_profile or profile).model_copy(deep=True)
+            self._profile = context
             self._run_had_errors = False
+            self._appended_work = False
             self._logs.clear()
             self._logs.append(_build_resource_log(), color_key="TraceLogBrush")
             for warning in plan.messages:
                 self._logs.append(warning, color_key="WarningLogBrush")
             self._status = RunnerStatus(state="Connecting", current_profile=profile.name, run_id=run_id)
-            self._task = asyncio.create_task(self._run_profile(profile, calls, reviewed_action))
+            self._task = asyncio.create_task(self._run_profile(profile, plan, reviewed_action))
         except BaseException:
             self._ownership.release()
             self._settle_execution()
@@ -432,8 +438,13 @@ class MaaRunnerService:
         self.guard.check()
         if self.is_running():
             raise RuntimeError("已有任务正在运行，请先停止。")
-        if profile is None and not self._adapter.is_connected:
+        if profile is None and (not self._adapter.is_connected or getattr(self._adapter, "connection_target", None)):
             raise RuntimeError("没有可用的配置，无法连接模拟器。")
+        context = profile or self._profile
+        if context is not None:
+            validate_switch_context(None, context)
+        if call.type == "StartUp":
+            raise ValueError("开始唤醒必须通过配置队列执行。")
         self._approvals.check(profile, [call], confirmation or "", interactive=confirmation is not None)
         target = profile.model_copy(deep=True) if profile else None
         status = RunnerStatus(state="Connecting", current_profile=profile.name if profile else None, current_task=call.task_id, total_tasks=1)
@@ -469,7 +480,7 @@ class MaaRunnerService:
         ledger_active = self.ledger is not None and profile is not None
         try:
             if ledger_active:
-                self.ledger.begin(profile, account_verified=self._verified_identity == profile_identity(profile))
+                self.ledger.begin(profile)
             if profile is not None:
                 await self._connect(profile)
             if self._stop_requested:
@@ -510,7 +521,6 @@ class MaaRunnerService:
                 started.set_exception(exc)
         finally:
             if ledger_active:
-                self._verified_identity = profile_identity(profile) if self.ledger.account_verified else None
                 self.ledger.end()
             self._external_reserved = False
 
@@ -542,13 +552,13 @@ class MaaRunnerService:
         with suppress(Exception):
             await task
 
-    async def _run_profile(self, profile: Profile, calls: list[AppendCall],
+    async def _run_profile(self, profile: Profile, plan: CompiledQueue,
                            reviewed_action: PostAction | None = None) -> None:
+        calls = plan.calls
         run_post_action = True
         try:
             if self.ledger:
-                context = self._profile or profile
-                self.ledger.begin(context, account_verified=self._verified_identity == profile_identity(context))
+                self.ledger.begin(self._profile or profile)
             if not calls and any(task.enabled and task.type in ("Fight", "Infrast") for task in profile.tasks):
                 run_post_action = False
                 self._stop("今日无可执行的关卡或班次。")
@@ -560,14 +570,14 @@ class MaaRunnerService:
             if self._task_timeout_minutes > 0:
                 try:
                     await asyncio.wait_for(
-                        self._run_calls_and_finish(profile, calls),
+                        self._run_calls_and_finish(profile, plan),
                         timeout=self._task_timeout_minutes * 60,
                     )
                 except asyncio.TimeoutError:
                     self._timed_out = True
                     await self._handle_timeout()
             else:
-                await self._run_calls_and_finish(profile, calls)
+                await self._run_calls_and_finish(profile, plan)
         except asyncio.CancelledError:
             self.guard.protect("cancelled")
             await self._cleanup_after_error()
@@ -582,15 +592,14 @@ class MaaRunnerService:
             await self._fire_run_event("error", str(exc))
         finally:
             if self.ledger:
-                self._verified_identity = profile_identity(self._profile) if self.ledger.account_verified and self._profile else None
                 self.ledger.end()
             # A disconnect can arrive while the terminal notification is in flight.
             if self._status.appended_tasks:
                 with suppress(ReviewRequired):
                     self.guard.check_adapter(self._adapter)
-            if run_post_action and not self.guard.blocked and not self._switching and not self._stop_tasks and not (
-                calls and calls[0].params.get("auto_update_game") is True and self._status.state != "Completed"
-            ):
+            if (run_post_action and not self.guard.blocked and not self._switching and not self._stop_tasks
+                    and (not switching(calls) or self._appended_work)
+                    and allow_post_action(calls, self._status.state, stopped=self._stop_requested, errors=self._run_had_errors)):
                 await self._execute_post_action(reviewed_action)
 
     async def _execute_native(self, *, started: Callable[[], None] | None = None,
@@ -606,17 +615,28 @@ class MaaRunnerService:
                 self.guard.protect("unknown")
                 raise ReviewRequired("任务回执未能正确记账，结果待复核。") from exc
 
-    async def _run_calls_and_finish(self, profile: Profile, calls: list[AppendCall]) -> None:
+    async def _run_calls_and_finish(self, profile: Profile, plan: CompiledQueue) -> None:
+        calls = plan.calls
         if not calls:
             raise RunStopped("No enabled tasks selected.")
-        startup, startup_retry, remaining = self._split_startup_retry_calls(calls)
-        if startup is not None:
-            status = await self._run_startup_with_retry(profile, startup, startup_retry)
-            if remaining:
-                await self._connect(profile)
-            else:
+        remaining = calls
+        cfg = StartupRetryConfig.from_params(calls[0].params) if calls[0].type == "StartUp" else None
+        if cfg and (cfg.require_receipt or cfg.attempts > 1):
+            status = await self._run_startup_with_retry(profile, calls[0], cfg)
+            remaining = calls[1:]
+            if not remaining:
                 await self._finish_from_status(status)
                 return
+            # Keep the same handle after a switch. Only the update overlay must
+            # be unloaded; preserve legacy retry reconnects for unnamed logins.
+            if cfg.auto_update_game or not cfg.switch_account:
+                await self._connect(profile)
+        if self._stop_requested:
+            raise RunStopped("任务已停止。")
+        self.guard.check_adapter(self._adapter)
+        # Legacy interval writes must not advance on a failed or stopped login.
+        for save in plan.before_dispatch:
+            save()
         if self.ledger:
             await self._run_tracked_calls(profile, remaining)
             return
@@ -761,7 +781,7 @@ class MaaRunnerService:
         if not calls:
             return
         self._status.state = "AppendingTasks"
-        self._status.total_tasks = self._status.appended_tasks + len(calls) if self.ledger else len(calls)
+        self._status.total_tasks = self._status.appended_tasks + len(calls)
         self._events.publish(EventRecord.now("runner.appending", f"Appending {len(calls)} tasks."))
         for call in calls:
             if self._stop_requested:
@@ -786,8 +806,10 @@ class MaaRunnerService:
         self.guard.check_adapter(self._adapter)
         if self._stop_requested:
             raise RunStopped("任务已停止，未启动刚追加的任务。")
-        if core_id <= 0:
+        if type(core_id) is not int or core_id <= 0:
             raise RuntimeError(f"MaaCore append failed: {target.type}")
+        if target.type != "StartUp" and target.params.get("enable", True) is not False:
+            self._appended_work = True
         if self.ledger and self._profile is not None:
             self.ledger.bind(core_id, target)
         return core_id
@@ -798,57 +820,25 @@ class MaaRunnerService:
         self._events.publish(EventRecord.now("runner.running", "MaaCore start requested."))
         await self._finish_from_status(await self._execute_native())
 
-    def _split_startup_retry_calls(
-        self,
-        calls: list[AppendCall],
-    ) -> tuple[AppendCall | None, StartupRetryConfig, list[AppendCall]]:
-        if not calls or calls[0].type != "StartUp":
-            return None, StartupRetryConfig(), calls
-        cfg = _startup_retry_config(calls[0])
-        if cfg.attempts <= 1 and not cfg.auto_update_game:
-            return None, StartupRetryConfig(), calls
-        startup = calls[0].model_copy(deep=True)
-        startup.params = _strip_startup_retry_params(startup.params)
-        return startup, cfg, calls[1:]
-
     async def _run_startup_with_retry(self, profile: Profile, startup: AppendCall, cfg: StartupRetryConfig) -> str:
-        for attempt in range(1, cfg.attempts + 1):
-            if self._stop_requested:
-                raise RunStopped("Run stopped before start.")
-            if cfg.auto_update_game:
-                try:
-                    status = await asyncio.wait_for(
-                        self._run_single_startup(startup, attempt, cfg.attempts, require_receipt=True),
-                        timeout=GAME_UPDATE_TIMEOUT_SECONDS,
-                    )
-                except TimeoutError as exc:
-                    self.guard.protect("timeout")
-                    raise RuntimeError("游戏资源更新或登录超过 30 分钟，已取消后续任务。") from exc
-            else:
-                status = await self._run_single_startup(startup, attempt, cfg.attempts)
-            if status == "Stopped" or self._stop_requested:
-                raise RunStopped("开始唤醒已停止。")
-            if status == "Completed":
-                return status
-            if attempt >= cfg.attempts:
-                if cfg.auto_update_game:
-                    raise RuntimeError("未确认游戏资源更新及唤醒成功，停止后续任务；请检查网络或客户端版本。")
-                self._events.publish(EventRecord.now(
-                    "runner.startup_retry.exhausted",
-                    "StartUp retry attempts exhausted; continuing remaining tasks.",
-                    level="warning",
-                    detail={"attempts": cfg.attempts},
-                ))
-                self._logs.append("开始唤醒重试次数已用完，继续后续任务。", color_key="WarningLogBrush")
-                self._run_had_errors = True
-                return status
-            await self._run_startup_recovery(profile, cfg, attempt)
-        raise RuntimeError("开始唤醒未执行。")
+        status = await run_startup_attempts(
+            cfg, guard=self.guard, timeout=GAME_UPDATE_TIMEOUT_SECONDS, stopped=lambda: self._stop_requested,
+            run=lambda number, strict: self._run_single_startup(startup, number, cfg.attempts, require_receipt=strict),
+            recover=lambda number: self._run_startup_recovery(profile, cfg, number),
+        )
+        if status == "Failed":
+            self._events.publish(EventRecord.now(
+                "runner.startup_retry.exhausted", "StartUp retry attempts exhausted; continuing remaining tasks.",
+                level="warning", detail={"attempts": cfg.attempts},
+            ))
+            self._logs.append("开始唤醒重试次数已用完，继续后续任务。", color_key="WarningLogBrush")
+            self._run_had_errors = True
+        return status
 
     async def _run_single_startup(self, call: AppendCall, attempt: int, attempts: int, *,
                                   require_receipt: bool = False) -> str:
         self._status.state = "AppendingTasks"
-        self._status.total_tasks = max(self._status.total_tasks, 1)
+        self._status.total_tasks = self._status.appended_tasks + 1
         self._status.current_task = call.task_id
         task_id = await self._append_call(call)
         self._status.appended_tasks += 1
@@ -867,7 +857,10 @@ class MaaRunnerService:
         status = await self._execute_native(require_task=task_id if require_receipt else None)
         self._check_ledger()
         if require_receipt and status == "Completed":
-            self._logs.append("已确认开始唤醒成功，继续原任务队列。", color_key="InfoLogBrush")
+            if call.params.get("account_name") and self.ledger and not self.ledger.account_verified:
+                self.guard.protect("missing_receipt")
+                raise ReviewRequired("换号唤醒回执与执行记录不一致，已暂停后续任务。")
+            self._logs.append("已收到本次开始唤醒链成功回执。", color_key="InfoLogBrush")
         return status
 
     async def _run_startup_recovery(self, profile: Profile, cfg: StartupRetryConfig, attempt: int) -> None:
@@ -892,17 +885,17 @@ class MaaRunnerService:
         command = (command or "").strip()
         if not command:
             return
-        self._logs.append(f"开始唤醒恢复命令 {label}: {command}", color_key="WarningLogBrush")
+        self._logs.append(f"执行开始唤醒恢复命令 {label}。", color_key="WarningLogBrush")
         try:
-            await self._execute_shell_command(command, STARTUP_RETRY_COMMAND_TIMEOUT_SECONDS)
-        except Exception as exc:
+            await self._execute_shell_command(command, STARTUP_RETRY_COMMAND_TIMEOUT_SECONDS, log_output=False)
+        except Exception:
             self._events.publish(EventRecord.now(
                 "runner.startup_retry.command_error",
-                f"StartUp recovery command {label} failed: {exc}",
+                f"StartUp recovery command {label} failed.",
                 level="error",
-                detail={"label": label, "command": command},
+                detail={"label": label},
             ))
-            self._logs.append(f"开始唤醒恢复命令 {label} 失败: {exc}", color_key="ErrorLogBrush")
+            self._logs.append(f"开始唤醒恢复命令 {label} 失败，请核对命令和宿主机状态。", color_key="ErrorLogBrush")
 
     async def _wait_retry_interval(self, label: str, seconds: int) -> None:
         wait = max(0, int(seconds or 0))
@@ -1036,7 +1029,7 @@ class MaaRunnerService:
         self._logs.append(f"后置动作: 执行自定义命令 → {command}", color_key="WarningLogBrush")
         await self._execute_shell_command(command, timeout)
 
-    async def _execute_shell_command(self, command: str, timeout: int) -> None:
+    async def _execute_shell_command(self, command: str, timeout: int, *, log_output: bool = True) -> None:
         validate_command(command)
         if self._command_runner is not None:
             result = self._command_runner(command, timeout)
@@ -1065,9 +1058,9 @@ class MaaRunnerService:
         stdout = stdout_b.decode("utf-8", errors="replace").strip() if stdout_b else ""
         stderr = stderr_b.decode("utf-8", errors="replace").strip() if stderr_b else ""
         rc = proc.returncode or 0
-        if stdout:
+        if stdout and log_output:
             self._logs.append(f"  ↳ stdout: {stdout[:512]}", color_key="MessageLogBrush")
-        if stderr:
+        if stderr and log_output:
             self._logs.append(f"  ↳ stderr: {stderr[:512]}", color_key="ErrorLogBrush" if rc else "TraceLogBrush")
         if rc != 0:
             raise RuntimeError(f"自定义命令退出码 {rc}")
@@ -1105,33 +1098,8 @@ def _build_resource_log() -> str:
     return f"Build Time:\n{stamp}\nResource Time:\n{stamp}"
 
 
-def _startup_retry_config(call: AppendCall) -> StartupRetryConfig:
-    params = call.params or {}
-    attempts = _int_in_range(params.get("startup_retry_times"), 1, STARTUP_RETRY_MAX_ATTEMPTS, 1)
-    return StartupRetryConfig(
-        attempts=attempts,
-        auto_update_game=params.get("auto_update_game") is True,
-        command_a=str(params.get("startup_retry_command_a", "") or ""),
-        wait_a_seconds=_int_in_range(params.get("startup_retry_wait_a_seconds"), 0, 3600, 60),
-        command_b=str(params.get("startup_retry_command_b", "") or ""),
-        wait_b_seconds=_int_in_range(params.get("startup_retry_wait_b_seconds"), 0, 3600, 60),
-    )
-
-
 def _strip_startup_retry_params(params: dict[str, Any]) -> dict[str, Any]:
     stripped = dict(params)
     for key in STARTUP_RETRY_PARAM_KEYS:
         stripped.pop(key, None)
     return stripped
-
-
-def _int_in_range(value: Any, minimum: int, maximum: int, fallback: int) -> int:
-    try:
-        parsed = int(value)
-    except (TypeError, ValueError):
-        return fallback
-    return max(minimum, min(maximum, parsed))
-
-
-class RunStopped(RuntimeError):
-    """Raised when the run should finish as Stopped instead of Failed."""

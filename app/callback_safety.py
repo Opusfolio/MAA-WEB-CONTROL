@@ -24,8 +24,10 @@ def _native_bool(value: Any) -> bool:
 
 
 class CallbackBarrier:
-    def __init__(self, ids: Iterable[int] = ()) -> None:
+    def __init__(self, ids: Iterable[int] = (), *, switch_ids: Iterable[int] = ()) -> None:
         self.ids = frozenset(ids)
+        self._switch_ids = frozenset(switch_ids)
+        self._switch_started: set[int] = set()
         self.reason: Uncertainty | None = None
         self._succeeded: set[int] = set()
         self._failed: set[int] = set()
@@ -80,6 +82,16 @@ class CallbackBarrier:
         task_id = data.get("taskid")
         if "taskid" in data and (type(task_id) is not int or task_id not in self.ids):
             return False
+        if task_id in self._switch_ids and message in (10001, 10000, 10002):
+            # AccountSwitch is optional (the desired account may already be
+            # selected). Only a matching StartUp chain can release the queue.
+            started = task_id in self._switch_started
+            if (data.get("taskchain") != "StartUp" or (message == 10001 and started)
+                    or (message != 10001 and not started)):
+                self.invalidate("missing_receipt")
+                return False
+            if message == 10001:
+                self._switch_started.add(task_id)
         if message == 3:
             # Assistant::working_proc reports *failed* IDs in finished_tasks too.
             # Its FIFO message thread posts each outcome before this drain marker.

@@ -371,18 +371,21 @@ function collectTaskEditor(task) {
     delete task.params.drop_count;
     delete task.params.drop_quantity;
   }
-  syncProfileClientFromStartup(task);
+  syncProfileClientFromStartup(task, params);
   task.strategy = strategy;
 }
 
-function syncProfileClientFromStartup(task) {
+function syncProfileClientFromStartup(task, changed = task.params) {
   if (task.type !== "StartUp" || typeof state === "undefined" || !state.profile) return;
-  const clientType = canonicalClientType(task.params?.client_type);
-  state.profile.adb = state.profile.adb || {};
-  state.profile.adb.client_type = clientType;
-  if (task.params?.touch_mode) state.profile.adb.touch_mode = task.params.touch_mode;
-  if (typeof SETTINGS_STATE !== "undefined") SETTINGS_STATE.clientType = clientType;
-  if (typeof SETTINGS_STATE !== "undefined" && task.params?.touch_mode) SETTINGS_STATE.touchMode = task.params.touch_mode;
+  if (changed?.client_type) {
+    const client = canonicalClientType(changed.client_type);
+    (state.profile.adb ||= {}).client_type = client;
+    if (typeof SETTINGS_STATE !== "undefined") SETTINGS_STATE.clientType = client;
+  }
+  if (changed?.touch_mode) {
+    (state.profile.adb ||= {}).touch_mode = changed.touch_mode;
+    if (typeof SETTINGS_STATE !== "undefined") SETTINGS_STATE.touchMode = changed.touch_mode;
+  }
 }
 
 function collectParams(type, previous) {

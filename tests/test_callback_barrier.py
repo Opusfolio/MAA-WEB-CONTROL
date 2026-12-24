@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from app.events import EventBus
 from app.maa_adapter import OfficialMaaAdapter
-from app.models import Profile
+from app.models import AppendCall, Profile
 
 
 class NativeIdle:
@@ -29,6 +29,23 @@ class CallbackBarrierTest(unittest.IsolatedAsyncioTestCase):
         self.adapter = OfficialMaaAdapter(Path(self.temp.name), Path(self.temp.name), python_dir=None, events=self.events, poll_interval=0)
         self.adapter._asst = NativeIdle()
         self.adapter._queued_ids = {17}
+
+    async def test_mixed_switch_batch_never_starts_and_stop_resets_both_sets(self):
+        self.adapter._asst.append_task = Mock(side_effect=[18, 19])
+        self.adapter._asst.start = Mock(return_value=True)
+        wake = AppendCall(task_id="wake", type="StartUp", params={"account_name": "demo"})
+        await self.adapter.append_task(wake)
+        with self.assertRaisesRegex(RuntimeError, "单独"):
+            await self.adapter.start(wait=False)
+        self.adapter._asst.start.assert_not_called()
+        await self.adapter.stop()
+        self.assertFalse(self.adapter._queued_ids or self.adapter._queued_switches)
+        await self.adapter.append_task(wake)
+        await self.adapter.start(wait=False)
+        self.adapter._handle_callback(10002, '{"taskid":19,"taskchain":"StartUp"}')
+        self.assertEqual(self.adapter.uncertain_reason, "missing_receipt")
+        self.assertFalse(self.adapter.task_completed(19))
+        await self.adapter.stop()
 
     async def test_native_idle_does_not_finish_before_matching_callbacks_are_consumed(self):
         job = asyncio.create_task(self.adapter.start())

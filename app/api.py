@@ -68,6 +68,7 @@ from .run_guard import ReviewRequired
 from .run_safety import ConfirmationRequired, check_scheduled_profile
 from .remote_control import RemoteControlService
 from .scheduler import SchedulerConflict, SchedulerService, profile_source
+from .startup_policy import validate_switch_context
 from .storage import CopyTargetChanged, ProfileConflict, ProfileStore, _replace_with_retry
 from .task_copy import CopyError
 from .tools_state import read_tools_state, write_tools_state
@@ -87,7 +88,7 @@ class PrivateValidationRoute(APIRoute):
                     raise HTTPException(status_code=400, detail="请核对任务、插入位置和目标版本。") from exc
                 if self.path.startswith("/api/profile-import/"):
                     raise HTTPException(status_code=400, detail="请检查导入字段、文件大小和预览版本。") from exc
-                if self.path in {"/api/queue/preview", "/api/queue/manual/preview", "/api/queue/manual/run"}:
+                if self.path in {"/api/run", "/api/queue/preview", "/api/queue/manual/preview", "/api/queue/manual/run"}:
                     raise HTTPException(status_code=400, detail="队列校验请求无效，请检查配置字段。") from exc
                 if self.path not in {"/api/notifications", "/api/notifications/test", "/api/remote"}:
                     raise
@@ -421,12 +422,13 @@ def create_api_router(
         if (request.profile is None) == (request.profile_name is None):
             raise HTTPException(status_code=400, detail="请选择一份配置或提交一份队列草稿，不能同时指定。")
         try:
-            profile = _resolve_run_profile(request, store)
+            profile, context = _resolve_run_profile(request, store)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail="指定配置不存在。") from exc
         except (ValueError, OSError) as exc:
             raise HTTPException(status_code=400, detail="无法读取指定配置，请检查名称和配置内容。") from exc
         try:
+            validate_switch_context(profile, context)
             return runner.preview(profile)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -506,17 +508,10 @@ def create_api_router(
                           if_match: str | None = Header(default=None)):
         try:
             runner.guard.check_start(x_maa_start_token)
-            profile = _resolve_run_profile(request, store, expected=if_match)
-            context = profile
-            baseline = (store.load(profile.name, expected=if_match)
-                        if request.profile is not None and if_match is not None else None)
-            if not any(task.type == "StartUp" for task in profile.tasks):
-                try:
-                    saved = baseline or store.load(profile.name)
-                    if saved.adb == profile.adb:
-                        context = saved
-                except FileNotFoundError:
-                    pass
+            profile, context = _resolve_run_profile(request, store, expected=if_match)
+            validate_switch_context(profile, context)
+            if any(task.type == "StartUp" for task in profile.tasks) or profile.adb != context.adb:
+                context = profile
             return await runner.run(profile, context_profile=context, confirmation=x_maa_confirmation)
         except ProfileConflict as exc:
             raise HTTPException(status_code=412, detail=str(exc)) from exc
@@ -744,7 +739,7 @@ def create_api_router(
 
     @router.post("/copilot/run")
     async def run_copilot(job: CopilotJob, x_maa_start_token: str | None = Header(default=None)):
-        return await _start_copilot(runner, _legacy_copilot_request(job), _resolve_status_profile(store, runner),
+        return await _start_copilot(runner, _legacy_copilot_request(job), _resolve_tool_profile(store, runner),
                                     start_token=x_maa_start_token)
 
     @router.post("/copilot/stop")
@@ -785,6 +780,8 @@ def create_api_router(
     def inspect_source(payload: dict) -> tuple[dict, bool]:
         profile = Profile.model_validate(payload)
         preview = runner.preview(profile)
+        if preview.get("blocker"):
+            return preview, False
         try:
             check_scheduled_profile(profile)
         except ValueError:
@@ -1092,12 +1089,22 @@ def _compact_dict(value: dict[str, Any]) -> dict[str, Any]:
     return {key: item for key, item in value.items() if item not in ("", None, [], {})}
 
 
-def _resolve_run_profile(request: RunRequest, store: ProfileStore, *, expected: str | None = None) -> Profile:
-    if request.profile is not None:
-        return request.profile
-    if request.profile_name:
-        return store.load(request.profile_name, expected=expected)
-    raise ValueError("Either profile or profile_name is required.")
+def _resolve_run_profile(request: RunRequest, store: ProfileStore, *, expected: str | None = None) -> tuple[Profile, Profile]:
+    """Always compare inline runs, even if they contain an empty replacement StartUp."""
+    if (request.profile is None) == (request.profile_name is None):
+        raise ValueError("请选择一份配置或提交一份队列草稿，不能同时指定。")
+    draft = request.profile
+    try:
+        saved = store.load(draft.name if draft else request.profile_name, expected=expected)
+    except FileNotFoundError:
+        if draft is None:
+            raise
+        return draft, draft
+    except ProfileConflict:
+        raise
+    except (ValueError, OSError) as exc:
+        raise ValueError("无法读取对应的配置，请先核对原文件。") from exc
+    return draft or saved, saved
 
 
 def _resolve_tool_profile(store: ProfileStore, runner: MaaRunnerService, profile_name: str = "") -> Profile | None:
@@ -1111,7 +1118,16 @@ def _resolve_tool_profile(store: ProfileStore, runner: MaaRunnerService, profile
             raise HTTPException(status_code=404, detail="指定配置不存在，拒绝改用其他设备。") from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail="指定配置无效，拒绝改用其他设备。") from exc
-    return _resolve_status_profile(store, runner)
+    profile = _resolve_status_profile(store, runner)
+    if profile is not None:
+        # A stale anonymous runner context must not bypass a newer saved login.
+        try:
+            validate_switch_context(None, store.load(profile.name))
+        except FileNotFoundError:
+            pass  # The current profile may be an inline run; runner checks it too.
+        except (ValueError, OSError) as exc:
+            raise HTTPException(status_code=400, detail="无法沿用上次运行，请核对配置及换号设置。") from exc
+    return profile
 
 
 def _resolve_status_profile(store: ProfileStore, runner: MaaRunnerService) -> Profile | None:

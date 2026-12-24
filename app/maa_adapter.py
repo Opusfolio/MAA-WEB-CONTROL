@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 from typing import Any, Mapping
 
+from .callback_privacy import decode_callback_details, login_callback
 from .callback_safety import CallbackBarrier
 from .events import EventBus
 from .execution_ledger import profile_identity
@@ -62,6 +63,8 @@ _MSG_SUB_TASK_EXTRA_INFO = 20003
 
 
 class OfficialMaaAdapter:
+    supports_switch_receipts = True
+
     # TaskData is process-global, not scoped to one Asst handle. Once enabled,
     # every later connection must explicitly restore the correct client chain.
     _game_overlay_loaded = False
@@ -103,6 +106,7 @@ class OfficialMaaAdapter:
         self._inference_library: Any = None
         self._inference_prepared = False
         self._queued_ids: set[int] = set()
+        self._queued_switches: set[int] = set()
         self._last_task_id = 0
         self.connection_target: tuple[str, str, str] | None = None
         self.resources_loaded = False
@@ -167,6 +171,7 @@ class OfficialMaaAdapter:
             self._generation = object()
             self._receipts = CallbackBarrier()
             self._queued_ids.clear()
+            self._queued_switches.clear()
             self._last_task_id = 0
             self._capture_results.clear()
             self._capture_result_changed.set()
@@ -199,6 +204,8 @@ class OfficialMaaAdapter:
             task_id = await operation
             if type(task_id) is int and task_id > 0:
                 self._queued_ids.add(task_id)
+                if call.type == "StartUp" and call.params.get("account_name"):
+                    self._queued_switches.add(task_id)
             raise
         except Exception as exc:
             raise RuntimeError(f"MaaCore append_task failed for {call.type}.") from exc
@@ -214,6 +221,8 @@ class OfficialMaaAdapter:
             raise RuntimeError("MaaCore 返回了重复或乱序的任务编号。")
         self._last_task_id = task_id
         self._queued_ids.add(task_id)
+        if call.type == "StartUp" and call.params.get("account_name"):
+            self._queued_switches.add(task_id)
         return task_id
 
     async def start(self, wait: bool = True) -> bool:
@@ -224,8 +233,11 @@ class OfficialMaaAdapter:
             if self._has_started or not self._queued_ids:
                 raise RuntimeError("MaaCore 正在运行或没有已追加的任务。")
             self._loop = asyncio.get_running_loop()
-            self._receipts = CallbackBarrier(self._queued_ids)
+            if self._queued_switches and (self._queued_switches != self._queued_ids or len(self._queued_ids) != 1):
+                raise RuntimeError("切换账号必须单独执行开始唤醒。")
+            self._receipts = CallbackBarrier(self._queued_ids, switch_ids=self._queued_switches)
             self._queued_ids.clear()
+            self._queued_switches.clear()
             self._has_started = True  # a throwing wrapper may already have started the worker
             operation = asyncio.create_task(asyncio.to_thread(asst.start))
             try:
@@ -250,6 +262,7 @@ class OfficialMaaAdapter:
             if self._faulted:
                 raise RuntimeError("MaaCore 上次停止结果未知，请重启服务。")
             self._queued_ids.clear()
+            self._queued_switches.clear()
             try:
                 await self._receipts.stop(self._asst.stop, self._asst.running, started=self._has_started,
                                           poll=self._poll_interval, timeout=CALLBACK_DRAIN_TIMEOUT_SECONDS)
@@ -503,7 +516,8 @@ class OfficialMaaAdapter:
         if generation is not self._generation:
             return
         batch = self._receipts
-        decoded_details = _decode_callback_details(details)
+        # This same object feeds callback history, subscribers, ledger and log cards.
+        decoded_details = decode_callback_details(details)
         loop = self._loop
         try:
             current = asyncio.get_running_loop()
@@ -625,12 +639,14 @@ class OfficialMaaAdapter:
             self._log_service.append(message, color_key="SuccessLogBrush", raw=raw_detail)
             return
         if what == "TaskChainError":
+            # A failed login can leave the list of accounts visible on the device.
+            capture = bool(details.get("taskchain")) and not login_callback(details)
             self._log_service.append(
                 f"任务出错: {task_name}",
                 color_key="ErrorLogBrush",
                 weight="Bold",
                 split_mode="Both",
-                thumbnail={"capture": True, "placeholder": True},
+                thumbnail={"capture": True, "placeholder": True} if capture else None,
                 raw=raw_detail,
             )
             return
@@ -1141,21 +1157,6 @@ def _profile_connect_config(profile: Profile, default: str) -> str:
             if isinstance(value, str) and value.strip():
                 return value
     return default
-
-
-def _decode_callback_details(details: Any) -> Any:
-    if details is None:
-        return None
-    if isinstance(details, bytes):
-        text = details.decode("utf-8", errors="replace")
-    else:
-        text = str(details)
-    if not text:
-        return ""
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError:
-        return text
 
 
 def _normalize_client_type(value: Any) -> str:
