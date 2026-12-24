@@ -1,0 +1,23 @@
+#profileConflictButton {
+  margin-top: 8px;
+  color: var(--warning-fg);
+  border-color: currentColor;
+}
+#profileConflictDialog {
+  width: min(460px, calc(100vw - 20px));
+  max-height: calc(100dvh - 20px);
+  padding: 16px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  overflow-wrap: anywhere;
+}
+#profileConflictDialog::backdrop { background: rgba(0,0,0,.56); }
+#profileConflictTitle { margin: 0; font-size: var(--fs-lg); }
+#profileConflictHint { margin: 10px 0 14px; }
+#profileConflictName { width: 100%; margin-block: 6px; }
+#profileConflictStatus { color: var(--danger-fg); }
+#profileConflictDialog div { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+#profileConflictReload { color: var(--danger-fg); }
+#profileConflictCopy { color: var(--info-fg); font-weight: 600; }

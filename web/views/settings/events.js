@@ -38,6 +38,14 @@ function onSettingsClick(event) {
   if (isSettingsEditingLocked() && (event.target.closest("[data-settings-add-config]") || event.target.closest("[data-settings-delete-config]"))) {
     return;
   }
+  if (event.target.closest("[data-settings-copy-config]")) {
+    if (isSettingsEditingLocked()) return;
+    copyCurrentProfile(SETTINGS_STATE.newConfigName).then(() => {
+      SETTINGS_STATE.newConfigName = "";
+      renderSettingsView();
+    }).catch(showError);
+    return;
+  }
   if (event.target.closest("[data-settings-add-config]")) {
     runSettingsAction("addConfig")?.catch(showError);
     return;
@@ -108,7 +116,12 @@ function onSettingsChange(event) {
     SETTINGS_STATE.currentConfig = event.target.value;
     persistSettingsState();
     if (typeof switchProfileConfig === "function") {
-      switchProfileConfig(event.target.value).catch(showError);
+      switchProfileConfig(event.target.value).catch(error => {
+        SETTINGS_STATE.currentConfig = state.profile?.name || "";
+        event.target.value = SETTINGS_STATE.currentConfig;
+        persistSettingsState();
+        showError(error);
+      });
     }
     return;
   }

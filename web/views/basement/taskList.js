@@ -123,7 +123,12 @@ async function runTaskOnce(index) {
   addLocalLog("info", "task.once", `单次运行：${title}`);
   try {
     const onceProfile = { ...state.profile, tasks: [{ ...task, enabled: true }] };
-    await api("/api/run", {
+    const session = profileSession;
+    checkProfileSession(session);
+    const version = profileEditVersion;
+    if (session.pending) await session.pending;
+    if (version !== profileEditVersion || isRunnerBusy()) throw new Error("配置或运行状态已变化，请重新核对。");
+    await profileRequest(session, "/api/run", {
       method: "POST",
       body: JSON.stringify({ profile: onceProfile })
     });

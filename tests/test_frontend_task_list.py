@@ -180,6 +180,7 @@ class FrontendTaskListTest(unittest.TestCase):
             vm.runInContext(fs.readFileSync("web/views/basement/profiles.js", "utf8"), context, { filename: "web/views/basement/profiles.js" });
 
             (async () => {
+              vm.runInContext('profileSession = { name: "daily", tag: "v1" };', context);
               const staleProfile = JSON.parse(JSON.stringify(context.state.profile));
               const firstSave = context.persistProfile(false);
               context.state.profile.tasks.reverse();

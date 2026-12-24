@@ -1,4 +1,4 @@
-async function api(path, options = {}) {
+async function api(path, options = {}, onResponse = null) {
   const headers = { "Content-Type": "application/json", ...options.headers };
   let response = await fetch(path, { ...options, headers });
   // Challenges are bound to this exact request and are never saved with profiles.
@@ -12,8 +12,14 @@ async function api(path, options = {}) {
     if (response.status === 428) throw new Error("确认已失效或配置已变化，请重新检查后启动。");
   }
   if (response.status === 401 && typeof promptForAccess === "function") promptForAccess();
-  if (!response.ok) throw new Error(await response.text() || response.statusText);
-  return response.json();
+  if (!response.ok) {
+    const error = new Error(await response.text() || response.statusText);
+    error.status = response.status;
+    throw error;
+  }
+  const data = await response.json();
+  if (onResponse) onResponse(response);
+  return data;
 }
 
 function statusMessage(status, unavailableText) {

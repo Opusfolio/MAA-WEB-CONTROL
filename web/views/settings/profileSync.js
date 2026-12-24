@@ -4,9 +4,7 @@ function syncSettingsConfigs() {
   if (SETTINGS_STATE.configsSource !== source) {
     SETTINGS_STATE.configs = state.profiles.length ? [...state.profiles] : [source];
     SETTINGS_STATE.configsSource = source;
-    SETTINGS_STATE.timers.forEach((timer) => {
-      if (!SETTINGS_STATE.configs.includes(timer.config)) timer.config = state.profile?.name || SETTINGS_STATE.configs[0];
-    });
+    // Never silently retarget a missing or unassigned schedule to a different account.
   }
   SETTINGS_STATE.currentConfig = state.profile?.name || SETTINGS_STATE.currentConfig || SETTINGS_STATE.configs[0];
 }
@@ -111,8 +109,11 @@ function saveSettingsProfile({ immediate = false } = {}) {
   applySettingsToProfile();
   if (typeof persistProfile !== "function") return;
   clearTimeout(settingsSaveTimer);
+  const version = bumpProfileEditVersion();
+  const session = profileSession;
+  if (session?.conflict) return;
   const flush = () => {
-    const version = typeof bumpProfileEditVersion === "function" ? bumpProfileEditVersion() : undefined;
+    if (session !== profileSession || version !== profileEditVersion || isSettingsEditingLocked()) return;
     persistProfile(false, version).catch(showError);
   };
   if (immediate) {

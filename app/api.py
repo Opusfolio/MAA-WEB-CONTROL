@@ -55,7 +55,7 @@ from .runner import MaaRunnerService
 from .run_safety import ConfirmationRequired, check_scheduled_profile
 from .remote_control import RemoteControlService
 from .scheduler import SchedulerService
-from .storage import ProfileStore, _replace_with_retry
+from .storage import ProfileConflict, ProfileStore, _replace_with_retry
 from .tools_state import read_tools_state, write_tools_state
 from .update_service import UpdateService
 from .maa_versions import get_maa_version_info
@@ -237,27 +237,40 @@ def create_api_router(
             return {"ok": True, "active_type": "pending", "hot_swapped": False, "note": str(exc)}
 
     @router.get("/profiles/{name}")
-    async def get_profile(name: str):
+    async def get_profile(name: str, response: Response):
         try:
-            return complete_profile_tasks(store.load(name))
+            profile, revision = store.load_versioned(name)
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["ETag"] = revision
+            return complete_profile_tasks(profile)
         except (FileNotFoundError, ValueError) as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @router.put("/profiles/{name}")
-    async def put_profile(name: str, profile: Profile):
+    async def put_profile(name: str, profile: Profile, response: Response,
+                          if_match: str | None = Header(default=None),
+                          if_none_match: str | None = Header(default=None)):
+        if if_none_match is not None and (if_none_match != "*" or if_match is not None):
+            raise HTTPException(status_code=400, detail="请只指定一种配置版本条件。")
         try:
-            return store.save(complete_profile_tasks(profile.model_copy(update={"name": name})))
+            saved = complete_profile_tasks(profile.model_copy(update={"name": name}))
+            response.headers["ETag"] = store.save_versioned(saved, expected=if_match)
+            response.headers["Cache-Control"] = "no-store"
+            return saved
+        except ProfileConflict as exc:
+            raise HTTPException(status_code=412, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @router.delete("/profiles/{name}")
-    async def delete_profile(name: str):
+    async def delete_profile(name: str, if_match: str | None = Header(default=None)):
         try:
-            path = store._path_for(name)
-            if not path.exists():
-                raise HTTPException(status_code=404, detail=f"Profile not found: {name}")
-            path.unlink()
+            store.delete_versioned(name, expected=if_match)
             return {"ok": True}
+        except ProfileConflict as exc:
+            raise HTTPException(status_code=412, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="配置不存在。") from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -282,10 +295,13 @@ def create_api_router(
             raise HTTPException(status_code=400, detail="无法校验队列，请检查任务参数、资源及执行记录。") from exc
 
     @router.post("/profiles/{name}/run")
-    async def run_profile(name: str, x_maa_confirmation: str = Header(default="")):
+    async def run_profile(name: str, x_maa_confirmation: str = Header(default=""),
+                          if_match: str | None = Header(default=None)):
         try:
-            profile = store.load(name)
+            profile = store.load(name, expected=if_match)
             return await runner.run(profile, confirmation=x_maa_confirmation)
+        except ProfileConflict as exc:
+            raise HTTPException(status_code=412, detail=str(exc)) from exc
         except ConfirmationRequired as exc:
             raise _confirmation_response(exc) from exc
         except ValueError as exc:
@@ -296,18 +312,23 @@ def create_api_router(
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @router.post("/run")
-    async def run_request(request: RunRequest, x_maa_confirmation: str = Header(default="")):
+    async def run_request(request: RunRequest, x_maa_confirmation: str = Header(default=""),
+                          if_match: str | None = Header(default=None)):
         try:
-            profile = _resolve_run_profile(request, store)
+            profile = _resolve_run_profile(request, store, expected=if_match)
             context = profile
+            baseline = (store.load(profile.name, expected=if_match)
+                        if request.profile is not None and if_match is not None else None)
             if not any(task.type == "StartUp" for task in profile.tasks):
                 try:
-                    saved = store.load(profile.name)
+                    saved = baseline or store.load(profile.name)
                     if saved.adb == profile.adb:
                         context = saved
                 except FileNotFoundError:
                     pass
             return await runner.run(profile, context_profile=context, confirmation=x_maa_confirmation)
+        except ProfileConflict as exc:
+            raise HTTPException(status_code=412, detail=str(exc)) from exc
         except ConfirmationRequired as exc:
             raise _confirmation_response(exc) from exc
         except (FileNotFoundError, ValueError) as exc:
@@ -812,11 +833,11 @@ def _compact_dict(value: dict[str, Any]) -> dict[str, Any]:
     return {key: item for key, item in value.items() if item not in ("", None, [], {})}
 
 
-def _resolve_run_profile(request: RunRequest, store: ProfileStore) -> Profile:
+def _resolve_run_profile(request: RunRequest, store: ProfileStore, *, expected: str | None = None) -> Profile:
     if request.profile is not None:
         return request.profile
     if request.profile_name:
-        return store.load(request.profile_name)
+        return store.load(request.profile_name, expected=expected)
     raise ValueError("Either profile or profile_name is required.")
 
 

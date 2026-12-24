@@ -141,6 +141,7 @@ function wireLayoutToggle() {
 function wireEvents() {
   wireLayoutToggle();
   if (typeof wireQueuePreview === "function") wireQueuePreview();
+  if (typeof wireProfileConflict === "function") wireProfileConflict();
   document.querySelector(".mainNav").addEventListener("click", switchView);
   $("refreshButton").addEventListener("click", () => boot().catch(showError));
   document.addEventListener("click", onDocumentClick);

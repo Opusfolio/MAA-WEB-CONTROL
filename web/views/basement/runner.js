@@ -6,8 +6,11 @@ async function runProfile() {
   runRequestPending = true;
   syncRunnerControls();
   try {
-    await saveProfile();
-    await api(`/api/profiles/${encodeURIComponent(state.profile.name)}/run`, { method: "POST" });
+    const session = profileSession;
+    checkProfileSession(session);
+    const saved = await saveProfile();
+    if (isRunnerBusy() || saved !== state.profile) throw new Error("配置或运行状态已变化，请重新核对。");
+    await profileRequest(session, `${profileUrl(session.name)}/run`, { method: "POST" });
     await refreshStatus();
   } finally {
     runRequestPending = false;

@@ -1,4 +1,87 @@
 let profileEditVersion = 0;
+let profileLoadRequest = 0;
+let profileSession = null;
+
+function profileUrl(name) {
+  return `/api/profiles/${encodeURIComponent(name)}`;
+}
+
+function cancelProfileTimers() {
+  clearTimeout(state.saveTimer);
+  if (typeof settingsSaveTimer !== "undefined") clearTimeout(settingsSaveTimer);
+}
+
+function responseRevision(response) {
+  const tag = response.headers.get("ETag");
+  if (!tag || !/^"[0-9a-f]{64}"$/.test(tag)) throw new Error("未取得配置版本，请刷新后重试。未尝试无条件写入。");
+  return tag;
+}
+
+function checkProfileSession(session) {
+  if (!session || session !== profileSession || session.name !== state.profile?.name || !session.tag) {
+    throw new Error("配置已切换或没有有效版本，请重新载入。");
+  }
+  if (session.conflict) {
+    showProfileConflict();
+    throw new Error("配置发生冲突，已暂停保存和启动。请先处理本页草稿。");
+  }
+}
+
+async function profileRequest(session, path, options) {
+  checkProfileSession(session);
+  try {
+    return await api(path, { ...options, headers: { "If-Match": session.tag } }, response => {
+      if (options.method === "PUT") session.tag = responseRevision(response);
+    });
+  } catch (error) {
+    if (error.status !== 412 || session !== profileSession) throw error;
+    session.conflict = true;
+    cancelProfileTimers();
+    showProfileConflict();
+    throw new Error("配置已在别处修改或删除。本页草稿保留，未覆盖服务器配置。");
+  }
+}
+
+function showProfileConflict() {
+  const dialog = $("profileConflictDialog");
+  $("profileConflictButton").hidden = false;
+  if (dialog.open) return;
+  $("profileConflictName").value = `${profileSession.name}-copy`;
+  $("profileConflictStatus").textContent = "";
+  dialog.showModal();
+}
+
+function wireProfileConflict() {
+  const dialog = $("profileConflictDialog");
+  $("profileConflictButton").addEventListener("click", showProfileConflict);
+  $("profileConflictKeep").addEventListener("click", () => dialog.close());
+  async function resolveConflict(copy) {
+    const buttons = dialog.querySelectorAll("button");
+    if (!profileSession?.conflict || isProfileEditingLocked()) {
+      $("profileConflictStatus").textContent = "任务运行中，请在结束后处理。";
+      return;
+    }
+    buttons.forEach(button => { button.disabled = true; });
+    try {
+      if (copy) {
+        await copyCurrentProfile($("profileConflictName").value);
+      } else {
+        if (!window.confirm("丢弃本页未保存的修改并重新载入服务器上的配置？")) return;
+        const name = profileSession.name;
+        await loadProfiles();
+        const target = state.profiles.includes(name) ? name : state.profiles[0];
+        if (!target) throw new Error("服务器上没有可载入的配置，请另存草稿。");
+        await loadProfile(target);
+      }
+    } catch (error) {
+      $("profileConflictStatus").textContent = error.message;
+    } finally {
+      buttons.forEach(button => { button.disabled = false; });
+    }
+  }
+  $("profileConflictCopy").addEventListener("click", () => resolveConflict(true));
+  $("profileConflictReload").addEventListener("click", () => resolveConflict(false));
+}
 
 function profileStorageKey(profile = state.profile) {
   return profile?.name || FALLBACK_PROFILE_KEY;
@@ -17,7 +100,24 @@ function persistSelectedTask() {
 }
 
 async function loadProfile(name) {
-  state.profile = await api(`/api/profiles/${encodeURIComponent(name)}`);
+  const request = ++profileLoadRequest;
+  const version = profileEditVersion;
+  const session = { name, tag: null, pending: null, conflict: false };
+  const loaded = await api(profileUrl(name), { cache: "no-store" }, response => {
+    session.tag = responseRevision(response);
+  });
+  if (request !== profileLoadRequest) return;
+  if (version !== profileEditVersion) throw new Error("载入期间草稿有变化，已取消配置切换。");
+  if (loaded.name !== name || !session.tag) throw new Error("配置名称或版本不一致，已取消切换。");
+  applyLoadedProfile(loaded, session);
+}
+
+function applyLoadedProfile(loaded, session) {
+  cancelProfileTimers();
+  profileSession = session;
+  state.profile = loaded;
+  $("profileConflictButton").hidden = true;
+  if ($("profileConflictDialog").open) $("profileConflictDialog").close();
   if (typeof loadToolsStateFromServer === "function") loadToolsStateFromServer();
   bumpProfileEditVersion();
   state.selectedTask = preferredTaskIndex(state.profile.tasks, restoreSelectedTask(state.profile));
@@ -34,9 +134,11 @@ async function switchProfileConfig(name) {
 
 async function flushProfileSave() {
   if (isProfileEditingLocked() || !state.profile) return;
-  clearTimeout(state.saveTimer);
+  cancelProfileTimers();
   collectTaskForm();
-  await persistProfile(false, bumpProfileEditVersion());
+  const version = bumpProfileEditVersion();
+  await persistProfile(false, version);
+  if (version !== profileEditVersion) throw new Error("保存期间草稿有变化，请重新操作。");
 }
 
 function buildProfile(name) {
@@ -62,7 +164,15 @@ function builtInProfileTask(id) {
 
 async function deleteProfile(name) {
   if (isProfileEditingLocked() || !name || state.profiles.length <= 1) return false;
-  await api(`/api/profiles/${encodeURIComponent(name)}`, { method: "DELETE" });
+  const session = profileSession;
+  checkProfileSession(session);
+  if (name !== session.name) throw new Error("只能删除当前载入的配置。");
+  cancelProfileTimers();
+  if (session.pending) await session.pending;
+  await profileRequest(session, profileUrl(name), { method: "DELETE" });
+  if (profileSession !== session) return true;
+  profileSession = null;
+  bumpProfileEditVersion();
   const nextProfiles = state.profiles.filter((profileName) => profileName !== name);
   state.profiles = nextProfiles;
   if (state.profile?.name === name) {
@@ -79,32 +189,68 @@ async function createProfile(name = "") {
   if (isProfileEditingLocked()) return;
   await flushProfileSave();
   const profileName = String(name || `profile-${Date.now().toString().slice(-5)}`).trim();
-  const safeName = profileName || "daily";
-  if (!PROFILE_NAME_PATTERN.test(safeName)) {
+  await createProfileFrom(buildProfile(profileName));
+}
+
+async function copyCurrentProfile(name) {
+  if (isProfileEditingLocked() || !state.profile) throw new Error("当前不能复制配置。");
+  collectTaskForm();
+  const copy = cloneObject(state.profile);
+  copy.name = String(name || "").trim();
+  if (!profileSession?.conflict) await flushProfileSave();
+  await createProfileFrom(copy);
+}
+
+async function createProfileFrom(profile) {
+  const { name } = profile;
+  if (!PROFILE_NAME_PATTERN.test(name) || name === "." || name === "..") {
     throw new Error("配置名称只能包含字母、数字、点、横线和下划线。");
   }
-  state.profile = buildProfile(safeName);
-  state.selectedTask = 0;
-  persistSelectedTask();
-  renderAll();
-  await persistProfile(false, bumpProfileEditVersion());
+  const session = { name, tag: null, pending: null, conflict: false };
+  const version = profileEditVersion;
+  const request = ++profileLoadRequest;
+  let saved;
+  try {
+    saved = await api(profileUrl(name), {
+      method: "PUT", headers: { "If-None-Match": "*" }, body: JSON.stringify(profile)
+    }, response => { session.tag = responseRevision(response); });
+  } catch (error) {
+    if (error.status === 412) throw new Error("同名配置已经存在，请换一个名称。原配置未被覆盖。");
+    throw error;
+  }
+  if (request !== profileLoadRequest || version !== profileEditVersion) {
+    throw new Error(`已创建 ${name}；本页草稿有变化，未自动切换。`);
+  }
+  if (!session.tag || saved.name !== name) throw new Error("新配置响应无效，请刷新列表确认。");
+  applyLoadedProfile(saved, session);
   await loadProfiles();
-  await loadProfile(state.profile.name);
+  renderAll();
 }
 
 async function saveProfile() {
   if (isProfileEditingLocked()) return state.profile;
+  cancelProfileTimers();
   collectTaskForm();
-  await persistProfile(true, bumpProfileEditVersion());
+  const version = bumpProfileEditVersion();
+  const saved = await persistProfile(true, version);
+  if (version !== profileEditVersion) throw new Error("保存期间配置发生变化，请确认后重新启动。");
+  return saved;
 }
 
 async function persistProfile(withFeedback, editVersion = profileEditVersion) {
-  const name = state.profile.name;
-  const savedProfile = await api(`/api/profiles/${encodeURIComponent(name)}`, {
-    method: "PUT",
-    body: JSON.stringify(state.profile)
-  });
-  const applied = editVersion === profileEditVersion && state.profile?.name === name;
+  const session = profileSession;
+  checkProfileSession(session);
+  const name = session.name;
+  const body = JSON.stringify(state.profile);
+  // Queue frozen bodies, not references. Only advance this session's tag after
+  // each successful write; a conflict blocks all queued writes, including Start.
+  const send = () => profileRequest(session, profileUrl(name), { method: "PUT", body });
+  const pending = session.pending ? session.pending.then(send) : send();
+  session.pending = pending;
+  let savedProfile;
+  try { savedProfile = await pending; }
+  finally { if (session.pending === pending) session.pending = null; }
+  const applied = editVersion === profileEditVersion && profileSession === session;
   if (applied) {
     state.profile = savedProfile;
     if (typeof refreshToolsIdentity === "function") refreshToolsIdentity();
@@ -120,8 +266,10 @@ function scheduleSave() {
   if (isProfileEditingLocked()) return;
   const editVersion = bumpProfileEditVersion();
   clearTimeout(state.saveTimer);
+  const session = profileSession;
+  if (session?.conflict) return;
   state.saveTimer = setTimeout(() => {
-    if (isProfileEditingLocked()) return;
+    if (isProfileEditingLocked() || session !== profileSession || editVersion !== profileEditVersion) return;
     try {
       collectTaskForm();
     } catch (error) {
@@ -195,5 +343,5 @@ function setLockDisabled(element, locked) {
 function onProfileClick(event) {
   if (isProfileEditingLocked()) return;
   const button = event.target.closest("[data-profile]");
-  if (button) loadProfile(button.dataset.profile).catch(showError);
+  if (button) switchProfileConfig(button.dataset.profile).catch(showError);
 }

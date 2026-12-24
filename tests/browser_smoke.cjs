@@ -43,6 +43,8 @@ const tasks = ['StartUp', 'Recruit', 'Infrast', 'Fight', 'Mall', 'Award', 'Rogue
   params:type === 'Fight' ? {stage:'', series:1, weekly_schedule:true, weekly_plan:{'0':['1-7']}, drops:{30011:3}} : {}
 }));
 const fixture = {name:'offline', adb:{address:'emulator.invalid:5555',client_type:'Official'}, tasks};
+let offlineRevision = 1;
+const profileTag = () => `"${offlineRevision.toString(16).padStart(64, '0')}"`;
 function mockApi(url, request) {
   const query = url.pathname.slice(5);
   if (request.method !== 'GET') {
@@ -64,7 +66,12 @@ function mockApi(url, request) {
       return {tags:[{value:'治疗',label:'治疗'}], pool_size:1, selected,
         combinations:selected.length ? [{tags:selected,level:4,opers:[{id:'tester',name:'模拟干员',level:4}]}] : []};
     }
-    if (query === 'profiles/offline' && request.method === 'PUT') return JSON.parse(request.postData);
+    if (query === 'profiles/offline' && request.method === 'PUT') {
+      const match = Object.entries(request.headers).find(([key])=>key.toLowerCase()==='if-match');
+      assert.equal(match?.[1],profileTag());
+      offlineRevision++;
+      return JSON.parse(request.postData);
+    }
     throw Error('Unexpected operation: ' + request.method + ' ' + query);
   }
   const data = {
@@ -98,6 +105,7 @@ async function respond({requestId,request}) {
     }
     await send('Fetch.fulfillRequest', {requestId, responseCode:200, responseHeaders:[
       {name:'Content-Type',value:type + (type.startsWith('image/') ? '' : '; charset=utf-8')},
+      ...(url.pathname==='/api/profiles/offline' ? [{name:'ETag',value:profileTag()}] : []),
       {name:'Cache-Control',value:'no-store'}
     ], body:body.toString('base64')});
   } catch(e) {
@@ -187,6 +195,14 @@ async function exercise() {
   if (Math.abs(panel.scrollHeight-panel.clientHeight-panel.scrollTop)>2) issues.push('Preview end unreachable');
   click('#queuePreviewClose');
   if (dialog.open || document.activeElement!==previewButton) issues.push('Preview focus not restored');
+  const conflict = document.querySelector('#profileConflictDialog');
+  showProfileConflict();
+  await inspect('configuration conflict');
+  if (!conflict.open || conflict.scrollWidth>conflict.clientWidth+1 ||
+      document.querySelector('#profileConflictName').value!=='offline-copy') issues.push('Conflict recovery layout');
+  click('#profileConflictKeep');
+  if (conflict.open || previous!==JSON.stringify(state.profile)) issues.push('Conflict draft lost');
+  document.querySelector('#profileConflictButton').hidden=true;
   click('#layoutToggle');
   if (!document.querySelector('.windowShell.pageFit')) throw Error('Fit toggle failed');
   await inspect('fit');

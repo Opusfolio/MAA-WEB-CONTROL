@@ -13,6 +13,30 @@ from app.storage import ProfileStore
 
 
 class ProfileApiTest(unittest.TestCase):
+    def test_etag_prevents_lost_update_stale_start_and_delete(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store, client = self._client(Path(directory))
+            url = "/api/profiles/daily"
+            first = client.put(url, json={"name": "daily"}, headers={"If-None-Match": "*"})
+            self.assertEqual(first.status_code, 200)
+            old = {"If-Match": first.headers["etag"]}
+            self.assertEqual(client.get(url).headers["etag"], first.headers["etag"])
+            body = {**first.json(), "description": "modified elsewhere"}
+            saved = client.put(url, json=body, headers=old)
+            self.assertEqual(saved.status_code, 200)
+            self.assertNotEqual(saved.headers["etag"], first.headers["etag"])
+            for h in [old, {}, {"If-None-Match": "*"}, {"If-Match": "*"}]:
+                self.assertEqual(client.put(url, headers=h, json=first.json()).status_code, 412)
+                self.assertEqual(client.delete(url, headers=h).status_code, 412)
+            self.assertEqual(client.post(url + "/run", headers=old).status_code, 412)
+            for data in ({"profile": first.json()}, {"profile_name": "daily"}):
+                self.assertEqual(client.post("/api/run", headers=old, json=data).status_code, 412)
+            self.assertEqual(store.load("daily").description, "modified elsewhere")
+            current = {"If-Match": saved.headers["etag"]}
+            self.assertEqual(client.delete(url, headers=current).status_code, 200)
+            self.assertEqual(client.put(url, headers=current, json=body).status_code, 412)
+            self.assertEqual(store.list_names(), [])
+
     def test_put_profile_persists_adb_instance_options(self):
         with tempfile.TemporaryDirectory() as directory:
             store, client = self._client(Path(directory))

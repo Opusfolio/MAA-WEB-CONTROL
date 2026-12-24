@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="/styles/layout.css" />
     <link rel="stylesheet" href="/styles/basement.css" />
     <link rel="stylesheet" href="/styles/queuePreview.css" />
+    <link rel="stylesheet" href="/styles/profileConflict.css" />
     <link rel="stylesheet" href="/styles/logs.css" />
     <link rel="stylesheet" href="/styles/forms.css" />
     <link rel="stylesheet" href="/styles/tools.css" />
@@ -68,6 +69,7 @@
                   </svg>
                   校验队列<span>仅模拟</span>
                 </button>
+                <button id="profileConflictButton" type="button" aria-haspopup="dialog" hidden>处理配置冲突</button>
               </div>
               <div class="afterRun">
                 <span>完成后</span>
@@ -151,6 +153,19 @@
         </section>
       </main>
     </div>
+
+    <dialog id="profileConflictDialog" aria-labelledby="profileConflictTitle" aria-describedby="profileConflictHint">
+      <h2 id="profileConflictTitle">配置已在别处修改或删除</h2>
+      <p id="profileConflictHint">已暂停保存和启动。本页草稿仍在，关闭页面会丢失。可另存为新配置，不会改动原配置或定时任务。</p>
+      <label for="profileConflictName">新配置名（字母、数字、点、横线、下划线）</label>
+      <input id="profileConflictName" type="text" autocomplete="off" autofocus />
+      <p role="alert" id="profileConflictStatus"></p>
+      <div>
+        <button type="button" id="profileConflictCopy">另存并切换</button>
+        <button type="button" id="profileConflictKeep">保留草稿，稍后处理</button>
+        <button type="button" id="profileConflictReload">放弃草稿并重载</button>
+      </div>
+    </dialog>
 
     <dialog id="queuePreviewDialog" aria-labelledby="queuePreviewTitle" aria-describedby="queuePreviewHint">
       <header>
