@@ -1,4 +1,4 @@
-#queuePreviewButton:not([hidden]) {
+#queuePreviewButton:not([hidden]), #manualQueueButton:not([hidden]) {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -8,10 +8,10 @@
   background: var(--panel);
 }
 
-#queuePreviewButton:hover { background: var(--blue-soft); }
-#queuePreviewButton span { color: var(--muted); font-size: var(--fs-xs); }
+#queuePreviewButton:hover, #manualQueueButton:hover { background: var(--blue-soft); }
+#queuePreviewButton span, #manualQueueButton span { color: var(--muted); font-size: var(--fs-xs); }
 
-#queuePreviewDialog {
+#manualQueueDialog, #queuePreviewDialog {
   width: min(620px, calc(100vw - 16px));
   max-width: calc(100vw - 16px);
   max-height: calc(100vh - 16px);
@@ -25,15 +25,15 @@
   overflow-wrap: anywhere;
 }
 
-#queuePreviewDialog[open] {
+#manualQueueDialog[open], #queuePreviewDialog[open] {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
 }
 
-#queuePreviewDialog::backdrop { background: rgba(0, 0, 0, 0.56); }
+#manualQueueDialog::backdrop, #queuePreviewDialog::backdrop { background: rgba(0, 0, 0, 0.56); }
 
-#queuePreviewDialog header {
+#manualQueueDialog header, #queuePreviewDialog header {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -43,9 +43,9 @@
   background: var(--bar);
 }
 
-#queuePreviewTitle { font-size: var(--fs-lg); }
+#manualQueueTitle, #queuePreviewTitle { font-size: var(--fs-lg); }
 #queuePreviewClose { padding-inline: 14px; }
-#queuePreviewBody {
+#manualBody, #queuePreviewBody {
   min-height: 0;
   padding: 12px 14px;
   overflow: auto;
@@ -53,17 +53,17 @@
   outline-offset: -2px;
 }
 
-#queuePreviewHint, .queuePreviewMeta, #queuePreviewResult dt { color: var(--muted); }
+#queuePreviewHint, .queuePreviewMeta, :is(#manualResult, #queuePreviewResult) dt { color: var(--muted); }
 #queuePreviewStatus { margin-top: 10px; font-weight: 600; }
-#queuePreviewResult section {
+:is(#manualResult, #queuePreviewResult) section {
   margin-top: 12px;
   padding-top: 12px;
   border-top: 1px solid var(--line-soft);
 }
 
-#queuePreviewResult h3 { margin: 0 0 6px; font-size: var(--fs-md); }
-#queuePreviewResult h3:not(:first-child) { margin-top: 12px; }
-#queuePreviewResult dl {
+:is(#manualResult, #queuePreviewResult) h3 { margin: 0 0 6px; font-size: var(--fs-md); }
+:is(#manualResult, #queuePreviewResult) h3:not(:first-child) { margin-top: 12px; }
+:is(#manualResult, #queuePreviewResult) dl {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
@@ -74,10 +74,10 @@
   background: var(--card-bg);
 }
 
-#queuePreviewResult dd { margin: 2px 0 0; font-weight: 600; }
-#queuePreviewResult :is(ol, ul) { margin: 4px 0 0; padding-left: 1.6em; }
-#queuePreviewResult li + li { margin-top: 4px; }
-#queuePreviewResult ol li + li { border-top: 1px solid var(--line-soft); padding-top: 6px; }
+:is(#manualResult, #queuePreviewResult) dd { margin: 2px 0 0; font-weight: 600; }
+:is(#manualResult, #queuePreviewResult) :is(ol, ul) { margin: 4px 0 0; padding-left: 1.6em; }
+:is(#manualResult, #queuePreviewResult) li + li { margin-top: 4px; }
+:is(#manualResult, #queuePreviewResult) ol li + li { border-top: 1px solid var(--line-soft); padding-top: 6px; }
 .queuePreviewTask { display: flex; justify-content: space-between; gap: 8px; }
 .queuePreviewTask span { flex-shrink: 0; }
 .queuePreviewMeta { font-size: var(--fs); margin: 2px 0; }
@@ -87,5 +87,5 @@
 .queuePreviewRisk { color: var(--danger-fg); }
 
 @media (max-width: 400px) {
-  #queuePreviewResult dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  :is(#manualResult, #queuePreviewResult) dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

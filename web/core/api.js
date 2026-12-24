@@ -17,7 +17,7 @@ function checkRunnerStart(generation = runnerStartGeneration) {
 
 async function api(path, options = {}, onResponse = null) {
   // Include single-task, tool and copilot starts, but never gate stop, preview or editing.
-  const start = options.method === "POST" && /^\/api\/(?:run|profiles\/[^/]+\/run|tools\/run|copilot\/(?:start|run))\/?(?:\?.*)?$/.test(path);
+  const start = options.method === "POST" && /^\/api\/(?:run|queue\/manual\/run|profiles\/[^/]+\/run|tools\/run|copilot\/(?:start|run))\/?(?:\?.*)?$/.test(path);
   const generation = start && checkRunnerStart();
   const headers = { "Content-Type": "application/json", ...options.headers };
   if (start && typeof state !== "undefined" && state.runnerStartToken) {
@@ -28,7 +28,11 @@ async function api(path, options = {}, onResponse = null) {
     reconcileRunnerStart();
     throw new Error("启动请求的结果未确认，任务可能已开始。请核查运行状态，未自动重发。");
   };
-  const send = () => fetch(path, { ...options, headers, ...(start ? { redirect: "error" } : {}) }).catch(lostResponse);
+  const { beforeStart, ...transport } = options;
+  const send = () => {
+    if (start) beforeStart?.(); // Also recheck a manual plan before a 428 retry.
+    return fetch(path, { ...transport, headers, ...(start ? { redirect: "error" } : {}) }).catch(lostResponse);
+  };
   let response = await send();
   // Challenges are bound to this exact request and are never saved with profiles.
   if (response.status === 428 && start) {

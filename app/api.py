@@ -20,6 +20,8 @@ from .execution_ledger import profile_identity
 from .host_commands import validate_adb_path, validate_command
 from .image_codec import encode_peep_frame
 from .logs import MaaLogService
+from .manual_queue import ManualQueueError, ManualSourceChanged, prepare_manual
+from .manual_review import ManualPlanChanged, ManualReview
 from .inference import inference_config_error, read_inference_config, save_inference_config
 from .image_tools import pixel_paint, background_image
 from .tool_tasks import tool_append_call
@@ -37,6 +39,8 @@ from .models import (
     CopilotUploadRequest,
     NotificationConfig,
     NotificationTestRequest,
+    ManualQueueRequest,
+    ManualQueueRun,
     PostAction,
     Profile,
     RedroidStatus,
@@ -72,7 +76,7 @@ class PrivateValidationRoute(APIRoute):
             try:
                 return await handler(request)
             except RequestValidationError as exc:
-                if self.path == "/api/queue/preview":
+                if self.path in {"/api/queue/preview", "/api/queue/manual/preview", "/api/queue/manual/run"}:
                     raise HTTPException(status_code=400, detail="队列校验请求无效，请检查配置字段。") from exc
                 if self.path not in {"/api/notifications", "/api/notifications/test", "/api/remote"}:
                     raise
@@ -307,6 +311,54 @@ def create_api_router(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except (TypeError, AttributeError, KeyError, OverflowError, OSError) as exc:
             raise HTTPException(status_code=400, detail="无法校验队列，请检查任务参数、资源及执行记录。") from exc
+
+    async def manual_queue(request: ManualQueueRequest, if_match: str | None,
+                           token: str | None = None, confirmation: str = ""):
+        try:
+            if not if_match:
+                raise ProfileConflict()
+            execute = isinstance(request, ManualQueueRun)
+            if execute:
+                if not token:
+                    raise HTTPException(status_code=409, detail="请先刷新运行状态并重新校验。")
+                runner.guard.check_start(token)
+            saved = complete_profile_tasks(store.load(request.profile.name, expected=if_match))
+            inputs = request.model_dump(mode="json", exclude={"plan_id"})
+            effective, changes = prepare_manual(inputs["profile"], saved.model_dump(mode="json"),
+                                                request.scope, request.anchor, request.overrides)
+            if request.post_action == "none":
+                changes.append("仅本次禁用全局后置动作。")
+            profile = Profile.model_validate(effective)
+            review = ManualReview(if_match, inputs, changes, request.plan_id if execute else None)
+            if not execute:
+                return runner.preview(profile, manual=review)
+            return await runner.run(profile, manual=review, confirmation=confirmation)
+        except ProfileConflict as exc:
+            raise HTTPException(status_code=412, detail=str(exc)) from exc
+        except (ManualPlanChanged, ManualSourceChanged, ReviewRequired) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ConfirmationRequired as exc:
+            raise _confirmation_response(exc) from exc
+        except ManualQueueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail="执行器不可用，请核对状态。") from exc
+        except (ValueError, TypeError, OSError, KeyError, AttributeError, OverflowError) as exc:
+            raise HTTPException(status_code=400, detail="请检查任务、倍率、连接与资源设置，再重新校验。") from exc
+
+    @router.post("/queue/manual/preview")
+    async def preview_manual_queue(request: ManualQueueRequest, response: Response,
+                                   if_match: str | None = Header(default=None)):
+        response.headers["Cache-Control"] = "no-store"
+        return await manual_queue(request, if_match)
+
+    @router.post("/queue/manual/run")
+    async def start_manual_queue(request: ManualQueueRun, response: Response,
+                                 if_match: str | None = Header(default=None),
+                                 x_maa_start_token: str | None = Header(default=None),
+                                 x_maa_confirmation: str = Header(default="")):
+        response.headers["Cache-Control"] = "no-store"
+        return await manual_queue(request, if_match, x_maa_start_token, x_maa_confirmation)
 
     @router.post("/profiles/{name}/run")
     async def run_profile(name: str, x_maa_confirmation: str = Header(default=""),

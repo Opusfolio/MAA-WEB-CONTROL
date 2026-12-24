@@ -1,0 +1,58 @@
+#manualForm { min-width: 0; overflow-wrap: anywhere; }
+#manualForm :is(label, details, select, input, .manualRowHead > div) { min-width: 0; }
+#manualForm :is(.manualControls, .manualNumbers) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(146px, 100%), 1fr));
+  gap: 8px;
+}
+#manualForm :is(.manualControls, .manualNumbers) label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: end;
+  gap: 4px;
+}
+#manualForm :is(select, input[type="text"]) { width: 100%; }
+#manualForm .manualRange { margin: 10px 0; }
+#manualCount { color: var(--info-fg); margin-right: 6px; }
+#manualForm .manualRow {
+  padding: 8px 10px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-line);
+  border-radius: var(--radius-lg);
+}
+#manualForm .manualRow + .manualRow { margin-top: 6px; }
+#manualForm .manualRowHead {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 132px);
+  align-items: center;
+  gap: 6px;
+}
+#manualForm .manualHint { color: var(--muted); font-size: var(--fs); }
+#manualForm [data-manual-active="true"] [data-manual-status] { color: var(--success-fg); }
+#manualForm summary {
+  padding-block: 5px;
+  cursor: pointer;
+  touch-action: manipulation;
+  color: var(--info-fg);
+}
+#manualForm [data-manual-summary] { color: var(--muted); }
+#manualForm .manualNatural {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  min-height: var(--control-h);
+}
+#manualForm .manualNatural input { width: 18px; height: 18px; margin: 0; }
+#manualForm .manualNumbers {
+  grid-template-columns: repeat(auto-fit, minmax(min(96px, 100%), 1fr));
+  margin: 8px 0;
+}
+#manualForm .manualRisk { color: var(--warning-fg); font-size: var(--fs); }
+@media (max-width: 640px) {
+  #manualForm summary { padding-block: 10px; }
+  #manualForm .manualNatural input { width: 22px; height: 22px; }
+}
+@media (max-width: 380px) {
+  #manualForm .manualRowHead { grid-template-columns: minmax(0, 1fr); }
+}

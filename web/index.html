@@ -9,6 +9,8 @@
     <link rel="stylesheet" href="/styles/layout.css" />
     <link rel="stylesheet" href="/styles/basement.css" />
     <link rel="stylesheet" href="/styles/queuePreview.css" />
+    <link rel="stylesheet" href="/styles/manualForm.css" />
+    <link rel="stylesheet" href="/styles/manualQueue.css" />
     <link rel="stylesheet" href="/styles/profileConflict.css" />
     <link rel="stylesheet" href="/styles/runReview.css" />
     <link rel="stylesheet" href="/styles/logs.css" />
@@ -87,6 +89,9 @@
                     <path d="m1 4 2 2 3-4 M8 4h7 M1 9h5 M8 9h7 M1 13h5 M8 13h7" />
                   </svg>
                   校验队列<span>仅模拟</span>
+                </button>
+                <button id="manualQueueButton" type="button" aria-haspopup="dialog" aria-controls="manualQueueDialog" hidden>
+                  手动队列<span id="manualQueueBadge">仅本次调整</span>
                 </button>
                 <button id="profileConflictButton" type="button" aria-haspopup="dialog" hidden>处理配置冲突</button>
               </div>
@@ -198,6 +203,33 @@
       </div>
     </dialog>
 
+    <dialog id="manualQueueDialog" aria-labelledby="manualQueueTitle" aria-describedby="manualQueueHint">
+      <header>
+        <h2 id="manualQueueTitle">手动队列</h2>
+        <button type="button" id="manualClose" autofocus>关闭</button>
+      </header>
+      <div id="manualBody" tabindex="0">
+        <p id="manualQueueHint">仅限本页，关闭面板保留有效调整。不会写入配置或定时。成功提交后清除本次范围内的调整；刷新或切换配置会全部清除。</p>
+        <div class="manualSource">
+          <strong id="manualSourceLabel"></strong>
+          <button type="button" id="manualPin">固定当前队列</button>
+          <button type="button" id="manualUpdate" hidden>重新固定</button>
+          <button type="button" id="manualReset">重置调整</button>
+        </div>
+        <p id="manualSourceHint"></p>
+        <div id="manualForm"></div>
+        <p class="manualNote">已指定换号时，需把对应唤醒作为本次首项。校验不检查实际登录状态；运行前请核实设备和账号。</p>
+        <div id="manualResult" tabindex="-1"></div>
+      </div>
+      <footer>
+        <p id="manualStatus" role="status"></p>
+        <div>
+          <button type="button" id="manualPreview">校验本次</button>
+          <button type="button" id="manualStart" disabled>确认启动</button>
+        </div>
+      </footer>
+    </dialog>
+
     <dialog id="timerSnapshotDialog" aria-labelledby="timerSnapshotTitle" aria-describedby="timerSnapshotHint">
       <header>
         <h2 id="timerSnapshotTitle">核对定时计划</h2>
@@ -251,6 +283,8 @@
     <script src="/views/basement/taskList.js"></script>
     <script src="/views/basement/taskEditor.js"></script>
     <script src="/views/basement/queuePreview.js"></script>
+    <script src="/views/basement/manualForm.js"></script>
+    <script src="/views/basement/manualQueue.js"></script>
     <script src="/views/basement/postAction.js"></script>
     <script src="/views/basement/runReview.js"></script>
     <script src="/views/basement/runner.js"></script>

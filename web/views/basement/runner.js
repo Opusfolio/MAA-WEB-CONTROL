@@ -4,6 +4,7 @@ let stopRequestPending = false;
 async function runProfile() {
   if (isRunnerBusy() || runRequestPending || !state.profile) return;
   const generation = checkRunnerStart();
+  if (typeof manualQueueActive === "function" && manualQueueActive()) return openManualQueue({ preview: true });
   runRequestPending = true;
   syncRunnerControls();
   try {
@@ -44,10 +45,12 @@ function syncRunnerControls() {
     runButton.classList.toggle("stopStart", busy);
     runButton.disabled = stopRequestPending || state.runnerState === "Stopping" ||
       (!busy && (runRequestPending || runnerStartBlocked()));
-    const startText = state.runReview ? "等待复核" : (runnerStartBlocked() ? "等待状态确认" : "Link Start!");
+    const normalText = typeof manualQueueActive === "function" && manualQueueActive() ? "核对手动队列" : "Link Start!";
+    const startText = state.runReview ? "等待复核" : (runnerStartBlocked() ? "等待状态确认" : normalText);
     runButton.textContent = state.runnerState === "Stopping" ? "停止中" : (busy ? "停止" : startText);
   }
   renderRunReview();
+  if (typeof syncManualQueue === "function") syncManualQueue();
   syncProfileEditingControls();
   if (typeof syncSettingsEditingLock === "function") syncSettingsEditingLock();
 }

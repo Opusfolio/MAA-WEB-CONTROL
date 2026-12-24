@@ -1,0 +1,36 @@
+#manualQueueButton.active { background: var(--blue-soft); border-color: var(--blue); }
+#manualQueueButton.active span { color: var(--info-fg); font-weight: 600; }
+#manualQueueDialog { width: min(740px, calc(100vw - 16px)); }
+#manualQueueDialog[open] { grid-template-rows: auto minmax(0, 1fr) auto; }
+#manualQueueDialog button { padding-inline: 12px; touch-action: manipulation; }
+#manualQueueHint, #manualSourceHint, .manualNote { color: var(--muted); line-height: 1.55; }
+.manualNote { margin-top: 8px; }
+.manualSource, #manualQueueDialog footer, #manualQueueDialog footer div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.manualSource { margin: 14px 0 6px; }
+#manualSourceLabel { margin-right: auto; }
+#manualSourceHint { margin-bottom: 10px; }
+#manualResult:not(:empty) {
+  margin-block: 14px 8px;
+  padding-top: 12px;
+  border-top: 2px solid var(--blue);
+  scroll-margin-top: 8px;
+  outline-offset: 3px;
+}
+#manualQueueDialog footer {
+  padding: 10px 14px;
+  justify-content: space-between;
+  border-top: 1px solid var(--line-soft);
+  background: var(--bar);
+}
+#manualStatus { flex: 1 1 220px; max-height: 16vh; overflow: auto; }
+#manualStatus.err { color: var(--danger-fg); }
+#manualStart:enabled { color: var(--info-fg); border-color: var(--blue); background: var(--blue-soft); }
+@media (max-width: 520px) {
+  #manualQueueDialog footer div, #manualSourceLabel { width: 100%; }
+  #manualQueueDialog footer button { flex: 1; }
+}

@@ -16,6 +16,7 @@ from .host_commands import arbitrary_shell_allowed, spawn_command, validate_comm
 from .inventory import inventory_context, stock_with_dual_chips
 from .resource_paths import resolve_maa_root
 from .logs import MaaLogService
+from .manual_review import ManualReview
 from .mapper import TaskMappingError, profile_to_append_calls
 from .models import AppendCall, EventRecord, PostAction, Profile, RunnerStatus
 from .queue_preview import queue_preview
@@ -298,17 +299,30 @@ class MaaRunnerService:
         validate_compiled_calls(profile, calls, has_ledger=self.ledger is not None)
         return CompiledQueue(calls, messages, on_claim, source_dir, now)
 
-    def preview(self, profile: Profile) -> dict[str, Any]:
+    def preview(self, profile: Profile, *, manual: ManualReview | None = None) -> dict[str, Any]:
         profile = profile.model_copy(deep=True)
         plan = self._compile_queue(profile)
+        action = self._manual_action(manual) if manual else self._post_action
+        return self._describe_queue(profile, plan, action, manual)
+
+    def _manual_action(self, manual: ManualReview) -> PostAction:
+        # A one-off choice can suppress the global action, never supply a new
+        # command. Hold this value on the execution task, not shared settings.
+        return PostAction() if manual.request["post_action"] == "none" else self.post_action
+
+    def _describe_queue(self, profile: Profile, plan: CompiledQueue, action: PostAction,
+                        manual: ManualReview | None) -> dict[str, Any]:
         # In particular, do not prepare on the live ledger or touch pending approvals.
         state = self.ledger.planning_state(profile) if self.ledger else {}
-        return queue_preview(profile, plan.calls, state=state, source_dir=plan.source_dir,
-                             now=plan.now, messages=plan.messages, post_action=self._post_action)
+        preview = queue_preview(profile, plan.calls, state=state, source_dir=plan.source_dir,
+                                now=plan.now, messages=plan.messages, post_action=action)
+        if manual:
+            return manual.describe(preview=preview, calls=plan.calls, action=action)
+        return preview
 
     async def run(self, profile: Profile, *, context_profile: Profile | None = None,
                   confirmation: str | None = None, force_start: bool = False,
-                  before_claim: Callable[[], None] | None = None) -> RunnerStatus:
+                  before_claim: Callable[[], None] | None = None, manual: ManualReview | None = None) -> RunnerStatus:
         self.guard.check()
         if self._maintenance or self._switching or (self.is_running() and not force_start):
             raise RuntimeError("Runner is busy.")
@@ -317,6 +331,12 @@ class MaaRunnerService:
         profile = profile.model_copy(deep=True)
         plan = self._compile_queue(profile)
         calls = plan.calls
+        reviewed_action = None
+        if manual:
+            if force_start or context_profile is not None or confirmation is None:
+                raise ValueError("临时队列只能由当前页面直接确认执行。")
+            reviewed_action = self._manual_action(manual)
+            manual.verify(self._describe_queue(profile, plan, reviewed_action, manual))
         self._approvals.check(profile, calls, confirmation or "", interactive=confirmation is not None)
         if self.is_running():
             if not calls or (self._external_reserved and not self._external_task):
@@ -354,7 +374,7 @@ class MaaRunnerService:
             for warning in plan.messages:
                 self._logs.append(warning, color_key="WarningLogBrush")
             self._status = RunnerStatus(state="Connecting", current_profile=profile.name, run_id=run_id)
-            self._task = asyncio.create_task(self._run_profile(profile, calls))
+            self._task = asyncio.create_task(self._run_profile(profile, calls, reviewed_action))
         except BaseException:
             self._ownership.release()
             self._settle_execution()
@@ -522,7 +542,8 @@ class MaaRunnerService:
         with suppress(Exception):
             await task
 
-    async def _run_profile(self, profile: Profile, calls: list[AppendCall]) -> None:
+    async def _run_profile(self, profile: Profile, calls: list[AppendCall],
+                           reviewed_action: PostAction | None = None) -> None:
         run_post_action = True
         try:
             if self.ledger:
@@ -570,7 +591,7 @@ class MaaRunnerService:
             if run_post_action and not self.guard.blocked and not self._switching and not self._stop_tasks and not (
                 calls and calls[0].params.get("auto_update_game") is True and self._status.state != "Completed"
             ):
-                await self._execute_post_action()
+                await self._execute_post_action(reviewed_action)
 
     async def _execute_native(self, *, started: Callable[[], None] | None = None,
                               require_task: int | None = None) -> str:
@@ -971,9 +992,14 @@ class MaaRunnerService:
             )
 
 
-    async def _execute_post_action(self) -> None:
-        action = self._post_action
+    async def _execute_post_action(self, reviewed_action: PostAction | None = None) -> None:
+        action = reviewed_action if reviewed_action is not None else self._post_action
         if action.type == "none":
+            return
+        if reviewed_action is not None and action != self._post_action:
+            self._events.publish(EventRecord.now(
+                "runner.post_action.skipped", "后置动作与启动时核对的内容不同，本次不执行。", level="warning",
+            ))
             return
         self._events.publish(EventRecord.now(
             "runner.post_action",

@@ -107,6 +107,19 @@ class RunRequest(BaseModel):
     profile_name: str | None = None
 
 
+class ManualQueueRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    profile: Profile
+    scope: Literal["all", "single", "from"]
+    anchor: str | None
+    post_action: Literal["none"] | None
+    overrides: list[dict[str, Any]]
+
+
+class ManualQueueRun(ManualQueueRequest):
+    plan_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class AdbStatus(BaseModel):
     available: bool = False
     devices: list[str] = Field(default_factory=list)

@@ -14,8 +14,10 @@ const requests=[], prompts=[], notices=[], errors=[], sockets=[], timers=[], ele
 const frame=()=>new Promise(resolve=>setImmediate(resolve));
 const state={runnerState:'Idle', selectedTask:0, profile:{name:'daily',tasks:[{id:'fight',type:'Fight'}]}};
 const $=id=>elements[id]??={hidden:true,disabled:false,dataset:{},classList:{toggle(){}},
-  querySelectorAll:()=>[],addEventListener(name,fn){this[name]=fn;},remove(){}};
-const context=vm.createContext({assert,$,state,requests,prompts,notices,errors,sockets,timers,events,frame,
+  querySelectorAll:()=>[],addEventListener(name,fn){this[name]=fn;},remove(){},
+  focus(){},scrollIntoView(){},showModal(){this.open=true},close(){this.open=false},replaceChildren(){this.innerHTML=''}};
+const context=vm.createContext({assert,$,state,requests,prompts,notices,errors,sockets,timers,events,frame,AbortController,
+  cloneObject:v=>JSON.parse(JSON.stringify(v)),escapeHtml:String,clearTimeout(){},
   document:{querySelector:selector=>selector.includes('runOnce')?$('once'):null,querySelectorAll:()=>[],
     addEventListener:(type,fn)=>{events[type]=fn}},
   setText:(id,text)=>$(id).textContent=text, renderSettingModeButtons(){},addLocalLog(){},collectTaskForm(){},
@@ -31,7 +33,7 @@ let done=false;
 process.on('beforeExit',()=>assert.ok(done,'unresolved UI operation'));
 (async()=>{
   for(const name of ['core/api','views/basement/profiles','views/basement/taskList','views/basement/runReview',
-                     'views/basement/runner','core/boot']) {
+                     'views/basement/runner','views/basement/queuePreview','views/basement/manualQueue','core/boot']) {
     await vm.runInContext(fs.readFileSync(`web/${name}.js`,'utf8'),context,{filename:name});
   }
   const setup=`wireRunReview();
@@ -45,12 +47,99 @@ process.on('beforeExit',()=>assert.ok(done,'unresolved UI operation'));
 """
 
 
+MANUAL = r"""
+  // Native form controls have separate rendering and Chrome tests. Here we
+  // control resolution timing of every network call and confirmation instead.
+  let form;
+  globalThis.manualFormMarkup=(profile,draft)=>{form=cloneObject(draft);return 'form'};
+  globalThis.syncManualForm=()=>{};
+  globalThis.readManualForm=()=>cloneObject(form);
+  state.currentView='basement';
+  state.profile.tasks.push({id:'mall',type:'Mall'});
+  const idle={...cleared,state:'Idle',start_token:'a'.repeat(32)};
+  const preview={client_type:'Official',game_day:'2026-12-24',post_action:'无',risks:[],warnings:[],
+    rows:[{type:'Fight',id:'fight',name:'作战',status:'ready',detail:'候选'}],
+    budget:{medicine:0,stone:0,recruit:0,unknown:false,expedited:false,expiring:false,unlimited:false,shopping:false}};
+  const plan={preview,changes:[],can_run:true,plan_id:'f'.repeat(64)};
+  const accepted={state:'Connecting',current_profile:'daily',run_id:'d'.repeat(32)};
+  const challenge={detail:{message:'风险',confirmation:'approved'}};
+  applyRunnerStatus(idle); wireManualQueue(); openManualQueue();
+  form.scope='single';form.anchor='fight';form.post_action='none';
+  form.overrides=[{id:'fight',natural:true},{id:'mall',enabled:false}];
+  const reviewNow=async()=>{
+    const op=previewManual();assert.equal(last().path,'/api/queue/manual/preview');
+    assert.equal(last().headers['If-Match'],profileSession.tag);
+    assert.ok(!last().headers['X-MAA-Start-Token']);last().reply(plan);await op;
+    assert.equal($('manualStart').disabled,false);
+  };
+"""
+
+
 @unittest.skipUnless(shutil.which("node"), "node is not available")
 class RunReviewFrontendTest(unittest.TestCase):
     def run_js(self, script):
         result = subprocess.run(["node", "-e", HARNESS], input=script, cwd=ROOT, capture_output=True,
                                 encoding="utf-8", timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+
+    def test_manual_preview_stale_response_reopen_and_service_refusal(self):
+        self.run_js(MANUAL + r"""
+          const pending=previewManual(), old=last();
+          closeManual();assert.ok(old.signal.aborted && manualQueueActive());
+          const fresh=runProfile();assert.equal(last().path,'/api/queue/manual/preview');
+          old.reply(plan);await pending;assert.ok($('manualStart').disabled);
+          last().reply({...plan,can_run:false});await fresh;
+          await startManual();assert.equal(requests.length,2);
+          await reviewNow();form.post_action=null;$('manualForm').change();
+          assert.equal($('manualResult').innerHTML,'');assert.ok($('manualStart').disabled);
+          await startManual();assert.equal(requests.length,3);
+          await reviewNow();const denied=startManual();last().reply({},400);await denied;
+          assert.ok($('manualStart').disabled);assert.equal(form.overrides.length,2);
+          assert.ok(requests.every(r=>r.method==='POST'));
+        """)
+
+    def test_manual_generation_revision_and_draft_rechecked_across_confirmation(self):
+        self.run_js(MANUAL + r"""
+          await reviewNow(); applyRunnerStatus({...idle,start_token:'c'.repeat(32)});
+          await startManual();assert.equal(requests.length,1);
+          await reviewNow();const operation=startManual();await startManual();closeManual();
+          assert.ok($('manualQueueDialog').open);assert.equal(requests.length,3);
+          assert.equal(last().headers['X-MAA-Start-Token'],'c'.repeat(32));
+          profileSession.tag='"'+'b'.repeat(64)+'"';last().reply(challenge,428);await operation;
+          assert.equal(requests.length,3);assert.ok($('manualStart').disabled);
+          await reviewNow();window.confirm=()=>{form.overrides=[];return true};
+          await startManual();assert.equal(requests.length,4);
+          assert.match($('manualStatus').textContent,/变化/);
+        """)
+
+    def test_manual_428_retry_preserves_body_and_consumes_only_accepted_range(self):
+        self.run_js(MANUAL + r"""
+          changeManualSource('pin');await reviewNow();accept=false;await startManual();
+          assert.equal(requests.length,1);assert.equal(form.overrides.length,2);accept=true;
+          const op=startManual(), first=last();assert.equal(first.path,'/api/queue/manual/run');
+          first.reply(challenge,428);await frame();assert.equal(requests.length,3);
+          assert.equal(last().body,first.body);assert.equal(last().headers['X-MAA-Confirmation'],'approved');
+          last().reply(accepted);await frame();assert.equal(last().path,'/api/status');
+          last().reply({...idle,start_token:'b'.repeat(32)});await op;
+          assert.ok(manualQueueActive() && !$('manualQueueDialog').open);
+          state.profile.tasks[0].type='Recruit';openManualQueue();
+          assert.equal(manualPanel.profile.tasks[0].type,'Fight');
+          assert.equal(form.scope,'all');assert.equal(form.post_action,null);
+          assert.equal(form.overrides.length,1);assert.equal(form.overrides[0].id,'mall');
+          clearManualSession();assert.ok(!manualQueueActive()&&!$('manualQueueDialog').open);
+        """)
+
+    def test_manual_conflict_and_lost_start_do_not_reissue_or_claim_success(self):
+        self.run_js(MANUAL + r"""
+          await reviewNow();const start=startManual();last().reject(Error('network'));await start;
+          assert.equal(last().path,'/api/status');last().reply(idle);await frame();
+          assert.match($('manualStatus').textContent,/结果未确认/);assert.equal(form.overrides.length,2);
+          await startManual();assert.equal(requests.length,3);
+          const previewOp=previewManual();last().reply({},412);await previewOp;
+          assert.ok(profileSession.conflict && $('profileConflictDialog').open);
+          assert.equal(requests.filter(r=>r.path==='/api/queue/manual/run').length,1);
+          assert.ok($('manualStart').disabled);
+        """)
 
     def test_holds_block_only_new_work_not_edit_preview_or_stop(self):
         self.run_js(r"""
@@ -62,11 +151,11 @@ class RunReviewFrontendTest(unittest.TestCase):
           assert.ok(!isProfileEditingLocked() && !$('addTaskButton').disabled && !$('queuePreviewButton').disabled);
           await assert.rejects(runProfile(),/复核/);
           await runTaskOnce(0); assert.match(errors.pop().message,/复核/);
-          for(const path of ['/api/run','/api/profiles/daily/run','/api/tools/run','/api/copilot/run','/api/copilot/start']) {
+          for(const path of ['/api/run','/api/queue/manual/run','/api/profiles/daily/run','/api/tools/run','/api/copilot/run','/api/copilot/start']) {
             await assert.rejects(api(path,{method:'POST'}),/复核/);
           }
           assert.equal(requests.length,0);
-          for(const [path,method] of [['/api/queue/preview','POST'],['/api/profiles/daily','PUT'],['/api/tools/stop','POST']]) {
+          for(const [path,method] of [['/api/queue/preview','POST'],['/api/queue/manual/preview','POST'],['/api/profiles/daily','PUT'],['/api/tools/stop','POST']]) {
             const ok=api(path,{method});assert.equal(last().path,path); last().reply({});await ok;
           }
           applyRunnerStatus(status({...hold,can_acknowledge:false},'Running'));

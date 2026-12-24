@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from app.api import create_api_router
 from app.events import EventBus
 from app.execution_ledger import ExecutionLedger
-from app.models import Profile, TaskDefinition
+from app.models import PostAction, Profile, TaskDefinition
 from app.runner import DryRunMaaAdapter, MaaRunnerService
 from app.storage import ProfileStore
 
@@ -86,3 +86,91 @@ class PreviewEndpointTest(unittest.TestCase):
             response = self.client.post("/api/queue/preview", json=body)
             self.assertEqual(response.status_code, expected, response.text)
             self.assertNotIn("private-", response.text)
+
+
+class ManualQueueApiTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.store = ProfileStore(root / "profiles")
+        self.profile = Profile(name="manual", tasks=[
+            TaskDefinition(id="startup", type="StartUp", enabled=False),
+            TaskDefinition(id="fight", type="Fight", params={"stage": "1-7", "medicine": 3, "stone": 2}),
+        ])
+        tag = self.store.save_versioned(self.profile, expected=None)
+        events = EventBus()
+        adapter = DryRunMaaAdapter()
+        adapter._core_dir = root
+        adapter.connect = AsyncMock(return_value=True)
+        self.runner = MaaRunnerService(adapter, events)
+        self.runner._run_profile = AsyncMock()  # only verify the queue handed to the worker
+        self.runner.set_post_action(PostAction(type="sleep"))
+        app = FastAPI()
+        app.include_router(create_api_router(self.store, self.runner, events))
+        self.client = self.enterContext(TestClient(app))
+        self.headers = {"If-Match": tag, "X-MAA-Start-Token": self.runner.guard.start_token}
+        self.body = dict(profile=self.profile.model_dump(), scope="from", anchor="fight", post_action="none",
+                         overrides=[{"id": "fight", "times": 2, "natural": True}])
+
+    def preview(self):
+        result = self.client.post("/api/queue/manual/preview", headers=self.headers, json=self.body)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertNotIn("confirmation", result.text)
+        self.assertFalse(self.runner._approvals._pending)
+        self.runner.adapter.connect.assert_not_awaited()
+        return result.json()
+
+    def start(self, plan_id, **headers):
+        return self.client.post("/api/queue/manual/run", headers={**self.headers, **headers},
+                                json={**self.body, "plan_id": plan_id})
+
+    def test_natural_sanity_scoped_run_preserves_original_profile_and_global_action(self):
+        result = self.preview()
+        self.assertEqual(result["preview"]["budget"]["stone"], 0)
+        self.assertEqual(result["preview"]["post_action"], "无")
+        self.assertEqual(self.start(result["plan_id"]).status_code, 200)
+        self.assertEqual(self.start(result["plan_id"]).status_code, 409)
+        self.runner._run_profile.assert_awaited_once()
+        submitted, calls, action = self.runner._run_profile.await_args.args
+        self.assertFalse(submitted.tasks[0].enabled)
+        self.assertEqual([c.task_id for c in calls], ["fight"])
+        self.assertEqual((calls[0].params["times"], calls[0].params["medicine"], calls[0].params["stone"]), (2, 0, 0))
+        self.assertEqual((action.type, self.runner.post_action.type), ("none", "sleep"))
+        self.assertEqual(self.store.load("manual", expected=self.headers["If-Match"]), self.profile)
+
+    def test_queue_changes_or_changed_global_action_block_before_approval(self):
+        self.body["post_action"] = None
+        plan = self.preview()["plan_id"]
+        self.body["overrides"][0]["times"] = 3
+        self.assertEqual(self.start(plan).status_code, 409)
+        self.body["overrides"][0]["times"] = 2
+        self.runner.set_post_action(PostAction())
+        self.assertEqual(self.start(plan).status_code, 409)
+        self.profile.description = "changed"
+        self.store.save(self.profile)
+        self.assertEqual(self.start(plan).status_code, 412)
+        self.runner._run_profile.assert_not_called()
+
+    def test_explicit_approval_still_needed_and_rebound_to_source(self):
+        self.body["overrides"] = []
+        plan = self.preview()["plan_id"]
+        challenge = self.start(plan)
+        self.assertEqual(challenge.status_code, 428)
+        confirm = {"X-MAA-Confirmation": challenge.json()["detail"]["confirmation"]}
+        self.profile.description = "changed"
+        self.store.save(self.profile)
+        self.assertEqual(self.start(plan, **confirm).status_code, 412)
+        self.runner._run_profile.assert_not_called()
+
+    def test_old_clients_missing_proofs_wrong_device_and_invalid_overrides_fail_closed(self):
+        endpoint = "/api/queue/manual/preview"
+        self.assertEqual(self.client.post(endpoint, json=self.body).status_code, 412)
+        plan = self.preview()["plan_id"]
+        del self.headers["X-MAA-Start-Token"]
+        self.assertEqual(self.start(plan).status_code, 409)
+        self.body["profile"]["adb"]["address"] = "private-target"
+        self.assertEqual(self.client.post(endpoint, headers=self.headers, json=self.body).status_code, 409)
+        for value in ("exit_emulator", "private-action", {"type": "private-type"}):
+            result = self.client.post(endpoint, headers=self.headers, json={**self.body, "post_action": value})
+            self.assertEqual(result.status_code, 400)
+            self.assertNotIn("private-", result.text)
+        self.runner._run_profile.assert_not_called()

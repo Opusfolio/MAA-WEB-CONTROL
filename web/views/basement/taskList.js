@@ -117,6 +117,9 @@ async function runTaskOnce(index) {
   }
   try {
     const generation = checkRunnerStart();
+    if (typeof manualQueueActive === "function" && manualQueueActive()) {
+      return openManualQueue({ scope: "single", index, preview: true });
+    }
     // 先收集屏幕上的表单，否则单次运行用的是上一次保存的旧参数。
     if (index === state.selectedTask) collectTaskForm();
     const task = state.profile?.tasks?.[index];
@@ -257,6 +260,7 @@ function showTaskContextMenu(index, x, y) {
   menu.dataset.taskIndex = index;
   menu.innerHTML = `
     <button type="button" data-task-context-action="runOnce">单次运行</button>
+    <button type="button" data-task-context-action="runFrom">从此处运行…</button>
     <button type="button" data-task-context-action="rename">重命名</button>
     <button type="button" data-task-context-action="delete" class="danger">删除</button>
   `;
@@ -268,6 +272,7 @@ function runTaskContextAction(action) {
   const index = Number($("taskContextMenu")?.dataset.taskIndex);
   if (!Number.isInteger(index)) return;
   if (action === "runOnce") runTaskOnce(index);
+  if (action === "runFrom") openManualQueue({ scope: "from", index });
   if (action === "rename") renameTask(index);
   if (action === "delete") deleteTask(index);
 }

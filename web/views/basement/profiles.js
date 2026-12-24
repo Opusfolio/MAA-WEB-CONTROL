@@ -114,6 +114,7 @@ async function loadProfile(name) {
 
 function applyLoadedProfile(loaded, session) {
   cancelProfileTimers();
+  if (typeof clearManualSession === "function") clearManualSession();
   profileSession = session;
   state.profile = loaded;
   $("profileConflictButton").hidden = true;
@@ -171,6 +172,7 @@ async function deleteProfile(name) {
   if (session.pending) await session.pending;
   await profileRequest(session, profileUrl(name), { method: "DELETE" });
   if (profileSession !== session) return true;
+  if (typeof clearManualSession === "function") clearManualSession();
   profileSession = null;
   bumpProfileEditVersion();
   const nextProfiles = state.profiles.filter((profileName) => profileName !== name);

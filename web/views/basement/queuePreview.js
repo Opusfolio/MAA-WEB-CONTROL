@@ -110,6 +110,7 @@ function wireQueuePreview() {
   button.hidden = false;
   button.addEventListener("click", async () => {
     if (dialog.open || state.currentView !== "basement") return;
+    if (typeof manualQueueActive === "function" && manualQueueActive()) return openManualQueue({ preview: true });
     reset();
     dialog.showModal();
     $("queuePreviewBody").scrollTop = 0;

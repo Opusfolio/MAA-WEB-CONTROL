@@ -47,6 +47,7 @@ const fixture = {name:'offline', adb:{address:'emulator.invalid:5555',client_typ
 let offlineRevision = 1;
 const profileTag = () => `"${offlineRevision.toString(16).padStart(64, '0')}"`;
 let snapshotWrites = 0;
+let manualPreviews = 0, manualStarts = 0, manualProof;
 const schedule = {revision:4,enabled:true,slots:[
   {enabled:true,once:true,profile_name:'offline',time:'07:00',once_at:'2026-12-25 07:00',snapshot_id:null},
   {enabled:false,once:false,profile_name:'offline',time:'18:00',once_at:null,snapshot_id:'a'.repeat(32)}
@@ -74,6 +75,32 @@ function mockApi(url, request) {
     return schedule;
   }
   if (request.method !== 'GET') {
+    if (query === 'queue/manual/preview' || query === 'queue/manual/run') {
+      assert.equal(request.method, 'POST');
+      const headers = Object.fromEntries(Object.entries(request.headers).map(([key,v])=>[key.toLowerCase(),v]));
+      assert.equal(headers['if-match'],profileTag());
+      const {plan_id,...body} = JSON.parse(request.postData);
+      assert.equal(body.profile.name, 'offline');
+      assert.equal(body.scope, 'from');
+      assert.equal(body.anchor, 'fight');
+      assert.equal(body.post_action, 'none');
+      assert.deepEqual(body.overrides,[{id:'fight',enabled:true,natural:true,times:7,series:3}]);
+      assert.equal(body.profile.tasks[3].enabled,false);
+      assert.notEqual(body.profile.tasks[3].params.times,7);
+      if (query.endsWith('/run')) {
+        assert.equal(headers['x-maa-start-token'],'c'.repeat(32));
+        assert.equal(plan_id,'d'.repeat(64));
+        assert.deepEqual(body,manualProof);
+        manualStarts++;
+        return {state:'Connecting',current_profile:'offline',run_id:'f'.repeat(32),start_token:null};
+      }
+      assert.ok(!plan_id && !headers['x-maa-start-token'] && !headers['x-maa-confirmation']);
+      manualProof=body;
+      manualPreviews++;
+      return {plan_id:'d'.repeat(64),can_run:true,changes:['自然理智 <img src="unexpected">','仅本次无动作'],
+        preview:{...timerView,budget:{...timerView.budget,medicine:0,unlimited:false},rows:[
+          {type:'Fight',id:'fight',name:'理智作战',status:'ready',detail:'指定 7 次 · 3 倍代理 · '+ 'x'.repeat(90)}]}};
+    }
     if (query === 'runner/review' && request.method === 'POST') {
       assert.ok(activeReview?.can_acknowledge);
       assert.deepEqual(JSON.parse(request.postData), {id:activeReview.id});
@@ -249,6 +276,50 @@ async function exercise() {
   if (Math.abs(panel.scrollHeight-panel.clientHeight-panel.scrollTop)>2) issues.push('Preview end unreachable');
   click('#queuePreviewClose');
   if (dialog.open || document.activeElement!==previewButton) issues.push('Preview focus not restored');
+  click('#manualQueueButton');
+  const manual = document.querySelector('#manualQueueDialog');
+  const manualField = (selector,value) => {
+    const input = manual.querySelector(selector);
+    if (!input || input.disabled) throw Error('Missing manual field '+selector);
+    input.value = value;
+    input.dispatchEvent(new Event('change',{bubbles:true}));
+  };
+  click('#manualPin');
+  manualField('#manualScope','from');
+  manualField('#manualAnchor','fight');
+  manualField('#manualPostAction','none');
+  const fight='[data-manual-row="3"] ';
+  manualField(fight+'[data-manual-field="enabled"]','run');
+  click(fight+'summary');
+  manualField(fight+'[data-manual-field="times"]','7');
+  manualField(fight+'[data-manual-field="series"]','3');
+  click(fight+'[data-manual-field="natural"]');
+  if (!manual.querySelector(fight+'[data-manual-field="stone"]').disabled) throw Error('Natural sanity must disable stone');
+  await inspect('manual queue form');
+  click('#manualClose');
+  if (manual.open || !start.textContent.includes('核对') || JSON.stringify(state.profile)!==previous) throw Error('Manual draft was persisted or ignored');
+  click('#runButton');
+  const manualStartButton = manual.querySelector('#manualStart');
+  await until(()=>!manualStartButton.disabled);
+  await inspect('manual review');
+  if (!manual.open || manual.querySelector('img') || !manual.textContent.includes('指定 7 次')) throw Error('Incomplete manual review');
+  for (const el of [manual,manual.querySelector('#manualBody')]) {
+    if (el.scrollWidth>el.clientWidth+1 || el.getBoundingClientRect().bottom>innerHeight+1) issues.push('Manual overflow '+el.id);
+  }
+  let accepts = 0;
+  try {
+    window.confirm=()=>++accepts>1;
+    click('#manualStart');
+    if (!manual.open || manualStartButton.disabled) throw Error('Cancelled manual queue lost its preview');
+    click('#manualStart');
+    await until(()=>!manual.open && !start.disabled);
+    if (accepts!==2 || previous!==JSON.stringify(state.profile) || !start.textContent.includes('核对')) throw Error('Manual submission changed source or lost fixed mode');
+    click('#manualQueueButton');
+    if (manual.querySelector('#manualScope').value!=='all' || manual.querySelector(fight+'[data-manual-field="times"]').value!=='') throw Error('Consumed overrides survived');
+    click('#manualPin');
+    click('#manualClose');
+    if (!start.textContent.includes('Link Start') || document.activeElement!==document.querySelector('#manualQueueButton')) throw Error('Manual queue did not reset');
+  } finally { window.confirm=originalConfirm; }
   const conflict = document.querySelector('#profileConflictDialog');
   showProfileConflict();
   await inspect('configuration conflict');
@@ -358,6 +429,8 @@ async function run() {
   assert.equal(previewPosts,5);
   assert.equal(acknowledged,5);
   assert.equal(snapshotWrites,5);
+  assert.equal(manualPreviews,5);
+  assert.equal(manualStarts,5);
   console.log(`${requests.size} local fixture paths; ${errors.length} console/resource errors`);
   if (errors.length) process.exitCode=1;
 }

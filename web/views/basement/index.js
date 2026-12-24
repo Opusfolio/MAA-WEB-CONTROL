@@ -11,6 +11,7 @@ function renderBasementView() {
 
 function wireBasementView() {
   if (basementWired) return;
+  if (typeof wireManualQueue === "function") wireManualQueue();
   addListener(".modeTabs", "click", switchSettingMode);
   addListener("#profileList", "click", onProfileClick);
   addListener("#taskList", "click", onTaskClick);

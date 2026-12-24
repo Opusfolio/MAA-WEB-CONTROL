@@ -24,6 +24,7 @@ frontend_task_list mobile_layout recruit_calc run_safety scheduler_frontend
 stronghold.StrongholdFrontendTest tools_state queue_preview queue_preview_ui
 profile_versions schedule_policy post_action_revision run_guard callback_safety
 guard_recovery run_review_ui schedule_snapshots slot_binding timer_snapshots_ui
+manual_queue manual_review manual_form_ui
 """.split()
 
 
