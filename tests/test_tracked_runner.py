@@ -349,6 +349,55 @@ class TrackedRunnerTest(unittest.IsolatedAsyncioTestCase):
         status = await self.run_profile([TaskDefinition(id="data", type="UserDataUpdate", params={"trigger_interval": "Daily"}), TaskDefinition(id="fight", type="Fight")])
         self.assertEqual(status.state, "Failed")
         self.assertIn("data", self.ledger.snapshot(Profile(name="daily"))["userdata"])
+        restored = ExecutionLedger(self.ledger.path, EventBus())
+        self.assertIn("data", restored.snapshot(Profile(name="daily"))["userdata"])
+
+    async def test_stored_userdata_requires_complete_durable_roster_before_later_failure(self):
+        root = Path(self.temp.name)
+        for mode in ('missing', 'write_error', 'complete'):
+            events = EventBus()
+            ledger = ExecutionLedger(root / f'{mode}.json', events, tools_root=root)
+            adapter = CallbackAdapter(events)
+            self.runner = MaaRunnerService(adapter, events, ledger=ledger)
+
+            async def run_batch(wait=True):
+                depot, roster, fight = [key for key, _ in adapter.queue]
+                adapter.emit(10001, depot)
+                adapter.emit(20003, depot, what='DepotInfo', details={'done': True, 'data': {'30011': 2}})
+                adapter.emit(10002, depot)
+                adapter.emit(10001, roster)
+                if mode != 'missing':
+                    owned = [{'id': 'a', 'name': '甲', 'own': True}]
+                    adapter.emit(20003, roster, what='OperBoxInfo', details={
+                        'done': True, 'own_opers': owned, 'all_opers': owned})
+                adapter.emit(10002, roster)
+                adapter.emit(10001, fight)
+                adapter.emit(10000, fight)
+                adapter.task_chain_status = 'Failed'
+                adapter.queue.clear()
+                return True
+
+            adapter.start = run_batch
+            tasks = [TaskDefinition(id='data', type='UserDataUpdate', params={'trigger_interval': 'Daily'}),
+                     TaskDefinition(id='fight', type='Fight')]
+            if mode == 'write_error':
+                with patch('app.execution_ledger.record_recognition', side_effect=OSError):
+                    status = await self.run_profile(tasks)
+            else:
+                status = await self.run_profile(tasks)
+            self.assertEqual(status.state, 'Failed')
+            state = ExecutionLedger(ledger.path, EventBus()).snapshot(Profile(name='daily'))
+            self.assertEqual('data' in state.get('userdata', {}), mode == 'complete', mode)
+
+    async def test_failed_interval_write_does_not_leak_into_later_saves(self):
+        profile = Profile(name='daily')
+        self.ledger.begin(profile)
+        with patch('app.execution_ledger._replace_bytes', side_effect=OSError), self.assertRaises(OSError):
+            self.ledger.mark_userdata('failed')
+        self.assertTrue(self.ledger.userdata_due('failed', 'Daily'))
+        self.ledger.mark_userdata('other')
+        saved = ExecutionLedger(self.ledger.path, EventBus()).snapshot(profile)
+        self.assertEqual(set(saved['userdata']), {'other'})
 
     async def test_userdata_without_complete_depot_data_is_not_recorded(self):
         self.adapter.depot_data = False

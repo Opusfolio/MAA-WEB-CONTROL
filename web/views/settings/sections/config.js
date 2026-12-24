@@ -16,7 +16,7 @@ function renderConfigSection() {
     </div>
     <p class="configHint">显示名可重复，留空恢复 ID。更改显示名不会改变定时或执行记录的归属。</p>
     <div class="settingsAddLine">
-      <input data-settings-new-config value="${escapeHtml(SETTINGS_STATE.newConfigName)}" autocomplete="off" aria-label="新配置 ID" placeholder="新 ID，如 daily-2" />
+      <input data-settings-new-config value="${escapeHtml(SETTINGS_STATE.newConfigName)}" autocomplete="off" aria-label="新配置 ID" placeholder="新 ID，如 日常-2" />
       <button type="button" data-settings-add-config>新建</button>
     </div>
     <button type="button" data-settings-copy-config${unavailable}>按新 ID 另存当前配置</button>

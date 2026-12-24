@@ -36,22 +36,18 @@ def build_default_profiles() -> list[Profile]:
 
 
 def complete_profile_tasks(profile: Profile) -> Profile:
-    ordered_tasks: list[TaskDefinition] = []
-    used_ids: set[str] = set()
-    for task in profile.tasks:
-        ordered_tasks.append(task)
-        used_ids.add(task.id)
+    # Pydantic does not deep-copy values supplied via model_copy(update=...).
+    result = profile.model_copy(deep=True)
+    used_ids = {task.id for task in result.tasks}
     hidden = {task_id for task_id in profile.hidden_builtins if task_id in BUILTIN_TASK_ORDER}
     # 用户删掉的内置任务不再补回；只有从未出现过的模板才补齐。
     hidden -= used_ids
     for template in _profile_tasks(set()):
         if template.id not in used_ids and template.id not in hidden:
-            ordered_tasks.append(template)
+            result.tasks.append(template)
             used_ids.add(template.id)
-    return profile.model_copy(
-        update={"tasks": ordered_tasks, "hidden_builtins": sorted(hidden)},
-        deep=True,
-    )
+    result.hidden_builtins = sorted(hidden)
+    return result
 
 
 def _profile_tasks(enabled_ids: set[str]) -> list[TaskDefinition]:

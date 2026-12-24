@@ -6,11 +6,10 @@ function profileUrl(name) {
   return `/api/profiles/${encodeURIComponent(name)}`;
 }
 
-function newProfileId(value) {
-  const name = String(value || "").trim();
-  if (!PROFILE_NAME_PATTERN.test(name) || name.length > 250 || /^\.+$/.test(name) ||
-      /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(name)) {
-    throw new Error("配置 ID 限 1–250 个英文字母、数字、点、横线或下划线，不能是设备名或仅有点。");
+function newProfileId(name) {
+  if (typeof name !== "string" || !PROFILE_NAME_PATTERN.test(name) || new TextEncoder().encode(name).length > 250 ||
+      /^\.+$/.test(name) || /^(CON|PRN|AUX|NUL|(?:COM|LPT)[1-9¹²³])(?:\.|$)/i.test(name)) {
+    throw new Error("配置 ID 仅限中文等 Unicode 字母、数字、点、横线和下划线，UTF-8 最多 250 字节，不能为空、仅有点或使用设备名。");
   }
   if (state.profiles.some(key => key.toLowerCase() === name.toLowerCase())) {
     throw new Error("同名配置已存在，请换一个配置 ID。要切换请使用配置列表。");
@@ -211,7 +210,7 @@ async function deleteProfile(name) {
 
 async function createProfile(name = "") {
   if (isProfileEditingLocked()) return;
-  const profileName = newProfileId(name || `profile-${Date.now().toString().slice(-5)}`);
+  const profileName = newProfileId(name);
   await flushProfileSave();
   await createProfileFrom(buildProfile(profileName));
 }

@@ -125,7 +125,7 @@ function saveSettingsProfile({ immediate = false } = {}) {
 
 async function addLocalConfig() {
   if (isSettingsEditingLocked()) return;
-  const name = SETTINGS_STATE.newConfigName.trim() || `profile-${Date.now().toString().slice(-5)}`;
+  const name = SETTINGS_STATE.newConfigName;
   if (typeof createProfile === "function") {
     await createProfile(name);
     SETTINGS_STATE.configsDirty = false;

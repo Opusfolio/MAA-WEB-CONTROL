@@ -140,6 +140,17 @@ class ShiftTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             load_schedule(self.root,{'inline_plan':{'plans': PLANS,'huge':'中'*48000}})
 
+    def test_chinese_relative_and_imported_schedule_and_legacy_migration(self):
+        name = '分组/日常排班.json'
+        path = self.root / 'resource/custom_infrast' / name
+        path.parent.mkdir()
+        path.write_text(self.doc, encoding='utf-8')
+        self.assertEqual(load_schedule(self.root, {'filename': name}).plans, PLANS)
+        self.assertEqual(load_schedule(self.root, {'inline_plan': import_schedule(self.doc)}).plans, PLANS)
+        for absolute in ('/old/日常.json', r'C:\old\日常.json'):
+            with self.assertRaisesRegex(ValueError, 'resource/custom_infrast/.*相对路径.*导入排班.*inline_plan'):
+                load_schedule(self.root, {'filename': absolute})
+
     def test_resource_aliases_links_and_unsafe_paths(self):
         self.assertEqual(list_resources(self.root),['sub/sample.json'])
         for name in (r'..\hidden.json','//host/test.json','sub/AUX.json','./sub/sample.json:stream.json',

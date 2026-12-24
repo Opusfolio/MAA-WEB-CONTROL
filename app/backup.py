@@ -18,14 +18,14 @@ from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
-from .profile_metadata import display_label
+from .profile_metadata import display_label, profile_key
 from .schedule_snapshots import validate_snapshots
 from .version import WEB_VERSION
 
 
 _DEFAULT_DATA = Path(__file__).absolute().parents[1] / "data"
 _FIXED = ("scheduler.json", "execution_ledger.json", "notifications.json")
-_PROFILE = re.compile(r"profiles/([A-Za-z0-9_.-]+)\.json")
+_PROFILE = re.compile(r"profiles/([^/\\]+)\.json")
 _MANIFEST = "manifest.json"
 _FORMAT = "maa-web-control"
 _VERSION = 1
@@ -75,9 +75,11 @@ def _validate_names(names: list[str]) -> None:
         if name in _FIXED:
             continue
         match = _PROFILE.fullmatch(name)
-        _check(match and match[1].strip(".") and len(match[1]) <= 250, "非法的备份成员路径")
-        _check(not re.fullmatch(r"CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]", match[1].split(".")[0], re.I),
-               "拒绝设备名称")
+        _check(match, "非法的备份成员路径")
+        try:
+            profile_key(match[1])
+        except ValueError:
+            raise BackupError("非法的备份成员路径") from None
 
 
 def _unique(pairs: list[tuple[str, Any]]) -> dict:

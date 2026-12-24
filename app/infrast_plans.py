@@ -126,7 +126,9 @@ def _resource(source_dir: Path, filename: str) -> tuple[str, dict]:
             or relative.anchor or ".." in relative.parts or ":" in filename or relative.suffix.lower() != ".json"
             or any(p.endswith((" ", ".")) or re.match(r"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)", p, re.I)
                    for p in relative.parts)):
-        raise ValueError("排班文件须是 resource/custom_infrast 下的相对 JSON 路径。")
+        raise ValueError("排班文件须是 resource/custom_infrast 下的相对 JSON 路径。"
+                         "请将原文件复制到 resource/custom_infrast/ 并改用相对路径，"
+                         "或使用“导入排班”转为内嵌排班（inline_plan）。")
     try:
         path = source_dir.resolve(strict=True)
         for part in ("resource", "custom_infrast", *relative.parts):

@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
 from typing import Any
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from .core_rollback import rollback_core, rollback_status
@@ -578,10 +579,11 @@ class UpdateService:
 
     def _download_file(self, url: str, target: Path) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
-        opener = urllib.request.build_opener()
         proxy = self._proxy_url()
-        if proxy:
-            opener.add_handler(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+        # Installing the handler at construction replaces urllib's environment
+        # handler instead of letting a generic HTTP_PROXY take precedence.
+        opener = (urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+                  if proxy else urllib.request.build_opener())
         request = urllib.request.Request(url, headers={"User-Agent": MIRROR_USER_AGENT})
         with opener.open(request, timeout=60) as response, target.open("wb") as output:
             shutil.copyfileobj(response, output)
@@ -623,11 +625,22 @@ class UpdateService:
         )
 
     def _proxy_url(self) -> str:
-        proxy = self._config.proxy.strip()
+        configured = self._config.proxy.strip()
+        proxy = configured or os.environ.get("MAA_UPDATE_PROXY", "").strip()
         if not proxy:
             return ""
-        proxy_type = self._config.proxy_type.strip() or "http"
-        return proxy if "://" in proxy else f"{proxy_type}://{proxy}"
+        proxy_type = (self._config.proxy_type.strip() if configured else "") or "http"
+        url = proxy if "://" in proxy else f"{proxy_type}://{proxy}"
+        try:
+            parsed = urlsplit(url)
+            if (parsed.scheme in {"http", "https", "socks5"} and parsed.hostname
+                    and parsed.port != 0 and not parsed.netloc.endswith(":")
+                    and parsed.path in {"", "/"} and not parsed.query and not parsed.fragment
+                    and "\\" not in url and url.isprintable() and not any(c.isspace() for c in url)):
+                return url
+        except ValueError:
+            pass
+        raise ValueError("更新代理地址无效，请检查协议、主机和端口。")
 
 
 def _require_core_dir(runner: MaaRunnerService, project_root: Path) -> Path:

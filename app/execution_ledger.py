@@ -83,6 +83,7 @@ class ExecutionLedger:
         self._routines = RoutineReceipts()
         self._recognition: RecognitionResult | None = None
         self._pending_rosters: set[str] = set()
+        self._prior_roster: tuple[RecognitionResult, set[str]] | None = None
         self._sessions: dict[int, dict[str, Any]] = {}
         self._error: str | None = None
         self._switch_task: str | None = None
@@ -176,22 +177,35 @@ class ExecutionLedger:
 
     def _discard_recognition(self) -> None:
         self._recognition = None
+        self._prior_roster = None
         self._pending_rosters.clear()
 
     def finish_recognition(self, status: str) -> dict | None:
-        recognition, self._recognition = self._recognition, None
-        pending, self._pending_rosters = self._pending_rosters, set()
+        recognition = self._recognition
+        # A subsequent admitted start proves the previous chain drained. An
+        # aggregate failure alone never authorizes the last chain or a tool.
+        pending = self._pending_rosters.copy()
+        confirmed = status == "Completed"
+        if status == "Failed" and self._prior_roster is not None:
+            recognition, pending = self._prior_roster
+            confirmed = True
+        self._discard_recognition()
         if recognition is None or self._profile is None:
             return None
         identity = profile_identity(self._profile)
         info = {"identity": identity, "tool": recognition.key, "saved": False}
-        result = recognition.finish(status == "Completed" and self.account_verified and not self._error)
-        if result and self._tools_root is not None:
+        if not confirmed or not self.account_verified or self._error:
+            return info
+        if self._tools_root is None:
+            # Ledger-only consumers track native receipts, never publish a roster.
+            self._succeeded.update(dict.fromkeys(pending, True))
+            return info
+        result = recognition.finish(True)
+        if result:
             try:
                 record_recognition(self._tools_root, identity, recognition.key, result, self._now().isoformat())
                 info["saved"] = True
-                # A successful, durable latest roster satisfies prior complete scans
-                # in this batch. No interval advance on storage or native failure.
+                # Never advance a stored scan until the roster is durable.
                 if recognition.key == "operbox":
                     self._succeeded.update(dict.fromkeys(pending, True))
             except (OSError, ValueError, TypeError, RecursionError):
@@ -319,8 +333,19 @@ class ExecutionLedger:
     def mark_userdata(self, task_id: str) -> None:
         if self._switch_task is not None and not self.account_verified:
             raise RuntimeError("未收到本次换号唤醒成功回执，不能更新识别周期。")
-        self._state().setdefault("userdata", {})[task_id] = self._day()
-        self._save()
+        if not self.available:
+            return
+        state = self._state()
+        previous = state.get("userdata")
+        state["userdata"] = {**(previous or {}), task_id: self._day()}
+        try:
+            self._save()
+        except (OSError, ValueError, TypeError, RecursionError):
+            if previous is None:
+                state.pop("userdata")
+            else:
+                state["userdata"] = previous
+            raise
 
     def task_succeeded(self, task_id: str) -> bool:
         return self._succeeded.get(task_id, False)
@@ -400,6 +425,10 @@ class ExecutionLedger:
                 return
         matches = outer.get("taskchain") == call.type
         admitted = self._batch.admit(core_id, message, matches)
+        if (admitted and message == 10001 and self._recognition and self._recognition.ended
+                and self._recognition.key == "operbox" and self._pending_rosters
+                and (self._tools_root is None or self._recognition.finish(True))):
+            self._prior_roster = self._recognition, self._pending_rosters.copy()
         if call.type in ("Infrast", "Mall", "Award") and (not admitted or not self.account_verified):
             return
         if call.type == "OperBox":
@@ -510,7 +539,8 @@ class ExecutionLedger:
             self._succeeded[call.task_id] = message == 10002 and (call.type != "Depot" or core_id in self._complete_depots)
             if call.type == "OperBox":
                 self._succeeded[call.task_id] = False
-                if self._recognition and self._recognition.finish(message == 10002):
+                if (admitted and message == 10002 and self._recognition
+                        and (self._tools_root is None or self._recognition.finish(True))):
                     self._pending_rosters.add(call.task_id)
             if call.task_id == self._switch_task:
                 self._succeeded[call.task_id] = self.account_verified

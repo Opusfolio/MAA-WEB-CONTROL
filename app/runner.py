@@ -694,17 +694,23 @@ class MaaRunnerService:
         assert self.ledger is not None
         userdata = {t.id: t for t in profile.tasks if t.enabled and t.type == "UserDataUpdate"}
         batch: list[AppendCall] = []
-        userdata_sources: set[str] = set()
+        sources = {f"{key}:{step}": key for key in userdata for step in ("depot", "operbox")}
+        userdata_steps: dict[str, list[str]] = {}
+        for call in calls:
+            if call.task_id in sources:
+                userdata_steps.setdefault(sources[call.task_id], []).append(call.task_id)
+        batch_sources: set[str] = set()
+
         async def flush(*, final: bool = False) -> None:
             if not batch:
                 return
             status = await self._run_batch(batch)
             batch.clear()
-            for source in userdata_sources:
-                expected = [call.task_id for call in calls if call.task_id in {f"{source}:depot", f"{source}:operbox"}]
-                if expected and all(self.ledger.task_succeeded(task_id) for task_id in expected):
+            # Require every compiled step, but not a successful enclosing queue.
+            for source in batch_sources:
+                if all(self.ledger.task_succeeded(task_id) for task_id in userdata_steps[source]):
                     self.ledger.mark_userdata(source)
-            userdata_sources.clear()
+            batch_sources.clear()
             if final and status == "Failed" and getattr(self._adapter, "completed_with_errors", False) is True:
                 self._run_had_errors = True
             elif status != "Completed":
@@ -716,7 +722,7 @@ class MaaRunnerService:
             if call.type == "Infrast" and call.params.get("enable") is False:
                 # Even disabled chains may parse their filename during native append.
                 continue
-            source = next((key for key in userdata if call.task_id in {f"{key}:depot", f"{key}:operbox"}), None)
+            source = sources.get(call.task_id)
             if source:
                 interval = str(userdata[source].params.get("trigger_interval", "EveryTime"))
                 if not self.ledger.userdata_due(source, interval):
@@ -750,7 +756,7 @@ class MaaRunnerService:
                 # not silently discard an already confirmed rotation.
                 await flush()
             if source:
-                userdata_sources.add(source)
+                batch_sources.add(source)
         await flush(final=True)
         await self._finish_from_status("Completed")
 

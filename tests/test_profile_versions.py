@@ -106,7 +106,7 @@ class BrowserVersionTest(unittest.TestCase):
           document:{querySelector:()=>$('label'),querySelectorAll:()=>[]},
           isSettingsEditingLocked:()=>false, renderWindowTitle(){}, setText(){}, showToast(){},
           profileLabel:()=>state.profile.display_name,
-          PROFILE_NAME_PATTERN:/^[A-Za-z0-9_.-]+$/, cloneObject:structuredClone,
+          PROFILE_NAME_PATTERN:/^[\p{L}\p{N}_.-]+$/u, TextEncoder, cloneObject:structuredClone,
           SELECTED_TASK_KEY:'tasks', FALLBACK_PROFILE_KEY:'default',
           MaaStorage:{readObject:()=>({}),writeObject(){}},preferredTaskIndex:()=>0,
           loadProfiles:async()=>{},collectTaskEditor(){},renderAll(){},showError:e=>errors.push(e),addLocalLog(){},
@@ -229,7 +229,7 @@ class BrowserVersionTest(unittest.TestCase):
 
     def test_duplicate_or_invalid_target_does_not_flush_switch_or_copy(self):
         self.run_js(r"""
-          for(const id of ['backup', 'BaCkUp', 'nul', '自己', '...', '../demo']) {
+          for(const id of ['backup', 'BaCkUp', 'nul', '', ' 自己', '...', '../demo']) {
             await assert.rejects(copyCurrentProfile(id),/ID/);
             await assert.rejects(createProfile(id),/ID/);
           }

@@ -5,8 +5,10 @@ import re
 import unicodedata
 
 
-PROFILE_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+$")
-_DEVICE = re.compile(r"CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]", re.IGNORECASE)
+# Python's Unicode \w is letters, numbers and underscore. Keep in sync with web/core/state.js.
+PROFILE_NAME_PATTERN = re.compile(r"^[\w.-]+\Z")
+# Windows also treats superscript 1, 2 and 3 as device numbers.
+_DEVICE = re.compile(r"CON|PRN|AUX|NUL|(?:COM|LPT)[1-9¹²³]", re.IGNORECASE)
 
 
 def profile_key(value: str, *, legacy_posix: bool = False) -> str:
@@ -14,8 +16,9 @@ def profile_key(value: str, *, legacy_posix: bool = False) -> str:
     # 'aux' is still a regular file. The .json suffix takes five bytes.
     if (type(value) is not str or not value.strip(".") or len(value) > 250
             or not PROFILE_NAME_PATTERN.fullmatch(value)
+            or len(value.encode("utf-8")) > 250
             or (not legacy_posix and _DEVICE.fullmatch(value.split(".")[0]))):
-        raise ValueError("配置 ID 只能包含英文字母、数字、点、横线和下划线，不能是设备名或仅有点。")
+        raise ValueError("配置 ID 仅限中文等 Unicode 字母、数字、点、横线和下划线，UTF-8 最多 250 字节，不能为空、仅有点或使用设备名。")
     return value
 
 

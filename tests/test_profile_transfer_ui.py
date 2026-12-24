@@ -53,7 +53,7 @@ const setup = `
   state.currentView='settings';state.profile={name:'daily',draft:'DO-NOT-SHARE'};profileSession={name:'daily',tag};
   const saved=state.profile, summary={rows:[{type:'Fight',fields:1}],warnings:['已脱敏 <img src=x>'],
     document:{format:'maa-web-control-template',version:1,tasks:[{type:'Fight',role:'remaining',params:{times:3}}]}};
-  const target={name:'plan-A',display_name:'中文显示名'}, plan={...summary,...target, plan_id:'f'.repeat(64)};
+  const target={name:'官服-早班_Α２',display_name:'中文显示名'}, plan={...summary,...target, plan_id:'f'.repeat(64)};
   const source=JSON.stringify({name:'PRIVATE',adb:{address:'DO-NOT-SHARE'}});
   let reads=0, answer=true, paints=0;
   const refresh=[], prompts=[]; window.confirm=msg=>{prompts.push(msg);return answer;};
@@ -160,7 +160,13 @@ class ProfileTransferUITest(unittest.TestCase):
 
     def test_local_validation_refuses_oversize_bad_encoding_and_invalid_names_before_upload(self):
         self.js(r"""
-          begin();for(const bad of ['', '...', 'COM7.backup', 'cOn', '中文','A'.repeat(251),'a/b']) {
+          for (const id of ['中文', '朝日.É_β-٢', '𠮷'.repeat(62)+'12', '中'.repeat(83)+'1', 'A'.repeat(250)]) {
+            assert.equal(newProfileId(id),id);
+            assert.equal(profileUrl(id),'/api/profiles/'+encodeURIComponent(id));
+          }
+          begin();for(const bad of ['', '...', 'COM7.backup', 'cOn', 'LPT².中文', ' 中文', '中 文', '中文 ',
+            '中\u202e文','中\u2028文','中\u2029文','中\ud800','中文\n','中\\文','中/文','中:文','中*文',
+            'A'.repeat(251),'中'.repeat(83)+'12','𠮷'.repeat(63)]) {
             edit('Name',bad);await preview();assert.match(status(),/ID/);
           }
           edit('Name',target.name);

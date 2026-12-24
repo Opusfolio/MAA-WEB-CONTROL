@@ -60,10 +60,12 @@ class ImportTest(unittest.TestCase):
 
     def test_invalid_keys_for_new_files_and_ambiguous_labels(self):
         for key in (None, "", " 中文", "./test", "a/b", "...", "a\\b", "C:demo", "*.new", "a\n", "a" * 251,
-                    "nul", "con.v1", "AUX", "lpt9", "prn.backup", "com2.demo"):
+                    "nul", "con.v1", "AUX", "lpt9", "prn.backup", "com2.demo", "COM¹.日常", "LPT²",
+                    "中 文", "中文 ", "中\x00文", "中\u202e文", "中\ud800", "中\u2028文", "中\u2029文",
+                    "中" * 83 + "12", "𠮷" * 63, *("中" + c + "文" for c in '<>:"/\\|?*')):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 profile_key(key)
-        for key in (".old", "_123-v0.5", "a" * 250, "auxiliary", "__proto__"):
+        for key in (".old", "_123-v0.5", "a" * 250, "auxiliary", "__proto__", "官服.É_β-٢", "中" * 83 + "1", "𠮷" * 62 + "12"):
             self.assertEqual(profile_key(key), key)
         self.assertEqual(profile_key("aux", legacy_posix=True), "aux")
         with self.assertRaises(ValueError):

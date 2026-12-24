@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Review additions: the purpose of the allowlist is to avoid silently running
 # integration tests just because a package happens to be available on the host.
 SUITES = """
-access activity_resources backup core_rollback daily_ledger game_update host_commands
+access activity_resources resource_overrides backup core_rollback daily_ledger game_update host_commands
 frontend_core_update frontend_fight frontend_guards frontend_modern frontend_task_forms
 frontend_task_list mobile_layout recruit_calc run_safety scheduler_frontend
 stronghold.StrongholdFrontendTest tools_state queue_preview queue_preview_ui

@@ -62,6 +62,19 @@ def make_static_core(root: Path):
 
 
 class VersionUpdateTest(unittest.TestCase):
+    def test_update_proxy_fallback_validation_and_precedence(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        service = make_service(root, root)
+        with patch.dict('os.environ', MAA_UPDATE_PROXY=' http://localhost:8888 '):
+            self.assertEqual(service._proxy_url(), 'http://localhost:8888')
+            self.assertEqual(service._config.proxy, '')
+            service._config.proxy = 'proxy.invalid:8080'
+            self.assertEqual(service._proxy_url(), 'http://proxy.invalid:8080')
+            service._config.proxy = ' '
+        for bad in ('file:///tmp', 'http://', 'http://host:99999', 'http://host\nother', 'http://host/path'):
+            with patch.dict('os.environ', MAA_UPDATE_PROXY=bad), self.assertRaises(ValueError):
+                service._proxy_url()
+
     def test_core_version_accepts_official_wrapper_instance_signature(self):
         self.assertEqual(read_core_version(FakeAdapter(Path("."))), "v6.9.5")
 

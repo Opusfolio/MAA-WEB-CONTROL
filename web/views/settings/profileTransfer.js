@@ -15,7 +15,7 @@ function profileTransferMarkup(importing) {
         <input id="profileTransferFile" type="file" accept=".json,application/json" aria-describedby="profileTransferConsent" />
       </label>
       <div class="transferNames">
-        <label>新配置 ID<input id="profileTransferName" type="text" autocomplete="off" spellcheck="false" placeholder="英文字母、数字、点、横线、下划线" /></label>
+        <label>新配置 ID<input id="profileTransferName" type="text" autocomplete="off" spellcheck="false" placeholder="支持中文，UTF-8 最多 250 字节" /></label>
         <label>显示名（可选）<input id="profileTransferDisplayName" type="text" autocomplete="off" placeholder="支持中文，最多 48 个字符" /></label>
       </div>
       <p>新配置沿用默认连接，所有任务停用。不会覆盖原配置、切换当前配置或启动任务。</p>
