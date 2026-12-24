@@ -640,6 +640,10 @@
 }
 .recruitHistory summary { cursor: pointer; padding: 8px 0; }
 .recruitHistory ol { padding-left: 24px; line-height: 1.8; }
+.routineHistory { min-width: 0; overflow-wrap: anywhere; }
+.routineHistory details { border-bottom: 1px solid var(--line); }
+.routineHistory summary { cursor: pointer; padding: 10px 0; min-height: 44px; }
+.routineHistory ul { padding-inline-start: 22px; line-height: 1.8; }
 @media (max-width: 640px) {
   .recruitReview .comboOper, .recruitHistory button, .recruitHistory summary,
   .toolsContent .comboHead button, .recruitReview select { min-width: 44px; min-height: 44px; }

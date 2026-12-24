@@ -22,6 +22,8 @@ class ExecutionLedgerTest(unittest.TestCase):
         self.ledger.begin(self.profile)
 
     def emit(self, message, core_id=1, **outer):
+        if core_id in getattr(self, 'mall_ids', set()):
+            outer.setdefault('taskchain', 'Mall')
         self.events.publish(EventRecord.now("maa.callback", "", detail={
             "message": message, "details": {"taskid": core_id, **outer},
         }))
@@ -31,6 +33,9 @@ class ExecutionLedgerTest(unittest.TestCase):
         if kind == "StartUp":
             params.setdefault("client_type", "Official")
         self.ledger.bind(core_id, AppendCall(task_id=key, type=kind, params=params))
+        if kind == 'Mall':
+            self.mall_ids = getattr(self, 'mall_ids', set()) | {core_id}
+            self.ledger.dispatch_batch()
         self.emit(10001, core_id, taskchain=kind)
 
     def depot(self, core_id=1, items=None, terminal=10002):

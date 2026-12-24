@@ -5,6 +5,22 @@ import re
 from collections.abc import Callable
 
 
+UNLIMITED_TASK_TIMES = 99999
+
+
+def fight_for_day(params: dict, weekday: int) -> dict | None:
+    """Resolve the same weekday for real fights and out-of-scope credit guards."""
+    if not params.get("weekly_schedule"):
+        return params.copy()
+    plan = params.get("weekly_plan", {})
+    if not isinstance(plan, dict) or any(day not in set("0123456") for day in plan):
+        raise ValueError("作战周计划只接受 0–6 的星期键。")
+    if any(not isinstance(row, list) or any(not isinstance(stage, str) for stage in row) for row in plan.values()):
+        raise ValueError("周计划须为每日关卡列表。")
+    stages = plan.get(str(weekday), [])
+    return dict(params, stage_plan=stages, stage=stages[0]) if stages else None
+
+
 def select_stage(params: dict, availability: dict[str, bool], normalize: Callable[[str], str],
                  report: Callable[[str], None] | None = None) -> bool:
     # Missing stage: old profiles mean current/last. Empty list: explicitly

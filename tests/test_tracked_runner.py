@@ -62,6 +62,11 @@ class CallbackAdapter:
                 self.emit(10002 if self.depot_ok else 10000, core_id)
                 if not self.depot_ok:
                     self.task_chain_status = "Failed"
+            elif call.type == "Mall":
+                for flag, node in [('visit_friends','VisitLimited'),('credit_fight','Copilot@StageDrops-Stars-3')]:
+                    if call.params.get(flag):
+                        self.emit(20002, core_id, subtask='ProcessTask', details={'task':node})
+                self.emit(10002, core_id)
             elif call.type == "Fight":
                 item_id = next(iter(call.params.get("drops", {"30011": 1})))
                 self.emit(20003, core_id, what="StageDrops", details={
@@ -112,6 +117,49 @@ class TrackedRunnerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.adapter.starts, 1)
         self.assertEqual([call.type for call in self.adapter.calls], ["Award", "Recruit"])
 
+    async def test_core_disabled_routines_cannot_trigger_a_connection_or_post_action(self):
+        self.runner._execute_post_action = AsyncMock()
+        status = await self.run_profile([TaskDefinition(id=k, type=k, params={'enable':False}) for k in ('Mall','Award')])
+        self.assertEqual(status.state,'Stopped')
+        self.assertFalse(self.adapter.is_connected or self.adapter.calls)
+        self.runner._execute_post_action.assert_not_awaited()
+
+    async def test_later_shops_use_confirmed_daily_nodes_not_preflight_flags(self):
+        params = dict(shopping=True, credit_fight=True, mall_fight_once=True, visit_once=True, select_formation=2)
+        tasks = [TaskDefinition(id=key,type='Mall',params=params) for key in ('morning','evening')]
+        self.adapter._core_dir = Path(self.temp.name)
+        status = await self.run_profile(tasks)
+        self.assertEqual((status.state,self.adapter.batches), ('Completed',[['Mall'],['Mall']]))
+        for index,call in enumerate(self.adapter.calls):
+            for flag in ('credit_fight','visit_friends'):
+                self.assertEqual(call.params[flag],not index)
+            self.assertTrue(call.params['shopping'])
+            self.assertEqual(call.params['formation_index'],2)
+            self.assertFalse(any(k.endswith('_once') or k.startswith('_') for k in call.params))
+            self.assertEqual(tasks[index].params,params)
+        self.assertEqual([r['seen'] for r in self.ledger.snapshot(Profile(name='daily'))['routine_receipts']],
+                         [['visit_friends','credit_fight'],[]])
+
+    async def test_mall_only_guard_uses_original_fight_and_requires_unchanged_account_identity(self):
+        self.adapter._core_dir = Path(self.temp.name)
+        profile = Profile(name='daily',tasks=[TaskDefinition(id='m',type='Mall',params={'credit_fight':True})])
+        full = profile.model_copy(deep=True)
+        full.tasks.append(TaskDefinition(id='f',type='Fight',params={'stage_plan':['当前/上次']}))
+        changed = profile.model_copy(deep=True)
+        changed.adb.address = 'localhost:9876'
+        with self.assertRaisesRegex(ValueError,'核实并保存'):
+            await self.runner.run(changed,context_profile=full)
+        with self.assertRaisesRegex(ValueError,'信用收支'):
+            await self.runner.run_external(full,AppendCall(task_id='m',type='Mall',params={}))
+        self.assertFalse(self.adapter.is_connected)
+        self.assertIn('范围外',str(self.runner.preview(profile,context_profile=full)['warnings']))
+        self.assertFalse(self.ledger.path.exists())
+        await self.runner.run(profile,context_profile=full)
+        self.assertEqual((await self.runner.wait_for_completion()).state,'Completed')
+        call, = self.adapter.calls
+        self.assertFalse(call.params['credit_fight'])
+        self.assertTrue(call.params['shopping'] and profile.tasks[0].params['credit_fight'])
+
     async def test_custom_shift_is_checked_after_previous_batch_and_drained_before_next(self):
         root = Path(self.temp.name)
         self.adapter._core_dir = root
@@ -157,7 +205,8 @@ class TrackedRunnerTest(unittest.IsolatedAsyncioTestCase):
             result = await self.run_profile([TaskDefinition(id='first',type='Award'),shift])
         self.assertEqual(result.state,'Failed')
         self.assertEqual([c.type for c in self.adapter.calls],['Award'])
-        self.assertFalse(self.ledger.path.exists())
+        self.assertTrue(self.ledger.path.exists())  # preceding Award's independent chain receipt
+        self.assertNotIn('infrast', self.ledger.snapshot(self.runner.profile()))
 
     async def stock_plan(self):
         self.adapter._core_dir = Path(self.temp.name)

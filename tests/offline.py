@@ -31,6 +31,7 @@ startup_policy callback_privacy startup_form
 fight_series fight_stages_ui fight_targets fight_targets_ui
 recruit_policy recruit_form_ui recruit_receipts recruit_recognition recruit_review_ui
 infrast_policy infrast_form_ui infrast_rooms infrast_dispatch
+mall_policy mall_form_ui award_policy award_form_ui routine_receipts
 """.split()
 
 

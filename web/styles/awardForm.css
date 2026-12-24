@@ -1,0 +1,58 @@
+.wideForm.awardForm {
+  width: 100%;
+  min-width: 0;
+  gap: 10px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.awardForm [hidden] { display: none; }
+
+.awardOverview, .awardActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.awardOverview { justify-content: space-between; }
+.awardOverview strong { font-variant-numeric: tabular-nums; }
+.awardActions button { min-width: 60px; max-width: 100%; white-space: normal; }
+
+.awardForm fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.awardForm legend {
+  padding: 0 8px 0 0;
+  color: var(--info-fg);
+  font-weight: 600;
+}
+
+.awardForm .toggleRow {
+  padding-block: 5px;
+  cursor: pointer;
+}
+
+.awardForm small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--fs);
+}
+
+.awardWarning {
+  padding: 7px 10px;
+  border-left: 3px solid var(--warning);
+  border-radius: var(--radius);
+  color: var(--warning-fg);
+  background: var(--panel-2);
+}
+
+.awardWarning[role="alert"] {
+  border-color: var(--danger);
+  color: var(--danger-fg);
+}

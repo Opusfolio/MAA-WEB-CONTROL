@@ -1,20 +1,12 @@
 from __future__ import annotations
 
+from .mall_policy import MALL_OPERATORS as MALL_OPERATORS
 from .models import Profile, TaskDefinition
 
 
 ALL_FACILITIES = [
     "制造站", "贸易站", "控制中枢", "发电站", "会客室", "办公室", "回收站", "宿舍", "加工站", "训练室", "更换助理",
 ]
-# WPF MallTaskUserControlModel 在下发时按区服追加，避免切服后沿用旧区服的干员名。
-MALL_OPERATORS = {
-    "Official": ("讯使", "嘉维尔", "坚雷"),
-    "Bilibili": ("讯使", "嘉维尔", "坚雷"),
-    "YoStarEN": ("Courier", "Gavial", "Dur-nar"),
-    "YoStarJP": ("クーリエ", "ガヴィル", "ジュナー"),
-    "YoStarKR": ("쿠리어", "가비알", "듀나"),
-    "txwy": ("訊使", "嘉維爾", "堅雷"),
-}
 BUILTIN_TASK_ORDER = [
     "startup",
     "recruit",

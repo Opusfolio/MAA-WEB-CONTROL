@@ -7,10 +7,15 @@ import secrets
 import time
 from typing import TYPE_CHECKING
 
+from .award_policy import award_params
 from .queue_rules import inventory_allowance
 
 if TYPE_CHECKING:
     from .models import AppendCall, Profile
+
+
+# Custom may reference the Award draw entry or a prefixed subnode directly.
+_DRAW_NODES = ("freerecruit", "recruitingactivities")
 
 
 class ConfirmationRequired(ValueError):
@@ -25,6 +30,8 @@ def check_scheduled_profile(profile: Profile) -> None:
     for task in profile.tasks:
         if not task.enabled:
             continue
+        # At schedule creation keep rejecting either spelling in the source,
+        # even if a conflicting core key would currently shadow the UI key.
         if task.type == "Award" and (task.params.get("free_gacha") or task.params.get("recruit")):
             raise ValueError("定时配置不能包含每日免费单抽。")
         if (task.type == "Recruit" and task.params.get("enable", True) is not False
@@ -32,12 +39,13 @@ def check_scheduled_profile(profile: Profile) -> None:
             raise ValueError("定时配置不能包含自动加急公招，核心不限制加急许可用量。")
         if task.type == "Custom":
             names = str(task.params.get("task_names", task.params.get("custom_tasks", []))).casefold()
-            if any(name in names for name in ("gacha", "freerecruit", "greenticket", "yellowticket")):
+            if any(name in names for name in ("gacha", *_DRAW_NODES, "greenticket", "yellowticket")):
                 raise ValueError("定时配置不能包含寻访或票据商店任务。")
 
 
 def risk_reasons(calls: list[AppendCall]) -> list[str]:
     reasons = []
+    draws = 0
     for call in calls:
         p = call.params
         if call.type == "Fight":
@@ -50,8 +58,10 @@ def risk_reasons(calls: list[AppendCall]) -> list[str]:
                 reasons.append("公招将自动确认六星，可能错过手动选择标签的机会。")
             if p.get("expedite"):
                 reasons.append("公招开启自动加急，核心不限制加急许可用量，可能超过招募次数。")
-        elif call.type == "Award" and p.get("recruit"):
-            reasons.append("领取奖励将尝试限定池每日免费单抽，禁止定时执行。")
+        elif call.type == "Award":
+            award = award_params(p)
+            if award.get("enable", True) and award["recruit"]:
+                draws += 1
         elif call.type == "DepotMaintain" and p.get("use_stone"):
             total = inventory_allowance(p, "stone")
             if total:
@@ -61,12 +71,18 @@ def risk_reasons(calls: list[AppendCall]) -> list[str]:
             if not isinstance(names, list) or any(not isinstance(n, str) for n in names):
                 raise ValueError("自定义任务名必须是字符串列表。")
             for name in names:
-                if "webgameupdate" in name.casefold():
+                folded = name.casefold()
+                if "webgameupdate" in folded:
                     raise ValueError("资源包识别仅允许通过开始唤醒运行。")
+                if any(node in folded for node in _DRAW_NODES):
+                    draws += 1
                 for key, label in (("GreenTicket", "绿票商店"), ("YellowTicket", "黄票商店"),
-                                   ("Gacha", "干员寻访"), ("FreeRecruit", "免费单抽")):
-                    if key.casefold() in name.casefold():
+                                   ("Gacha", "干员寻访")):
+                    if key.casefold() in folded:
                         reasons.append(f"将执行{label}，可能消耗现有票据或寻访资源。")
+    if draws:
+        reasons.append(f"队列含 {draws} 项限定池每日免费单抽（免费寻访），识别错误可能消耗寻访资源。"
+                       "请核对免费次数；禁止定时和远控执行。")
     return reasons
 
 

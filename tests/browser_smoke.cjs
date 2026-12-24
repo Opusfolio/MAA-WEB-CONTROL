@@ -136,7 +136,8 @@ function mockApi(url, request) {
       assert.equal(body.scope, 'from');
       assert.equal(body.anchor, 'fight');
       assert.equal(body.post_action, 'none');
-      assert.deepEqual(body.overrides,[{id:'fight',enabled:true,natural:true,times:7,series:3,target_stock:{30011:50}}]);
+      assert.deepEqual(body.overrides,[{id:'fight',enabled:true,natural:true,times:7,series:3,target_stock:{30011:50}},
+        {id:'mall',enabled:true,skip_shopping:true,skip_credit_fight:true},{id:'award',enabled:true,skip_free_gacha:true}]);
       assert.equal(body.profile.tasks[3].enabled,false);
       assert.notEqual(body.profile.tasks[3].params.times,7);
       if (query.endsWith('/run')) {
@@ -220,7 +221,11 @@ function mockApi(url, request) {
   if (query==='execution/state') {
     assert.equal(url.searchParams.get('identity'), 'simulation');
     assert.equal(url.searchParams.get('profile_name'), 'offline');
-    return {recruit_receipts:[{status:'completed',ended_at:'2026-12-24T12:00:00+08:00',events:[
+    return {routine_receipts:[
+      {kind:'Mall',day:'2026-12-24',steps:['visit_friends','credit_fight','mall','shopping','only_buy_discount'],
+        seen:['credit_fight','mall'],confirmed_days:{credit_fight:'2026-12-25'},credit_full:true,status:'failed'},
+      {kind:'Award',day:'2026-12-24',steps:['mail','mining','<img src="unexpected">'],seen:['mail','signinevent'],status:'completed'}
+    ],recruit_receipts:[{status:'completed',ended_at:'2026-12-24T12:00:00+08:00',events:[
       {kind:'detected',tags:['治疗']},{kind:'result',level:4,combinations:[{level:4,tags:['治疗']}]},
       {kind:'selected',tags:['治疗']},{kind:'confirm'}]}]};
   }
@@ -240,7 +245,8 @@ function mockApi(url, request) {
       depot:{items:[{itemId:'30011',itemName:'源岩',count:23}],
       synced_at:'2026-01-02',previous:{items:[{itemId:'30011',itemName:'源岩',count:19}],synced_at:'2026-01-01'}}},
     version:{web_version:'test',core_version:'offline',resource_version:'offline',update:{rollback:{rollback_available:false}}},
-    options:{recruit:{tags:[{value:'治疗',label:'治疗'},{value:'支援机械',label:'支援机械'}]}},
+    options:{resource:{default_client:'Official'},mall:{operators:['讯使','嘉维尔','坚雷']},
+      recruit:{tags:[{value:'治疗',label:'治疗'},{value:'支援机械',label:'支援机械'}]}},
     capabilities:{}, 'update/config':{}, adapter:{}, inference:{}, remote:{}, notifications:{}
   };
   if (!(query in data)) throw Error('Unmocked API: ' + query);
@@ -405,6 +411,14 @@ async function exercise() {
   if (manual.querySelector('#manualBody').scrollWidth>manual.querySelector('#manualBody').clientWidth+1) issues.push('Manual stock overflow');
   click(fight+'[data-manual-field="natural"]');
   if (!manual.querySelector(fight+'[data-manual-field="stone"]').disabled) throw Error('Natural sanity must disable stone');
+  for (const i of [4,5]) {
+    const prefix=`[data-manual-row="${i}"] `;
+    manualField(prefix+'[data-manual-field="enabled"]','run');
+    click(prefix+'summary');
+    for (const key of i===4?['skip_shopping','skip_credit_fight']:['skip_free_gacha']) click(prefix+`[data-manual-field="${key}"]`);
+  }
+  if (!manual.querySelector('[data-manual-row="4"] summary').textContent.includes('自动购物')) throw Error('Manual mall summary');
+  if (manual.querySelector('#manualBody').scrollWidth>manual.querySelector('#manualBody').clientWidth+1) issues.push('Manual skips overflow');
   await inspect('manual queue form');
   click('#manualClose');
   if (manual.open || !start.textContent.includes('核对') || JSON.stringify(state.profile)!==previous) throw Error('Manual draft was persisted or ignored');
@@ -476,6 +490,14 @@ async function exercise() {
     if (i===2 && !document.querySelector('.toolsContent').textContent.includes('+4')) throw Error('Missing saved depot diff');
     if (i===6) {
       await until(()=>document.querySelector('.recruitHistory summary'));
+      click('[data-routine="Award"] summary');
+      click('[data-routine="Mall"] summary');
+      const receipts = document.querySelector('.routineHistory');
+      for (const label of ['邮件：已进入流程','限时开采：未确认进入','已收到三星结算 · 2026-12-25','信用仍溢出','链失败']) {
+        if (!receipts.textContent.includes(label)) throw Error('Missing receipt '+label);
+      }
+      if (receipts.querySelector('img') || receipts.textContent.includes('限时签到')) throw Error('Unexpected receipt');
+      await inspect('routine receipts');
       click('.recruitHistory summary');
       if (!document.querySelector('.recruitHistory').textContent.includes('尝试点选')) throw Error('Missing selection receipt');
       await inspect('recruit receipts');
@@ -866,6 +888,56 @@ async function exercise() {
     click('[data-shift-action="remove"]');
     if (Object.hasOwn(base(),'inline_plan') || !document.querySelector('#paramInfrastFilename')) throw Error('Missing resource picker');
   } finally { window.confirm=originalConfirm; }
+  click('[data-task-select="4"]');
+  click('[data-setting-mode="general"]');
+  const mall = () => state.profile.tasks[4].params;
+  if (!document.querySelector('#credit_fight_once').disabled || !document.querySelector('#shopping').checked) throw Error('Legacy Mall default');
+  click('#credit_fight');
+  click('#credit_fight_once');
+  click('#paramVisitOnce');
+  if (!mall().credit_fight_once || !mall().visit_friends_once) throw Error('Daily flag not saved');
+  click('#shopping');
+  await inspect('mall collect only');
+  click('[data-setting-mode="advanced"]');
+  if (!document.querySelector('#paramBuyFirst').disabled) throw Error('Disabled shopping must preserve fields');
+  setValue(document.querySelector('#paramMallFormation'),'4');
+  click('[data-setting-mode="general"]');
+  click('#shopping');
+  click('[data-setting-mode="advanced"]');
+  setValue(document.querySelector('#paramBlacklist'),'家具;家具');
+  setValue(document.querySelector('#paramBuyFirst'),'家具零件；讯使;招聘许可，招聘许可;<img src="unexpected">');
+  click('#exclude_operators');
+  click('#overflow_blacklist');
+  click('#stop_if_low');
+  click('#discount_only');
+  await inspect('mall three phases');
+  if (document.querySelector('#taskEditor img') || mall().formation_index!==4 || mall().blacklist.length!==2) throw Error('Mall display altered settings');
+  click('[data-mall-action="dedupe-blacklist"]');
+  click('[data-mall-action="dedupe-first"]');
+  click('[data-mall-action="remove-conflicts"]');
+  if (mall().blacklist.join()!=='家具' || mall().buy_first.join(';')!=='招聘许可;<img src="unexpected">') throw Error('Wrong mall trim');
+  await inspect('mall list edits');
+  click('[data-task-select="5"]');
+  const award = () => state.profile.tasks[5].params;
+  const originalPrompt = window.prompt, oldVersion=profileEditVersion;
+  try {
+    window.prompt=()=>null;
+    click('#free_gacha');
+    if (profileEditVersion!==oldVersion || award().free_gacha || document.querySelector('#free_gacha').checked) throw Error('Cancelled award edit wrote data');
+    window.prompt=()=> '开启单抽';
+    click('#free_gacha');
+    if (!award().free_gacha || document.querySelector('#awardGachaWarning').hidden) throw Error('No award risk notice');
+    for (const id of ['mail','orundum','limited_orundum','monthly_card','signinevent']) click('#'+id);
+    if (!document.querySelector('#awardSummary').textContent.includes('7 / 7')) throw Error('Reward options incomplete');
+    await inspect('award all');
+    click('#awardCancelGacha');
+    if (award().free_gacha || !award().mail) throw Error('Cancel gacha changed unrelated options');
+    click('#awardDailyOnly');
+    click('#daily');
+    if (document.querySelector('#awardEmptyWarning').hidden) throw Error('Missing all-off warning');
+    await inspect('award empty');
+    click('#awardDailyOnly');
+  } finally { window.prompt=originalPrompt; }
   cancelProfileTimers();
   if (profileSession.pending) await profileSession.pending;
   state.profile=JSON.parse(beforeSwitch);

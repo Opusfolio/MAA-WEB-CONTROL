@@ -5,10 +5,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .award_policy import AWARD_LABELS
 from .fight_stages import fight_limit
 from .fight_targets import StockGoal
 from .infrast_policy import INFRAST_FACILITY_VALUES
 from .inventory import CORE_UNLIMITED_TIMES
+from .mall_policy import daily_for, has_daily_limit
 from .queue_rules import (
     UNLIMITED_TASK_TIMES, checked_count, game_day, inventory_allowance, mall_params, selected_plan, userdata_due,
 )
@@ -94,22 +96,43 @@ def _inventory(p: dict, budget: dict) -> str:
 def _mall(p: dict, daily: dict, budget: dict, warnings: list[str]) -> str:
     actual = mall_params(p, daily)
     parts = []
-    for flag, label in (("visit_friends", "访问好友"), ("credit_fight", "信用作战 OF-1"), ("shopping", "信用购物")):
+    for flag, label in (("visit_friends", "访问好友"), ("credit_fight", "信用作战 OF-1")):
         if actual.get(flag):
+            if flag == "credit_fight":
+                formation = actual.get("formation_index", 0)
+                label += f"（第 {formation} 编队）" if formation else "（当前编队）"
+                warnings.append("信用作战会尝试借助战打 OF-1，可能改变上次关卡；派发前区服换日将跳过。")
+            if p.get(flag + "_once"):
+                label += " · 每日一次"
             parts.append(label)
         elif p.get(flag):
             parts.append(f"{label}今日已完成")
+    parts.append("进入信用交易所")
     if actual.get("shopping"):
         budget["shopping"] = True
+        first, blocked = p.get("buy_first", []), p.get("blacklist", [])
+        if first:
+            parts.append(f"优先购买 {len(first)} 项")
+            warnings.append("优先购买不受黑名单、折扣和保留信用限制。")
+            if len(set(first)) != len(first):
+                warnings.append("优先清单有重复项，请核对顺序。")
+            if set(first) & set(blocked):
+                warnings.append("信用购物的优先购买与黑名单存在相同商品，请复核。")
+            if any(a != b and (a in b or b in a) for a in first for b in blocked):
+                warnings.append("优先清单与黑名单存在子串冲突，仍可能买到排除项。")
+        normal = [f"黑名单 {len(blocked)} 项"]
         if actual.get("only_buy_discount"):
-            parts.append("只买折扣")
+            normal.append("无折扣时停止")
         if actual.get("reserve_max_credit"):
-            parts.append("保留信用")
-        if set(p.get("buy_first", [])) & set(p.get("blacklist", [])):
-            warnings.append("信用购物的优先购买与黑名单存在相同商品，请复核。")
+            normal.append("购买前 ≤300 停止")
+            warnings.append("普通轮只在购买前检查信用，最后一笔仍可能使余额低于 300。")
+        parts.append("普通购买（" + "，".join(normal) + "）")
         if actual.get("force_shopping_if_credit_full"):
-            warnings.append("信用溢出时允许突破黑名单。")
-    return " · ".join(parts) or "未开启访问、购物或信用作战"
+            parts.append("余额 >300 时溢出补购")
+            warnings.append("溢出补购不受黑名单、折扣和保留信用限制，可能买到干员。")
+    else:
+        parts.append("不自动购物")
+    return " · ".join(parts)
 
 
 def _describe(call: AppendCall, state: dict, day: str, root: Path, now: datetime,
@@ -122,10 +145,21 @@ def _describe(call: AppendCall, state: dict, day: str, root: Path, now: datetime
     if kind == "DepotMaintain":
         return "conditional", _inventory(p, budget)
     if kind == "Mall":
-        detail = _mall(p, state.get("daily", {}).get(day, {}), budget, warnings)
-        if p.get("visit_friends_once") or p.get("credit_fight_once"):
+        detail = _mall(p, daily_for(state, day) if has_daily_limit(p) else {}, budget, warnings)
+        if has_daily_limit(p):
             return "conditional", detail + "；派发前复核当日回执"
+        if p.get("credit_fight"):
+            return "conditional", detail + "；派发前复核区服游戏日"
         return "ready", detail
+    if kind == "Award":
+        items = [label for key, label in AWARD_LABELS.items() if p.get(key, key == "award")]
+        if p.get("mail"):
+            warnings.append("邮件将尝试全部领取，不能指定单封。")
+        if p.get("recruit"):
+            budget["unknown"] = True
+        if any(p.get(key) for key in ("recruit", "orundum", "mining", "specialaccess", "signinevent")):
+            warnings.append("活动奖励依赖区服、开放时间和识别结果；流程进入不证明已到账。")
+        return "ready", f"领取奖励 {len(items)}/7：" + " → ".join(items)
     if kind == "Recruit":
         count = checked_count(p.get("times", 0), "公招次数")
         budget["recruit"] += count
@@ -195,8 +229,7 @@ def _describe(call: AppendCall, state: dict, day: str, root: Path, now: datetime
     if kind in {"Custom", "Copilot", "SSSCopilot", "Roguelike", "Reclamation"}:
         budget["unknown"] = True
         return "conditional", "消耗由任务脚本或局内情况决定，未计入固定预算"
-    return "ready", {"Depot": "识别仓库", "OperBox": "识别干员", "CloseDown": "关闭游戏",
-                     "Award": "领取所选奖励"}.get(kind, "按所选参数执行")
+    return "ready", {"Depot": "识别仓库", "OperBox": "识别干员", "CloseDown": "关闭游戏"}.get(kind, "按所选参数执行")
 
 
 def queue_preview(profile: Profile, calls: list[AppendCall], *, state: dict, source_dir: Path,
@@ -247,6 +280,9 @@ def queue_preview(profile: Profile, calls: list[AppendCall], *, state: dict, sou
         warnings.append("临期药按期限使用，不受普通药剂数量限制。")
     if budget["shopping"]:
         warnings.append("信用点实际支出取决于商店、折扣和余额，无法离线计算金额。")
+    shops = [c.params for c in calls if c.type == "Mall" and c.params.get("enable", True)]
+    if len(shops) > 1:
+        warnings.append("多项信用任务共用同一身份的当日回执；只有设为每日一次的动作会跳过，购物不受日限保护。")
     action = post_action.type
     if switching(calls):
         warnings.append("只检查本次换号唤醒链的回执，不验证游戏内实际账号。请确认登录名片段唯一。")

@@ -394,8 +394,8 @@ function collectParams(type, previous) {
   if (type === "StartUp") return collectStartUpParams(previous);
   if (type === "Recruit") return collectRecruitParams(previous);
   if (type === "Infrast") return collectInfrastParams(previous);
-  if (type === "Mall") return collectMallParams();
-  if (type === "Award") return collectAwardParams();
+  if (type === "Mall") return collectMallParams(previous);
+  if (type === "Award") return collectAwardParams(previous);
   if (type === "Roguelike") return collectRoguelikeParams();
   if (type === "Reclamation") return collectReclamationParams();
   if (type === "SwitchTheme") return { themes: valueOf("paramSwitchThemeNames", "").split(/\r?\n/).map((name) => name.trim()).filter(Boolean) };

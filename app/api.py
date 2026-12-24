@@ -482,7 +482,7 @@ def create_api_router(
             raise HTTPException(status_code=400, detail="无法读取指定配置，请检查名称和配置内容。") from exc
         try:
             validate_switch_context(profile, context)
-            return runner.preview(profile)
+            return runner.preview(profile, context_profile=context)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except (TypeError, AttributeError, KeyError, OverflowError, OSError) as exc:

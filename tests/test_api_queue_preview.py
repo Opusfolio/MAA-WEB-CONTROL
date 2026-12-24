@@ -128,6 +128,36 @@ class PreviewEndpointTest(unittest.TestCase):
         self.assertFalse(self.runner.is_running())
         self.runner.adapter.connect.assert_not_awaited()
 
+    def test_original_fight_suppresses_isolated_credit_fight_without_disclosing_buy_list(self):
+        self.profile.tasks = [TaskDefinition(id='f',type='Fight',params={'stage':'当前/上次'}),
+            TaskDefinition(id='m',type='Mall',params=dict(credit_fight=True,visit_once=True,discount_only=True,
+                overflow_blacklist=True,blacklist=['private-item'],buy_first=['private-item'])),
+            TaskDefinition(id='a',type='Award',params=dict(recruit=True,free_gacha=False,mail=True,monthly_card=True))]
+        self.store.save(self.profile)
+        self.open_app()
+        before = self.files()
+        body = self.profile.model_dump(mode='json')
+        body['tasks'].pop(0)
+        result = self.client.post('/api/queue/preview',json=dict(profile=body))
+        self.assertEqual(result.status_code,200,result.text)
+        self.assertIn('no-store',result.headers['cache-control'])
+        data = result.json()
+        self.assertTrue(data['budget']['shopping'] and data['budget']['unknown'])
+        self.assertIn('范围外',str(data['warnings']))
+        self.assertIn('溢出补购',data['rows'][0]['detail'])
+        self.assertNotIn('OF-1',data['rows'][0]['detail'])
+        self.assertIn('日周任务 → 邮件 → 免费单抽 → 赠送月卡',data['rows'][1]['detail'])
+        self.assertIn('1 项限定池',str(data['risks']))
+        for keyword in ('private-item','_mall_review','confirmation','buy_first'):
+            self.assertNotIn(keyword,result.text)
+        body['tasks'][1]['params'] = {'daily':False}
+        result = self.client.post('/api/queue/preview',json=dict(profile=body))
+        self.assertEqual(result.status_code,400,result.text)
+        self.assertIn('至少选择一项',result.text)
+        self.assertEqual(before,self.files())
+        self.runner.adapter.connect.assert_not_awaited()
+        self.runner._approvals.check.assert_not_called()
+
     def test_legacy_update_state_writes_are_deferred_then_discarded(self):
         self.open_app(tracked=False)
         before = self.files()

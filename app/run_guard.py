@@ -191,8 +191,16 @@ class RunGuard:
             self.protect(reason)
         self.check()
 
+    def check_receipts(self, verify: Callable[[], None]) -> None:
+        try:
+            verify()
+        except RuntimeError as exc:
+            self.protect("unknown")
+            raise ReviewRequired("任务回执未能正确记账，结果待复核。") from exc
+
     async def execute(self, adapter: Any, *, started: Callable[[], None] | None = None,
-                      stopped: Callable[[], bool], require_task: int | None = None) -> str:
+                      stopped: Callable[[], bool], require_task: int | None = None,
+                      verify: Callable[[], None] | None = None) -> str:
         """One native start; handle both the blocking and external handshake paths.
 
         The adapter verifies task/queue ids. Unknown states, exceptions after
@@ -211,6 +219,10 @@ class RunGuard:
                 if wait_idle is not None:
                     await wait_idle()
             self.check_adapter(adapter)
+            # A user stop racing a failed write must not turn the run marker
+            # back to idle: earlier daily actions may already have succeeded.
+            if verify is not None:
+                self.check_receipts(verify)
             status = adapter.task_chain_status
             if stopped():
                 return "Stopped"

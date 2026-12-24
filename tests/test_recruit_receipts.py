@@ -125,7 +125,9 @@ class RecruitReceiptsTest(unittest.TestCase):
         self.send(10002)
         self.send(10002, 5, "Fight")
         self.send(10002.0, 5)
-        self.assertEqual(self.ledger.snapshot(self.profile), {})
+        before = self.ledger.snapshot(self.profile)
+        self.assertEqual(set(before), {"routine_receipts"})
+        self.assertEqual([r["kind"] for r in before["routine_receipts"]], ["Award"])
         self.send(10000, 5)
         for bad in (None, "1", True, 1.0, 0, -1, 2**40):
             self.send(10001, bad)

@@ -1,8 +1,10 @@
 import unittest
 from dataclasses import asdict, dataclass
+from itertools import product
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from app.award_policy import AWARD_LABELS, award_params
 from app.host_commands import validate_adb_path
 from app.run_safety import ConfirmationRequired, RunApprovals, check_scheduled_profile, risk_reasons
 
@@ -80,6 +82,72 @@ class SafetyTest(unittest.TestCase):
                 check_scheduled_profile(profile)
             task.enabled = False
             check_scheduled_profile(profile)
+
+    def test_award_counts_effective_calls_but_schedule_checks_both_source_keys(self):
+        on = {"free_gacha": False, "recruit": True}
+        off = {"free_gacha": True, "recruit": False}
+        for params in (on, off, {**on, "enable": False}):
+            task = SimpleNamespace(type="Award", enabled=True, params=params)
+            with self.assertRaisesRegex(ValueError, "定时配置不能包含每日免费单抽"):
+                check_scheduled_profile(SimpleNamespace(tasks=[task]))
+        safe = [Call("Award", off), Call("Award", {**on, "enable": False}),
+                Call("Award", {"mail": True}), Call("Recruit", {"recruit": True})]
+        self.assertEqual(risk_reasons(safe), [])
+        calls = safe + [Call("Award", on), Call("Award", {"free_gacha": True, "private": "SECRET"})]
+        reasons = risk_reasons(calls)
+        self.assertEqual(len(reasons), 1)
+        self.assertRegex(reasons[0], "2 项.*免费单抽.*可能消耗.*定时.*远控")
+        self.assertNotIn("SECRET", reasons[0])
+        approvals = RunApprovals()
+        with self.assertRaisesRegex(ConfirmationRequired, "2 项") as first:
+            approvals.check(None, calls, interactive=True)
+        with self.assertRaisesRegex(ValueError, "仅允许手动"):
+            approvals.check(None, calls, first.exception.token, interactive=False)
+        with self.assertRaisesRegex(ConfirmationRequired, "1 项"):
+            approvals.check(None, calls[:-1], first.exception.token, interactive=True)
+
+    def test_only_the_64_draw_combinations_require_a_fresh_execution_challenge(self):
+        guarded = []
+        for bits in product((False, True), repeat=7):
+            if not any(bits):  # Invalid at compilation, not an executable queue.
+                continue
+            params = award_params(dict(zip(AWARD_LABELS, bits)))
+            call = Call("Award", params)
+            approvals = RunApprovals()
+            if not params["recruit"]:
+                approvals.check(None, [call])
+                approvals.check(None, [call], interactive=True)
+                continue
+            guarded.append(call)
+            with self.assertRaisesRegex(ValueError, "仅允许手动"):
+                approvals.check(None, [call])
+            with self.assertRaisesRegex(ConfirmationRequired, "1 项"):
+                approvals.check(None, [call], "开启单抽", interactive=True)
+        self.assertEqual(len(guarded), 64)
+        with self.assertRaisesRegex(ConfirmationRequired, "64 项.*免费单抽"):
+            RunApprovals().check(None, guarded, interactive=True)
+
+    def test_award_malformed_switch_is_not_a_challenge_or_an_unattended_bypass(self):
+        for field in ("free_gacha", "recruit", "enable"):
+            for interactive in (False, True):
+                with self.subTest(field=field, interactive=interactive), self.assertRaisesRegex(ValueError, "布尔值") as exc:
+                    RunApprovals().check(None, [Call("Award", {field: "SECRET"})], interactive=interactive)
+                self.assertNotIsInstance(exc.exception, ConfirmationRequired)
+                self.assertNotIn("SECRET", str(exc.exception))
+
+    def test_custom_award_draw_entry_and_subnodes_also_require_manual_confirmation(self):
+        for name in ("RecruitingActivitiesBegin", "SECRET@rEcRuItInGAcTiViTiEsConfirm#next", "SECRET@FreeRecruit"):
+            for key in ("custom_tasks", "task_names"):
+                task = SimpleNamespace(type="Custom", enabled=True, params={key: [name]})
+                with self.assertRaisesRegex(ValueError, "寻访"):
+                    check_scheduled_profile(SimpleNamespace(tasks=[task]))
+            calls = [Call("Custom", {"task_names": [name]})]
+            with self.assertRaisesRegex(ValueError, "仅允许手动.*1 项.*免费单抽") as blocked:
+                RunApprovals().check(None, calls)
+            self.assertNotIn("SECRET", str(blocked.exception))
+            with self.assertRaisesRegex(ConfirmationRequired, "1 项.*免费单抽"):
+                RunApprovals().check(None, calls, interactive=True)
+        self.assertEqual(risk_reasons([Call("Custom", {"task_names": ["RecruitBegin", "AwardBegin"]})]), [])
 
     @patch.dict("os.environ", MAA_WEB_ADB_PATH="/opt/adb", MAA_WEB_ALLOW_ARBITRARY_SHELL="0")
     def test_adb_executable_is_host_controlled(self):

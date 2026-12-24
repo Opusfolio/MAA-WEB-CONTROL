@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .infrast_plans import list_resources
+from .mall_policy import MALL_OPERATORS
 from .recruit_calc import recruit_tags
 from .resource_paths import (
     CLIENT_OPTIONS,
@@ -126,6 +127,7 @@ def _build_client_options(source: Path, client_type: str, *, now_utc: datetime |
         "copilot": {"files": _load_copilot_files(source)},
         "roguelike": {"operators": _load_roguelike_operators(source)},
         "infrast": {"custom_files": _load_custom_infrast_files(source)},
+        "mall": {"operators": list(MALL_OPERATORS.get(client_type, ()))},
         "operators": _load_operator_options(source, resource_client),
         "recruit": {"tags": recruit_tags(source, resource_client)},
         "fight": {"series_max": fight_series_max(source, resource_client)},

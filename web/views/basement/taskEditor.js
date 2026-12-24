@@ -91,6 +91,10 @@ function onTaskEditorChange(event) {
   }
 
   if (event.target.id !== "taskTypeInput") {
+    if (selectedTask()?.type === "Award" && !confirmAwardChange(event.target)) {
+      renderEditor();
+      return;
+    }
     const fight = selectedTask()?.type === "Fight";
     if (fight && (event.target.dataset.fightDay !== undefined || event.target.dataset.fightStages !== undefined)) {
       updateFightWeek(event.target);
@@ -100,12 +104,20 @@ function onTaskEditorChange(event) {
     } catch (error) {
       // 严格校验失败时撤销本次输入，不能把无效/重复目标写入自动保存队列。
       if (fight && event.target.closest('[data-drop-row], #paramSeries, #paramTimes, [name="paramStagePlan"], [data-fight-stages]')) renderEditor();
-      if (["Recruit", "Infrast"].includes(selectedTask()?.type)) renderEditor();
+      if (["Recruit", "Infrast", "Mall", "Award"].includes(selectedTask()?.type)) renderEditor();
       showError(error);
       return;
     }
     if (selectedTask()?.type === "Recruit") {
       syncRecruitForm(selectedTask().params);
+      lastTaskForm = taskFormValues();
+    }
+    if (selectedTask()?.type === "Mall") {
+      syncMallForm(selectedTask().params);
+      lastTaskForm = taskFormValues();
+    }
+    if (selectedTask()?.type === "Award") {
+      syncAwardForm(selectedTask().params);
       lastTaskForm = taskFormValues();
     }
     if (selectedTask()?.type === "Infrast") {
@@ -155,6 +167,10 @@ function onTaskEditorClick(event) {
   if (accountAction && selectedTask()?.type === "StartUp") return editStartUpAccount(accountAction);
   const recruit = event.target.closest("[data-recruit-action]");
   if (recruit && selectedTask()?.type === "Recruit") return editRecruit(recruit);
+  const mall = event.target.closest("[data-mall-action]");
+  if (mall && selectedTask()?.type === "Mall") return editMall(mall);
+  const award = event.target.closest("[data-award-action]");
+  if (award && selectedTask()?.type === "Award") return editAward(award);
   if (selectedTask()?.type === "Infrast") {
     const shift = event.target.closest("[data-shift-action]");
     if (shift) return editInfrastSchedule(shift);

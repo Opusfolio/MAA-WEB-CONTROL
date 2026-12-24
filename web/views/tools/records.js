@@ -62,6 +62,8 @@ function renderExecutionRecords() {
     ${reports.slice(-30).reverse().map((session) => `<details><summary>${escapeHtml(session.day)} · ${escapeHtml(session.stage)} · ${session.battles} 场${Number.isInteger(session.stars) ? ` · ${session.stars} ★` : ""}</summary><p>${Object.values(session.drops).map((drop)=>`${escapeHtml(drop.name)} × ${drop.quantity}`).join("；") || "无已识别掉落"}</p></details>`).join("")}
     <h3>自动公招回执</h3>
     ${data ? renderRecruitHistory(data.recruit_receipts) : ""}
+    <h3>信用与奖励回执</h3>
+    ${data ? renderRoutineHistory(data.routine_receipts) : ""}
     <h3>干员培养进度</h3>
     ${progress.length ? `<table class="recordsTable"><thead><tr><th>干员</th><th>结果</th><th>详细信息</th><th>更新时间</th></tr></thead><tbody>${progress.map((item) => `<tr><td>${escapeHtml(item.name)}</td><td>${escapeHtml(item.result || "")}</td><td>${escapeHtml(item.result_detail || "")}<br/>${escapeHtml(JSON.stringify({elite:item.elite,skill_level:item.skill_level,skill_mastery:item.skill_mastery}))}</td><td>${escapeHtml(item.updated_at || "")}</td></tr>`).join("")}</tbody></table>` : "<p>暂无培养记录。</p>"}
     <h3>后端库存</h3><p>${data?.inventory?.updated_at ? `上次成功识别：${escapeHtml(data.inventory.updated_at)}；${Object.keys(data.inventory.items || {}).length} 种物品。执行库存保持时仍会重新识别，避免使用离线消耗前的数据。` : "暂无完整识别记录。"}</p>

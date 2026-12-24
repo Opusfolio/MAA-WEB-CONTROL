@@ -1,25 +1,155 @@
-function renderAwardGeneral(p) {
-  return `
-    <div class="maaParams wideForm">
-      ${checkRow("daily", "领取每日/每周任务奖励", p.daily ?? true)}
-      ${checkRow("mail", "领取所有邮件奖励", p.mail)}
-      ${checkRow("free_gacha", `进行限定池赠送的每日免费单抽${hint("若不存在免费单抽，则不会抽取", escapeHtmlFallback)}`, p.free_gacha)}
-      ${checkRow("orundum", "领取幸运墙的每日合成玉奖励", p.orundum)}
-      ${checkRow("limited_orundum", "领取限时开采许可的每日合成玉奖励", p.limited_orundum)}
-      ${checkRow("monthly_card", "领取周年赠送月卡奖励", p.monthly_card)}
-      ${checkRow("signinevent", "领取限时签到活动奖励", p.signinevent)}
-    </div>
-  `;
+// 表单 ID、核心键、显示名和说明。只把固定文案及布尔值投影到界面。
+const AWARD_FIELDS = [
+  ["daily", "award", "日周任务", "领取每日和每周任务奖励。"],
+  ["mail", "mail", "邮件", "领取所有可领的邮件附件。"],
+  ["free_gacha", "recruit", "每日免费单抽", "尝试限定池赠送的免费寻访，不是公开招募。"],
+  ["orundum", "orundum", "幸运墙", "领取幸运墙每日合成玉。"],
+  ["limited_orundum", "mining", "限时开采", "领取限时开采许可的每日合成玉。"],
+  ["monthly_card", "specialaccess", "赠送月卡", "领取周年活动赠送的月卡奖励。"],
+  ["signinevent", "signinevent", "限时签到", "领取限时签到活动奖励。"]
+];
+
+function awardView(p = {}) {
+  const flags = {};
+  const invalidParams = !p || typeof p !== "object" || Array.isArray(p);
+  if (invalidParams) p = {};
+  let invalid = invalidParams, conflict = false;
+  for (const [id, key] of AWARD_FIELDS) {
+    const core = Object.hasOwn(p, key), web = Object.hasOwn(p, id);
+    const value = core ? p[key] : web ? p[id] : !invalidParams && id === "daily";
+    flags[id] = value === true;
+    if (typeof value !== "boolean") invalid = true;
+    if (core && web && p[key] !== p[id]) conflict = true;
+  }
+  const notices = [];
+  if (invalid) notices.push("奖励开关格式有误，无效项按关闭显示。请重新选择并核对。");
+  if (conflict) notices.push("旧配置的开关不一致，按核心设置显示。仅同步你修改的选项。");
+  const enabled = Object.hasOwn(p, "enable") ? p.enable : true;
+  if (typeof enabled !== "boolean") notices.push("任务总开关无效，请修复配置后再运行。");
+  const count = Object.values(flags).filter(Boolean).length;
+  const summary = `${enabled === false ? "核心任务已停用 · " : ""}已选 ${count} / 7 项`;
+  // 即使核心键显式关闭，旧的 free_gacha 仍可能触发定时保护。
+  const canCancel = ["free_gacha", "recruit"].some(key => Object.hasOwn(p, key) && p[key] !== false);
+  if (canCancel && !flags.free_gacha) notices.push("旧的单抽设置可能阻止定时运行，请点「取消免费单抽」清除。");
+  return { flags, count, summary, canCancel, warning: notices.join("") };
 }
 
-function collectAwardParams() {
-  const params = {};
-  addBool(params, "daily", "daily");
-  addBool(params, "mail", "mail");
-  addBool(params, "free_gacha", "free_gacha");
-  addBool(params, "orundum", "orundum");
-  addBool(params, "limited_orundum", "limited_orundum");
-  addBool(params, "monthly_card", "monthly_card");
-  addBool(params, "signinevent", "signinevent");
-  return params;
+function renderAwardGeneral(p) {
+  const { flags, count, summary, canCancel, warning } = awardView(p);
+  const row = ([id, , title, note]) => checkRow(id, `<span>${title}<small>${note}</small></span>`, flags[id]);
+  return `
+    <div class="maaParams wideForm awardForm">
+      <div class="awardOverview">
+        <strong id="awardSummary" role="status">${summary}</strong>
+        <div class="awardActions">
+          <button type="button" id="awardDailyOnly" data-award-action="daily-only">仅日周</button>
+          <button type="button" id="awardCancelGacha" data-award-action="cancel-gacha"${canCancel ? "" : " disabled"}>取消免费单抽</button>
+        </div>
+      </div>
+      <p class="awardWarning" id="awardInvalidWarning" role="status"${warning ? "" : " hidden"}>${warning}</p>
+      <p class="awardWarning" id="awardEmptyWarning" role="status"${count ? " hidden" : ""}>未选择任何奖励。启用任务前请至少勾选一项。</p>
+      <fieldset><legend>日常领取</legend>${AWARD_FIELDS.slice(0, 2).map(row).join("")}</fieldset>
+      <fieldset><legend>限定寻访</legend>
+        ${row(AWARD_FIELDS[2])}
+        <p class="awardWarning" id="awardGachaWarning" role="alert"${flags.free_gacha ? "" : " hidden"}>识别错误可能消耗寻访资源。保存不等于授权，运行时须手动确认，禁止定时和远控执行。</p>
+      </fieldset>
+      <fieldset><legend>限时活动</legend>${AWARD_FIELDS.slice(3).map(row).join("")}</fieldset>
+    </div>`;
+}
+
+function awardEditable(control) {
+  return !!control && !control.disabled && control.isConnected !== false && $(control.id) === control &&
+    selectedTask()?.type === "Award" && !isProfileEditingLocked() && state.settingMode !== "advanced" &&
+    (!state.currentView || state.currentView === "basement");
+}
+
+// 仅给当前控件的下一次表单收集放行。不能通过改名、切换任务或自动保存绕过开关警告。
+const awardEditChecks = new WeakMap();
+
+function confirmAwardChange(input) {
+  if (!input) return false;
+  if (input.id !== "free_gacha") return true;
+  awardEditChecks.delete(input);
+  if (!awardEditable(input) || typeof input.checked !== "boolean") return false;
+  const task = selectedTask(), { id, params } = task, profile = state.profile;
+  if (!input.checked || awardView(params).flags.free_gacha) return true;
+  input.checked = false;
+  const current = () => awardEditable(input) && state.profile === profile && selectedTask() === task &&
+    task.id === id && task.params === params;
+  try {
+    const answer = window.prompt("要开启限定池每日免费单抽吗？\n请核实活动和免费次数。识别错误可能消耗寻访资源。\n" +
+      "仅保存设置，不授权执行。运行时仍须手动确认，禁止定时和远控。\n输入「开启单抽」确认，留空或取消则不修改。", "");
+    if (answer !== "开启单抽" || !current()) return false;
+  } catch {
+    return false;
+  }
+  input.checked = true;
+  awardEditChecks.set(input, previous => previous === params && current());
+  return true;
+}
+
+function awardPatch(previous, flags) {
+  const patch = {};
+  for (const [id, key] of AWARD_FIELDS) {
+    if (!Object.hasOwn(flags, id)) continue;
+    patch[id] = flags[id];
+    if (Object.hasOwn(previous ?? {}, key)) patch[key] = flags[id];
+  }
+  return patch;
+}
+
+function collectAwardParams(previous = {}) {
+  // 编辑器总会传入原参数。改名等无关编辑不能清理旧值，从而意外解除保护。
+  const snapshot = arguments.length === 0;
+  const before = awardView(previous).flags;
+  const flags = {};
+  for (const [id] of AWARD_FIELDS) {
+    const input = $(id);
+    if (!input || input.disabled || input.isConnected === false) continue;
+    if (typeof input.checked !== "boolean") throw new Error("奖励开关无效，请重新选择。");
+    if (!snapshot && id === "free_gacha") {
+      const confirmed = awardEditChecks.get(input);
+      awardEditChecks.delete(input);
+      if (input.checked && !before.free_gacha && !confirmed?.(previous)) {
+        throw new Error("请先确认每日免费单抽设置。");
+      }
+    }
+    if (snapshot || input.checked !== before[id]) flags[id] = input.checked;
+  }
+  return awardPatch(previous, flags);
+}
+
+function syncAwardForm(p) {
+  const { flags, count, summary, canCancel, warning } = awardView(p);
+  if ($("awardSummary")) $("awardSummary").textContent = summary;
+  if ($("awardEmptyWarning")) $("awardEmptyWarning").hidden = count > 0;
+  if ($("awardGachaWarning")) $("awardGachaWarning").hidden = !flags.free_gacha;
+  if ($("awardCancelGacha")) $("awardCancelGacha").disabled = !canCancel;
+  if ($("awardInvalidWarning")) {
+    $("awardInvalidWarning").textContent = warning;
+    $("awardInvalidWarning").hidden = !warning;
+  }
+}
+
+function editAward(button) {
+  if (!awardEditable(button)) return;
+  const action = button.dataset?.awardAction;
+  if (!["daily-only", "cancel-gacha"].includes(action)) return;
+  const task = selectedTask();
+  try {
+    collectTaskForm();
+  } catch (error) {
+    renderEditor();
+    showError(error);
+    return;
+  }
+  if (!awardEditable(button) || selectedTask() !== task) return;
+  const flags = action === "daily-only" ? Object.fromEntries(AWARD_FIELDS.map(([id]) => [id, id === "daily"]))
+    : { free_gacha: false };
+  const patch = awardPatch(task.params, flags);
+  if (Object.keys(patch).every(key => task.params?.[key] === patch[key])) return;
+  task.params = { ...task.params, ...patch };
+  renderEditor();
+  scheduleSave();
+  $(action === "daily-only" ? "awardDailyOnly" : "free_gacha")?.focus();
 }

@@ -11,17 +11,18 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Protocol
 
 from .events import EventBus
-from .execution_ledger import ExecutionLedger
+from .execution_ledger import ExecutionLedger, profile_identity
 from .fight_targets import StockGoal, bind_stock_goals
 from .host_commands import arbitrary_shell_allowed, spawn_command, validate_command
 from .inventory import inventory_context, stock_with_dual_chips
 from .resource_paths import resolve_maa_root
 from .logs import MaaLogService
+from .mall_policy import bind_mall_reviews, has_daily_limit, mall_params
 from .manual_review import ManualReview
 from .mapper import TaskMappingError, profile_to_append_calls
 from .models import AppendCall, EventRecord, PostAction, Profile, RunnerStatus
 from .queue_preview import queue_preview
-from .queue_rules import bind_shift_reviews, target_allowance, validate_compiled_calls, validate_queue_source
+from .queue_rules import bind_shift_reviews, game_day, target_allowance, validate_compiled_calls, validate_queue_source
 from .recruit_calc import recruit_tags
 from .run_guard import ReviewRequired, RunGuard
 from .run_safety import RunApprovals
@@ -275,16 +276,23 @@ class MaaRunnerService:
             raise RuntimeError("Runner is busy.")
         await self._ownership.acquire()
 
-    def _compile_queue(self, profile: Profile, manual: ManualReview | None = None) -> CompiledQueue:
+    def _compile_queue(self, profile: Profile, manual: ManualReview | None = None,
+                       context: Profile | None = None) -> CompiledQueue:
         validate_queue_source(profile)
         source_dir = resolve_maa_root(adapter=self._adapter)
         now = datetime.now(timezone.utc)
         messages: list[str] = []
         before_dispatch: list[Callable[[], None]] = []
+        if any(t.enabled and t.type in ("Mall", "Award") for t in profile.tasks):
+            if manual and "profile" in manual.request:
+                context = Profile.model_validate(manual.request["profile"])
+            if context and profile_identity(context) != profile_identity(profile):
+                raise ValueError("信用或奖励任务的连接、区服或账号已变化，请先核实并保存配置。")
         try:
             calls = profile_to_append_calls(
                 profile, state_path=None if self.ledger else self._userdata_state_path,
                 source_dir=source_dir, report_stage=messages.append, defer_save=before_dispatch, now_utc=now,
+                credit_context=context,
             )
         except TaskMappingError:
             raise
@@ -299,14 +307,19 @@ class MaaRunnerService:
                 if not goal.gap:
                     messages.append(goal.describe())
         validate_compiled_calls(profile, calls, has_ledger=self.ledger is not None)
+        if any(c.type == "Mall" for c in calls):
+            bind_mall_reviews(calls, self.ledger.planning_state(profile) if self.ledger else {},
+                              game_day(profile.adb.client_type, now).isoformat(),
+                              available=bool(self.ledger and self.ledger.available))
         if self.ledger and any(c.type == "Infrast" and c.params.get("mode") == 10000 for c in calls):
             bind_shift_reviews(calls, self.ledger.planning_state(profile), source_dir, now,
                                available=self.ledger.available, profile=profile)
         return CompiledQueue(calls, messages, before_dispatch, source_dir, now, goals)
 
-    def preview(self, profile: Profile, *, manual: ManualReview | None = None) -> dict[str, Any]:
+    def preview(self, profile: Profile, *, manual: ManualReview | None = None,
+                context_profile: Profile | None = None) -> dict[str, Any]:
         profile = profile.model_copy(deep=True)
-        plan = self._compile_queue(profile, manual)
+        plan = self._compile_queue(profile, manual, context_profile)
         action = self._manual_action(manual) if manual else self._post_action
         return self._describe_queue(profile, plan, action, manual)
 
@@ -347,7 +360,7 @@ class MaaRunnerService:
             validate_switch_context(profile, context)
             if configured_account(profile) != configured_account(context):
                 raise ValueError("唤醒账号与执行记录来源不一致。")
-        plan = self._compile_queue(profile, manual)
+        plan = self._compile_queue(profile, manual, context)
         calls = plan.calls
         if blocker := self._switch_blocker(calls):
             raise ValueError(blocker)
@@ -374,7 +387,7 @@ class MaaRunnerService:
                 before_claim()
                 # Recompile an unattended queue only: the old run may just have
                 # advanced a daily limit, a shift, or the current game day.
-                plan = self._compile_queue(profile)
+                plan = self._compile_queue(profile, context=context)
                 calls = plan.calls
                 self._approvals.check(profile, calls, "", interactive=False)
                 if not calls:
@@ -458,6 +471,8 @@ class MaaRunnerService:
             validate_switch_context(None, context)
         if call.type == "StartUp":
             raise ValueError("开始唤醒必须通过配置队列执行。")
+        if call.type == "Mall":
+            raise ValueError("信用收支须通过配置队列校验关卡和每日限次。")
         self._approvals.check(profile, [call], confirmation or "", interactive=confirmation is not None)
         target = profile.model_copy(deep=True) if profile else None
         status = RunnerStatus(state="Connecting", current_profile=profile.name if profile else None, current_task=call.task_id, total_tasks=1)
@@ -517,10 +532,8 @@ class MaaRunnerService:
                 raise ReviewRequired("执行超时，结果待复核。") from exc
             if not started.done():
                 raise RunStopped("任务已停止。")
-            if ledger_active:
-                self._check_ledger()
-                if call.type in ("Recruit", "OperBox"):
-                    self._finish_recognition(status)
+            if ledger_active and call.type in ("Recruit", "OperBox"):
+                self._finish_recognition(status)
             self._status.state = status
             self._status.current_task = None
             self._events.publish(EventRecord.now("tool.finished", status))
@@ -577,10 +590,10 @@ class MaaRunnerService:
             if self.ledger:
                 self.ledger.begin(self._profile or profile)
             if (not any(c.params.get("enable") is not False for c in calls)
-                    and any(task.enabled and task.type in ("Fight", "Infrast") for task in profile.tasks)):
+                    and any(task.enabled and task.type in ("Fight", "Infrast", "Mall", "Award") for task in profile.tasks)):
                 run_post_action = False
-                self._stop("今日无可执行的关卡或班次。")
-                await self._fire_run_event("stopped", "今日无可执行的关卡或班次。")
+                self._stop("今日没有已启用且可执行的任务。")
+                await self._fire_run_event("stopped", "今日没有已启用且可执行的任务。")
                 return
             await self._fire_run_event("start", "任务即将开始。")
             update_game = bool(calls and calls[0].type == "StartUp" and calls[0].params.get("auto_update_game") is True)
@@ -622,16 +635,9 @@ class MaaRunnerService:
 
     async def _execute_native(self, *, started: Callable[[], None] | None = None,
                               require_task: int | None = None) -> str:
+        verify = self.ledger.check if self.ledger and self._profile is not None else None
         return await self.guard.execute(self._adapter, started=started, stopped=lambda: self._stop_requested,
-                                        require_task=require_task)
-
-    def _check_ledger(self) -> None:
-        if self.ledger:
-            try:
-                self.ledger.check()
-            except RuntimeError as exc:
-                self.guard.protect("unknown")
-                raise ReviewRequired("任务回执未能正确记账，结果待复核。") from exc
+                                        require_task=require_task, verify=verify)
 
     def _finish_recognition(self, status: str) -> None:
         assert self.ledger is not None
@@ -672,7 +678,15 @@ class MaaRunnerService:
             return
         if any(call.type == "DepotMaintain" for call in remaining):
             raise RuntimeError("库存保持需要启用执行记录服务。")
-        await self._append_tasks(remaining)
+        # Even with the optional ledger disabled, re-check the game day when
+        # appending OF-1, not before starting an unrelated lengthy fight.
+        start = 0
+        for index, call in enumerate(remaining):
+            if index and call.type == "Mall" and call.params.get("credit_fight"):
+                if await self._run_batch(remaining[start:index]) != "Completed":
+                    raise RuntimeError("前序任务未完成，不继续信用作战。")
+                start = index
+        await self._append_tasks(remaining[start:])
         await self._start_and_finish()
 
     async def _run_tracked_calls(self, profile: Profile, calls: list[AppendCall],
@@ -721,16 +735,16 @@ class MaaRunnerService:
                     continue
                 call = call.model_copy(deep=True)
                 call.params["drops"] = drops
-            if call.type == "Infrast" and call.params.get("mode") == 10000:
-                # A shift must not sit in a native queue behind a long fight:
-                # wait for preceding work, then re-read the host clock at append.
+            if ((call.type == "Infrast" and call.params.get("mode") == 10000)
+                    or (call.type == "Mall" and (has_daily_limit(call.params) or call.params.get("credit_fight")))):
+                # Don't queue a day-dependent decision behind a long fight.
                 await flush()
             elif call.type in {"Mall", "Infrast"}:
                 # 重复的每日任务需要先消费此前同类的成功回调，再应用每日限次。
                 if any(previous.type == call.type for previous in batch):
                     await flush()
             # Read custom plans at the actual append boundary, not while building the batch.
-            batch.append(call if call.type == "Infrast" else self.ledger.prepare(call))
+            batch.append(call if call.type in {"Infrast", "Mall"} else self.ledger.prepare(call))
             if call.type == "Infrast" and call.params.get("mode") == 10000:
                 # Drain this shift before starting unrelated work; a later stop must
                 # not silently discard an already confirmed rotation.
@@ -758,12 +772,11 @@ class MaaRunnerService:
         status = await self._execute_native()
         if status == "Stopped":
             raise RunStopped("Run stopped.")
-        self._check_ledger()
         if self.ledger and any(c.type == "Infrast" for c in calls):
             drained = status == "Completed" or (
                 status == "Failed" and getattr(self._adapter, "completed_with_errors", False) is True)
             self.ledger.finish_rotations(drained, require_receipts=not isinstance(self._adapter, DryRunMaaAdapter))
-            self._check_ledger()
+            self.guard.check_receipts(self.ledger.check)
         if self.ledger and any(c.type == "OperBox" for c in calls):
             self._finish_recognition(status)
         return status
@@ -865,6 +878,16 @@ class MaaRunnerService:
         if call.type == "StartUp":
             target = call.model_copy(deep=True)
             target.params = _strip_startup_retry_params(target.params)
+        if call.type == "Mall":
+            if self.ledger:
+                target = self.ledger.prepare(call)
+            else:
+                target = call.model_copy(deep=True)
+                day = game_day(self._profile.adb.client_type, datetime.now(timezone.utc)).isoformat()
+                target.params = mall_params(call.params, {}, day=day)
+            for key, label in (("credit_fight", "信用作战 OF-1"), ("visit_friends", "访问好友")):
+                if call.params.get(key) and not target.params.get(key):
+                    self._logs.append(f"根据当日回执或区服换日保护，本次跳过{label}。")
         native = (self.ledger.infrast_dispatch(target, resolve_maa_root(adapter=self._adapter))
                   if self.ledger and target.type == "Infrast" else nullcontext(target))
         try:
@@ -925,7 +948,6 @@ class MaaRunnerService:
             detail={"attempt": attempt, "attempts": attempts},
         ))
         status = await self._execute_native(require_task=task_id if require_receipt else None)
-        self._check_ledger()
         if require_receipt and status == "Completed":
             if call.params.get("account_name") and self.ledger and not self.ledger.account_verified:
                 self.guard.protect("missing_receipt")

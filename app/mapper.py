@@ -9,10 +9,11 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
-from .default_profiles import MALL_OPERATORS
-from .fight_stages import fight_limit, select_stage
+from .award_policy import award_params
+from .fight_stages import fight_for_day, fight_limit, select_stage
 from .fight_targets import valid_item
 from .infrast_policy import infrast_params, infrast_weekdays
+from .mall_policy import compile_mall, guard_credit_fights
 from .models import AppendCall, Profile, TaskDefinition
 from .options import (EXCLUDED_DROP_IDS, activity_medicine_days,
                       fight_series_max, stage_availability)
@@ -258,15 +259,12 @@ def _single_append_call(
                 report_stage("SS 复刻按地图连续代理，不受普通次数上限约束；缺地图数据时核心最多尝试 12 关。")
     elif task.type == "StartUp":
         _map_startup(params)
-    elif task.type in ("Recruit", "Infrast"):
+    elif task.type in ("Recruit", "Infrast", "Mall", "Award"):
         try:
-            params = recruit_params(params) if task.type == "Recruit" else infrast_params(params)
+            params = {"Recruit": recruit_params, "Infrast": infrast_params,
+                      "Mall": compile_mall, "Award": award_params}[task.type](params)
         except ValueError as exc:
             raise TaskMappingError(str(exc)) from exc
-    elif task.type == "Mall":
-        _map_mall(params)
-    elif task.type == "Award":
-        _map_award(params)
     elif task.type == "SwitchTheme":
         themes = params.get("themes", [])
         if not isinstance(themes, list) or any(not isinstance(theme, str) for theme in themes):
@@ -327,6 +325,7 @@ def profile_to_append_calls(
     report_stage: Callable[[str], None] | None = None,
     defer_save: list[Callable[[], None]] | None = None,
     now_utc: datetime | None = None,
+    credit_context: Profile | None = None,
 ) -> list[AppendCall]:
     state = _load_interval_state(state_path) if state_path else {}
     calls: list[AppendCall] = []
@@ -335,6 +334,13 @@ def profile_to_append_calls(
     client = normalize_client_type(profile.adb.client_type)
     weekday = game_day(client, now).weekday()
     availability = None
+
+    def calendar() -> dict[str, bool]:
+        nonlocal availability
+        if availability is None:
+            availability = stage_availability(source_dir or resolve_maa_root(), client, now)
+        return availability
+
     state_changed = False
     for task in profile.tasks:
         if task.enabled and task.type == "StartUp" and "client_type" not in task.params:
@@ -359,20 +365,16 @@ def profile_to_append_calls(
                     report_stage("今日不在基建周计划内，跳过本项换班。")
                 continue
         if task.enabled and task.type == "Fight" and task.params.get("weekly_schedule"):
-            plan = task.params.get("weekly_plan", {})
-            if not isinstance(plan, dict) or any(day not in set("0123456") for day in plan):
-                raise TaskMappingError("作战周计划只接受 0–6 的星期键。")
-            if any(not isinstance(row, list) or any(not isinstance(stage, str) for stage in row) for row in plan.values()):
-                raise TaskMappingError("周计划须为每日关卡列表。")
-            stages = plan.get(str(weekday), [])
-            if not stages:
+            try:
+                selected = fight_for_day(task.params, weekday)
+            except ValueError as exc:
+                raise TaskMappingError(str(exc)) from exc
+            if selected is None:
                 continue
             task = task.model_copy(deep=True)
-            task.params.update(stage_plan=stages, stage=stages[0])
+            task.params = selected
         if task.enabled and task.type == "Fight":
-            if availability is None:
-                availability = stage_availability(source_dir or resolve_maa_root(), profile.adb.client_type, now)
-            call = _single_append_call(task, availability=availability, report_stage=report_stage,
+            call = _single_append_call(task, availability=calendar(), report_stage=report_stage,
                                        source_dir=source_dir, client_type=client, now=now)
             if call is not None:
                 calls.append(call)
@@ -388,14 +390,10 @@ def profile_to_append_calls(
             calls.extend(expanded)
             continue
         calls.extend(task_to_append_calls(task))
-    if any(c.type == "Fight" and (not c.params.get("stage") or
-           (c.params.get("use_remaining_sanity_stage") and not c.params.get("remaining_sanity_stage")))
-           for c in calls):
-        for call in calls:
-            if call.type == "Mall" and call.params.get("credit_fight"):
-                call.params["credit_fight"] = False
-                if report_stage:
-                    report_stage("理智作战可能使用当前/上次关卡，本次跳过信用作战 OF-1，避免改变上次关卡。")
+    included = {task.id for task in profile.tasks if task.enabled and task.type == "Fight"}
+    excluded = [t.params for t in (credit_context.tasks if credit_context else ())
+                if t.enabled and t.type == "Fight" and t.id not in included]
+    guard_credit_fights(calls, excluded, weekday, calendar, _normalize_stage_str, report_stage)
     if state_path is not None and state_changed:
         if defer_save is None:
             _save_interval_state(state_path, state)
@@ -518,33 +516,6 @@ def _map_fight_reporting(params: dict[str, Any]) -> None:
         params["use_remaining_sanity_stage"] = bool(params.get("use_remaining_sanity_stage", False))
     if "remaining_sanity_stage" in params:
         params["remaining_sanity_stage"] = _normalize_stage_str(str(params.get("remaining_sanity_stage", "")))
-
-
-def _map_mall(params: dict[str, Any]) -> None:
-    params["visit_friends"] = bool(params.get("visit_friends", True))
-    params["visit_friends_once"] = bool(params.get("visit_friends_once", params.get("visit_once", False)))
-    params["shopping"] = bool(params.get("shopping", True))
-    params["buy_first"] = _split_tags(params.get("buy_first", []))
-    params["blacklist"] = _split_tags(params.get("blacklist", []))
-    if params.pop("exclude_operators", False):
-        names = MALL_OPERATORS.get(params.get("client_type", "Official"), MALL_OPERATORS["Official"])
-        params["blacklist"] = list(dict.fromkeys([*params["blacklist"], *names]))
-    params["force_shopping_if_credit_full"] = bool(params.get("force_shopping_if_credit_full", params.get("overflow_blacklist", False)))
-    params["only_buy_discount"] = bool(params.get("only_buy_discount", params.get("discount_only", False)))
-    params["reserve_max_credit"] = bool(params.get("reserve_max_credit", params.get("stop_if_low", False)))
-    params["credit_fight"] = bool(params.get("credit_fight", False))
-    params["credit_fight_once"] = bool(params.get("credit_fight_once", params.get("mall_fight_once", False)))
-    params["formation_index"] = int(params.get("formation_index", 0))
-
-
-def _map_award(params: dict[str, Any]) -> None:
-    params["award"] = bool(params.get("award", params.get("daily", True)))
-    params["mail"] = bool(params.get("mail", False))
-    params["recruit"] = bool(params.get("recruit", params.get("free_gacha", False)))
-    params["orundum"] = bool(params.get("orundum", False))
-    params["mining"] = bool(params.get("mining", params.get("limited_orundum", False)))
-    params["specialaccess"] = bool(params.get("specialaccess", params.get("monthly_card", False)))
-    params["signinevent"] = bool(params.get("signinevent", False))
 
 
 def _require_int(value: Any, minimum: int, maximum: int, label: str) -> int:

@@ -289,7 +289,7 @@ class ShiftTests(unittest.TestCase):
     def test_failed_write_does_not_publish_a_cursor_in_memory_or_on_disk(self):
         self.append()
         self.send(10001); self.send(10002)
-        with patch('app.execution_ledger._replace_with_retry',side_effect=PermissionError('private')):
+        with patch('app.storage._replace_with_retry',side_effect=PermissionError('private')):
             self.ledger.finish_rotations(True)
         self.assertFalse(self.path.exists())
         with self.assertRaisesRegex(RuntimeError,'轮换记录保存失败'):

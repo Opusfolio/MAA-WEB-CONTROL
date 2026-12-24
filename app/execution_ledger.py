@@ -14,12 +14,14 @@ from .batch_receipts import BatchReceipts
 from .events import EventBus
 from .fight_targets import FightReceipts, StockReading, read_stock
 from .infrast_plans import InfrastPlan, native_schedule
+from .mall_policy import daily_for, has_daily_limit
 from .queue_rules import game_day, mall_params, selected_plan, userdata_due
 from .recruit_receipts import RecruitReceipts, daily_recruit, read_receipts
 from .recruit_recognition import RecognitionResult
 from .resource_paths import normalize_client_type, resolve_maa_root
+from .routine_receipts import RoutineReceipts, read_routines
 from .startup_policy import configured_account
-from .storage import _replace_with_retry
+from .storage import _replace_bytes
 from .tools_state import record_depot, record_recognition
 
 if TYPE_CHECKING:
@@ -58,6 +60,8 @@ class ExecutionLedger:
                         raise ValueError("invalid profile ledger")
                     if "recruit_receipts" in record:
                         record["recruit_receipts"] = read_receipts(record["recruit_receipts"])
+                    if "routine_receipts" in record:
+                        record["routine_receipts"] = read_routines(record["routine_receipts"])
                 self._data = loaded
             except (OSError, ValueError, TypeError, RecursionError):
                 self.available = False
@@ -76,6 +80,7 @@ class ExecutionLedger:
         self._pending_fights: dict[int, dict[str, Any]] = {}
         self._fight_receipts = FightReceipts()
         self._recruits = RecruitReceipts()
+        self._routines = RoutineReceipts()
         self._recognition: RecognitionResult | None = None
         self._pending_rosters: set[str] = set()
         self._sessions: dict[int, dict[str, Any]] = {}
@@ -97,6 +102,7 @@ class ExecutionLedger:
         self._pending_fights.clear()
         self._fight_receipts = FightReceipts()
         self._recruits = RecruitReceipts()
+        self._routines = RoutineReceipts()
         self._discard_recognition()
         self._sessions.clear()
         self._error = None
@@ -238,8 +244,13 @@ class ExecutionLedger:
         self.check()
         result = call.model_copy(deep=True)
         if call.type == "Mall":
-            daily = self._state().get("daily", {}).get(self._day(), {})
-            result.params = mall_params(result.params, daily)
+            if has_daily_limit(result.params) and not self.available:
+                raise RuntimeError("信用每日限次记录不可用，请先核对执行记录。")
+            day = self._day()
+            p = result.params
+            tracks = p.get("enable", True) and (p.get("credit_fight") or p.get("visit_friends", True))
+            daily = daily_for(self._state(), day) if tracks else {}
+            result.params = mall_params(result.params, daily, day=day)
         if call.type == "Infrast":
             self._prepared_plans.pop(call.task_id, None)
             if result.params.get("enable") is False:
@@ -328,9 +339,20 @@ class ExecutionLedger:
             return  # Do not overwrite a corrupt ledger with partial run data.
         with self._lock:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.path.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps(self._data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            _replace_with_retry(tmp, self.path)
+            _replace_bytes(self.path, (json.dumps(self._data, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+
+    def _save_routine(self, state: dict, update: dict) -> None:
+        # Summary and daily eligibility are a single commit. A failed write
+        # must not let later callbacks persist a false in-memory advancement.
+        previous = {k: state[k] for k in update if k in state}
+        state.update(update)
+        try:
+            self._save()
+        except (OSError, ValueError, TypeError, RecursionError):
+            for key in update:
+                state.pop(key, None)
+            state.update(previous)
+            self._error = "信用或奖励回执保存失败，请先复核本次操作。"
 
     def _on_event(self, event: EventRecord) -> None:
         if self._profile is None:
@@ -376,11 +398,9 @@ class ExecutionLedger:
                     return
             elif not self.account_verified:
                 return
-        if call.type in ("Mall", "Infrast") and outer.get("taskchain", call.type) != call.type:
-            return
         matches = outer.get("taskchain") == call.type
         admitted = self._batch.admit(core_id, message, matches)
-        if call.type == "Infrast" and (not admitted or not self.account_verified):
+        if call.type in ("Infrast", "Mall", "Award") and (not admitted or not self.account_verified):
             return
         if call.type == "OperBox":
             # UserDataUpdate expands to independent Depot and OperBox chains. The
@@ -393,7 +413,7 @@ class ExecutionLedger:
             self._recognition.observe(message, outer)
         detail = outer.get("details", {})
         if not isinstance(detail, dict):
-            if call.type in ("Recruit", "OperBox"):
+            if call.type in ("Recruit", "OperBox", "Mall", "Award"):
                 return  # Invalid optional evidence must not invalidate unrelated inventory.
             raise ValueError("核心回调 details 必须为对象")
         recruit = call.type == "Recruit" and daily_recruit(call.task_id, call.params)
@@ -452,15 +472,13 @@ class ExecutionLedger:
                     "仓库快照已保存。" if saved else "识别未成功、未确认账号或保存失败，保留上次完整识别结果。",
                     level="info" if saved else "warning", detail={"identity": profile_identity(self._profile)},
                 )
-        if (call.type == "Mall" and message == 20002 and outer.get("subtask") == "ProcessTask"
-                and self.account_verified and call.params.get("enable", True)):
-            task = str(detail.get("task", "")).split("@")[-1]
-            flag = "credit_fight" if task == "StageDrops-Stars-3" else "visit_friends" if task in {"VisitLimited", "VisitNextBlack"} else ""
-            if flag and call.params.get(flag, flag == "visit_friends"):
-                state.setdefault("daily", {}).setdefault(self._day(), {})[flag] = True
-                # 只保留最近 8 个游戏日，不影响每日限次。
-                state["daily"] = dict(sorted(state["daily"].items())[-8:])
-                changed = True
+        if (call.type in ("Mall", "Award") and call.params.get("enable", True) is True
+                and self.available and not self._error):
+            now = self._now()
+            day = game_day(self._profile.adb.client_type, now).isoformat()
+            update = self._routines.observe(call.type, call.params, message, outer, detail, now, day, state)
+            if update:
+                self._save_routine(state, update)
         if call.type == "OperProgress" and message == 20003 and what == "OperProgressDetail":
             progress = state.setdefault("progress", {})
             name = str(detail.get("name", ""))

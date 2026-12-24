@@ -8,6 +8,10 @@ const MANUAL_NUMBERS = new Map([
   ["Recruit", [["expedite_times", "自动加急", 0, 999]]]
 ]);
 const MANUAL_RESOURCES = new Set(["medicine", "expire_days", "stone"]);
+const MANUAL_SKIPS = new Map([
+  ["Mall", [["skip_shopping", "自动购物"], ["skip_credit_fight", "信用作战"], ["skip_visits", "访问好友"]]],
+  ["Award", [["skip_free_gacha", "免费单抽"], ["skip_mail", "全部邮件"]]]
+]);
 const MANUAL_SCOPES = new Map([
   ["all", "全部任务按本次选择执行。"],
   ["single", "只选中指定任务，忽略该行的配置开关和临时跳过。"],
@@ -110,11 +114,23 @@ function syncManualDrops({ row, field, active }, summary) {
 
 function manualParamsMarkup(type, override, params) {
   const numbers = MANUAL_NUMBERS.get(type) || [];
+  const skips = MANUAL_SKIPS.get(type) || [];
   const natural = type === "Fight" || type === "DepotMaintain";
   const fields = new Set(["id", "enabled", ...numbers.map(([key]) => key)]);
+  for (const [key] of skips) {
+    fields.add(key);
+    if (Object.hasOwn(override, key) && override[key] !== true) throw new Error("临时跳过选项无效。");
+  }
   if (natural) fields.add("natural");
   if (type === "Fight") { fields.add("target_stock"); fields.add("drop_targets"); }
   if (Object.keys(override).some(key => !fields.has(key))) throw new Error("该任务不支持指定的临时参数。");
+  if (skips.length) {
+    const note = type === "Mall" ? "关闭购物仍会进入交易所。要完全跳过，请跳过整项。" : "须保留至少一项奖励，否则请跳过整项。";
+    return `<details${skips.some(([key]) => override[key]) ? " open" : ""}>
+      <summary>临时跳过 · <span data-manual-summary>跟随配置</span></summary>
+      ${skips.map(([key, label]) => `<label class="manualNatural"><input type="checkbox" data-manual-field="${key}"${override[key] ? " checked" : ""}>本次跳过${label}</label>`).join("")}
+      <p class="manualHint">未勾选的分项沿用配置。${note}</p></details>`;
+  }
   if (!natural && !numbers.length) return "";
   const open = override.natural || override.target_stock || override.drop_targets || numbers.some(([key]) => Object.hasOwn(override, key));
   const controls = numbers.map(([key, label, min, max]) => key === "expedite_times" ? `
@@ -239,6 +255,10 @@ function syncManualForm(root, profile) {
     row.querySelector("[data-manual-status]").textContent = forced ? "单项必选" : !inside ? "范围外" : active ? "已选" : "跳过";
     if (field("natural")) field("natural").disabled = !active;
     const summary = natural ? ["仅用自然理智"] : [];
+    for (const [key, label] of MANUAL_SKIPS.get(row.dataset.manualType) || []) {
+      field(key).disabled = !active;
+      if (field(key).checked) summary.push(label);
+    }
     for (const [key, label, min, max] of numbers) {
       const input = field(key);
       const ignored = natural && MANUAL_RESOURCES.has(key);
@@ -266,8 +286,11 @@ function readManualForm(root) {
   const overrides = [];
   // Preserve every explicit choice across scope changes. The server enforces
   // the scope, including mandatory selection of the target in single mode.
-  rows.forEach(({ id, field, choice, natural, numbers }, index) => {
+  rows.forEach(({ row, id, field, choice, natural, numbers }, index) => {
     const change = { id };
+    for (const [key] of MANUAL_SKIPS.get(row.dataset.manualType) || []) {
+      if (field(key).checked) change[key] = true;
+    }
     if (choice !== "follow") change.enabled = choice === "run";
     if (natural) change.natural = true;
     for (const [key, label, min, max] of numbers) {

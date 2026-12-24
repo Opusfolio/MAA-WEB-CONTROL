@@ -5,9 +5,11 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .fight_stages import UNLIMITED_TASK_TIMES as UNLIMITED_TASK_TIMES
 from .host_commands import validate_adb_path, validate_command
 from .infrast_plans import InfrastPlan, select_infrast_plan
 from .inventory import CORE_UNLIMITED_TIMES
+from .mall_policy import has_daily_limit, mall_params as mall_params
 from .options import CLIENT_TIMEZONE_OFFSETS, YJ_DAY_START_HOUR
 from .profile_metadata import task_step_ids
 from .resource_paths import normalize_client_type
@@ -15,9 +17,6 @@ from .startup_policy import validate_switch, validate_switch_calls
 
 if TYPE_CHECKING:
     from .models import AppendCall, Profile
-
-
-UNLIMITED_TASK_TIMES = 99999
 
 
 def game_day(client: str, now: datetime) -> date:
@@ -50,7 +49,7 @@ def validate_compiled_calls(profile: Profile, calls: list[AppendCall], *, has_le
         if not has_ledger and (
             call.type == "DepotMaintain"
             or (call.type == "Infrast" and p.get("mode") == 10000)
-            or (call.type == "Mall" and (p.get("visit_friends_once") or p.get("credit_fight_once")))
+            or (call.type == "Mall" and has_daily_limit(p))
         ):
             raise ValueError("执行记录不可用，无法安全处理库存保持、自定义排班或每日限次。")
         if call.type == "Infrast" and p.get("enable", True) and not p.get("facility"):
@@ -101,16 +100,6 @@ def userdata_due(last: str | None, day: str, interval: str) -> bool:
     if interval == "Weekly":
         return previous.isocalendar()[:2] != current.isocalendar()[:2]
     return True
-
-
-def mall_params(params: dict[str, Any], daily: dict[str, Any]) -> dict[str, Any]:
-    result = params.copy()
-    for flag, alias in (("visit_friends", "visit_once"), ("credit_fight", "mall_fight_once")):
-        legacy = result.pop(alias, False)
-        once = bool(result.pop(f"{flag}_once", legacy))
-        if once and daily.get(flag):
-            result[flag] = False
-    return result
 
 
 def shift_cursors(state: dict, task_id: str) -> dict:
