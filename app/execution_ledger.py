@@ -2,16 +2,18 @@ from __future__ import annotations
 
 import hashlib
 import json
+from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, Callable, Iterator
 from uuid import uuid4
 
+from .batch_receipts import BatchReceipts
 from .events import EventBus
 from .fight_targets import FightReceipts, StockReading, read_stock
-from .infrast_plans import InfrastPlan
+from .infrast_plans import InfrastPlan, native_schedule
 from .queue_rules import game_day, mall_params, selected_plan, userdata_due
 from .recruit_receipts import RecruitReceipts, daily_recruit, read_receipts
 from .recruit_recognition import RecognitionResult
@@ -52,10 +54,12 @@ class ExecutionLedger:
                 if not isinstance(loaded, dict) or not isinstance(loaded.get("profiles"), dict):
                     raise ValueError("invalid ledger")
                 for record in loaded["profiles"].values():
-                    if isinstance(record, dict) and "recruit_receipts" in record:
+                    if not isinstance(record, dict):
+                        raise ValueError("invalid profile ledger")
+                    if "recruit_receipts" in record:
                         record["recruit_receipts"] = read_receipts(record["recruit_receipts"])
                 self._data = loaded
-            except (OSError, ValueError, TypeError):
+            except (OSError, ValueError, TypeError, RecursionError):
                 self.available = False
                 events.emit("ledger.error", "执行记录无法读取，已保留原文件并停用账本功能；普通任务仍可运行。", level="error")
         self._profile: Profile | None = None
@@ -67,6 +71,8 @@ class ExecutionLedger:
         self._depot_pending: dict[int, dict[str, int]] = {}
         self._prepared_plans: dict[str, tuple[str, InfrastPlan]] = {}
         self._rotations: dict[int, InfrastPlan] = {}
+        self._completed_shifts: dict[str, InfrastPlan] = {}
+        self._batch = BatchReceipts()
         self._pending_fights: dict[int, dict[str, Any]] = {}
         self._fight_receipts = FightReceipts()
         self._recruits = RecruitReceipts()
@@ -86,8 +92,8 @@ class ExecutionLedger:
         self._succeeded.clear()
         self._complete_depots.clear()
         self._depot_pending.clear()
-        self._prepared_plans.clear()
-        self._rotations.clear()
+        self._discard_shifts()
+        self._batch = BatchReceipts()
         self._pending_fights.clear()
         self._fight_receipts = FightReceipts()
         self._recruits = RecruitReceipts()
@@ -104,10 +110,14 @@ class ExecutionLedger:
         self._profile = None
         self._discard_recognition()
         self._bindings.clear()
-        self._recruits.reset_batch()
+        self._batch.reset()
         self._depot_pending.clear()
+        self._discard_shifts()
+
+    def _discard_shifts(self) -> None:
         self._prepared_plans.clear()
         self._rotations.clear()
+        self._completed_shifts.clear()
 
     def bind(self, core_id: int, call: AppendCall) -> None:
         if call.type == "StartUp" and self._switch_task is not None:
@@ -115,7 +125,8 @@ class ExecutionLedger:
             # No delayed receipt or pre-bound work may cross attempt boundaries.
             self._bindings.clear()
             self._started.clear()
-            self._recruits.reset_batch()
+            self._batch.reset()
+            self._discard_shifts()
             self._discard_recognition()
             self._succeeded.pop(self._switch_task, None)
             if call.task_id != self._switch_task:
@@ -126,7 +137,7 @@ class ExecutionLedger:
             return
         self._bindings[core_id] = call.model_copy(deep=True)
         if call.type != "StartUp" or self._switch_task is None:
-            self._recruits.bind(core_id, call.params.get("enable", True) is not False)
+            self._batch.bind(core_id, call.params.get("enable", True) is not False)
         if call.type == "Fight" and call.params.get("enable", True) is not False:
             self._fight_receipts.expect(core_id)
         self._started.discard(core_id)
@@ -139,12 +150,14 @@ class ExecutionLedger:
             prepared = self._prepared_plans.pop(call.task_id, None)
             if prepared:
                 filename, plan = prepared
-                if call.params.get("filename") == filename and call.params.get("plan_index") == plan.index:
+                if (plan.next_index is not None and call.params.get("mode") == 10000
+                        and call.params.get("filename") == filename and call.params.get("plan_index") == plan.index):
                     self._rotations[core_id] = plan
 
-    def dispatch_recruit_batch(self, *, tags: set[str] | None = None) -> None:
+    def dispatch_batch(self, *, tags: set[str] | None = None) -> None:
         """Release only the newly bound queue immediately before native start."""
-        self._recruits.dispatch(tags)
+        self._batch.dispatch()
+        self._recruits = RecruitReceipts(tags)
 
     def dispatch_recognition(self, core_id: int) -> None:
         # Explicitly armed only for a single external tool, never daily or nested calls.
@@ -229,18 +242,64 @@ class ExecutionLedger:
             result.params = mall_params(result.params, daily)
         if call.type == "Infrast":
             self._prepared_plans.pop(call.task_id, None)
-            if result.params.get("mode") == 10000 and result.params.get("enable", True):
+            if result.params.get("enable") is False:
+                result.params = {"enable": False}
+                return result
+            if result.params.get("mode") == 10000:
                 root = source_dir or resolve_maa_root()
-                plan = selected_plan(result, self._state(), root, self._now())
-                result.params["filename"] = str((root / "resource" / "custom_infrast" / plan.filename).resolve())
+                now = self._now()
+                reviewed_day = result.params.pop("_shift_day", None)
+                if reviewed_day and reviewed_day != game_day(self._profile.adb.client_type, now).isoformat():
+                    raise ValueError("区服已换日，未派发本项基建，请重新核对周计划。")
+                plan = selected_plan(result, self._state(), root, now)
+                result.params["filename"] = ("" if "inline_plan" in result.params else
+                                             str((root / "resource" / "custom_infrast" / plan.filename).resolve()))
                 result.params["plan_index"] = plan.index
-                if plan.next_index is not None:
-                    if not self.available:
-                        raise RuntimeError("执行记录不可用，不能安全轮换基建计划。")
-                    self._prepared_plans[call.task_id] = (result.params["filename"], plan)
-            for key in ("plan_mode", "weekly_schedule", "weekdays", "custom_infrast_file"):
+                if plan.next_index is not None and not self.available:
+                    raise RuntimeError("执行记录不可用，不能安全轮换基建计划。")
+                self._prepared_plans[call.task_id] = (result.params["filename"], plan)
+            for key in ("plan_mode", "weekly_schedule", "weekdays", "custom_infrast_file", "inline_plan", "_shift_review"):
                 result.params.pop(key, None)
         return result
+
+    @contextmanager
+    def infrast_dispatch(self, call: AppendCall, source_dir: Path) -> Iterator[AppendCall]:
+        target = self.prepare(call, source_dir=source_dir)
+        prepared = self._prepared_plans.get(call.task_id)
+        if not prepared:
+            yield target
+            return
+        _, plan = prepared
+        with native_schedule(plan) as path:
+            target.params["filename"] = path
+            self._prepared_plans[call.task_id] = (path, plan)
+            yield target
+
+    def finish_rotations(self, drained: bool, *, require_receipts: bool = False) -> None:
+        """Run only after native idle. Never publish an in-memory advance on a failed replace."""
+        if require_receipts and drained and self._rotations:
+            self._error = "未收到完整的基建轮换回执，请核实本次实际换班。"
+        pending = self._completed_shifts.copy()
+        self._discard_shifts()
+        if not pending or not drained or not self.account_verified or not self.available or self._error:
+            return
+        state = self._state()
+        previous = state.get("infrast")
+        updated = deepcopy(previous or {})
+        for task_id, plan in pending.items():
+            cursors = updated.setdefault(task_id, {})
+            if plan.legacy:
+                cursors.pop(plan.filename, None)
+            cursors[plan.cursor_key] = plan.next_index
+        state["infrast"] = updated
+        try:
+            self._save()
+        except (OSError, TypeError, ValueError, RecursionError):
+            if previous is None:
+                state.pop("infrast", None)
+            else:
+                state["infrast"] = previous
+            self._error = "基建轮换记录保存失败，请核实本次实际换班。"
 
     def userdata_due(self, task_id: str, interval: str) -> bool:
         last = self._state().get("userdata", {}).get(task_id)
@@ -277,10 +336,12 @@ class ExecutionLedger:
         if self._profile is None:
             return
         if event.type in ("runner.appending", "runner.failed", "runner.stopped", "runner.timeout"):
-            self._recruits.reset_batch()
+            self._batch.reset()
+            self._discard_shifts()
             self._discard_recognition()
         if event.type == "runner.stopping":
-            self._recruits.stopping = True
+            self._batch.stopping = True
+            self._discard_shifts()
             self._discard_recognition()
         if event.type != "maa.callback" or not isinstance(event.detail, dict):
             return
@@ -297,8 +358,9 @@ class ExecutionLedger:
         if type(message) is int and (message in (0, 1, 3, 5)
                                      or message == 2 and isinstance(outer, dict)
                                      and outer.get("what") in ("Disconnect", "ResolutionChanged")):
-            self._recruits.reset_batch()
+            self._batch.reset()
             if message != 3:  # AllTasksCompleted is normal queue drainage, not a failure.
+                self._discard_shifts()
                 self._discard_recognition()
         if not isinstance(outer, dict):
             return
@@ -317,7 +379,9 @@ class ExecutionLedger:
         if call.type in ("Mall", "Infrast") and outer.get("taskchain", call.type) != call.type:
             return
         matches = outer.get("taskchain") == call.type
-        admitted = self._recruits.admit(core_id, message, matches)
+        admitted = self._batch.admit(core_id, message, matches)
+        if call.type == "Infrast" and (not admitted or not self.account_verified):
+            return
         if call.type == "OperBox":
             # UserDataUpdate expands to independent Depot and OperBox chains. The
             # last dispatched roster in a successful batch is the one to display.
@@ -424,8 +488,7 @@ class ExecutionLedger:
         if message in (10000, 10002, 10004):
             plan = self._rotations.pop(core_id, None)
             if plan and message == 10002 and self.account_verified and call.params.get("enable", True):
-                state.setdefault("infrast", {}).setdefault(call.task_id, {})[plan.filename] = plan.next_index
-                changed = True
+                self._completed_shifts[call.task_id] = plan
             self._succeeded[call.task_id] = message == 10002 and (call.type != "Depot" or core_id in self._complete_depots)
             if call.type == "OperBox":
                 self._succeeded[call.task_id] = False

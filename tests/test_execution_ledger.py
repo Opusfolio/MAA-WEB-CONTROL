@@ -171,7 +171,7 @@ class ExecutionLedgerTest(unittest.TestCase):
         plans = root / "resource" / "custom_infrast"
         plans.mkdir(parents=True)
         for filename in ("a.json", "b.json"):
-            (plans / filename).write_text('{"plans": [{}, {}, {}]}', encoding="utf-8")
+            (plans / filename).write_text('{"plans": [{"rooms":{}}, {"rooms":{}}, {"rooms":{}}]}', encoding="utf-8")
         call = AppendCall(task_id="base", type="Infrast", params={
             "mode": 10000, "filename": "a.json", "plan_mode": "rotate", "plan_index": 1,
             "weekly_schedule": True, "weekdays": [0],
@@ -182,12 +182,14 @@ class ExecutionLedgerTest(unittest.TestCase):
             self.assertEqual(Path(prepared.params["filename"]), (plans / "a.json").resolve())
             self.assertFalse({"plan_mode", "weekly_schedule", "weekdays"} & prepared.params.keys())
             self.ledger.bind(core_id, prepared)
+            self.ledger.dispatch_batch()
             self.emit(10002, core_id)  # Not started.
-            self.emit(10001, core_id)
+            self.emit(10001, core_id, taskchain="Infrast")
             self.emit(10002, core_id + 10)
             self.emit(10002, core_id, taskchain="Mall")
             self.emit(terminal, core_id, taskchain="Infrast")
             self.emit(10002, core_id)  # Never advance on a duplicate or late completion.
+            self.ledger.finish_rotations(True)
         restarted = ExecutionLedger(self.path, EventBus())
         restarted.begin(self.profile)
         self.assertEqual(restarted.prepare(call, source_dir=root).params["plan_index"], 2)

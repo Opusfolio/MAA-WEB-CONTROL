@@ -160,6 +160,24 @@ function mockApi(url, request) {
       activeReview = null;
       return {state:'Idle',review:null,start_token:'c'.repeat(32),appended_tasks:0,total_tasks:0};
     }
+    if (query === 'profiles/offline/infrast-preview') {
+      const headers = Object.fromEntries(Object.entries(request.headers).map(([key,v])=>[key.toLowerCase(),v]));
+      assert.equal(request.method, 'POST');
+      assert.equal(headers['if-match'],profileTag());
+      assert.ok(!headers['x-maa-start-token'] && !headers['x-maa-confirmation']);
+      const body = JSON.parse(request.postData);
+      assert.equal(body.task_id,'infrast');
+      if (body.document) assert.deepEqual(JSON.parse(body.document),{plans:[{rooms:{}}],author:'hidden'});
+      else assert.deepEqual(body,{task_id:'infrast'});
+      if (body.at) assert.equal(body.at,'21:15');
+      return {facilities:['Dorm','Mfg'], plans:[
+        {name:'<img src="unexpected">',period:[['22:00','05:00']],rooms:{dormitory:[{operators:['<img src="unexpected">']}]}},
+        {name:'白班',period:[['08:00','23:00']],rooms:{manufacture:[{product:'Pure Gold'}]}}],
+        mode:'rotate',selected:0,following:1,start:0,local:body.at?'2026-12-24T21:15+08:00':'2026-12-24T13:00+08:00',
+        game_day:'2026-12-24',weekday:3,source:body.document?'upload':'inline',warnings:['模拟预览'],
+        windows:[{start:0,end:300,choices:[0]},{start:300,end:480,choices:[]},{start:480,end:1320,choices:[1]},
+          {start:1320,end:1380,choices:[0,1]},{start:1380,end:1440,choices:[0]}]};
+    }
     if (query === 'queue/preview' && request.method === 'POST') {
       const {profile:draft} = JSON.parse(request.postData);
       assert.equal(draft.name, 'offline');
@@ -767,6 +785,87 @@ async function exercise() {
   click('#confirm_3');
   if (state.profile.tasks[1].params.extra_tags || !document.querySelector('#paramPermitReserve').disabled || document.querySelector('#paramPermitReserve').value!=='9') throw Error('Disabled permit count lost');
   await inspect('recruit disabled values');
+  click('[data-task-select="2"]');
+  click('[data-setting-mode="general"]');
+  const base = () => state.profile.tasks[2].params;
+  setValue(document.querySelector('#paramMood'),'1');
+  setValue(document.querySelector('#paramInfrastMode'),'自定义基建配置');
+  if (!document.querySelector('#paramDrone').disabled || base().mood!==1) throw Error('Wrong custom options');
+  click('[data-facility-action="all"]');
+  click('[data-facility-action="none"]');
+  click('[id="facility-制造站"]');
+  click('[id="facility-宿舍"]');
+  click('[data-facility-name="宿舍"][data-facility-action="up"]');
+  if (base().facilities.join()!=='宿舍,制造站') throw Error('Manual order lost');
+  await inspect('shift order');
+  click('[data-setting-mode="advanced"]');
+  setValue(document.querySelector('#paramInfrastFilename'),'shift.json');
+  setValue(document.querySelector('#paramInfrastPlanMode'),'period');
+  if (!document.querySelector('#paramInfrastPlanIndex').disabled) throw Error('Enabled period index');
+  setValue(document.querySelector('#paramInfrastPlanMode'),'rotate');
+  await flushProfileSave();
+  await inspect('shift settings');
+  const beforeImport = JSON.stringify(base()), beforeVersion = profileEditVersion;
+  const upload = '[data-shift-action="import"]', shifts = document.querySelector('#infrastDialog');
+  const supply = () => {
+    const file = document.querySelector('#shiftFile'), dt = new DataTransfer();
+    dt.items.add(new File([JSON.stringify({plans:[{rooms:{}}],author:'hidden'})], 'shifts.json'));
+    file.files = dt.files;
+    file.dispatchEvent(new Event('change',{bubbles:true}));
+  };
+  for (const file of [new File(['text'],'bad.txt'), new File([], 'empty.json'),
+                      new File([new Uint8Array([255])],'bad.json'),new File(['x'.repeat(131073)],'huge.json')]) {
+    const rejected = await readInfrastFile(file).then(()=>false,()=>true);
+    if (!rejected) throw Error('Invalid shift file accepted');
+  }
+  // Finish a slow file read after closing and reopening. The stale dialog must
+  // neither send its document nor enable the new Apply button.
+  click(upload);
+  supply();
+  let resume;
+  const slowFile = document.querySelector('#shiftFile').files[0];
+  slowFile.arrayBuffer = () => new Promise(resolve=>{resume=resolve;});
+  click('#shiftCheck');
+  if (!resume) throw Error('Expected a pending read');
+  click('#shiftClose');
+  click(upload);
+  resume(new TextEncoder().encode('stale').buffer);
+  await frame();
+  if (shifts.querySelector('.shiftPlan') || !document.querySelector('#shiftApply').disabled) throw Error('Reused stale import');
+  supply();
+  click('#shiftCheck');
+  await until(()=>shifts.querySelector('.shiftPlan'));
+  click('.shiftPlan[open] .infrastRoomFacility summary');
+  if (shifts.querySelector('img') || !shifts.textContent.includes('重叠：') || !shifts.textContent.includes('05:00–08:00') || !shifts.textContent.includes('第 2 班')) throw Error('Unsafe or incomplete duty preview');
+  for (const el of [shifts,shifts.querySelector('#shiftBody')]) {
+    if (el.scrollWidth>el.clientWidth+1 || el.getBoundingClientRect().bottom>innerHeight+1) issues.push('Shift overflow '+el.id);
+  }
+  await inspect('shift import draft');
+  setValue(document.querySelector('#shiftTime'),'21:15');
+  if (!document.querySelector('#shiftApply').disabled || shifts.querySelector('.shiftPlan')) throw Error('Stale plan after time change');
+  click('#shiftCheck');
+  await until(()=>shifts.textContent.includes('21:15'));
+  click('#shiftClose');
+  if (JSON.stringify(base())!==beforeImport || profileEditVersion!==beforeVersion || shifts.textContent) throw Error('Preview mutated draft');
+  click(upload);
+  supply();
+  click('#shiftCheck');
+  await until(()=>shifts.querySelector('.shiftPlan'));
+  try {
+    window.confirm=()=>false;
+    click('#shiftApply');
+    if (!shifts.open || JSON.stringify(base())!==beforeImport) throw Error('Cancelled shift import applied');
+    window.confirm=()=>true;
+    click('#shiftApply');
+    if (base().inline_plan?.plans.length!==2 || base().filename || base().plan_mode!=='rotate' || document.querySelector('#paramInfrastFilename') || JSON.stringify(base()).includes('hidden')) throw Error('Wrong imported fields');
+    await flushProfileSave();
+    click('[data-shift-action="preview"]');
+    await until(()=>shifts.querySelector('.shiftPlan'));
+    await inspect('saved duty preview');
+    click('#shiftClose');
+    click('[data-shift-action="remove"]');
+    if (Object.hasOwn(base(),'inline_plan') || !document.querySelector('#paramInfrastFilename')) throw Error('Missing resource picker');
+  } finally { window.confirm=originalConfirm; }
   cancelProfileTimers();
   if (profileSession.pending) await profileSession.pending;
   state.profile=JSON.parse(beforeSwitch);

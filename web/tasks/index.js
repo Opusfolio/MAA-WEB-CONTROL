@@ -393,7 +393,7 @@ function collectParams(type, previous) {
   if (type === "Custom") return collectCustomParams();
   if (type === "StartUp") return collectStartUpParams(previous);
   if (type === "Recruit") return collectRecruitParams(previous);
-  if (type === "Infrast") return collectInfrastParams();
+  if (type === "Infrast") return collectInfrastParams(previous);
   if (type === "Mall") return collectMallParams();
   if (type === "Award") return collectAwardParams();
   if (type === "Roguelike") return collectRoguelikeParams();

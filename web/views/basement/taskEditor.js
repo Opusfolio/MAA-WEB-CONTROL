@@ -75,8 +75,12 @@ function onTaskEditorChange(event) {
   if (event.target.id === "paramInfrastFileSelect" && typeof onInfrastFileSelect === "function") {
     onInfrastFileSelect(event.target);
   }
+  if (event.target.id === "paramInfrastFilename" && $("paramInfrastFileSelect")) {
+    const files = $("paramInfrastFileSelect");
+    files.value = Array.from(files.options).some(row => row.value === event.target.value) ? event.target.value : "";
+  }
   if (event.target.hasAttribute?.("data-stock-total")) return;
-  const rerenderFields = new Set(["paramRoguelikeTheme", "paramRoguelikeStrategy", "paramReclamationTheme", "paramReclamationStrategy", "paramInfrastMode"]);
+  const rerenderFields = new Set(["paramRoguelikeTheme", "paramRoguelikeStrategy", "paramReclamationTheme", "paramReclamationStrategy"]);
   if (rerenderFields.has(event.target.id)) {
     collectTaskForm();
     renderTasks();
@@ -96,13 +100,21 @@ function onTaskEditorChange(event) {
     } catch (error) {
       // 严格校验失败时撤销本次输入，不能把无效/重复目标写入自动保存队列。
       if (fight && event.target.closest('[data-drop-row], #paramSeries, #paramTimes, [name="paramStagePlan"], [data-fight-stages]')) renderEditor();
-      if (selectedTask()?.type === "Recruit") renderEditor();
+      if (["Recruit", "Infrast"].includes(selectedTask()?.type)) renderEditor();
       showError(error);
       return;
     }
     if (selectedTask()?.type === "Recruit") {
       syncRecruitForm(selectedTask().params);
       lastTaskForm = taskFormValues();
+    }
+    if (selectedTask()?.type === "Infrast") {
+      if (event.target.id === "paramInfrastMode") renderEditor();
+      else {
+        syncInfrastForm(selectedTask().params);
+        if ($("paramInfrastPlanIndex")) $("paramInfrastPlanIndex").disabled = $("paramInfrastPlanMode").value === "period";
+        lastTaskForm = taskFormValues();
+      }
     }
     if (fight) {
       if (event.target.id === "paramSeries") $("fightSeriesWarning")?.remove();
@@ -143,6 +155,12 @@ function onTaskEditorClick(event) {
   if (accountAction && selectedTask()?.type === "StartUp") return editStartUpAccount(accountAction);
   const recruit = event.target.closest("[data-recruit-action]");
   if (recruit && selectedTask()?.type === "Recruit") return editRecruit(recruit);
+  if (selectedTask()?.type === "Infrast") {
+    const shift = event.target.closest("[data-shift-action]");
+    if (shift) return editInfrastSchedule(shift);
+    const facility = event.target.closest("[data-facility-action]");
+    if (facility) return editInfrastFacilities(facility);
+  }
   const series = event.target.closest("[data-fight-series]");
   if (series && selectedTask()?.type === "Fight") return editFightSeries(series);
   const stock = event.target.closest("[data-fight-stock]");
@@ -181,14 +199,6 @@ function onTaskEditorClick(event) {
     return;
   }
 
-  const button = event.target.closest("[data-facility-action]");
-  if (!button) return;
-  const checked = button.dataset.facilityAction === "all";
-  document.querySelectorAll(".facilityBox input[type=\"checkbox\"]").forEach((checkbox) => {
-    checkbox.checked = checked;
-  });
-  collectTaskForm();
-  scheduleSave();
 }
 
 function updateStagePlan(button) {

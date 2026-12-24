@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import re
-from collections import deque
 from datetime import datetime
 from typing import Any
 from uuid import uuid4
@@ -94,54 +93,13 @@ def read_receipts(value: Any) -> list[dict]:
 
 
 class RecruitReceipts:
-    """Mirror append order only for Recruit; never release another task's ledger gates."""
+    """Collect only admitted events, using the current batch's local resource vocabulary."""
 
-    def __init__(self) -> None:
-        self._bound: set[int] = set()
-        self.reset_batch()
-
-    def reset_batch(self) -> None:
-        self._queue: deque[int] = deque()
-        self._allowed: set[str] = set()
-        self._invalid = self._dispatched = self._started = self.stopping = False
+    def __init__(self, tags: set[str] | None = None) -> None:
+        self._allowed = set(tags) if isinstance(tags, (set, frozenset)) and len(tags) <= 256 else set()
         self._current: dict | None = None
         self._seen: set[str] = set()
         self._detected: list[str] = []
-
-    def bind(self, core_id: int, enabled: bool) -> None:
-        if self._dispatched:
-            self.reset_batch()
-        if type(core_id) is not int or not 0 < core_id <= 2_147_483_647 or core_id in self._bound:
-            self._invalid = True
-            return
-        self._bound.add(core_id)
-        if enabled:
-            self._queue.append(core_id)
-
-    def dispatch(self, tags: set[str] | None) -> None:
-        if self._dispatched:
-            return
-        if self._invalid:
-            self._queue.clear()
-        self._allowed = set(tags) if isinstance(tags, (set, frozenset)) and len(tags) <= 256 else set()
-        self._dispatched = True
-
-    def admit(self, core_id: int, message: int, chain_matches: bool) -> bool:
-        if (not self._dispatched or not self._queue or self._queue[0] != core_id or not chain_matches
-                or type(message) is not int or self.stopping and message != 10004):
-            return False
-        if message == 10001:
-            if self._started:
-                return False
-            self._started = True
-        if not self._started:
-            return False
-        if message in _END:
-            self._started = False
-            self._queue.popleft()
-            if message == 10004:
-                self._queue.clear()
-        return True
 
     def record(self, message: int, outer: dict, detail: dict, now: datetime, state: dict) -> bool:
         if message == 10001:

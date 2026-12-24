@@ -4,6 +4,7 @@ import asyncio
 import base64
 import json
 import subprocess
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,7 @@ from .execution_ledger import profile_identity
 from .fight_targets import valid_item
 from .host_commands import validate_adb_path, validate_command
 from .image_codec import encode_peep_frame
+from .infrast_preview import preview_shifts
 from .logs import MaaLogService
 from .manual_queue import ManualQueueError, ManualSourceChanged, prepare_manual
 from .manual_review import ManualPlanChanged, ManualReview
@@ -85,6 +87,8 @@ class PrivateValidationRoute(APIRoute):
             try:
                 return await handler(request)
             except RequestValidationError as exc:
+                if self.path == "/api/profiles/{name}/infrast-preview":
+                    raise HTTPException(status_code=400, detail="基建预览请求格式无效。") from exc
                 if self.path.startswith("/api/profiles/{name}/task-copy/"):
                     raise HTTPException(status_code=400, detail="请核对任务、插入位置和目标版本。") from exc
                 if self.path.startswith("/api/profile-import/"):
@@ -276,6 +280,31 @@ def create_api_router(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except RuntimeError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @router.post("/profiles/{name}/infrast-preview")
+    async def infrast_preview(name: str, request: dict[str, Any], response: Response,
+                              if_match: str | None = Header(default=None)):
+        response.headers["Cache-Control"] = "no-store"
+        try:
+            if not if_match:
+                raise ProfileConflict()
+            profile = store.load(name, expected=if_match)
+            if profile.name != name:
+                raise ProfileConflict()
+            state = runner.ledger.planning_state(profile) if runner.ledger else {}
+            available = bool(runner.ledger and runner.ledger.available)
+        except ProfileConflict as exc:
+            raise HTTPException(status_code=412, detail=str(exc)) from exc
+        except (ValueError, AttributeError, TypeError, OSError) as exc:
+            raise HTTPException(status_code=400, detail="无法核对基建配置或执行记录。") from exc
+        try:
+            source = resolve_maa_root(adapter=runner.adapter, project_root=project_root)
+            return await asyncio.to_thread(preview_shifts, profile, request, source, state,
+                                           datetime.now(timezone.utc), available=available)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except (TypeError, OSError, RecursionError, OverflowError) as exc:
+            raise HTTPException(status_code=400, detail="无法读取排班，请检查文件内容与时间。") from exc
 
     @router.get("/profiles/{name}/fight-stock/{item_id}")
     async def fight_stock(name: str, item_id: str, response: Response, if_match: str | None = Header(default=None)):

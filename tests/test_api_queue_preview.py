@@ -66,6 +66,46 @@ class PreviewEndpointTest(unittest.TestCase):
         self.assertEqual(before,self.files())
         self.runner.adapter.connect.assert_not_awaited()
 
+    def test_shift_preview_if_match_read_only_and_no_raw_metadata_in_response(self):
+        self.profile.tasks = [TaskDefinition(id='base', type='Infrast', params={
+            'mode':10000, 'facilities':['制造站'], 'filename':'missing.json', 'plan_mode':'period'})]
+        self.store.save(self.profile)
+        self.open_app()
+        before = self.files()
+        _, tag = self.store.load_versioned('daily')
+        data = dict(task_id='base', at='08:01', document='{"author":"private","plans":[{"rooms":{},"period":[["08:00","13:00"]]}]}')
+        url = '/api/profiles/daily/infrast-preview'
+        for headers in ({}, {'If-Match':'stale'}):
+            self.assertEqual(self.client.post(url, json=data, headers=headers).status_code, 412)
+        headers = {'If-Match':tag}
+        response = self.client.post(url, json=data, headers=headers)
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertIn('no-store',response.headers['cache-control'])
+        self.assertEqual(response.json()['selected'],0)
+        for word in ('private','missing.json','confirmation','adb_path'):
+            self.assertNotIn(word, response.text)
+        for body in (dict(data, at='24:00'), dict(data, task_id='x'), dict(data, document='{"private":1}'),
+                     dict(data, filename='private'), ['private']):
+            bad = self.client.post(url, json=body, headers=headers)
+            self.assertEqual(bad.status_code,400,bad.text)
+            self.assertNotIn('private',bad.text)
+        self.assertEqual(before,self.files())
+        self.runner.adapter.connect.assert_not_awaited()
+
+    def test_malformed_shift_fails_before_any_connect_or_run_approval(self):
+        self.profile.tasks = [TaskDefinition(id='base', type='Infrast', params={
+            'mode':10000, 'facilities':['制造站'], 'inline_plan':{'plans':[{'rooms':{'trading':[{'skip':'false'}]}}]}})]
+        self.store.save(self.profile)
+        self.open_app()
+        before = self.files()
+        for url in ('/api/queue/preview','/api/run'):
+            result = self.client.post(url,json={'profile_name':'daily'})
+            self.assertEqual(result.status_code,400,result.text)
+            self.assertIn('skip',result.text)
+        self.assertEqual(before,self.files())
+        self.runner._approvals.check.assert_not_called()
+        self.runner.adapter.connect.assert_not_awaited()
+
     def test_inline_or_named_no_challenge_no_commit_no_live_ledger_change(self):
         self.open_app()
         ledger = self.runner.ledger

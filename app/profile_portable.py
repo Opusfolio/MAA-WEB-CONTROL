@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from decimal import Decimal
 
 from .profile_metadata import display_label, profile_key, remaining_sanity
 from .schedule_snapshots import validate_candidate
@@ -274,6 +275,14 @@ def _legacy_params(kind: str, p: dict) -> dict:
         fields["max_times"] = min(10, _integer(1, 2147483647)(p.get("max_times", 1)))
     elif kind == "Infrast":
         _require(p.get("mode", 0) in ("常规模式", 0, "0"))
+        if "mood" not in p and "threshold" in p:
+            raw = p["threshold"]
+            _require(type(raw) in (float, int) and 0 <= raw <= 100)
+            percent = Decimal(str(raw)) * (100 if raw <= 1 else 1)
+            # Template v1 accepts whole percentages only. Skip a non-representable
+            # row rather than silently changing a shift's working threshold.
+            _require(percent == int(percent))
+            fields["mood"] = int(percent)
         values = p.get("facilities", p.get("facility", []))
         _require(type(values) is list and all(type(v) is str for v in values))
         fields["facilities"] = [_FACILITIES.get(v, v) for v in values]

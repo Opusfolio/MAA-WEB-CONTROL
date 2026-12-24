@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from .fight_stages import fight_limit
 from .fight_targets import StockGoal
+from .infrast_policy import INFRAST_FACILITY_VALUES
 from .inventory import CORE_UNLIMITED_TIMES
 from .queue_rules import (
     UNLIMITED_TASK_TIMES, checked_count, game_day, inventory_allowance, mall_params, selected_plan, userdata_due,
@@ -151,9 +152,37 @@ def _describe(call: AppendCall, state: dict, day: str, root: Path, now: datetime
             budget["expedited"] = True
             detail += " · 自动加急（无用券上限）"
         return "ready", detail
-    if kind == "Infrast" and p.get("mode") == 10000:
-        plan = selected_plan(call, state, root, now)
-        return "conditional", f"当前匹配第 {plan.index + 1} 班，换班前按主机时间和成功记录复核"
+    if kind == "Infrast":
+        names = {code: label for label, code in INFRAST_FACILITY_VALUES.items()}
+        rooms = " → ".join(names.get(code, "未知") for code in p.get("facility", []))
+        parts = ["设施：" + rooms] if rooms else []
+        if type(p.get("threshold")) in (float, int) and 0 <= p["threshold"] <= 1:
+            parts.append(f"心情阈值 {p['threshold'] * 100:g}%")
+        if p.get("replenish") and "Mfg" in p.get("facility", []):
+            warnings.append("开启源石碎片自动补货，可能消耗生产材料。")
+        if p.get("continue_training") and "Training" in p.get("facility", []):
+            warnings.append("训练完成后可能继续专精并消耗材料。")
+        if p.get("mode") == 10000:
+            plan = selected_plan(call, state, root, now)
+            mode = {"period": "主机时段", "rotate": "成功后轮换"}.get(p.get("plan_mode"), "固定")
+            parts.insert(0, f"{mode} · 当前匹配第 {plan.index + 1} 班（共 {plan.count} 班）")
+            if plan.next_index is not None:
+                parts.append(f"成功后下次第 {plan.next_index + 1} 班")
+            if plan.legacy:
+                warnings.append("基建沿用旧文件名轮换进度，首次成功前请核实排班未被替换。")
+            if plan.incomplete_day:
+                warnings.append("基建当前时段可用，但其他时间有空档或重叠，请在排班预览中核对定时时刻。")
+            if plan.drones:
+                parts.append("班内开启无人机")
+            if plan.recovery:
+                parts.append("班内开启菲亚梅塔")
+            return "conditional", " · ".join(parts) + "；派发前复核，排班或班次变化则中止"
+        parts.insert(0, "核心队列轮换" if p.get("mode") == 20000 else "常规换班")
+        if p.get("drones", "_NotUse") != "_NotUse":
+            parts.append("允许使用无人机")
+        if p.get("fiammetta_recovery_enabled"):
+            parts.append("菲亚梅塔恢复心情")
+        return "ready", " · ".join(parts)
     if kind == "StartUp":
         parts = ["启动唤醒"]
         if p.get("account_name"):
@@ -167,7 +196,7 @@ def _describe(call: AppendCall, state: dict, day: str, root: Path, now: datetime
         budget["unknown"] = True
         return "conditional", "消耗由任务脚本或局内情况决定，未计入固定预算"
     return "ready", {"Depot": "识别仓库", "OperBox": "识别干员", "CloseDown": "关闭游戏",
-                     "Infrast": "基建换班", "Award": "领取所选奖励"}.get(kind, "按所选参数执行")
+                     "Award": "领取所选奖励"}.get(kind, "按所选参数执行")
 
 
 def queue_preview(profile: Profile, calls: list[AppendCall], *, state: dict, source_dir: Path,
@@ -227,6 +256,9 @@ def queue_preview(profile: Profile, calls: list[AppendCall], *, state: dict, sou
             warnings.append("仅换号唤醒，不执行全局后置动作。")
         elif action != "none":
             warnings.append("换号队列仅在后续任务也顺利完成时执行后置动作。")
+    elif action != "none" and any(c.type == "Infrast" and c.params.get("mode") == 10000
+                                  and c.params.get("enable") is not False for c in calls):
+        warnings.append("含自定义排班，只有整轮顺利完成才执行全局后置动作。")
     elif action != "none":
         warnings.append("已设置全局后置动作，停止或失败后也可能触发，请在启动前核对。")
     return dict(client_type=client, game_day=day, rows=rows, warnings=list(dict.fromkeys(warnings)),

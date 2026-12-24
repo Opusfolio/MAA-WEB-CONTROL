@@ -1,4 +1,5 @@
 import asyncio
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -110,6 +111,53 @@ class TrackedRunnerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status.state, "Completed")
         self.assertEqual(self.adapter.starts, 1)
         self.assertEqual([call.type for call in self.adapter.calls], ["Award", "Recruit"])
+
+    async def test_custom_shift_is_checked_after_previous_batch_and_drained_before_next(self):
+        root = Path(self.temp.name)
+        self.adapter._core_dir = root
+        document = {"plans":[{"rooms":{"trading":[{"skip":True}]}},{"rooms":{"trading":[{}]}}]}
+        shift = TaskDefinition(id="base", type="Infrast", params={"mode":10000,"facility":["Trade"],
+                               "inline_plan":document,"plan_mode":"rotate"})
+        tasks = [TaskDefinition(id="before", type="Award"), shift, TaskDefinition(id="after", type="Award")]
+        original = self.adapter.append_task
+        paths = []
+
+        async def observe(native):
+            if native.type == 'Infrast':
+                self.assertTrue(native.params.keys().isdisjoint({'inline_plan','plan_mode','_shift_review'}))
+                path = Path(native.params['filename'])
+                self.assertEqual(json.loads(path.read_bytes()),document)
+                paths.append(path)
+            return await original(native)
+
+        self.adapter.append_task = observe
+        for i in (0,1):
+            result = await self.run_profile(tasks)
+            self.assertEqual(result.state,'Completed')
+            self.assertEqual(self.adapter.batches[-3:],[['Award'],['Infrast'],['Award']])
+            self.assertFalse(paths[-1].exists())
+            self.assertEqual(self.adapter.calls[-2].params['plan_index'],i)
+        self.assertEqual(shift.params['inline_plan'],document)
+        self.assertNotIn('filename',shift.params)
+
+    async def test_resource_changed_while_waiting_aborts_before_append(self):
+        folder = Path(self.temp.name) / 'resource/custom_infrast'
+        folder.mkdir(parents=True)
+        path = folder / 'choice.json'
+        path.write_bytes(b'{"plans":[{"rooms":{}}]}')
+        shift = TaskDefinition(id='base',type='Infrast',params={'mode':10000,'facility':['Trade'],'filename':path.name})
+        original = self.adapter.start
+
+        async def replace(wait=True):
+            path.write_bytes(b'{"plans":[{"rooms":{"trading":[{}]}}]}')
+            return await original(wait=wait)
+
+        self.adapter.start = replace
+        with patch('app.runner.resolve_maa_root',return_value=Path(self.temp.name)):
+            result = await self.run_profile([TaskDefinition(id='first',type='Award'),shift])
+        self.assertEqual(result.state,'Failed')
+        self.assertEqual([c.type for c in self.adapter.calls],['Award'])
+        self.assertFalse(self.ledger.path.exists())
 
     async def stock_plan(self):
         self.adapter._core_dir = Path(self.temp.name)

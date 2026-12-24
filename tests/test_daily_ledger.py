@@ -23,7 +23,7 @@ class InfrastPlanTest(unittest.TestCase):
         ])
 
     def write_plans(self, plans):
-        self.path.write_text(json.dumps({"plans": plans}), encoding="utf-8-sig")
+        self.path.write_text(json.dumps({"plans": [{"rooms": {}, **row} for row in plans]}), encoding="utf-8-sig")
 
     def select(self, hour=12, minute=0, *, cursors=None, **params):
         return select_infrast_plan(

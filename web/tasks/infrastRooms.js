@@ -1,0 +1,93 @@
+// Preview the plan as configured. Room order follows the active facilities, not the JSON keys.
+function renderInfrastRooms(plan, facilities) {
+  const labels = new Map([
+    ["manufacture", ["Mfg", "制造站"]], ["trading", ["Trade", "贸易站"]],
+    ["control", ["Control", "控制中枢"]], ["power", ["Power", "发电站"]],
+    ["meeting", ["Reception", "会客室"]], ["hire", ["Office", "办公室"]],
+    ["dormitory", ["Dorm", "宿舍"]], ["processing", ["Processing", "加工站"]],
+    ["training", ["Training", "训练室"]], ["recycle", ["Recycle", "回收站"]]
+  ]);
+  const products = new Map([
+    ["Battle Record", "作战记录"], ["Pure Gold", "赤金"], ["Dualchip", "双芯片"],
+    ["Originium Shard", "源石碎片"], ["LMD", "龙门币"], ["Orundum", "合成玉"]
+  ]);
+  const escape = value => escapeHtmlFallback(value).replaceAll("'", "&#39;");
+  const warning = text => `<strong class="infrastRoomWarning">${escape(text)}</strong>`;
+  const names = list => list.map(escape).join("、");
+  const rooms = plan.rooms;
+  const groups = plan.groups || [];
+  const groupNames = new Set(groups.map(group => group.name));
+  const keys = [...labels.keys()];
+  const active = facilities.map(id => keys.find(key => labels.get(key)[0] === id)).filter(Boolean);
+  const disabled = keys.filter(key => rooms[key] && !active.includes(key));
+  const missing = active.filter(key => !rooms[key]).map(key => labels.get(key)[1]);
+  const lines = [];
+
+  const drone = plan.drones, fia = plan.Fiammetta;
+  const when = action => {
+    const order = action.order === "post" ? "换班后" : "换班前";
+    return `${action.enable === undefined ? "默认开启，" : ""}${action.order === undefined ? "默认" : ""}${order}`;
+  };
+  const enabled = action => action && action.enable !== false;
+  const useDrone = enabled(drone) && drone.room;
+  const useFia = enabled(fia) && fia.target;
+  const bothPre = useDrone && useFia && drone.order !== "post" && fia.order !== "post";
+  const off = action => !action ? "未配置" : action.enable === false ? "已关闭" : "未指定目标，不执行";
+  if (useDrone) {
+    const index = drone.index ?? 1;
+    const target = labels.get(drone.room)?.[1] || drone.room;
+    const notes = [];
+    if (!active.includes(drone.room)) notes.push(warning("目标设施未启用"));
+    if (rooms[drone.room]?.[index - 1]?.skip) notes.push(warning("跳过换班仍可能消耗无人机"));
+    lines.push(`<p><strong>无人机：</strong>${escape(target)} ${escape(index)} 号，${when(drone)} ${notes.join(" ")}</p>`);
+  } else {
+    lines.push(`<p><strong>无人机：</strong>${off(drone)}</p>`);
+  }
+  const fiaText = useFia ? `${escape(fia.target)}，${when(fia)}` : off(fia);
+  lines.push(`<p><strong>菲亚梅塔：</strong>${fiaText}</p>`);
+  if (bothPre) lines.push(`<p>${warning("两项均在换班前：先使用无人机，再安排菲亚梅塔。")}</p>`);
+  if (useFia && !active.includes("dormitory")) lines.push(`<p>${warning("宿舍未启用，菲亚梅塔仍可单独执行。")}</p>`);
+  if (bothPre && !active.includes(drone.room)) lines.push(`<p>${warning("无人机会单独执行，即使设施未启用也可能消耗。")}</p>`);
+  if (missing.length) lines.push(`<p>${warning(`已启用但本班未配置：${missing.join("、")}。核心仍可能自动换人。`)}</p>`);
+
+  function describeRoom(room, i) {
+    const parts = [];
+    const operators = room.operators || [];
+    if (room.skip) parts.push("跳过换班（优先于名单和自动填充）");
+    else if (!room.autofill && !operators.length && !room.candidates?.length && !room.operatorsA?.length && !room.operatorsB?.length) {
+      parts.push("不换人"); // A product-only room may still change production.
+    }
+    if (room.product) {
+      parts.push(products.has(room.product) ? `产品：${products.get(room.product)}` : warning(`未知产品：${room.product}，不切换`));
+    }
+    if (room.use_operator_groups) {
+      // Core treats references as a set, then tries definitions in their original order.
+      const refs = new Set(operators);
+      const choices = groups.filter(group => refs.has(group.name))
+        .map(group => `${escape(group.name)}（${names(group.operators)}）`);
+      const unresolved = [...refs].filter(name => !groupNames.has(name));
+      parts.push(`编组（按定义顺序）：${choices.join(" → ") || "无可用定义"}`);
+      if (unresolved.length) parts.push(warning(`未定义编组：${unresolved.join("、")}`));
+    } else if (operators.length) {
+      parts.push(`干员：${names(operators)}`);
+    }
+    if (room.candidates?.length) parts.push(`备选：${names(room.candidates)}`);
+    if (room.operatorsA?.length) parts.push(`协助位：${names(room.operatorsA)}`);
+    if (room.operatorsB?.length) parts.push(`训练位：${names(room.operatorsB)}`);
+    if (room.autofill) parts.push("自动填充");
+    if (room.sort) parts.push("按名单顺序排列");
+    return `<li><strong>${i + 1} 号</strong> ${parts.join(" · ")}</li>`;
+  }
+
+  for (const key of new Set([...active, ...disabled])) {
+    if (!rooms[key]) continue;
+    const label = labels.get(key)[1];
+    const status = disabled.includes(key) ? warning("设施未启用") : "";
+    const body = rooms[key].length ? `<ul>${rooms[key].map(describeRoom).join("")}</ul>` : "<p>房间列表为空，不换人。</p>";
+    const training = key === "training" && rooms[key].length
+      ? "<p>训练室只按协助位和训练位候选选人。训练位按游戏列表顺序选择，不会开启新训练。</p>" : "";
+    lines.push(`<details class="infrastRoomFacility"><summary>${label} · ${rooms[key].length} 间 ${status}</summary>${body}${training}</details>`);
+  }
+  if (!Object.keys(rooms).length) lines.push("<p>本班没有配置房间。</p>");
+  return lines.join("");
+}

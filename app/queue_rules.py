@@ -53,6 +53,8 @@ def validate_compiled_calls(profile: Profile, calls: list[AppendCall], *, has_le
             or (call.type == "Mall" and (p.get("visit_friends_once") or p.get("credit_fight_once")))
         ):
             raise ValueError("执行记录不可用，无法安全处理库存保持、自定义排班或每日限次。")
+        if call.type == "Infrast" and p.get("enable", True) and not p.get("facility"):
+            raise ValueError("基建换班至少要选一项设施；不需换班请取消勾选该任务。")
         if call.type == "Fight":
             checked_count(p.get("medicine", 0), "药剂数量")
             checked_count(p.get("times", CORE_UNLIMITED_TIMES), "作战次数")
@@ -111,6 +113,28 @@ def mall_params(params: dict[str, Any], daily: dict[str, Any]) -> dict[str, Any]
     return result
 
 
+def shift_cursors(state: dict, task_id: str) -> dict:
+    shifts = state.get("infrast", {})
+    if not isinstance(shifts, dict) or not isinstance(shifts.get(task_id, {}), dict):
+        raise ValueError("基建轮换记录格式损坏，请先核对执行记录。")
+    return shifts.get(task_id, {})
+
+
 def selected_plan(call: AppendCall, state: dict[str, Any], source_dir: Path, now: datetime) -> InfrastPlan:
-    cursors = state.get("infrast", {}).get(call.task_id, {})
+    cursors = shift_cursors(state, call.task_id) if call.params.get("plan_mode") == "rotate" else {}
     return select_infrast_plan(source_dir, call.params, now.astimezone(), cursors)
+
+
+def bind_shift_reviews(calls: list[AppendCall], state: dict, source_dir: Path, now: datetime, *, available: bool,
+                       profile: Profile) -> None:
+    """Bind only the compiled copy. Manual review and approval include this private field."""
+    weekly = {t.id for t in profile.tasks if t.enabled and t.type == "Infrast" and t.params.get("weekly_schedule")}
+    for call in calls:
+        p = call.params
+        if call.type != "Infrast" or p.get("mode") != 10000 or p.get("enable") is False:
+            continue
+        if p.get("plan_mode") == "rotate" and not available:
+            raise ValueError("执行记录不可用，不能安全轮换基建计划。")
+        p["_shift_review"] = selected_plan(call, state, source_dir, now).review
+        if call.task_id in weekly:
+            p["_shift_day"] = game_day(profile.adb.client_type, now).isoformat()

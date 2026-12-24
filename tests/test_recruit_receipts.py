@@ -42,7 +42,7 @@ class RecruitReceiptsTest(unittest.TestCase):
 
     def start(self, key=1, tags=TAGS):
         self.bind(key, confirm=[3, 4], times=4)
-        self.ledger.dispatch_recruit_batch(tags=set(tags) if tags else None)
+        self.ledger.dispatch_batch(tags=set(tags) if tags else None)
         self.send(10001, key)
 
     def history(self):
@@ -89,7 +89,7 @@ class RecruitReceiptsTest(unittest.TestCase):
     def test_only_process_start_means_confirm_and_only_current_labels_are_archived(self):
         self.bind(times=0, confirm=[])
         allowed = {"Top Operator", "DP-Recovery"}
-        self.ledger.dispatch_recruit_batch(tags=allowed)
+        self.ledger.dispatch_batch(tags=allowed)
         allowed.add("Other")
         self.send(10001)
         self.extra("TagsDetected", tags=["Top Operator", "DP-Recovery"])
@@ -110,7 +110,7 @@ class RecruitReceiptsTest(unittest.TestCase):
         self.bind(17, "Award", "first")
         self.bind(5, task_id="second")
         self.bind(1, task_id="third")
-        self.ledger.dispatch_recruit_batch(tags=set(TAGS))
+        self.ledger.dispatch_batch(tags=set(TAGS))
         self.send(10001, 17, "Award")
         self.send(10001, 5)
         self.send(10002, 5)
@@ -149,7 +149,7 @@ class RecruitReceiptsTest(unittest.TestCase):
         self.send(10001, 3)
         self.extra("TagsDetected", 3, tags=TAGS)
         self.send(10000, 3)
-        self.ledger.dispatch_recruit_batch(tags=set(TAGS))
+        self.ledger.dispatch_batch(tags=set(TAGS))
         self.send(10001, 1)
         self.send(10002, 1)
         self.send(10002, 3)
@@ -183,7 +183,7 @@ class RecruitReceiptsTest(unittest.TestCase):
         for key, params in enumerate((dict(confirm=[-1]), dict(confirm=[4, -1]), dict(enable=False),
                                       dict(confirm=[True]), dict(task_id="tool-recruit_calc")), 1):
             self.bind(key, **params)
-            self.ledger.dispatch_recruit_batch(tags=set(TAGS))
+            self.ledger.dispatch_batch(tags=set(TAGS))
             self.send(10001, key)
             self.send(10002, key)
         self.start(5)

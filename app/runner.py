@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import platform
 import subprocess
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from inspect import isawaitable
@@ -21,7 +21,7 @@ from .manual_review import ManualReview
 from .mapper import TaskMappingError, profile_to_append_calls
 from .models import AppendCall, EventRecord, PostAction, Profile, RunnerStatus
 from .queue_preview import queue_preview
-from .queue_rules import target_allowance, validate_compiled_calls, validate_queue_source
+from .queue_rules import bind_shift_reviews, target_allowance, validate_compiled_calls, validate_queue_source
 from .recruit_calc import recruit_tags
 from .run_guard import ReviewRequired, RunGuard
 from .run_safety import RunApprovals
@@ -299,6 +299,9 @@ class MaaRunnerService:
                 if not goal.gap:
                     messages.append(goal.describe())
         validate_compiled_calls(profile, calls, has_ledger=self.ledger is not None)
+        if self.ledger and any(c.type == "Infrast" and c.params.get("mode") == 10000 for c in calls):
+            bind_shift_reviews(calls, self.ledger.planning_state(profile), source_dir, now,
+                               available=self.ledger.available, profile=profile)
         return CompiledQueue(calls, messages, before_dispatch, source_dir, now, goals)
 
     def preview(self, profile: Profile, *, manual: ManualReview | None = None) -> dict[str, Any]:
@@ -573,7 +576,8 @@ class MaaRunnerService:
         try:
             if self.ledger:
                 self.ledger.begin(self._profile or profile)
-            if not calls and any(task.enabled and task.type in ("Fight", "Infrast") for task in profile.tasks):
+            if (not any(c.params.get("enable") is not False for c in calls)
+                    and any(task.enabled and task.type in ("Fight", "Infrast") for task in profile.tasks)):
                 run_post_action = False
                 self._stop("今日无可执行的关卡或班次。")
                 await self._fire_run_event("stopped", "今日无可执行的关卡或班次。")
@@ -695,6 +699,9 @@ class MaaRunnerService:
         for call in calls:
             if self._stop_requested:
                 raise RunStopped("Run stopped.")
+            if call.type == "Infrast" and call.params.get("enable") is False:
+                # Even disabled chains may parse their filename during native append.
+                continue
             source = next((key for key in userdata if call.task_id in {f"{key}:depot", f"{key}:operbox"}), None)
             if source:
                 interval = str(userdata[source].params.get("trigger_interval", "EveryTime"))
@@ -714,11 +721,20 @@ class MaaRunnerService:
                     continue
                 call = call.model_copy(deep=True)
                 call.params["drops"] = drops
-            if call.type in {"Mall", "Infrast"}:
+            if call.type == "Infrast" and call.params.get("mode") == 10000:
+                # A shift must not sit in a native queue behind a long fight:
+                # wait for preceding work, then re-read the host clock at append.
+                await flush()
+            elif call.type in {"Mall", "Infrast"}:
                 # 重复的每日任务需要先消费此前同类的成功回调，再应用每日限次。
                 if any(previous.type == call.type for previous in batch):
                     await flush()
-            batch.append(self.ledger.prepare(call, source_dir=resolve_maa_root(adapter=self._adapter)))
+            # Read custom plans at the actual append boundary, not while building the batch.
+            batch.append(call if call.type == "Infrast" else self.ledger.prepare(call))
+            if call.type == "Infrast" and call.params.get("mode") == 10000:
+                # Drain this shift before starting unrelated work; a later stop must
+                # not silently discard an already confirmed rotation.
+                await flush()
             if source:
                 userdata_sources.add(source)
         await flush(final=True)
@@ -737,12 +753,17 @@ class MaaRunnerService:
             raise RunStopped("Run stopped.")
         await self._append_tasks(calls)
         if self.ledger:
-            self.ledger.dispatch_recruit_batch(tags=tags)
+            self.ledger.dispatch_batch(tags=tags)
         self._status.state = "Running"
         status = await self._execute_native()
         if status == "Stopped":
             raise RunStopped("Run stopped.")
         self._check_ledger()
+        if self.ledger and any(c.type == "Infrast" for c in calls):
+            drained = status == "Completed" or (
+                status == "Failed" and getattr(self._adapter, "completed_with_errors", False) is True)
+            self.ledger.finish_rotations(drained, require_receipts=not isinstance(self._adapter, DryRunMaaAdapter))
+            self._check_ledger()
         if self.ledger and any(c.type == "OperBox" for c in calls):
             self._finish_recognition(status)
         return status
@@ -844,8 +865,11 @@ class MaaRunnerService:
         if call.type == "StartUp":
             target = call.model_copy(deep=True)
             target.params = _strip_startup_retry_params(target.params)
+        native = (self.ledger.infrast_dispatch(target, resolve_maa_root(adapter=self._adapter))
+                  if self.ledger and target.type == "Infrast" else nullcontext(target))
         try:
-            core_id = await self._adapter.append_task(target)
+            with native as target:
+                core_id = await self._adapter.append_task(target)
         except Exception:
             self.guard.check_adapter(self._adapter)
             raise

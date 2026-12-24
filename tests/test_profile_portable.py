@@ -174,6 +174,16 @@ class PortableTemplateTest(unittest.TestCase):
         self.assertEqual(update, {"trigger_interval": "Daily", "update_depot": False})
         self.assertEqual((box, depot), ({}, {}))
 
+    def test_hidden_schedule_is_private_and_legacy_threshold_does_not_change_units(self):
+        for raw, expected in [(0.29,29),(1,100),(0.01,1),(30,30)]:
+            draft = profile(('Infrast',dict(facility=['Dorm'],threshold=raw,inline_plan={'plans':[{'name':SECRET}]})))
+            report = export_template(draft)
+            self.assertNotIn(SECRET,json.dumps(report))
+            self.assertEqual(report['document']['tasks'][0]['params'],{'facilities':['宿舍'],'mood':expected})
+        for value in (False,0.305,-1,'1'):
+            self.reject(export_template,profile(('Infrast',{'threshold':value})))
+        self.reject(export_template,profile(('Infrast',{'mode':10000,'inline_plan':{'plans':[]}})))
+
     def test_nonportable_tasks_and_empty_lists_rejected(self):
         for kind in ("Custom", "Copilot", "SSSCopilot", "OperProgress", "SwitchTheme", "Reclamation", "CloseDown", SECRET):
             self.reject(export_template, profile((kind, {})))

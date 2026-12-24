@@ -94,6 +94,10 @@ def allow_post_action(calls: list[AppendCall], status: str, *, stopped: bool, er
         # A successful switch on its own is not a request to shut down the device.
         return (status == "Completed" and not stopped and not errors
                 and any(c.params.get("enable", True) is not False for c in calls[1:]))
+    if any(c.type == "Infrast" and c.params.get("mode") == 10000 and c.params.get("enable") is not False for c in calls):
+        # A late review failure (including a host-clock rollover) is not approval
+        # to shut down the machine or run a command.
+        return status == "Completed" and not stopped and not errors
     return not (calls and calls[0].params.get("auto_update_game") is True and status != "Completed")
 
 

@@ -86,7 +86,7 @@ class RecruitRecognitionTest(unittest.TestCase):
         self.ledger.begin(self.profile)
         self.ledger.bind(1, Row(type="Recruit", task_id="daily", params={"confirm": [3]}))
         self.ledger.bind(2, Row(type="OperBox", task_id="update:operbox", params={}))
-        self.ledger.dispatch_recruit_batch(tags=set(TAGS))
+        self.ledger.dispatch_batch(tags=set(TAGS))
         self.chain = "Recruit"
         self.send(10001)
         self.detected()

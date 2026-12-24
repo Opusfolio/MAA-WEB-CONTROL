@@ -12,6 +12,7 @@ from typing import Any
 from .default_profiles import MALL_OPERATORS
 from .fight_stages import fight_limit, select_stage
 from .fight_targets import valid_item
+from .infrast_policy import infrast_params, infrast_weekdays
 from .models import AppendCall, Profile, TaskDefinition
 from .options import (EXCLUDED_DROP_IDS, activity_medicine_days,
                       fight_series_max, stage_availability)
@@ -92,37 +93,6 @@ STAGE_VALUE_ALIASES = {
     "先/辅芯片组": "PR-C-2",
     "近/特芯片": "PR-D-1",
     "近/特芯片组": "PR-D-2",
-}
-
-INFRAST_MODE_VALUES = {
-    "常规模式": 0,
-    "自定义基建配置": 10000,
-    "队列轮换": 20000,
-}
-
-INFRAST_FACILITY_VALUES = {
-    "制造站": "Mfg",
-    "贸易站": "Trade",
-    "控制中枢": "Control",
-    "发电站": "Power",
-    "会客室": "Reception",
-    "办公室": "Office",
-    "宿舍": "Dorm",
-    "加工站": "Processing",
-    "训练室": "Training",
-    "回收站": "Recycle",
-    "更换助理": "AssistantChange",
-}
-
-INFRAST_DRONE_VALUES = {
-    "不使用无人机": "_NotUse",
-    "_NotUse": "_NotUse",
-    "贸易站-龙门币": "Money",
-    "贸易站-合成玉": "SyntheticJade",
-    "制造站-经验书": "CombatRecord",
-    "制造站-赤金": "PureGold",
-    "制造站-源石碎片": "OriginStone",
-    "制造站-芯片组": "Chip",
 }
 
 MALL_DROP_FALLBACK = "不选择"
@@ -288,13 +258,11 @@ def _single_append_call(
                 report_stage("SS 复刻按地图连续代理，不受普通次数上限约束；缺地图数据时核心最多尝试 12 关。")
     elif task.type == "StartUp":
         _map_startup(params)
-    elif task.type == "Recruit":
+    elif task.type in ("Recruit", "Infrast"):
         try:
-            params = recruit_params(params)
+            params = recruit_params(params) if task.type == "Recruit" else infrast_params(params)
         except ValueError as exc:
             raise TaskMappingError(str(exc)) from exc
-    elif task.type == "Infrast":
-        _map_infrast(params)
     elif task.type == "Mall":
         _map_mall(params)
     elif task.type == "Award":
@@ -381,11 +349,12 @@ def profile_to_append_calls(
             raise TaskMappingError("重启锚点尚未适配繁中服。")
         if task.enabled and task.type == "Roguelike" and task.params.get("theme") in {"黑流树海", "BlackFlow"} and profile.adb.client_type not in {"Official", "Bilibili"}:
             raise TaskMappingError("黑流树海目前仅适配官服和 B 服。")
-        if task.enabled and task.type == "Infrast" and task.params.get("weekly_schedule"):
-            days = task.params.get("weekdays", list(range(7)))
-            if not isinstance(days, list) or any(type(d) is not int or not 0 <= d <= 6 for d in days):
-                raise TaskMappingError("基建周计划只接受 0–6 的星期列表。")
-            if weekday not in days:
+        if task.enabled and task.type == "Infrast":
+            try:
+                days = infrast_weekdays(task.params)
+            except ValueError as exc:
+                raise TaskMappingError(str(exc)) from exc
+            if days is not None and weekday not in days:
                 if report_stage:
                     report_stage("今日不在基建周计划内，跳过本项换班。")
                 continue
@@ -549,33 +518,6 @@ def _map_fight_reporting(params: dict[str, Any]) -> None:
         params["use_remaining_sanity_stage"] = bool(params.get("use_remaining_sanity_stage", False))
     if "remaining_sanity_stage" in params:
         params["remaining_sanity_stage"] = _normalize_stage_str(str(params.get("remaining_sanity_stage", "")))
-
-
-def _map_infrast(params: dict[str, Any]) -> None:
-    params.pop("weekly_schedule", None)
-    params.pop("weekdays", None)
-    params["mode"] = _normalize_infrast_mode(params.get("mode", 0))
-    params["facility"] = _normalize_facilities(params.get("facilities", params.get("facility", [])))
-    params["drones"] = _normalize_drone(params.get("drone", params.get("drones", "_NotUse")))
-    params["threshold"] = _normalize_threshold(params.get("mood", params.get("threshold", 30)))
-    params["dorm_trust_enabled"] = bool(params.get("dorm_trust_enabled", params.get("dorm_trust", False)))
-    params["dorm_notstationed_enabled"] = bool(params.get("dorm_notstationed_enabled", params.get("skip_entered", False)))
-    params["reception_message_board"] = bool(params.get("reception_message_board", params.get("collect_credit", True)))
-    params["reception_clue_exchange"] = bool(params.get("reception_clue_exchange", params.get("clue_exchange", True)))
-    params["reception_send_clue"] = bool(params.get("reception_send_clue", params.get("send_clue", True)))
-    params["replenish"] = bool(params.get("replenish", params.get("stone_fragment", False)))
-    params["continue_training"] = bool(params.get("continue_training", False))
-    if "filename" in params:
-        params["filename"] = str(params.get("filename", ""))
-    elif "custom_infrast_file" in params:
-        params["filename"] = str(params.get("custom_infrast_file", ""))
-    if "plan_index" in params:
-        index = params["plan_index"]
-        if isinstance(index, str) and re.fullmatch(r"[0-9]{1,10}", index):
-            index = int(index)
-        params["plan_index"] = _require_int(index, 0, 2147483647, "基建班次索引")
-    if params.get("plan_mode", "fixed") not in ("fixed", "rotate", "period"):
-        raise TaskMappingError("未知的基建排班方式。")
 
 
 def _map_mall(params: dict[str, Any]) -> None:
@@ -987,37 +929,6 @@ def _normalize_stage_str(stage: str) -> str:
 def _normalize_client_type(value: Any) -> str:
     text = str(value or "")
     return STARTUP_CLIENT_TYPES.get(text, text)
-
-
-def _normalize_infrast_mode(value: Any) -> int:
-    if isinstance(value, int):
-        return value
-    if isinstance(value, str) and value.isdigit():
-        return int(value)
-    return INFRAST_MODE_VALUES.get(str(value), 0)
-
-
-def _normalize_facilities(values: Any) -> list[str]:
-    if not isinstance(values, list):
-        return []
-    facilities: list[str] = []
-    for value in values:
-        mapped = INFRAST_FACILITY_VALUES.get(str(value), str(value))
-        if mapped:
-            facilities.append(mapped)
-    return facilities
-
-
-def _normalize_drone(value: Any) -> str:
-    return INFRAST_DRONE_VALUES.get(str(value), str(value or "_NotUse"))
-
-
-def _normalize_threshold(value: Any) -> float:
-    try:
-        threshold = float(value)
-    except (TypeError, ValueError):
-        threshold = 30.0
-    return threshold / 100 if threshold > 1 else threshold
 
 
 def _normalize_int_choice(value: Any) -> Any:

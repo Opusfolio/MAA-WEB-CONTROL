@@ -131,7 +131,7 @@ class ProjectionTest(unittest.TestCase):
             self.preview(draft, calls)
         path = self.root / "resource/custom_infrast/private-plan.json"
         path.parent.mkdir(parents=True)
-        path.write_text('{"plans": [{}, {}]}', encoding="utf-8")
+        path.write_text('{"plans": [{"rooms":{}}, {"rooms":{}}]}', encoding="utf-8")
         state = {"infrast": {"t": {path.name: 1}}}
         for _ in range(2):
             self.assertIn("第 2 班", self.preview(draft, calls, state)["rows"][0]["detail"])

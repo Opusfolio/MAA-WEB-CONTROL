@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from .infrast_plans import list_resources
 from .recruit_calc import recruit_tags
 from .resource_paths import (
     CLIENT_OPTIONS,
@@ -480,13 +481,7 @@ def _load_copilot_files(source: Path) -> list[dict[str, Any]]:
 
 
 def _load_custom_infrast_files(source: Path) -> list[dict[str, str]]:
-    root = source / "resource" / "custom_infrast"
-    if not root.exists():
-        return []
-    return [
-        {"label": str(path.relative_to(root)), "value": str(path.relative_to(root))}
-        for path in sorted(root.rglob("*.json"), key=lambda item: str(item).lower())
-    ]
+    return [{"label": name, "value": name} for name in list_resources(source)]
 
 
 def _client_resource_dir(source: Path, client_type: str) -> Path:

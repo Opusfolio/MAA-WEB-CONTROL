@@ -1,0 +1,54 @@
+.wideForm.infrastForm {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.infrastForm > *, .infrastForm label { min-width: 0; }
+.wideForm.infrastForm :is(select, input:not([type="checkbox"])) { min-width: 0; width: 100%; }
+.infrastForm .sectionTitle {
+  text-align: left;
+  margin: 4px 0 0;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.infrastNote, .infrastWarning { margin: 0; color: var(--muted); line-height: 1.55; }
+.infrastWarning {
+  background: var(--panel-2);
+  color: var(--warning-fg);
+  border-left: 3px solid var(--warning);
+  padding: 8px 10px;
+  border-radius: var(--radius);
+}
+.infrastWarning:empty { display: none; }
+
+.infrastMood, .infrastTarget {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 36%);
+  align-items: center;
+}
+.infrastTarget { grid-template-columns: auto minmax(0, 1fr); gap: 12px; }
+
+#infrastFacilities, .infrastRooms, .infrastDays, .infrastBulk {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.infrastDays { grid-template-columns: repeat(auto-fit, minmax(min(64px, 100%), 1fr)); }
+.infrastRooms:not(.manual) { grid-template-columns: repeat(auto-fit, minmax(min(112px, 100%), 1fr)); }
+.infrastBulk { grid-template-columns: repeat(auto-fit, minmax(min(96px, 100%), 1fr)); }
+.infrastRoom {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.infrastRoom .toggleRow { flex: 1 1 95px; }
+.infrastForm [data-facility-action] {
+  min-width: 44px;
+  min-height: 44px;
+  padding-inline: 5px;
+  max-width: 100%;
+  white-space: normal;
+  touch-action: manipulation;
+}
