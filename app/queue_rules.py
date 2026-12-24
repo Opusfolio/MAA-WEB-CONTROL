@@ -9,6 +9,7 @@ from .host_commands import validate_adb_path, validate_command
 from .infrast_plans import InfrastPlan, select_infrast_plan
 from .inventory import CORE_UNLIMITED_TIMES
 from .options import CLIENT_TIMEZONE_OFFSETS, YJ_DAY_START_HOUR
+from .profile_metadata import task_step_ids
 from .resource_paths import normalize_client_type
 
 if TYPE_CHECKING:
@@ -32,14 +33,7 @@ def validate_queue_source(profile: Profile) -> None:
     for task in profile.tasks:
         if not task.enabled:
             continue
-        ids = {task.id}
-        if task.type == "UserDataUpdate":
-            ids.update((task.id + ":depot", task.id + ":operbox"))
-        if task.type == "DepotMaintain":
-            ids.add(task.id + ":depot")
-            rows = task.params.get("targets")
-            if isinstance(rows, list):
-                ids.update(f"{task.id}:fight-{i}" for i in range(min(len(rows), 100)))
+        ids = task_step_ids(task.id, task.type, task.params)
         if not task.id.strip() or occupied.intersection(ids):
             raise ValueError("启用任务的编号为空或与其他任务、展开步骤重复，请检查队列。")
         occupied.update(ids)

@@ -51,6 +51,8 @@ from .models import (
     RunRequest,
     SchedulerConfig,
     SnapshotChange,
+    TaskCopyApply,
+    TaskCopyRequest,
     ToolRequest,
     UpdateConfig,
     UpdateRequest,
@@ -66,7 +68,8 @@ from .run_guard import ReviewRequired
 from .run_safety import ConfirmationRequired, check_scheduled_profile
 from .remote_control import RemoteControlService
 from .scheduler import SchedulerConflict, SchedulerService, profile_source
-from .storage import ProfileConflict, ProfileStore, _replace_with_retry
+from .storage import CopyTargetChanged, ProfileConflict, ProfileStore, _replace_with_retry
+from .task_copy import CopyError
 from .tools_state import read_tools_state, write_tools_state
 from .update_service import UpdateService
 from .maa_versions import get_maa_version_info
@@ -80,6 +83,8 @@ class PrivateValidationRoute(APIRoute):
             try:
                 return await handler(request)
             except RequestValidationError as exc:
+                if self.path.startswith("/api/profiles/{name}/task-copy/"):
+                    raise HTTPException(status_code=400, detail="请核对任务、插入位置和目标版本。") from exc
                 if self.path.startswith("/api/profile-import/"):
                     raise HTTPException(status_code=400, detail="请检查导入字段、文件大小和预览版本。") from exc
                 if self.path in {"/api/queue/preview", "/api/queue/manual/preview", "/api/queue/manual/run"}:
@@ -196,6 +201,38 @@ def create_api_router(
         if if_none_match != "*" or if_match is not None:
             raise HTTPException(status_code=412, detail="仅允许使用 If-None-Match: * 创建新配置。")
         return import_profile(request, response)
+
+    def task_copy(name: str, request: TaskCopyRequest, response: Response, if_match: str | None):
+        response.headers["Cache-Control"] = "no-store"
+        if not if_match:
+            raise HTTPException(status_code=412, detail="请提供来源配置的当前版本。")
+        try:
+            if isinstance(request, TaskCopyApply):
+                if runner.is_running():
+                    raise HTTPException(status_code=409, detail="任务运行中，请结束后重新核对。")
+                return store.copy_task(name, request.target, request.task_id, source_etag=if_match,
+                                       target_etag=request.target_etag, position=request.position)
+            return store.copy_task(name, request.target, request.task_id, source_etag=if_match)
+        except ProfileConflict as exc:
+            raise HTTPException(status_code=412, detail=str(exc)) from exc
+        except CopyTargetChanged as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except CopyError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except (ValueError, TypeError, RecursionError, OverflowError) as exc:
+            raise HTTPException(status_code=400, detail="请检查来源和目标配置的文件格式。") from exc
+        except OSError as exc:
+            raise HTTPException(status_code=500, detail="操作失败，请检查目标配置，不要重复提交。") from exc
+
+    @router.post("/profiles/{name}/task-copy/preview")
+    async def preview_task_copy(name: str, request: TaskCopyRequest, response: Response,
+                                if_match: str | None = Header(default=None)):
+        return task_copy(name, request, response, if_match)
+
+    @router.post("/profiles/{name}/task-copy/apply")
+    async def apply_task_copy(name: str, request: TaskCopyApply, response: Response,
+                              if_match: str | None = Header(default=None)):
+        return task_copy(name, request, response, if_match)
 
     @router.get("/inference")
     async def get_inference():

@@ -26,6 +26,7 @@ profile_versions schedule_policy post_action_revision run_guard callback_safety
 guard_recovery run_review_ui schedule_snapshots slot_binding timer_snapshots_ui
 manual_queue manual_review manual_form_ui
 profile_portable profile_import profile_transfer_ui
+task_copy task_copy_storage queue_edits_ui
 """.split()
 
 

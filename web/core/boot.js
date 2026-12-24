@@ -189,7 +189,8 @@ function onDocumentClick(event) {
   const addType = event.target.closest("[data-task-add-type]");
   if (addType) {
     if (!isProfileEditingLocked()) {
-      runFeatureAction("basement", "addTask", { type: addType.dataset.taskAddType });
+      try { runFeatureAction("basement", "addTask", { type: addType.dataset.taskAddType }); }
+      catch (error) { showError(error); }
     }
     closeTaskTypeMenu();
     return;

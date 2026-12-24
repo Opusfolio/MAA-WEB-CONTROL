@@ -1,4 +1,4 @@
-#profileTransferDialog {
+#profileTransferDialog, #taskCopyDialog {
   width: min(660px, calc(100vw - 16px));
   max-width: calc(100vw - 16px);
   max-height: calc(100vh - 16px);
@@ -12,13 +12,13 @@
   overflow-wrap: anywhere;
 }
 
-#profileTransferDialog[open] {
+#profileTransferDialog[open], #taskCopyDialog[open] {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
 }
-#profileTransferDialog::backdrop { background: rgba(0, 0, 0, .56); }
-#profileTransferDialog header {
+#profileTransferDialog::backdrop, #taskCopyDialog::backdrop { background: rgba(0, 0, 0, .56); }
+#profileTransferDialog header, #taskCopyDialog header {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -27,18 +27,23 @@
   border-bottom: 1px solid var(--line-soft);
   background: var(--bar);
 }
-#profileTransferTitle { font-size: var(--fs-lg); }
-#profileTransferDialog button { padding-inline: 14px; touch-action: manipulation; }
-#profileTransferClose { flex-shrink: 0; }
-#profileTransferBody {
+#profileTransferTitle, #taskCopyTitle { font-size: var(--fs-lg); }
+#profileTransferDialog button, #taskCopyDialog button { padding-inline: 14px; touch-action: manipulation; }
+#profileTransferClose, #taskCopyClose { flex-shrink: 0; }
+#profileTransferBody, #taskCopyBody {
   min-height: 0;
   padding: 14px;
   overflow: auto;
   overscroll-behavior: contain;
   outline-offset: -2px;
 }
-#profileTransferBody p { margin: 0 0 10px; }
-#profileTransferBody label { display: grid; min-width: 0; gap: 5px; margin-block: 12px; }
+#profileTransferBody p, #taskCopyBody p { margin: 0 0 10px; }
+#profileTransferBody label, #taskCopyBody label { display: grid; min-width: 0; gap: 5px; margin-block: 12px; }
+#taskCopyBody select { min-width: 0; width: 100%; text-overflow: ellipsis; }
+#taskCopyBody #taskCopyStatus { margin: 12px 0 0; font-weight: 600; }
+#taskCopyWarnings { padding-left: 1.5em; color: var(--warning-fg); }
+#taskCopyWarnings li + li { margin-top: 6px; }
+#taskCopyApply { border-color: var(--blue); }
 #profileTransferBody input { width: 100%; min-width: 0; }
 #profileTransferFile { height: auto; padding: 6px; }
 #profileTransferBody .transferNames {
@@ -49,7 +54,7 @@
 #profileTransferBody .transferNames label { margin-top: 0; }
 #profileTransferBody .transferWarning { color: var(--warning-fg); }
 #profileTransferBody #profileTransferStatus { margin: 12px 0 0; font-weight: 600; }
-#profileTransferStatus.err { color: var(--danger-fg); }
+#profileTransferStatus.err, #taskCopyStatus.err { color: var(--danger-fg); }
 #profileTransferResult h3 { margin: 12px 0 6px; font-size: inherit; }
 #profileTransferResult :is(ol, ul) { margin: 0; padding-left: 1.6em; }
 #profileTransferResult li + li { margin-top: 4px; }
@@ -73,6 +78,6 @@
 }
 #profileTransferCreate, #profileTransferDownload { margin-top: 12px; border-color: var(--blue); }
 @media (max-width: 640px) {
-  #profileTransferDialog :is(input, button, summary) { min-height: 44px; }
-  #profileTransferBody button { width: 100%; }
+  #profileTransferDialog :is(input, button, summary), #taskCopyDialog :is(button, select) { min-height: 44px; }
+  #profileTransferBody button, #taskCopyBody button { width: 100%; }
 }

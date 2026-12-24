@@ -306,6 +306,20 @@ class RemoteContractTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(records["null"]["status"], "FAILED")
         self.assertEqual(records["ok"]["status"], "SUCCESS")
 
+    async def test_disabled_copies_cannot_be_implicitly_enabled_or_receive_remote_stage_changes(self):
+        copy = dict(id="copy-" + "a" * 32, type="Fight", enabled=False, params={"stage": "1-7"})
+        self.store.save(Profile(name="daily", tasks=[copy]))
+        for command in ("Settings-Stage1", "LinkStart-Combat"):
+            with self.assertRaises(ValueError):
+                await self.service._command(command, "LS-6")
+        self.runner.run.assert_not_awaited()
+        legacy = dict(id="fight", type="Fight", enabled=False)
+        self.store.save(Profile(name="daily", tasks=[copy, legacy]))
+        await self.service._command("Settings-Stage1", "LS-6")
+        await self.service._command("LinkStart-Combat", "")
+        self.assertEqual([t.id for t in self.runner.run.await_args.args[0].tasks], ["fight"])
+        self.assertEqual([t.params["stage"] for t in self.store.load("daily").tasks], ["1-7", "LS-6"])
+
     async def test_acceptance_write_failure_does_not_execute_or_leave_stuck_pending(self):
         with patch.object(self.service, "_persist", new_callable=AsyncMock, side_effect=OSError("disk full")):
             with self.assertRaises(OSError):

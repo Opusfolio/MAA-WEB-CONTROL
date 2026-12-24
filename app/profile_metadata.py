@@ -1,4 +1,4 @@
-"""Names displayed to people are never filesystem, ledger or schedule keys."""
+"""Stable profile and task keys, kept distinct from display labels."""
 from __future__ import annotations
 
 import re
@@ -27,5 +27,26 @@ def display_label(value: str) -> str:
 
 
 def remaining_sanity(task_id: str) -> bool:
-    """Never treat an imported leftover slot as the main remote combat slot."""
-    return task_id == "remaining-sanity" or bool(re.fullmatch(r"portable-remaining-[0-9a-f]{16}-[1-9][0-9]*", task_id))
+    """Never treat a leftover slot as the main remote combat slot."""
+    return task_id == "remaining-sanity" or bool(re.fullmatch(
+        r"portable-remaining-[0-9a-f]{16}-[1-9][0-9]*|copy-remaining-[0-9a-f]{32}", task_id))
+
+
+def task_step_ids(key: str, kind: str, params: dict) -> set[str]:
+    """IDs that could receive callbacks after expanding this row."""
+    ids = {key}
+    if kind == "UserDataUpdate":
+        ids.update((key + ":depot", key + ":operbox"))
+    elif kind == "DepotMaintain":
+        ids.add(key + ":depot")
+        targets = params.get("targets")
+        if isinstance(targets, list):
+            ids.update(f"{key}:fight-{i}" for i in range(min(len(targets), 100)))
+    return ids
+
+
+def remote_selectable(task_id: str, enabled: bool) -> bool:
+    # Preserve legacy LinkStart-* selection but don't implicitly activate a new
+    # row that the user hasn't reviewed. Neither kind of leftover is a primary.
+    return not remaining_sanity(task_id) and (enabled or not re.fullmatch(
+        r"(?:new|copy)-[0-9a-f]{32}|portable-[0-9a-f]{16}-[1-9][0-9]*", task_id))

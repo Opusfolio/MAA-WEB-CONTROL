@@ -1,3 +1,10 @@
+// Don't round-trip UI defaults into older files just by selecting or copying.
+let lastTaskForm = null;
+function taskFormValues() {
+  const controls = $("taskEditor")?.querySelectorAll?.("input,select,textarea");
+  return controls ? JSON.stringify(Array.from(controls, c => [c.id, c.value, c.checked])) : null;
+}
+
 function renderEditor() {
   const task = selectedTask();
   if (task && state.settingMode === "advanced" && !taskSupportsAdvanced(task.type)) {
@@ -6,6 +13,7 @@ function renderEditor() {
   }
   $("taskEditor").className = task ? "taskEditor" : "taskEditor empty";
   $("taskEditor").innerHTML = renderTaskEditor(task, escapeHtml, state.settingMode);
+  lastTaskForm = taskFormValues();
   renderSettingModeButtons();
   syncProfileEditingControls();
 }
@@ -25,7 +33,10 @@ function collectTaskForm() {
   if (state.currentView && state.currentView !== "basement") return;
   const task = selectedTask();
   if (isProfileEditingLocked() || !task || !$("taskIdInput")) return;
+  const values = taskFormValues();
+  if (values !== null && values === lastTaskForm) return;
   collectTaskEditor(task);
+  lastTaskForm = values;
 }
 
 function switchSettingMode(event) {
@@ -97,6 +108,11 @@ function onTaskEditorChange(event) {
     return;
   }
   const task = selectedTask();
+  if (event.target.value === "StartUp" && state.profile.tasks.some(row => row !== task && row.type === "StartUp")) {
+    event.target.value = task.type;
+    showNotice("队列已有开始唤醒，请直接编辑原任务。", "warning");
+    return;
+  }
   task.type = event.target.value;
   task.params = defaultParams(task.type);
   renderEditor();

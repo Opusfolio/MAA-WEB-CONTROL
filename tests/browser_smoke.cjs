@@ -52,6 +52,8 @@ const templateDocument = {format:'maa-web-control-template',version:1,tasks:[{ty
 const templateReview = {document:templateDocument,rows:[{type:'Fight',fields:2}],warnings:['已过滤 <img src="unexpected">']};
 const imported = new Map();
 let lastImport, importPreviews = 0, exportsRead = 0;
+let taskCopyPreviews = 0, taskCopyWrites = 0;
+const copyTag = '"'+'b'.repeat(64)+'"';
 const schedule = {revision:4,enabled:true,slots:[
   {enabled:true,once:true,profile_name:'offline',time:'07:00',once_at:'2026-12-25 07:00',snapshot_id:null},
   {enabled:false,once:false,profile_name:'offline',time:'18:00',once_at:null,snapshot_id:'a'.repeat(32)}
@@ -79,6 +81,24 @@ function mockApi(url, request) {
     return schedule;
   }
   if (request.method !== 'GET') {
+    if (query.startsWith('profiles/offline/task-copy/')) {
+      const headers = Object.fromEntries(Object.entries(request.headers).map(([key,v])=>[key.toLowerCase(),v]));
+      assert.equal(request.method,'POST');
+      assert.equal(headers['if-match'],profileTag());
+      assert.ok(!headers['x-maa-start-token'] && !headers['x-maa-confirmation']);
+      const body = JSON.parse(request.postData), target = [...imported.keys()].at(-1);
+      if (query.endsWith('/preview')) {
+        assert.deepEqual(body,{task_id:'fight',target});
+        taskCopyPreviews++;
+        return {type:'Fight',name:'刷材料 <img src="unexpected">',target_etag:copyTag,
+          rows:[{name:'唤醒',type:'StartUp'},{name:'日常'+ 'x'.repeat(110),type:'Award'}],
+          warnings:['保持停用，核对时不要泄露账号 <img src="unexpected">']};
+      }
+      assert.ok(query.endsWith('/apply'));
+      assert.deepEqual(body,{task_id:'fight',target,position:1,target_etag:copyTag});
+      taskCopyWrites++;
+      return {target,position:1,enabled:false,target_etag:'"'+'d'.repeat(64)+'"'};
+    }
     if (query === 'profiles/offline/template' || query.startsWith('profile-import/')) {
       assert.equal(request.method,'POST');
       const headers = Object.fromEntries(Object.entries(request.headers).map(([key,v])=>[key.toLowerCase(),v]));
@@ -144,7 +164,9 @@ function mockApi(url, request) {
       const {profile:draft} = JSON.parse(request.postData);
       assert.equal(draft.name, 'offline');
       assert.equal(draft.tasks[0].type, 'StartUp');
-      assert.equal(draft.tasks[0].params.auto_update_game, false);
+      // A missing opt-in must stay missing: just opening the form must not
+      // materialize a full set of defaults in an older profile.
+      assert.deepEqual(draft.tasks[0].params, {});
       assert.ok(!Object.keys(request.headers).some(k => k.toLowerCase() === 'x-maa-confirmation'));
       previewPosts++;
       return {client_type:'Official',game_day:'2026-12-24',post_action:'无',
@@ -503,6 +525,78 @@ async function exercise() {
         document.querySelector('[data-timer-enabled="1"]').checked || !document.querySelector('[data-timer-config="1"]').disabled ||
         !document.querySelector('.timerReplica')?.textContent.includes('2026-12-25 07:00')) throw Error('Snapshot not safely applied');
   } finally { window.confirm=originalConfirm; }
+  click('[data-view="basement"]');
+  click('[data-task-select="3"]');
+  const taskAction = action => {
+    click('#taskMoreButton');
+    const menu = document.querySelector('#taskContextMenu');
+    if (!menu || menu.scrollWidth>menu.clientWidth+1 || menu.getBoundingClientRect().bottom>innerHeight+1)
+      issues.push('Task menu overflow');
+    click(`[data-task-context-action="${action}"]`);
+    if (document.querySelector('#taskContextMenu')) throw Error('Task menu left open');
+  };
+  taskAction('copyTo');
+  const copyDialog = document.querySelector('#taskCopyDialog');
+  const selectCopyTarget = value => {
+    const el = document.querySelector('#taskCopyTarget');
+    el.value=value;
+    el.dispatchEvent(new Event('change',{bubbles:true}));
+  };
+  const copyButton = document.querySelector('#taskCopyApply');
+  if (!copyDialog.open || !copyButton.disabled) throw Error('Premature target approval');
+  selectCopyTarget(name);
+  click('#taskCopyPreview');
+  await until(()=>!copyButton.disabled);
+  await inspect('copy preview');
+  if (copyDialog.querySelector('img') || !copyDialog.textContent.includes('保持停用')) throw Error('Unsafe target preview');
+  for (const el of [copyDialog,document.querySelector('#taskCopyBody')]) {
+    if (el.scrollWidth>el.clientWidth+1 || el.getBoundingClientRect().bottom>innerHeight+1) issues.push('Copy overflow '+el.id);
+  }
+  selectCopyTarget('');
+  if (!copyButton.disabled || copyDialog.querySelector('#taskCopyPosition option')) throw Error('Missing copy invalidation');
+  selectCopyTarget(name);
+  click('#taskCopyPreview');
+  await until(()=>!copyButton.disabled);
+  const pos = document.querySelector('#taskCopyPosition');
+  if (pos.value!=='2' || pos.options.length!==2 || pos.options[0].value!=='1') throw Error('Wakeup not protected');
+  pos.value='1';
+  let copyConfirm=0;
+  try {
+    window.confirm=()=>++copyConfirm>1;
+    click('#taskCopyApply');
+    if (!copyDialog.open || copyButton.disabled) throw Error('Cancelled copy lost review');
+    click('#taskCopyApply');
+    await until(()=>!copyDialog.open);
+  } finally { window.confirm=originalConfirm; }
+  if (copyConfirm!==2 || document.activeElement!==document.querySelector('#taskMoreButton') ||
+      profileSession.tag!==savedTag || JSON.stringify(state.profile)!==source) throw Error('Copy changed source or switched profile');
+  await inspect('copy completed');
+  taskAction('invert');
+  if (state.profile.tasks.some(t=>t.enabled!==(t.type!=='Roguelike'))) throw Error('Inverse changed Roguelike');
+  taskAction('undoSelection');
+  if (state.profile.tasks.some(t=>t.enabled)) throw Error('Failed selection undo');
+  taskAction('copy');
+  const local = state.profile.tasks[4];
+  if (local.enabled || local.name!=='Fight (2)' || local.params===state.profile.tasks[3].params ||
+      JSON.stringify(local.params)!==JSON.stringify(state.profile.tasks[3].params)) throw Error('Local copy changed parameters');
+  taskAction('up');
+  if (state.profile.tasks[3].id!==local.id) throw Error('Wrong task moved');
+  taskAction('down');
+  await inspect('local copy');
+  try {
+    window.confirm=()=>true;
+    taskAction('delete');
+    taskAction('undoDelete');
+    if (state.profile.tasks[4].id!==local.id || state.selectedTask!==4) throw Error('Copy not restored');
+    taskAction('delete');
+    click('[data-task-select="3"]');
+    taskAction('delete');
+    if (!state.profile.hidden_builtins.includes('fight')) throw Error('Deleted built-in not hidden');
+    taskAction('undoDelete');
+  } finally { window.confirm=originalConfirm; }
+  await flushProfileSave();
+  if (state.profile.hidden_builtins.length || JSON.stringify(state.profile.tasks)!==oldTasks) throw Error('Task list not restored');
+  await inspect('undo built-in');
   for (const log of state.logs) if (log.level === 'error') issues.push(log.message);
   return {viewport:[innerWidth,innerHeight],checks,hits,issues:[...new Set(issues)].slice(0,18)};
 }
@@ -542,6 +636,8 @@ async function run() {
   assert.equal(exportsRead,5);
   assert.equal(importPreviews,10);
   assert.equal(imported.size,5);
+  assert.equal(taskCopyPreviews,10);
+  assert.equal(taskCopyWrites,5);
   console.log(`${requests.size} local fixture paths; ${errors.length} console/resource errors`);
   if (errors.length) process.exitCode=1;
 }

@@ -204,7 +204,7 @@
   .maaParams, .facilityBox, .readonlyList, .twoButtons, .reclamationText { width: 100%; }
   .taskItem { grid-template-columns: 40px minmax(0, 1fr) 44px; padding: 0; }
   .content .taskItem .taskEnable { justify-self: center; width: 28px; height: 28px; }
-  .taskButtons { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .taskButtons { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .taskConfigButton, .stageRemoveButton, .settingsIconButton { width: 44px; font-size: 18px; }
   .afterRun { grid-template-columns: auto minmax(0, 1fr); align-items: center; }
   .afterRunCommand, .afterRunTimeout { grid-column: 1 / -1; }

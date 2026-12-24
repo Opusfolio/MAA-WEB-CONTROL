@@ -4,6 +4,7 @@ let draggedTaskId = "";
 function renderTasks() {
   const tasks = state.profile?.tasks || [];
   closeTaskContextMenu();
+  taskUndoState(tasks);
   $("taskList").innerHTML = tasks.map((task, index) => taskListItem(task, index)).join("");
 }
 
@@ -16,7 +17,7 @@ function taskListItem(task, index) {
   const title = task.name || task.id;
   const checked = task.enabled ? " checked" : "";
   return `<div class="taskItem${active}${disabled}${lockedClass}" data-task-index="${index}" data-task-id="${escapeHtml(task.id || "")}" draggable="${draggable}">
-    <input class="taskEnable" type="checkbox" data-task-enable="${index}"${checked} />
+    <input class="taskEnable" type="checkbox" aria-label="启用${escapeHtml(title)}" data-task-enable="${index}"${checked} />
     <button class="taskNameButton" type="button" data-task-select="${index}">
       <strong>${escapeHtml(title)}</strong>
       <span class="meta">${escapeHtml(task.type)} · ${escapeHtml(task.id)}</span>
@@ -52,27 +53,89 @@ function onTaskEnableChange(event) {
 }
 
 function setTaskEnabled(index, enabled) {
-  if (isProfileEditingLocked()) return;
-  if (!state.profile?.tasks?.[index]) return;
-  state.profile.tasks[index].enabled = Boolean(enabled);
-  renderTasks();
-  if (index === state.selectedTask) renderEditor();
-  scheduleSave();
+  applyTaskSelection((row, i) => i === index ? Boolean(enabled) : row.enabled);
 }
 
 const BUILTIN_TASK_IDS = new Set([
   "startup", "recruit", "infrast", "fight", "remaining-sanity", "mall", "award", "roguelike", "reclamation"
 ]);
 
-function addTask(type) {
-  if (isProfileEditingLocked()) return;
-  collectTaskForm();
-  state.profile.tasks.push(defaultTask(type));
-  state.selectedTask = state.profile.tasks.length - 1;
+// Keep one undo of each kind per load, never in saved files or localStorage.
+const queueUndo = new WeakMap();
+function taskUndoState(tasks) {
+  const owner = typeof profileSession !== "undefined" ? profileSession : state.profile;
+  if (!owner) return {};
+  const signature = JSON.stringify(tasks.map(t => [t.id, t.type]));
+  const previous = queueUndo.get(owner);
+  if (previous?.signature === signature) return previous;
+  const fresh = { signature };
+  queueUndo.set(owner, fresh);
+  return fresh;
+}
+
+function applyTaskSelection(choose) {
+  const tasks = state.profile?.tasks;
+  if (isProfileEditingLocked() || !tasks) return;
+  const next = tasks.map(choose);
+  if (!tasks.some((t, i) => t.enabled !== next[i])) return;
+  taskUndoState(tasks).selection = tasks.map(t => t.enabled);
+  tasks.forEach((task, i) => { task.enabled = next[i]; });
+  renderTasks();
+  scheduleSave();
+}
+
+function undoTaskSelection() {
+  const tasks = state.profile?.tasks;
+  if (isProfileEditingLocked() || !tasks) return;
+  const undo = taskUndoState(tasks);
+  if (!undo.selection) return;
+  tasks.forEach((task, i) => { task.enabled = undo.selection[i]; });
+  delete undo.selection;
+  renderTasks();
+  scheduleSave();
+}
+
+function insertTaskRow(index, row) {
+  state.profile.tasks.splice(index, 0, row);
+  state.selectedTask = index;
   persistSelectedTask();
   renderTasks();
   renderEditor();
   scheduleSave();
+  document.querySelector?.(`[data-task-index="${index}"]`)?.scrollIntoView({ block: "nearest" });
+}
+
+function addTask(type) {
+  if (isProfileEditingLocked() || !state.profile) return;
+  collectTaskForm();
+  const tasks = state.profile.tasks;
+  if (tasks.length >= 128) return showNotice("队列已满，最多新增至 128 项。", "warning");
+  if (type === "StartUp" && tasks.some(t => t.type === type)) return showNotice("队列已有开始唤醒。", "warning");
+  const row = defaultTask(type);
+  if (type === "StartUp") {
+    row.params.client_type = state.profile.adb?.client_type || "Official";
+    if (state.profile.adb?.touch_mode) row.params.touch_mode = state.profile.adb.touch_mode;
+  }
+  insertTaskRow(type === "StartUp" ? 0 : tasks.length, row);
+}
+
+function duplicateTask(index) {
+  const tasks = state.profile?.tasks;
+  if (isProfileEditingLocked() || !tasks?.[index]) return;
+  collectTaskForm();
+  const source = tasks[index];
+  if (source.type === "StartUp") return showNotice("队列已有开始唤醒。", "warning");
+  if (tasks.length >= 128) return showNotice("队列已满，无法复制。", "warning");
+  const row = cloneObject(source);
+  const remaining = source.type === "Fight" && /^(remaining-sanity|portable-remaining-[0-9a-f]{16}-[1-9][0-9]*|copy-remaining-[0-9a-f]{32})$/.test(source.id);
+  row.id = freshTaskId(remaining ? "copy-remaining-" : "copy-");
+  row.enabled = false;
+  const names = new Set(tasks.map(t => t.name || t.type));
+  const base = (source.name || source.type).replace(/ \([0-9]+\)$/, "");
+  let n = 2;
+  do { row.name = `${base} (${n++})`; } while (names.has(row.name));
+  insertTaskRow(index + 1, row);
+  showNotice("副本已插入原任务后，默认停用。启用前请核对参数。", "success");
 }
 
 function deleteTask(index) {
@@ -80,6 +143,9 @@ function deleteTask(index) {
   const tasks = state.profile?.tasks || [];
   if (!tasks[index]) return;
   collectTaskForm();
+  const task = tasks[index];
+  const note = task.type === "StartUp" ? "\n删除唤醒会改变账号判断和记录归属，请核对换号及定时。" : "";
+  if (!window.confirm(`删除「${task.name || task.id}」？此操作会自动保存。${note}`)) return;
   const [removed] = tasks.splice(index, 1);
   // 内置任务要记进 hidden_builtins，否则后端 complete_profile_tasks 会把它补回来。
   if (removed && BUILTIN_TASK_IDS.has(removed.id)) {
@@ -87,11 +153,31 @@ function deleteTask(index) {
     if (!hidden.includes(removed.id)) hidden.push(removed.id);
     state.profile.hidden_builtins = hidden;
   }
-  state.selectedTask = preferredTaskIndex(tasks, Math.min(state.selectedTask, tasks.length - 1));
+  taskUndoState(tasks).deletion = { index, removed };
+  state.selectedTask = preferredTaskIndex(tasks, state.selectedTask - (index < state.selectedTask ? 1 : 0));
   persistSelectedTask();
   renderTasks();
   renderEditor();
   scheduleSave();
+  showNotice("任务已删除，可在「更多」中撤销。", "info");
+}
+
+function undoTaskDeletion() {
+  if (isProfileEditingLocked() || !state.profile) return;
+  collectTaskForm();
+  const tasks = state.profile.tasks;
+  const entry = taskUndoState(tasks).deletion;
+  if (!entry) return;
+  const { index, removed } = entry;
+  if (tasks.some(t => t.id === removed.id || (removed.type === "StartUp" && t.type === "StartUp"))) {
+    return showNotice("任务编号或唤醒设置已冲突，不能恢复。", "warning");
+  }
+  if ((removed.enabled || removed.type === "StartUp") && !window.confirm(
+    `恢复「${removed.name || removed.id}」及其原有设置？${removed.enabled ? "将恢复勾选，跟随配置的定时也会生效。" : "请复核唤醒账号。"}`)) return;
+  if (BUILTIN_TASK_IDS.has(removed.id)) {
+    state.profile.hidden_builtins = (state.profile.hidden_builtins || []).filter(id => id !== removed.id);
+  }
+  insertTaskRow(index, removed);
 }
 
 function renameTask(index) {
@@ -152,6 +238,10 @@ function reorderTask(from, target, insertAfter) {
   collectTaskForm();
   const [task] = tasks.splice(from, 1);
   tasks.splice(to, 0, task);
+  // Legacy duplicate IDs can make even a real reorder look identical.
+  const undo = taskUndoState(tasks);
+  delete undo.selection;
+  delete undo.deletion;
   updateSelectedTaskAfterReorder(from, to);
   persistSelectedTask();
   renderTasks();
@@ -169,33 +259,16 @@ function updateSelectedTaskAfterReorder(from, to) {
   }
 }
 
-function moveTask(offset) {
-  if (isProfileEditingLocked()) return;
-  const tasks = state.profile?.tasks || [];
-  const from = state.selectedTask;
-  const to = from + offset;
-  if (to < 0 || to >= tasks.length) return;
-  [tasks[from], tasks[to]] = [tasks[to], tasks[from]];
-  state.selectedTask = to;
-  persistSelectedTask();
-  renderTasks();
-  renderEditor();
-}
-
 function clearTasks() {
-  if (isProfileEditingLocked()) return;
-  state.profile.tasks.forEach((task) => { task.enabled = false; });
-  renderTasks();
-  renderEditor();
-  scheduleSave();
+  applyTaskSelection(() => false);
 }
 
 function selectAllTasks() {
-  if (isProfileEditingLocked()) return;
-  state.profile.tasks.forEach((task) => { task.enabled = true; });
-  renderTasks();
-  renderEditor();
-  scheduleSave();
+  applyTaskSelection(row => row.type === "Roguelike" ? row.enabled : true);
+}
+
+function invertTasks() {
+  applyTaskSelection(row => row.type === "Roguelike" ? row.enabled : !row.enabled);
 }
 
 function onAddTaskButtonClick(event) {
@@ -208,6 +281,7 @@ function onAddTaskButtonClick(event) {
 
 function addTaskTypeOptions() {
   return ADD_TASK_TYPES
+    .filter(type => type !== "StartUp" || !state.profile?.tasks?.some(t => t.type === type))
     .filter((type) => typeof taskDefinition !== "function" || taskDefinition(type).enabled !== false)
     .map((type) => ({
       id: type,
@@ -252,29 +326,59 @@ function onTaskContextMenu(event) {
   showTaskContextMenu(Number(item.dataset.taskIndex), event.clientX, event.clientY);
 }
 
+function openTaskActions(event) {
+  event.stopPropagation();
+  closeTaskTypeMenu();
+  if (isProfileEditingLocked() || !state.profile) return;
+  if ($("taskContextMenu")) return closeTaskContextMenu();
+  const anchor = event.currentTarget.getBoundingClientRect();
+  showTaskContextMenu(state.selectedTask, anchor.left, anchor.bottom + 4);
+  $("taskContextMenu").querySelector("button:not(:disabled)")?.focus({ preventScroll: true });
+}
+
 function showTaskContextMenu(index, x, y) {
   closeTaskContextMenu();
+  const tasks = state.profile.tasks;
+  const row = tasks[index];
+  const undo = taskUndoState(tasks);
   const menu = document.createElement("div");
   menu.id = "taskContextMenu";
   menu.className = "taskPopupMenu taskContextMenu";
   menu.dataset.taskIndex = index;
-  menu.innerHTML = `
-    <button type="button" data-task-context-action="runOnce">单次运行</button>
-    <button type="button" data-task-context-action="runFrom">从此处运行…</button>
-    <button type="button" data-task-context-action="rename">重命名</button>
-    <button type="button" data-task-context-action="delete" class="danger">删除</button>
-  `;
+  const action = (key, text, disabled = false) => `<button type="button" data-task-context-action="${key}"
+    ${key === "delete" ? 'class="danger"' : ""}${disabled ? " disabled" : ""}>${text}</button>`;
+  const canCopy = row && row.type !== "StartUp";
+  menu.innerHTML = `<div class="taskMenuNote">全选和反选保持肉鸽勾选不变</div>
+    ${action("invert", "反选", !tasks.length)}
+    ${action("undoSelection", "撤销勾选", !undo.selection)}
+    ${action("undoDelete", "撤销删除", !undo.deletion)}
+    ${row ? `<div class="taskMenuNote">${index + 1}. ${escapeHtml(row.name || row.id)}</div>
+    ${action("up", "上移", index === 0)}${action("down", "下移", index === tasks.length - 1)}
+    ${action("rename", "重命名")}${action("delete", "删除")}
+    ${action("copy", "复制到本队列", !canCopy || tasks.length >= 128)}
+    ${action("copyTo", "复制到其他配置…", !canCopy || row.type === "CloseDown" || state.profiles.length < 2)}
+    ${action("runOnce", "单次运行")}${action("runFrom", "从此处运行…")}` : ""}`;
   document.body.appendChild(menu);
+  $("taskMoreButton").setAttribute("aria-expanded", "true");
   placeMenu(menu, x, y);
 }
 
 function runTaskContextAction(action) {
   const index = Number($("taskContextMenu")?.dataset.taskIndex);
-  if (!Number.isInteger(index)) return;
-  if (action === "runOnce") runTaskOnce(index);
-  if (action === "runFrom") openManualQueue({ scope: "from", index });
-  if (action === "rename") renameTask(index);
-  if (action === "delete") deleteTask(index);
+  if (isProfileEditingLocked() || !Number.isInteger(index)) return;
+  try {
+    if (action === "invert") invertTasks();
+    if (action === "undoSelection") undoTaskSelection();
+    if (action === "undoDelete") undoTaskDeletion();
+    if (action === "up") reorderTask(index, index - 1, false);
+    if (action === "down") reorderTask(index, index + 1, true);
+    if (action === "copy") duplicateTask(index);
+    if (action === "copyTo") openTaskCopy(index);
+    if (action === "runOnce") runTaskOnce(index);
+    if (action === "runFrom") openManualQueue({ scope: "from", index });
+    if (action === "rename") renameTask(index);
+    if (action === "delete") deleteTask(index);
+  } catch (error) { showError(error); }
 }
 
 function placeMenu(menu, x, y) {
@@ -295,7 +399,11 @@ function closeTaskTypeMenu() {
 }
 
 function closeTaskContextMenu() {
-  $("taskContextMenu")?.remove();
+  const menu = $("taskContextMenu");
+  if (!menu) return;
+  if (menu.contains(document.activeElement)) $("taskMoreButton").focus({ preventScroll: true });
+  menu.remove();
+  $("taskMoreButton").setAttribute("aria-expanded", "false");
 }
 
 function onTaskDragStart(event) {

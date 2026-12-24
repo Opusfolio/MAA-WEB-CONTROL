@@ -27,6 +27,7 @@ function wireBasementView() {
     (isRunnerBusy() ? stopRun() : runProfile()).catch(showError);
   });
   addListener("#addTaskButton", "click", onAddTaskButtonClick);
+  addListener("#taskMoreButton", "click", openTaskActions);
   addListener("#deleteTaskButton", "click", () => runFeatureAction("basement", "clearTasks"));
   addListener("#moveUpButton", "click", () => runFeatureAction("basement", "selectAllTasks"));
   addListener("#clearLogsButton", "click", () => runFeatureAction("basement", "clearLogs"));

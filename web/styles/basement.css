@@ -108,6 +108,7 @@
 }
 
 .taskNameButton strong {
+  display: block;
   overflow: hidden;
   font-weight: 400;
   text-overflow: ellipsis;
@@ -120,12 +121,13 @@
 
 .taskButtons {
   display: grid;
-  grid-template-columns: 34px 1fr 1fr;
+  grid-template-columns: 32px repeat(3, minmax(0, 1fr));
   gap: 0;
   margin-top: 10px;
 }
 
 .taskButtons button {
+  padding-inline: 2px;
   border-radius: 0;
 }
 
@@ -141,13 +143,35 @@
   position: fixed;
   z-index: 40;
   display: grid;
+  max-height: calc(100vh - 16px);
+  grid-auto-rows: max-content;
+  overflow: auto;
   min-width: 146px;
   padding: 5px;
   border: 1px solid var(--line);
   border-radius: 4px;
-  background: #1b1b1d;
+  background: var(--panel);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
 }
+
+.taskContextMenu {
+  width: min(270px, calc(100vw - 16px));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.taskMenuNote {
+  grid-column: 1 / -1;
+  padding: 6px 8px;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.taskMenuNote:not(:first-child) { border-top: 1px solid var(--line); }
+.taskContextMenu [data-task-context-action="invert"] { grid-column: 1 / -1; }
+.taskContextMenu button { align-content: center; }
 
 .taskPopupMenu button {
   display: grid;

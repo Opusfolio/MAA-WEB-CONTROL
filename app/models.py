@@ -79,6 +79,17 @@ class ProfileImportCreate(ProfileImportRequest):
     plan_id: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
+class TaskCopyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    target: str = Field(min_length=1, max_length=250)
+    task_id: str = Field(min_length=1, max_length=512)
+
+
+class TaskCopyApply(TaskCopyRequest):
+    target_etag: str = Field(pattern=r'^"[0-9a-f]{64}"$')
+    position: int = Field(ge=0, lt=128)
+
+
 class AppendCall(BaseModel):
     task_id: str
     type: str

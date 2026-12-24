@@ -194,6 +194,37 @@ class TemplateApiTest(unittest.TestCase):
         self.payload["document"] = json.dumps(template.json()["document"])
         self.preview()
 
+    def test_task_copy_checks_source_and_destination_without_switching_or_running(self):
+        self.store.save(Profile(name="existing", tasks=[TaskDefinition(id="wake", type="StartUp")]))
+        url = "/api/profiles/old/task-copy/"
+        headers = {"If-Match": self.client.get("/api/profiles/old").headers["etag"]}
+        body = dict(target="existing", task_id="foo")
+        self.assertEqual(self.client.post(url + "preview", json=body).status_code, 412)
+        preview = self.client.post(url + "preview", headers=headers, json=body)
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual(preview.headers["cache-control"], "no-store")
+        self.assertNotIn("sensitive", preview.text)
+        self.assertNotIn("1-7", preview.text)
+        self.assertEqual(len(preview.json()["rows"]), 1)
+        request = dict(body, target_etag=preview.json()["target_etag"], position=1)
+        for changes in (dict(position=True), dict(position=0), dict(params="sensitive"), dict(target_etag="*")):
+            invalid = self.client.post(url + "apply", headers=headers, json={**request, **changes})
+            self.assertEqual(invalid.status_code, 400)
+            self.assertNotIn("sensitive", invalid.text)
+        with patch.object(self.runner, "is_running", return_value=True):
+            self.assertEqual(self.client.post(url + "apply", headers=headers, json=request).status_code, 409)
+        self.assertEqual(len(self.store.load("existing").tasks), 1)
+        response = self.client.post(url + "apply", headers=headers, json=request)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["target_etag"], self.client.get("/api/profiles/existing").headers["etag"])
+        copied = self.store.load("existing").tasks[1]
+        self.assertFalse(copied.enabled)
+        self.assertEqual(copied.params, self.source.tasks[0].params)
+        self.assertEqual(self.client.post(url + "apply", headers=headers, json=request).status_code, 409)
+        self.assertEqual(self.source, self.store.load("old"))
+        self.store.save(self.source.model_copy(update={"description": "changed"}))
+        self.assertEqual(self.client.post(url + "apply", headers=headers, json=request).status_code, 412)
+
     def test_full_projection_round_trip_is_create_only_and_mapper_resource_safe(self):
         body = self.preview()
         for headers in ({}, {"If-None-Match": "old"}, {**self.create, "If-Match": "*"}):

@@ -141,7 +141,7 @@ function applyLoadedProfile(loaded, session) {
   $("profileConflictButton").hidden = true;
   if ($("profileConflictDialog").open) $("profileConflictDialog").close();
   if (typeof loadToolsStateFromServer === "function") loadToolsStateFromServer();
-  bumpProfileEditVersion();
+  session.savedVersion = bumpProfileEditVersion();
   state.selectedTask = preferredTaskIndex(state.profile.tasks, restoreSelectedTask(state.profile));
   persistSelectedTask();
   if (typeof loadVersionInfo === "function") loadVersionInfo();
@@ -277,6 +277,7 @@ async function persistProfile(withFeedback, editVersion = profileEditVersion) {
   const applied = editVersion === profileEditVersion && profileSession === session;
   if (applied) {
     state.profile = savedProfile;
+    session.savedVersion = editVersion;
     state.profileLabels?.set(name, savedProfile.display_name || "");
     if (typeof refreshToolsIdentity === "function") refreshToolsIdentity();
   }
@@ -321,7 +322,8 @@ function isProfileEditingLocked(value = state.runnerState) {
 
 function syncProfileEditingControls() {
   const locked = isProfileEditingLocked();
-  setDisabledByIds(["addTaskButton", "deleteTaskButton", "moveUpButton", "postActionInput"], locked);
+  if (typeof syncTaskCopy === "function") syncTaskCopy();
+  setDisabledByIds(["addTaskButton", "deleteTaskButton", "moveUpButton", "taskMoreButton", "postActionInput"], locked);
   document.querySelectorAll("#taskList [data-task-index]").forEach((item) => {
     item.classList.toggle("locked", locked);
     item.draggable = !locked;

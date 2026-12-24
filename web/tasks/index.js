@@ -202,9 +202,20 @@ function cloneObject(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
+function freshTaskId(prefix) {
+  // IDs key rotation and interval records. Never recycle timestamps or built-ins.
+  for (let i = 0; i < 4; i++) {
+    const bytes = new Uint8Array(16);
+    if (globalThis.crypto?.getRandomValues) crypto.getRandomValues(bytes);
+    else for (let j = 0; j < bytes.length; j++) bytes[j] = Math.floor(Math.random() * 256);
+    const id = prefix + Array.from(bytes, v => v.toString(16).padStart(2, "0")).join("");
+    if (!state.profile?.tasks?.some(row => row.id === id || row.id?.startsWith(id + ":"))) return id;
+  }
+  throw new Error("无法分配独立任务编号，请重试。");
+}
+
 function defaultTask(type = firstTaskType()) {
-  const id = `${type.toLowerCase()}-${Date.now().toString().slice(-5)}`;
-  return { id, type, enabled: !["OperProgress", "DepotMaintain"].includes(type), name: taskDefinition(type).title, params: defaultParams(type), strategy: {} };
+  return { id: freshTaskId("new-"), type, enabled: false, name: taskDefinition(type).title, params: defaultParams(type), strategy: {} };
 }
 
 function defaultParams(type) {
@@ -267,11 +278,18 @@ function renderTaskEditor(task, escapeHtmlFn, mode = "general") {
 }
 
 function renderCommonFields(task, escapeHtmlFn) {
+  // Built-ins would reappear under their old IDs, and a renamed generated
+  // row could lose its remote-control or remaining-sanity role. Allow repair
+  // of duplicate IDs in existing files, but keep normal generated IDs stable.
+  const managed = /^(?:(?:new|copy|copy-remaining)-[a-f0-9]{32}|portable-(?:remaining-)?[a-f0-9]{16}-[1-9][0-9]*)$/.test(task.id)
+    || (typeof BUILTIN_PROFILE_TASKS !== "undefined" && BUILTIN_PROFILE_TASKS.some(([id]) => id === task.id));
+  const duplicate = typeof state !== "undefined" && state.profile?.tasks?.filter(t => t.id === task.id).length > 1;
+  const stable = managed && !duplicate ? ' readonly title="此编号用于内置任务、执行记录或远控，请改名称而非编号。"' : "";
   return `
     <details class="advancedBlock">
       <summary>任务基础</summary>
       <div class="formGrid">
-        <label>任务 ID<input id="taskIdInput" value="${escapeHtmlFn(task.id)}" /></label>
+        <label>任务 ID<input id="taskIdInput" value="${escapeHtmlFn(task.id)}"${stable} /></label>
         <label>名称<input id="taskNameInput" value="${escapeHtmlFn(task.name || "")}" /></label>
         <label>类型<select id="taskTypeInput">${taskTypeOptions(task.type)}</select></label>
       </div>
@@ -336,10 +354,16 @@ function renderCloseDownGeneral(p, escapeHtmlFn) {
 }
 
 function collectTaskEditor(task) {
-  task.id = $("taskIdInput").value.trim();
+  const id = $("taskIdInput").value.trim();
+  if (id !== task.id && (!id || (typeof state !== "undefined" && state.profile?.tasks?.some(t => t !== task && t.id === id)))) {
+    throw new Error("请填写非空且不与其他任务重复的编号。");
+  }
+  const strategy = parseJsonField("taskStrategyInput");
+  const type = $("taskTypeInput").value;
+  const params = collectParams(type, task.params);
+  task.id = id;
   task.name = $("taskNameInput").value.trim();
-  task.type = $("taskTypeInput").value;
-  const params = collectParams(task.type, task.params);
+  task.type = type;
   task.params = REPLACE_COLLECTED_PARAM_TASKS.has(task.type) ? params : { ...(task.params || {}), ...params };
   if (task.type === "Fight" && Object.hasOwn(params, "drops")) {
     // 多材料表单已成功收集；删空后也不能让旧单材料字段重新生效。
@@ -348,7 +372,7 @@ function collectTaskEditor(task) {
     delete task.params.drop_quantity;
   }
   syncProfileClientFromStartup(task);
-  task.strategy = parseJsonField("taskStrategyInput");
+  task.strategy = strategy;
 }
 
 function syncProfileClientFromStartup(task) {

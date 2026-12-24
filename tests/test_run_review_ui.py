@@ -14,7 +14,7 @@ const requests=[], prompts=[], notices=[], errors=[], sockets=[], timers=[], ele
 const frame=()=>new Promise(resolve=>setImmediate(resolve));
 const state={runnerState:'Idle', selectedTask:0, profile:{name:'daily',tasks:[{id:'fight',type:'Fight'}]}};
 const $=id=>elements[id]??={hidden:true,disabled:false,dataset:{},classList:{toggle(){}},
-  querySelectorAll:()=>[],addEventListener(name,fn){this[name]=fn;},remove(){},
+  querySelectorAll:()=>[],addEventListener(name,fn){this[name]=fn;},remove(){},contains:()=>false,setAttribute(){},
   focus(){},scrollIntoView(){},showModal(){this.open=true},close(){this.open=false},replaceChildren(){this.innerHTML=''}};
 const context=vm.createContext({assert,$,state,requests,prompts,notices,errors,sockets,timers,events,frame,AbortController,
   cloneObject:v=>JSON.parse(JSON.stringify(v)),escapeHtml:String,clearTimeout(){},

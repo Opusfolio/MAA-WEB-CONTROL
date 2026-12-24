@@ -81,9 +81,10 @@
               <div class="taskBox">
                 <div id="taskList" class="taskList"></div>
                 <div class="taskButtons">
-                  <button id="addTaskButton" type="button">＋</button>
-                  <button id="moveUpButton" type="button">全选</button>
-                  <button id="deleteTaskButton" type="button">清空</button>
+                  <button id="addTaskButton" type="button" aria-label="添加任务（默认停用）">＋</button>
+                  <button id="moveUpButton" type="button" title="保持自动肉鸽勾选不变">全选</button>
+                  <button id="deleteTaskButton" type="button" title="取消全部勾选">清空</button>
+                  <button id="taskMoreButton" type="button" aria-expanded="false" title="反选、撤销和任务操作">更多</button>
                 </div>
                 <button id="queuePreviewButton" type="button" aria-haspopup="dialog" aria-controls="queuePreviewDialog" hidden>
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
@@ -231,6 +232,24 @@
       </footer>
     </dialog>
 
+    <dialog id="taskCopyDialog" aria-labelledby="taskCopyTitle">
+      <header><h2 id="taskCopyTitle">复制到其他配置</h2>
+        <button type="button" id="taskCopyClose" autofocus>关闭</button>
+      </header>
+      <div id="taskCopyBody" tabindex="0">
+        <p id="taskCopySource"></p>
+        <p>仅复制已保存的原任务，保留私有参数和策略，不带手动队列的临时设置。不会切换配置或执行任务。</p>
+        <label>目标配置<select id="taskCopyTarget"></select></label>
+        <button id="taskCopyPreview" type="button">核对目标队列</button>
+        <p id="taskCopyStatus" role="status"></p>
+        <div id="taskCopyReview" hidden>
+          <ul id="taskCopyWarnings"></ul>
+          <label>插入位置（按已保存的顺序）<select id="taskCopyPosition"></select></label>
+          <button id="taskCopyApply" type="button" disabled>插入停用副本</button>
+        </div>
+      </div>
+    </dialog>
+
     <dialog id="profileTransferDialog" aria-labelledby="profileTransferTitle"></dialog>
 
     <dialog id="timerSnapshotDialog" aria-labelledby="timerSnapshotTitle" aria-describedby="timerSnapshotHint">
@@ -284,6 +303,7 @@
     <!-- Basement view (一键长草) -->
     <script src="/views/basement/profiles.js"></script>
     <script src="/views/basement/taskList.js"></script>
+    <script src="/views/basement/taskCopy.js"></script>
     <script src="/views/basement/taskEditor.js"></script>
     <script src="/views/basement/queuePreview.js"></script>
     <script src="/views/basement/manualForm.js"></script>
