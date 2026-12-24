@@ -297,11 +297,15 @@ def create_api_router(
                 "scanned": reading.scanned if reading else None}
 
     @router.get("/execution/state")
-    async def get_execution_state(profile_name: str):
+    async def get_execution_state(profile_name: str, response: Response, identity: str = ""):
+        response.headers["Cache-Control"] = "no-store"
         if runner.ledger is None:
             raise HTTPException(status_code=501, detail="执行记录未启用")
         try:
-            return runner.ledger.snapshot(store.load(profile_name))
+            profile = store.load(profile_name)
+            if identity and identity != profile_identity(profile):
+                raise HTTPException(status_code=409, detail="配置已变化，重新载入后再读取执行记录。")
+            return runner.ledger.snapshot(profile)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
@@ -669,13 +673,16 @@ def create_api_router(
 
     @router.post("/tools/run")
     async def run_tool(request: ToolRequest, x_maa_confirmation: str = Header(default=""),
+                       x_maa_tools_identity: str | None = Header(default=None),
                        x_maa_start_token: str | None = Header(default=None)):
         tool = request.tool
         try:
             runner.guard.check_start(x_maa_start_token)
             call = tool_append_call(request)
-            result = await runner.run_external(_resolve_tool_profile(store, runner, request.profile_name), call,
-                                               confirmation=x_maa_confirmation)
+            profile = _resolve_tool_profile(store, runner, request.profile_name)
+            if x_maa_tools_identity is not None and (not profile or x_maa_tools_identity != profile_identity(profile)):
+                raise HTTPException(status_code=409, detail="识别配置已变化，请重新载入后再启动。")
+            result = await runner.run_external(profile, call, confirmation=x_maa_confirmation)
             return {**result, "tool": tool}
         except ReviewRequired as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -701,19 +708,22 @@ def create_api_router(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    def tools_identity(name: str) -> str:
+    def tools_identity(name: str, expected: str | None = None) -> str:
         if not name:
             return ""  # Legacy, explicitly unscoped clients only.
         try:
-            return profile_identity(store.load(name))
+            return profile_identity(store.load(name, expected=expected))
+        except ProfileConflict as exc:
+            raise HTTPException(status_code=412, detail="配置版本已变化，请重新载入识别配置。") from exc
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail="找不到识别配置。") from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail="识别配置无效。") from exc
 
     @router.get("/tools/state")
-    async def get_tools_state(profile_name: str = ""):
-        identity = tools_identity(profile_name)
+    async def get_tools_state(response: Response, profile_name: str = "", if_match: str | None = Header(default=None)):
+        response.headers["Cache-Control"] = "no-store"
+        identity = tools_identity(profile_name, if_match)
         try:
             result = await asyncio.to_thread(read_tools_state, project_root, identity=identity)
         except (ValueError, OSError) as exc:

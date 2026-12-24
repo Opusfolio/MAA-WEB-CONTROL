@@ -1,0 +1,181 @@
+"""Native Web script tests. All responses are controlled by the in-memory fixture."""
+
+from pathlib import Path
+import shutil
+import subprocess
+import unittest
+
+
+BOOT = r"""
+const fs = require('node:fs'), vm = require('node:vm');
+const ctx = vm.createContext({assert:require('node:assert/strict'), window:{}, URLSearchParams,
+  document:{getElementById:()=>null, querySelector:()=>null, querySelectorAll:()=>[]}});
+for (const file of ['core/storage','core/state','views/tools/index','views/tools/recruitCalc',
+                    'views/tools/recruitReview','views/tools/records']) {
+  vm.runInContext(fs.readFileSync('web/'+file+'.js','utf8'), ctx, {filename:file});
+}
+vm.runInContext('(async()=>{'+fs.readFileSync(0, 'utf8')+'})()',ctx)
+  .catch(error=>{console.error(error);process.exitCode=1;});
+"""
+
+FIXTURE = r"""
+const pending = [];
+function api(url, options={}) {return new Promise((resolve,reject)=>pending.push({url,options,resolve,reject}));}
+function activeClientType() {return state.profile.adb.client_type;}
+const login = {account:'original'};
+state.profile = {name:'local',adb:{client_type:'Bilibili',address:'private'},tasks:[{type:'StartUp',params:login}]};
+const profileSession = {tag:'version',savedVersion:1}, profileEditVersion=1;
+Object.assign(globalThis,{api,activeClientType,profileSession,profileEditVersion});
+const ops = [{id:'a',name:'甲',level:5}, {id:'b',name:'乙',level:3}, {id:'c',name:'丙',level:4}];
+const combo = {tags:['治疗'],level:3,opers:ops};
+const data = {identity:'one',operbox:{own:[{...ops[0],own:true,potential:4}, {...ops[2],own:true,potential:6}],
+  not_own:[{...ops[1],own:false}], synced_at:'2026-11-30T16:01:00Z'},recruit:{result:[combo],tags:['治疗'],special:'治疗'}};
+const load = loadToolsStateFromServer();
+assert.equal(pending[0].options.headers['If-Match'],'version');
+pending.shift().resolve(data);await load;
+const render = () => recruitResults([combo],'Official');
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not available")
+class RecruitReviewTest(unittest.TestCase):
+    def check_js(self, script):
+        result = subprocess.run(["node", "-e", BOOT], input=FIXTURE + script, cwd=Path(__file__).resolve().parents[1],
+                                capture_output=True, encoding="utf-8", timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_shortlist_filters_complete_combinations_without_pruning_candidates(self):
+        self.check_js(r"""
+        assert.match(render(), /甲 · 潜能 4/);
+        assert.match(renderOperTabs(), /潜能 4/);
+        const original = JSON.stringify(state.profile);
+        const extra = {tags:['输出'],level:4,opers:[ops[2]]};
+        RECRUIT_REVIEW.picks.set('a','甲');
+        for (const view of ['picked','low','missing']) {
+          RECRUIT_REVIEW.view = view;
+          const text = recruitResults([combo,extra], 'Official');
+          for (const token of ['1 / 2 组','甲','乙 · 未拥有','丙 · 潜能 6','最低 3★']) assert.ok(text.includes(token));
+          assert.doesNotMatch(text,/输出/);
+        }
+        TOOLS_STATE.showPotential=false;
+        assert.match(render(), /乙/);
+        assert.doesNotMatch(render(),/潜能 4|未拥有/);
+        const many = Array.from({length:25},()=>({...combo,opers:Array.from({length:16},(_,i)=>({...ops[1],name:'候选'+i}))}));
+        assert.equal(recruitResults(many,'Official').match(/候选15/g).length,25);
+        assert.equal(JSON.stringify(state.profile),original);
+        assert.equal(pending.length,0);
+        """)
+
+    def test_malformed_missing_or_cross_client_roster_is_never_matched_by_name(self):
+        self.check_js(r"""
+        TOOLS_STATE.operOwnList.push({...ops[0],own:true,potential:2});
+        TOOLS_STATE.operOwnList[1].potential='1';
+        TOOLS_STATE.operNotOwnList[0].own=undefined;
+        assert.doesNotMatch(render(),/潜能 [124]/);
+        assert.match(render(),/甲 · 未知/);
+        assert.match(render(),/乙 · 未知/);
+        assert.match(render(),/丙 · 已拥有 · 潜能未知/);
+        assert.equal(recruitRoster('YoStarJP'),null);
+        RECRUIT_REVIEW.picks.set('a','甲');
+        assert.match(recruitResults([combo],'YoStarJP'),/无同服完整/);
+        assert.equal(RECRUIT_REVIEW.picks.size,0);
+        assert.match(recruitResults([{...combo,opers:[...ops,null]}],'Official'),/数据不完整/);
+        const invalid=loadToolsStateFromServer();
+        pending.shift().resolve({identity:'one',operbox:{own:[{...ops[0],own:true,potential:3}],synced_at:'bad'}});
+        await invalid;
+        assert.equal(recruitRoster('Official'),null);
+        assert.equal(TOOLS_STATE.recruitCombinations.length,0);
+        """)
+
+    def test_replayed_results_only_request_a_server_read_and_old_records_never_cross_accounts(self):
+        self.check_js(r"""
+        const saved={type:'maa.tools.recognition',detail:{identity:'one',tool:'recruit',saved:true}};
+        for (const identity of [undefined,'other']) handleToolEvent({...saved,detail:{...saved.detail,identity}});
+        for (const type of ['maa.tools.operbox','maa.tools.recruit_calc']) {
+          handleToolEvent({type,detail:{identity:'one',done:true,what:'result',tags:['old'],result:[combo]}});
+        }
+        assert.equal(pending.length,0);
+        const newer=handleToolEvent(saved);
+        assert.match(pending[0].url,/tools\/state/);
+        assert.ok(!pending[0].options.method);
+        pending.shift().resolve({...data,recruit:{tags:['输出'],result:[]}});await newer;
+        assert.deepEqual(TOOLS_STATE.recruitTags,['输出']);
+        assert.equal(TOOLS_STATE.recruitSpecialTag,'');
+        const failed={...saved,message:'未覆盖',detail:{...saved.detail,saved:false}};
+        handleToolEvent(failed);
+        assert.equal(TOOLS_STATE.recruitInfo,'未覆盖');
+        const older=loadExecutionRecords(), latest=loadExecutionRecords();
+        const a=pending.shift(), b=pending.shift();
+        assert.match(a.url,/profile_name=local&identity=one/);
+        b.resolve({id:2});await latest;
+        a.resolve({id:1});await older;
+        assert.equal(executionRecords.id,2);
+        const delayed = loadExecutionRecords(), late=pending.shift();
+        login.account='new';
+        assert.match(renderToolTab(), /配置来源已变化/);
+        assert.equal(recruitRoster('Official'),null);
+        handleToolEvent(saved);assert.equal(pending.length,0);
+        for (const account of ['new','original']) {
+          login.account=account;
+          const switched=loadToolsStateFromServer();
+          pending.shift().resolve({identity:account==='new'?'two':'one'});await switched;
+        }
+        late.resolve({id:3});await delayed;
+        assert.equal(executionRecords,null);
+        """)
+
+    def test_result_during_autosave_waits_for_the_new_version_then_reads_once(self):
+        self.check_js(r"""
+        globalThis.profileEditVersion=2;
+        handleToolEvent({type:'maa.tools.recognition',detail:{identity:'one',tool:'operbox',saved:true}});
+        assert.equal(pending.length,0);
+        profileSession.savedVersion=2;
+        profileSession.tag='next';
+        const read=refreshToolsIdentity();
+        const next=pending.shift();
+        assert.equal(next.options.headers['If-Match'],'next');
+        next.resolve({...data,operbox:{...data.operbox,own:[{...ops[0],own:true,potential:5}]}});
+        await read;
+        assert.match(render(),/甲 · 潜能 5/);
+        refreshToolsIdentity();
+        assert.equal(pending.length,0);
+        """)
+
+    def test_replay_uses_calculation_only_and_normalizes_translations(self):
+        self.check_js(r"""
+        const html=renderRecruitHistory([{ended_at:'2026-12-24',status:'failed',truncated:true,events:[
+          {kind:'detected',tags:['<img src=x>']}, {kind:'special',tag:'<script>'}, {kind:'confirm'},
+          {kind:'result',level:4,combinations:[{level:4,tags:['<test>']}]}, {kind:'selected',tags:['<test>']}]}]);
+        assert.doesNotMatch(html,/<img|<script|<test>/);
+        assert.match(html,/任务失败.*部分记录/);
+        assert.match(html,/尝试点选/);
+        assert.match(html,/不代表招募成功/);
+        assert.equal(recruitReplayButton([]),'');
+        state.profile.adb.client_type='YoStarEN';
+        toolsScope=currentToolsScope();
+        editRecruitReview({dataset:{recReplay:'["Healing"]'}});
+        assert.equal(TOOLS_STATE.tab,9);
+        const q=pending.shift();
+        assert.equal(q.url,'/api/tools/recruit/calculate');
+        assert.deepEqual(JSON.parse(q.options.body),{client_type:'YoStarEN',tags:['Healing'],nine_hours:true});
+        q.resolve({tags:[{value:'治疗',label:'Healing'}],selected:['治疗'],combinations:[combo],pool_size:3});
+        await Promise.resolve();
+        assert.match(renderRecruitCalcPicker(),/data-rc-tag="治疗" checked/);
+        assert.equal(pending.length,0);
+        """)
+
+    def test_tool_time_is_bounded_and_identity_is_sent_on_live_action_only(self):
+        self.check_js(r"""
+        updateRecruitTime('4-h','8');updateRecruitTime('4-m','59');
+        assert.equal(buildRecruitCalcParams().recruitment_time['4'],530);
+        updateRecruitTime('4-h','9');
+        assert.equal(buildRecruitCalcParams().recruitment_time['4'],540);
+        assert.deepEqual(buildRecruitCalcParams().confirm,[-1]);
+        TOOLS_STATE.recruitInfo='正在识别……';
+        fireToolBackend('startRecruit');
+        const q=pending.shift();
+        assert.equal(q.options.headers['X-MAA-Tools-Identity'],'one');
+        handleToolEvent({type:'maa.tools.recognition',message:'未覆盖',detail:{identity:'one',tool:'recruit',saved:false}});
+        q.resolve({ok:true});await Promise.resolve();
+        assert.equal(TOOLS_STATE.recruitInfo,'未覆盖');
+        """)

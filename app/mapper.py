@@ -16,6 +16,7 @@ from .models import AppendCall, Profile, TaskDefinition
 from .options import (EXCLUDED_DROP_IDS, activity_medicine_days,
                       fight_series_max, stage_availability)
 from .queue_rules import UNLIMITED_TASK_TIMES, game_day
+from .recruit_policy import recruit_params
 from .resource_paths import normalize_client_type, resolve_maa_root
 from .inventory import CORE_UNLIMITED_TIMES
 
@@ -288,7 +289,10 @@ def _single_append_call(
     elif task.type == "StartUp":
         _map_startup(params)
     elif task.type == "Recruit":
-        _map_recruit(params)
+        try:
+            params = recruit_params(params)
+        except ValueError as exc:
+            raise TaskMappingError(str(exc)) from exc
     elif task.type == "Infrast":
         _map_infrast(params)
     elif task.type == "Mall":
@@ -545,51 +549,6 @@ def _map_fight_reporting(params: dict[str, Any]) -> None:
         params["use_remaining_sanity_stage"] = bool(params.get("use_remaining_sanity_stage", False))
     if "remaining_sanity_stage" in params:
         params["remaining_sanity_stage"] = _normalize_stage_str(str(params.get("remaining_sanity_stage", "")))
-
-
-def _map_recruit(params: dict[str, Any]) -> None:
-    select = _recruit_levels_from_list(params.get("select"))
-    confirm = _recruit_levels_from_list(params.get("confirm"))
-    # 旧字段 reserve_level_1 与 skip_robot 是同一个语义（原版 NotChooseLevel1）。
-    legacy_reserve = params.pop("reserve_level_1", None)
-    skip_robot = bool(params.get("skip_robot", True if legacy_reserve is None else legacy_reserve))
-    if confirm is None:
-        confirm = _recruit_confirm_levels(params)
-    if select is None:
-        # 原版只把 4/5 星加进 SelectList（RecruitSettingsUserControlModel.cs:298-308），
-        # 3 星只确认不主动点选。
-        select = [level for level in confirm if level in RECRUIT_SELECTABLE_LEVELS]
-    preserve = params.get("preserve_tags", ["支援机械"] if skip_robot else [])
-    params["preserve_tags"] = _normalize_string_list(preserve)
-    params.pop("skip_robot", None)
-    params["level3_recruitment_permit_reserve"] = _require_int(
-        params.get("level3_recruitment_permit_reserve", 0), 0, 99999, "三星招聘许可保留数量"
-    )
-    params["select"] = select
-    params["confirm"] = confirm
-    params["first_tags"] = _split_tags(params.get("extra_tags", params.get("first_tags", [])))
-    params["extra_tags_mode"] = int(params.get("extra_tags_mode", 0))
-    params["times"] = int(params.get("max_times", params.get("times", 0)))
-    params["set_time"] = bool(params.get("set_time", True))
-    params["expedite"] = bool(params.get("expedite", params.get("auto_expedited", False)))
-    params["expedite_times"] = int(params.get("expedite_times", params.get("times", params["times"])))
-    params["refresh"] = bool(params.get("refresh", False))
-    # 关闭刷新必须覆盖旧配置残留的“无许可时继续刷新”。
-    params["force_refresh"] = params["refresh"] and bool(params.get("force_refresh", True))
-    if "server" in params:
-        params["server"] = str(params.get("server", "CN"))
-    if "report_to_penguin" in params:
-        params["report_to_penguin"] = bool(params.get("report_to_penguin", False))
-    if "penguin_id" in params:
-        params["penguin_id"] = str(params.get("penguin_id", ""))
-    if "report_to_yituliu" in params:
-        params["report_to_yituliu"] = bool(params.get("report_to_yituliu", False))
-    if "yituliu_id" in params:
-        params["yituliu_id"] = str(params.get("yituliu_id", ""))
-    params["recruitment_time"] = {
-        str(level): _recruitment_minutes(params.get(f"time{level}", "09:00"))
-        for level in (3, 4, 5, 6)
-    }
 
 
 def _map_infrast(params: dict[str, Any]) -> None:
@@ -1061,19 +1020,6 @@ def _normalize_threshold(value: Any) -> float:
     return threshold / 100 if threshold > 1 else threshold
 
 
-RECRUIT_SELECTABLE_LEVELS = {4, 5, 6}
-
-
-def _recruit_confirm_levels(params: dict[str, Any]) -> list[int]:
-    return [level for level in (6, 5, 4, 3) if params.get(f"confirm_{level}", False)]
-
-
-def _recruit_levels_from_list(value: Any) -> list[int] | None:
-    if not isinstance(value, list):
-        return None
-    return [_int_or_default(item, 0) for item in value if str(item).isdigit()]
-
-
 def _normalize_int_choice(value: Any) -> Any:
     if isinstance(value, int):
         return value
@@ -1126,20 +1072,6 @@ def _split_tags(value: Any) -> list[str]:
         return []
     normalized = value.replace("；", ";").replace("，", ";").replace(",", ";")
     return [part.strip() for part in normalized.split(";") if part.strip()]
-
-
-def _recruitment_minutes(value: Any) -> int:
-    text = str(value or "09:00")
-    if ":" in text:
-        hours, minutes = text.split(":", 1)
-        try:
-            return int(hours) * 60 + int(minutes)
-        except ValueError:
-            return 540
-    try:
-        return int(text)
-    except ValueError:
-        return 540
 
 
 def _medicine_expire_days(params: dict[str, Any]) -> int:

@@ -176,7 +176,9 @@ function mockApi(url, request) {
           status:['ready','skipped','conditional'][i%3],detail:'只读候选 · ' + task.type}))};
     }
     if (query === 'tools/recruit/calculate' && request.method === 'POST') {
-      const {tags:selected} = JSON.parse(request.postData);
+      const {tags:selected,client_type} = JSON.parse(request.postData);
+      assert.equal(client_type,'Official');
+      if (selected.length) assert.deepEqual(selected,['治疗']);
       return {tags:[{value:'治疗',label:'治疗'}], pool_size:1, selected,
         combinations:selected.length ? [{tags:selected,level:4,opers:[{id:'tester',name:'模拟干员',level:4}]}] : []};
     }
@@ -197,6 +199,13 @@ function mockApi(url, request) {
     assert.ok(!headers['x-maa-start-token'] && !headers['x-maa-confirmation']);
     return {item_id:'30011',count:31,scanned:'2026-12-23T01:01:01+00:00'};
   }
+  if (query==='execution/state') {
+    assert.equal(url.searchParams.get('identity'), 'simulation');
+    assert.equal(url.searchParams.get('profile_name'), 'offline');
+    return {recruit_receipts:[{status:'completed',ended_at:'2026-12-24T12:00:00+08:00',events:[
+      {kind:'detected',tags:['治疗']},{kind:'result',level:4,combinations:[{level:4,tags:['治疗']}]},
+      {kind:'selected',tags:['治疗']},{kind:'confirm'}]}]};
+  }
   const data = {
     access:{enabled:false}, profiles:{profiles:['offline',...imported.keys()],
       display_names:{offline:fixture.display_name,...Object.fromEntries(imported)}}, 'profiles/offline':fixture,
@@ -206,10 +215,15 @@ function mockApi(url, request) {
       {slot_index:2,status:'expired',profile_name:'offline',scheduled_at:'2026-12-22 07:00',message:'未补跑'}
     ], scheduler:schedule,
     'post-action':{type:'none'}, 'runner/config':{task_timeout_minutes:0},
-    'tools/state':{identity:'simulation',depot:{items:[{itemId:'30011',itemName:'源岩',count:23}],
+    'tools/state':{identity:'simulation',
+      operbox:{own:[{id:'tester',own:true,potential:4,name:'模拟干员'}],not_own:[{id:'other',own:false,name:'模拟另一位'}],synced_at:'2026-12-23'},
+      recruit:{tags:['治疗'],synced_at:'2026-12-23',result:[{tags:['治疗'],level:3,opers:[
+        {id:'tester',level:4,name:'模拟干员'},{id:'other',level:3,name:'模拟另一位'}]}]},
+      depot:{items:[{itemId:'30011',itemName:'源岩',count:23}],
       synced_at:'2026-01-02',previous:{items:[{itemId:'30011',itemName:'源岩',count:19}],synced_at:'2026-01-01'}}},
     version:{web_version:'test',core_version:'offline',resource_version:'offline',update:{rollback:{rollback_available:false}}},
-    options:{}, capabilities:{}, 'update/config':{}, adapter:{}, inference:{}, remote:{}, notifications:{}, 'execution/state':{}
+    options:{recruit:{tags:[{value:'治疗',label:'治疗'},{value:'支援机械',label:'支援机械'}]}},
+    capabilities:{}, 'update/config':{}, adapter:{}, inference:{}, remote:{}, notifications:{}
   };
   if (!(query in data)) throw Error('Unmocked API: ' + query);
   return data[query];
@@ -429,7 +443,32 @@ async function exercise() {
   for (let i=0;i<10;i++) {
     click(`[data-tools-tab="${i}"]`);
     await inspect('tools-' + i);
+    if (i===0) {
+      const results = () => document.querySelector('[data-rec-results]').textContent;
+      if (!results().includes('潜能 4') || !results().includes('未拥有')) throw Error('Recognition did not match roster');
+      click('[data-rec-pick="tester"]');
+      const filter = document.querySelector('[data-rec-view]');
+      filter.value='picked';filter.dispatchEvent(new Event('change',{bubbles:true}));
+      if (!results().includes('模拟另一位') || !results().includes('最低 3★')) throw Error('Recruit floor changed with shortlist');
+      click('[data-tools-field="showPotential"]');
+      if (results().includes('潜能 4') || !results().includes('模拟另一位')) throw Error('Potential toggle filtered candidates');
+      click('[data-tools-field="showPotential"]');
+      await inspect('recruit roster');
+    }
     if (i===2 && !document.querySelector('.toolsContent').textContent.includes('+4')) throw Error('Missing saved depot diff');
+    if (i===6) {
+      await until(()=>document.querySelector('.recruitHistory summary'));
+      click('.recruitHistory summary');
+      if (!document.querySelector('.recruitHistory').textContent.includes('尝试点选')) throw Error('Missing selection receipt');
+      await inspect('recruit receipts');
+      click('.recruitHistory [data-rec-replay]');
+      await until(()=>document.querySelector('[data-rc-results]')?.textContent.includes('潜能 4'));
+      if (!document.querySelector('[data-rc-tag]').checked || !document.querySelector('[data-rec-clear]')) throw Error('Recruit replay lost tag or shortlist');
+      click('[data-rec-clear]');
+      await inspect('recalculate by tags');
+      click('[data-rc-action="clear"]');
+      await until(()=>!RECRUIT_CALC.loading);
+    }
     if (i===9) {
       await until(()=>document.querySelector('[data-rc-tag]'));
       click('[data-rc-tag]');
@@ -704,6 +743,30 @@ async function exercise() {
   click(stageAction('fallback'));
   if (JSON.stringify(selectedFight().stage_plan)!=='["1-7",""]') throw Error('Stage fallback was duplicated');
   await inspect('stage candidates');
+  click('[data-task-select="1"]');
+  click('[data-setting-mode="general"]');
+  if (document.querySelector('#recruitZeroWarning').hidden) throw Error('Old zero count hidden');
+  click('#auto_expedited');
+  if (document.querySelector('#recruitExpediteWarning').hidden) throw Error('No expedite warning');
+  click('#auto_expedited');
+  click('[data-setting-mode="advanced"]');
+  if (!document.querySelector('#confirm_6').disabled || !document.querySelector('#paramPermitReserve').disabled) throw Error('Recruit advanced initial state');
+  click('#confirm_3');
+  click('#confirm_4');
+  if (!document.querySelector('#select_4').checked || document.querySelector('#select_3').checked) throw Error('Implicit star selection lost');
+  setValue(document.querySelector('#paramPermitReserve'),'9');
+  setValue(document.querySelector('#time4'),'530');
+  click('#recruitFirstPicker summary');
+  click('[data-recruit-action="first"][data-tag="治疗"]');
+  click('#recruitPreservePicker summary');
+  click('[data-recruit-action="preserve"][data-tag="治疗"]');
+  const hr = state.profile.tasks[1].params;
+  if (hr.time4!=='08:50' || hr.extra_tags!=='治疗' || hr.preserve_tags.join(',')!=='支援机械,治疗' || hr.level3_recruitment_permit_reserve!==9) throw Error('Recruit tag, reserve or timer mismatch');
+  await inspect('recruit quick picks');
+  click('[data-recruit-action="clear-first"]');
+  click('#confirm_3');
+  if (state.profile.tasks[1].params.extra_tags || !document.querySelector('#paramPermitReserve').disabled || document.querySelector('#paramPermitReserve').value!=='9') throw Error('Disabled permit count lost');
+  await inspect('recruit disabled values');
   cancelProfileTimers();
   if (profileSession.pending) await profileSession.pending;
   state.profile=JSON.parse(beforeSwitch);

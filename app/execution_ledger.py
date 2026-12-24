@@ -13,10 +13,12 @@ from .events import EventBus
 from .fight_targets import FightReceipts, StockReading, read_stock
 from .infrast_plans import InfrastPlan
 from .queue_rules import game_day, mall_params, selected_plan, userdata_due
+from .recruit_receipts import RecruitReceipts, daily_recruit, read_receipts
+from .recruit_recognition import RecognitionResult
 from .resource_paths import normalize_client_type, resolve_maa_root
 from .startup_policy import configured_account
 from .storage import _replace_with_retry
-from .tools_state import record_depot
+from .tools_state import record_depot, record_recognition
 
 if TYPE_CHECKING:
     from .models import AppendCall, EventRecord, Profile
@@ -49,6 +51,9 @@ class ExecutionLedger:
                 loaded = json.loads(path.read_text(encoding="utf-8"))
                 if not isinstance(loaded, dict) or not isinstance(loaded.get("profiles"), dict):
                     raise ValueError("invalid ledger")
+                for record in loaded["profiles"].values():
+                    if isinstance(record, dict) and "recruit_receipts" in record:
+                        record["recruit_receipts"] = read_receipts(record["recruit_receipts"])
                 self._data = loaded
             except (OSError, ValueError, TypeError):
                 self.available = False
@@ -64,6 +69,9 @@ class ExecutionLedger:
         self._rotations: dict[int, InfrastPlan] = {}
         self._pending_fights: dict[int, dict[str, Any]] = {}
         self._fight_receipts = FightReceipts()
+        self._recruits = RecruitReceipts()
+        self._recognition: RecognitionResult | None = None
+        self._pending_rosters: set[str] = set()
         self._sessions: dict[int, dict[str, Any]] = {}
         self._error: str | None = None
         self._switch_task: str | None = None
@@ -82,6 +90,8 @@ class ExecutionLedger:
         self._rotations.clear()
         self._pending_fights.clear()
         self._fight_receipts = FightReceipts()
+        self._recruits = RecruitReceipts()
+        self._discard_recognition()
         self._sessions.clear()
         self._error = None
         self._switch_task = (next(t.id for t in profile.tasks if t.type == "StartUp")
@@ -92,7 +102,9 @@ class ExecutionLedger:
     def end(self) -> None:
         self.account_verified = False
         self._profile = None
+        self._discard_recognition()
         self._bindings.clear()
+        self._recruits.reset_batch()
         self._depot_pending.clear()
         self._prepared_plans.clear()
         self._rotations.clear()
@@ -103,6 +115,8 @@ class ExecutionLedger:
             # No delayed receipt or pre-bound work may cross attempt boundaries.
             self._bindings.clear()
             self._started.clear()
+            self._recruits.reset_batch()
+            self._discard_recognition()
             self._succeeded.pop(self._switch_task, None)
             if call.task_id != self._switch_task:
                 raise RuntimeError("唤醒编号与账本来源不一致。")
@@ -111,6 +125,8 @@ class ExecutionLedger:
             self._bindings.pop(core_id, None)
             return
         self._bindings[core_id] = call.model_copy(deep=True)
+        if call.type != "StartUp" or self._switch_task is None:
+            self._recruits.bind(core_id, call.params.get("enable", True) is not False)
         if call.type == "Fight" and call.params.get("enable", True) is not False:
             self._fight_receipts.expect(core_id)
         self._started.discard(core_id)
@@ -125,6 +141,43 @@ class ExecutionLedger:
                 filename, plan = prepared
                 if call.params.get("filename") == filename and call.params.get("plan_index") == plan.index:
                     self._rotations[core_id] = plan
+
+    def dispatch_recruit_batch(self, *, tags: set[str] | None = None) -> None:
+        """Release only the newly bound queue immediately before native start."""
+        self._recruits.dispatch(tags)
+
+    def dispatch_recognition(self, core_id: int) -> None:
+        # Explicitly armed only for a single external tool, never daily or nested calls.
+        call = self._bindings.get(core_id)
+        if not call or len(self._bindings) != 1 or not self.account_verified or core_id in self._started:
+            return
+        if ((call.type == "Recruit" and call.task_id == "tool-recruit_calc" and call.params.get("confirm") == [-1])
+                or (call.type == "OperBox" and call.task_id == "tool-operbox")):
+            self._recognition = RecognitionResult(core_id, call.type)
+
+    def _discard_recognition(self) -> None:
+        self._recognition = None
+        self._pending_rosters.clear()
+
+    def finish_recognition(self, status: str) -> dict | None:
+        recognition, self._recognition = self._recognition, None
+        pending, self._pending_rosters = self._pending_rosters, set()
+        if recognition is None or self._profile is None:
+            return None
+        identity = profile_identity(self._profile)
+        info = {"identity": identity, "tool": recognition.key, "saved": False}
+        result = recognition.finish(status == "Completed" and self.account_verified and not self._error)
+        if result and self._tools_root is not None:
+            try:
+                record_recognition(self._tools_root, identity, recognition.key, result, self._now().isoformat())
+                info["saved"] = True
+                # A successful, durable latest roster satisfies prior complete scans
+                # in this batch. No interval advance on storage or native failure.
+                if recognition.key == "operbox":
+                    self._succeeded.update(dict.fromkeys(pending, True))
+            except (OSError, ValueError, TypeError, RecursionError):
+                info["write_failed"] = True
+        return info
 
     def snapshot(self, profile: Profile) -> dict[str, Any]:
         return deepcopy(self._data["profiles"].get(profile_identity(profile), {}))
@@ -221,7 +274,15 @@ class ExecutionLedger:
             _replace_with_retry(tmp, self.path)
 
     def _on_event(self, event: EventRecord) -> None:
-        if event.type != "maa.callback" or self._profile is None:
+        if self._profile is None:
+            return
+        if event.type in ("runner.appending", "runner.failed", "runner.stopped", "runner.timeout"):
+            self._recruits.reset_batch()
+            self._discard_recognition()
+        if event.type == "runner.stopping":
+            self._recruits.stopping = True
+            self._discard_recognition()
+        if event.type != "maa.callback" or not isinstance(event.detail, dict):
             return
         try:
             self._consume(event.detail)
@@ -232,6 +293,13 @@ class ExecutionLedger:
 
     def _consume(self, raw: dict[str, Any]) -> None:
         outer = raw.get("details")
+        message = raw.get("message")
+        if type(message) is int and (message in (0, 1, 3, 5)
+                                     or message == 2 and isinstance(outer, dict)
+                                     and outer.get("what") in ("Disconnect", "ResolutionChanged")):
+            self._recruits.reset_batch()
+            if message != 3:  # AllTasksCompleted is normal queue drainage, not a failure.
+                self._discard_recognition()
         if not isinstance(outer, dict):
             return
         core_id = outer.get("taskid")
@@ -248,10 +316,26 @@ class ExecutionLedger:
                 return
         if call.type in ("Mall", "Infrast") and outer.get("taskchain", call.type) != call.type:
             return
-        message = raw.get("message")
+        matches = outer.get("taskchain") == call.type
+        admitted = self._recruits.admit(core_id, message, matches)
+        if call.type == "OperBox":
+            # UserDataUpdate expands to independent Depot and OperBox chains. The
+            # last dispatched roster in a successful batch is the one to display.
+            if message == 10001 and admitted and self.account_verified:
+                self._recognition = RecognitionResult(core_id, call.type)
+            if not matches or not self._recognition or self._recognition.core_id != core_id:
+                return
+        if self._recognition:
+            self._recognition.observe(message, outer)
         detail = outer.get("details", {})
         if not isinstance(detail, dict):
+            if call.type in ("Recruit", "OperBox"):
+                return  # Invalid optional evidence must not invalidate unrelated inventory.
             raise ValueError("核心回调 details 必须为对象")
+        recruit = call.type == "Recruit" and daily_recruit(call.task_id, call.params)
+        if call.type == "Recruit" and (not matches or type(message) is not int
+                                       or recruit and not (admitted and self.account_verified)):
+            return
         if raw.get("message") == 10001:
             self._started.add(core_id)
         if core_id not in self._started:
@@ -259,6 +343,8 @@ class ExecutionLedger:
         what = outer.get("what", "")
         state = self._state()
         changed = False
+        if recruit:
+            changed = self._recruits.record(message, outer, detail, self._now(), state)
         if call.type == "StartUp" and call.params.get("enable", True) is True:
             if message == 10001:
                 self.account_verified = False
@@ -341,6 +427,10 @@ class ExecutionLedger:
                 state.setdefault("infrast", {}).setdefault(call.task_id, {})[plan.filename] = plan.next_index
                 changed = True
             self._succeeded[call.task_id] = message == 10002 and (call.type != "Depot" or core_id in self._complete_depots)
+            if call.type == "OperBox":
+                self._succeeded[call.task_id] = False
+                if self._recognition and self._recognition.finish(message == 10002):
+                    self._pending_rosters.add(call.task_id)
             if call.task_id == self._switch_task:
                 self._succeeded[call.task_id] = self.account_verified
             # Terminal events close this binding: no late subtask or duplicate

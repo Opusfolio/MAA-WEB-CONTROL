@@ -91,7 +91,17 @@ class ManualFormUiTest(unittest.TestCase):
             assert.equal(form.field(3,'medicine'),null);
             assert.equal(form.field(4,'natural'),null);
             assert.ok(form.field(2,'times').disabled);
-            assert.match(form.markup,/计划次数不是加急许可消耗的硬上限/);
+            assert.match(form.markup,/核心不限制加急许可用量/);
+            assert.match(form.markup,/<select data-manual-field="expedite_times">/);
+            const old=build({...initial,overrides:[{id:'recruit',expedite_times:'0'}]});
+            assert.match(old.markup, /value="0" selected>仅本次关闭<\/option><option value="1">仅本次开启/);
+            for (const value of [0,1,42]) {
+              const draft={...initial,overrides:[{id:'recruit',expedite_times:value}]};
+              const restored=build(draft);
+              assert.deepEqual(readManualForm(restored),draft);
+              assert.equal(restored.rows[4].querySelector('[data-manual-summary]').textContent,
+                           value ? '自动加急 开启':'自动加急 关闭');
+            }
             assert.match(form.markup,/源石会消耗付费资源/);
             assert.equal((form.markup.match(/<details>/g)||[]).length,4);
             form.field(2,'enabled').value = 'run';

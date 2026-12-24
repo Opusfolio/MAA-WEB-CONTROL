@@ -1,8 +1,8 @@
-const TOOL_TABS = ["公招识别", "干员识别", "仓库识别", "牛牛抽卡", "牛牛监控", "小游戏", "作战日报与培养", "合成与升潜", "像素画", "公招计算"];
+const TOOL_TABS = ["公招识别", "干员识别", "仓库识别", "牛牛抽卡", "牛牛监控", "小游戏", "作战与公招记录", "合成与升潜", "像素画", "公招计算"];
 
 const TOOL_TEXT = {
   recruitTip: "小提示: 和主界面的自动公招是两个独立的功能，请手动打开游戏公招 Tags 界面后使用~",
-  showPotential: "显示干员潜能（4/5/6★ Tags）",
+  showPotential: "显示干员潜能与持有状态",
   showPotentialTip: "请使用 ｢干员识别｣ 获取干员信息。",
   operTip: "特别关注会影响干员识别准确率，如有特别关注干员识别错误请自行判断。",
   depotTip: "该功能尚处于测试阶段，请检查结果是否准确再行使用。若有误，欢迎打包 debug/depot 文件夹后向我们提交 issue ~",
@@ -128,7 +128,7 @@ function restoreToolsState() {
     restored.times = { 3: ["09", "00"], 4: ["09", "00"], 5: ["09", "00"] };
     [3, 4, 5].forEach((level) => {
       if (Array.isArray(parsed.times[level]) && parsed.times[level].length >= 2) {
-        restored.times[level] = [String(parsed.times[level][0]), String(parsed.times[level][1])];
+        restored.times[level] = normalizeRecruitTime(...parsed.times[level].slice(0, 2));
       }
     });
   }
@@ -173,6 +173,9 @@ function toolTabButton(label, index) {
 }
 
 function renderToolTab() {
+  if ([0, 1, 2, 6].includes(TOOLS_STATE.tab) && toolsScope && toolsScope !== currentToolsScope()) {
+    return emptyResult("配置来源已变化。请确认已经保存并重新载入配置。");
+  }
   if (TOOLS_STATE.tab === 6) return renderExecutionRecords();
   if (TOOLS_STATE.tab === 7) return renderModernTools();
   if (TOOLS_STATE.tab === 8) return renderPixelPaint();
@@ -197,6 +200,12 @@ function renderRecruitTool() {
     <div class="toolsGrid recruitTool">
       <div class="toolsScroll">
         <p class="toolsInfo recruitInfo">${escapeHtml(TOOLS_STATE.recruitInfo)}</p>
+        <div class="comboHead">
+          <button type="button" data-tools-tab="9">离线公招计算</button>
+          <button type="button" data-tools-tab="6">自动公招回执</button>
+          ${hasTags ? recruitReplayButton(TOOLS_STATE.recruitTags) : ""}
+        </div>
+        <p class="toolsInfo">开始识别会操作游戏，可按勾选项点标签、设时限，不自动确认招募。只看组合请选择离线计算。</p>
         ${tagsSection}
         ${renderRecruitCombinations()}
         ${!hasTags && !TOOLS_STATE.recruitCombinations.length ? emptyResult("还没有识别结果，打开游戏公招界面后点「开始识别」。") : ""}
@@ -220,15 +229,8 @@ function renderRecruitTool() {
 function renderRecruitCombinations() {
   const combos = TOOLS_STATE.recruitCombinations;
   if (!combos.length) return "";
-  return `<div class="recruitCombos">${combos.slice(0, 8).map((combo) => {
-    const opers = Array.isArray(combo.opers) ? combo.opers : [];
-    const shown = TOOLS_STATE.showPotential ? opers : opers.filter((oper) => (oper.level || 0) >= 4);
-    const operText = shown.slice(0, 12).map((oper) => `<span class="comboOper lv${oper.level || 0}">${escapeHtml(typeof operatorDisplayName === "function" ? operatorDisplayName(oper.name || "") : oper.name || "")}</span>`).join("");
-    return `<div class="recruitCombo">
-      <div class="comboHead"><strong class="comboLevel lv${combo.level || 0}">${combo.level || 0}★</strong>${(combo.tags || []).map((tag) => `<span class="recruitTag">${escapeHtml(tag)}</span>`).join("")}</div>
-      <div class="comboOpers">${operText || '<span class="comboEmpty">无</span>'}</div>
-    </div>`;
-  }).join("")}</div>`;
+  return `<p class="toolsInfo">核心按 9 小时估算星级，原始候选含其他时长的 1、2 星。标签可能脱落，不保证获得。</p>
+    <div data-rec-results>${recruitResults(combos, recruitProfileClient())}</div>`;
 }
 
 function renderRecruitLevel(level) {
@@ -278,7 +280,8 @@ function renderOperTabs() {
     const star = "★".repeat(Math.max(0, Math.min(6, Number(op.rarity) || 0)));
     const elite = op.elite != null ? `精${op.elite}` : "";
     const lv = op.level != null ? `Lv${op.level}` : "";
-    return `<div class="operRow"><span class="operName">${escapeHtml(typeof operatorDisplayName === "function" ? operatorDisplayName(op.name || "") : op.name || "")}</span><span class="operMeta">${escapeHtml([star, elite, lv].filter(Boolean).join(" "))}</span></div>`;
+    const potential = Number.isInteger(op.potential) && op.potential >= 1 && op.potential <= 6 ? `潜能 ${op.potential}` : "";
+    return `<div class="operRow"><span class="operName">${escapeHtml(typeof operatorDisplayName === "function" ? operatorDisplayName(op.name || "") : op.name || "")}</span><span class="operMeta">${escapeHtml([star, elite, lv, potential].filter(Boolean).join(" "))}</span></div>`;
   }).join("");
   const overflow = list.length > 200 ? `<p class="overflowNote">...仅显示前 200 项，共 ${list.length} 项</p>` : "";
   return `
@@ -385,6 +388,8 @@ function renderSecretFrontOptions() {
 }
 
 function onToolsClick(event) {
+  const review = event.target.closest("[data-rec-pick], [data-rec-clear], [data-rec-replay]");
+  if (review) return editRecruitReview(review);
   const modern = event.target.closest("[data-modern-tool]");
   if (modern) {
     runModernTool(modern.dataset.modernTool).catch(showError);
@@ -422,6 +427,16 @@ function onToolsClick(event) {
 }
 
 function onToolsChange(event) {
+  if (event.target.dataset.recView !== undefined) return changeRecruitFilter(event.target);
+  if (event.target.dataset.toolsTime) {
+    updateRecruitTime(event.target.dataset.toolsTime, event.target.value);
+    persistToolsState();
+    const level = event.target.dataset.toolsTime.split("-")[0];
+    for (const [index, part] of ["h", "m"].entries()) {
+      document.querySelector(`[data-tools-time="${level}-${part}"]`).value = TOOLS_STATE.times[level][index];
+    }
+    return;
+  }
   if (event.target.dataset.strongholdField) {
     updateStrongholdField(event.target);
     return;
@@ -490,6 +505,10 @@ function runToolsAction(action, payload = {}) {
 
 function runToolAction(action) {
   if (toolActionRequiresBackend(action) && toolsUnavailable()) return;
+  if (["startRecruit", "startOper", "startDepot"].includes(action) && !toolsReady()) {
+    showNotice("识别配置尚未就绪，请先保存并核对配置。", "warning");
+    return;
+  }
   if (action === "startRecruit") {
     TOOLS_STATE.recruitInfo = "正在识别……";
     TOOLS_STATE.recruitTags = [];
@@ -549,12 +568,16 @@ function toolsUnavailable(id = "tools") {
   return feature.reason || "后端能力尚未接入。";
 }
 
+function normalizeRecruitTime(hours, minutes) {
+  const h = clampInt(hours, 1, 9);
+  const m = h === 9 ? 0 : Math.floor(clampInt(minutes, 0, 50) / 10) * 10;
+  return [h, m].map(n => String(n).padStart(2, "0"));
+}
+
 function updateRecruitTime(token, value) {
   const [level, part] = token.split("-");
-  const index = part === "h" ? 0 : 1;
-  const max = part === "h" ? 9 : 50;
-  const normalized = clampInt(value, part === "h" ? 1 : 0, max);
-  TOOLS_STATE.times[level][index] = String(part === "m" ? Math.floor(normalized / 10) * 10 : normalized).padStart(2, "0");
+  const [h, m] = TOOLS_STATE.times[level];
+  TOOLS_STATE.times[level] = normalizeRecruitTime(part === "h" ? value : h, part === "m" ? value : m);
 }
 
 function toolCheck(field, label, value) {
@@ -640,20 +663,25 @@ function buildRecruitCalcParams() {
     recruitmentTime[String(l)] = parseInt(h, 10) * 60 + parseInt(m, 10);
   });
   recruitmentTime["6"] = 540;
-  return { select, confirm: [], times: 0, set_time: TOOLS_STATE.autoTime, recruitment_time: recruitmentTime };
+  return { select, confirm: [-1], times: 0, set_time: TOOLS_STATE.autoTime, recruitment_time: recruitmentTime };
 }
 
 function fireToolBackend(action) {
   const toolName = TOOL_BACKEND_MAP[action];
   if (!toolName || typeof api !== "function") return;
+  const scope = currentToolsScope();
+  const request = ++toolsActionId;
+  const scoped = ["startRecruit", "startOper", "startDepot"].includes(action);
   const params = action === "startRecruit" ? buildRecruitCalcParams() : {};
   api("/api/tools/run", {
     method: "POST",
+    headers: scoped ? {"X-MAA-Tools-Identity": toolsIdentity} : {},
     body: JSON.stringify({ tool: toolName, params, profile_name: state.profile?.name || "" })
   }).then((result) => {
+    if (currentToolsScope() !== scope || request !== toolsActionId) return;
     if (result.ok) {
-      if (action === "startRecruit") TOOLS_STATE.recruitInfo = "识别请求已发送，等待结果……";
-      if (action === "startOper") TOOLS_STATE.operInfo = "识别请求已发送，等待结果……";
+      if (action === "startRecruit" && TOOLS_STATE.recruitInfo === "正在识别……") TOOLS_STATE.recruitInfo = "识别请求已发送，等待结果……";
+      if (action === "startOper" && TOOLS_STATE.operInfo === "正在识别……") TOOLS_STATE.operInfo = "识别请求已发送，等待结果……";
       if (action === "startDepot") TOOLS_STATE.depotInfo = "识别请求已发送，等待结果……";
     } else {
       const msg = result.message || "请求失败";
@@ -664,6 +692,7 @@ function fireToolBackend(action) {
     }
     renderToolsView();
   }).catch((error) => {
+    if (currentToolsScope() !== scope || request !== toolsActionId) return;
     const msg = error.message || "请求失败";
     if (action === "startRecruit") TOOLS_STATE.recruitInfo = msg;
     if (action === "startOper") TOOLS_STATE.operInfo = msg;
@@ -681,17 +710,24 @@ function onToolsChainEvent(type, stamp) {
 }
 
 let toolsReadId = 0;
+let toolsActionId = 0;
 let toolsScope = "";
 let toolsIdentity = "";
+let toolsReloadAfterSave = false;
 
 function currentToolsScope() {
   const p = state.profile;
   const startup = p?.tasks?.find(task => task.type === "StartUp")?.params;
-  return JSON.stringify([p?.name, p?.adb?.address, p?.adb?.client_type, startup?.account_name ?? startup?.account]);
+  return JSON.stringify([p?.name, p?.adb?.address, p?.adb?.client_type, startup?.account_name ?? startup?.account, startup?.client_type]);
+}
+
+function toolsReady() {
+  return Boolean(toolsIdentity && currentToolsScope() === toolsScope &&
+    (typeof profileSession === "undefined" || !profileSession?.conflict));
 }
 
 function refreshToolsIdentity() {
-  if (currentToolsScope() !== toolsScope) loadToolsStateFromServer();
+  if (!toolsReady() || toolsReloadAfterSave) return loadToolsStateFromServer();
 }
 
 async function loadToolsStateFromServer() {
@@ -699,6 +735,9 @@ async function loadToolsStateFromServer() {
   const request = ++toolsReadId;
   const scope = currentToolsScope();
   if (scope !== toolsScope) {
+    ++toolsActionId;
+    if (typeof resetRecruitReview === "function") resetRecruitReview();
+    if (typeof resetExecutionRecords === "function") resetExecutionRecords();
     toolsScope = scope;
     toolsIdentity = "";
     Object.assign(TOOLS_STATE, {
@@ -708,8 +747,12 @@ async function loadToolsStateFromServer() {
     });
   }
   if (!state.profile?.name) return;
+  const session = typeof profileSession === "undefined" ? null : profileSession;
+  toolsReloadAfterSave = Boolean(session && session.savedVersion !== profileEditVersion);
+  if (toolsReloadAfterSave || session?.conflict) return;
   try {
-    const data = await api(`/api/tools/state?profile_name=${encodeURIComponent(state.profile.name)}`);
+    const headers = session?.tag ? {"If-Match":session.tag} : {};
+    const data = await api(`/api/tools/state?profile_name=${encodeURIComponent(state.profile.name)}`, {headers});
     if (request !== toolsReadId || scope !== currentToolsScope() || !data?.identity) return;
     toolsIdentity = data.identity;
     TOOLS_STATE.depotSnapshot = data.depot || null;
@@ -721,16 +764,23 @@ async function loadToolsStateFromServer() {
       TOOLS_STATE.depotSyncTime = data.depot.synced_at || "";
       if (TOOLS_STATE.depotItems.length) TOOLS_STATE.depotInfo = `已加载上次识别结果，共 ${TOOLS_STATE.depotItems.length} 种物品`;
     }
-    if (data.operbox && Array.isArray(data.operbox.own)) {
+    Object.assign(TOOLS_STATE, {operOwnList:[], operNotOwnList:[], operDone:false, operSyncTime:"", operInfo:TOOL_TEXT.operTip,
+      recruitTags:[], recruitCombinations:[], recruitSyncTime:"", recruitSpecialTag:"", recruitInfo:TOOL_TEXT.recruitTip});
+    if (Array.isArray(data.operbox?.own) && data.operbox.own.every(op => op && typeof op === "object")) {
       TOOLS_STATE.operOwnList = data.operbox.own;
-      TOOLS_STATE.operNotOwnList = Array.isArray(data.operbox.not_own) ? data.operbox.not_own : [];
-      TOOLS_STATE.operSyncTime = data.operbox.synced_at || "";
+      const full = Array.isArray(data.operbox.not_own) && data.operbox.not_own.every(op => op && typeof op === "object");
+      TOOLS_STATE.operNotOwnList = full ? data.operbox.not_own : [];
+      const stamp = data.operbox.synced_at;
+      TOOLS_STATE.operSyncTime = toolSnapshotDate(stamp);
+      TOOLS_STATE.operDone = Boolean(full && TOOLS_STATE.operSyncTime && data.operbox.own.length);
       if (TOOLS_STATE.operOwnList.length) TOOLS_STATE.operInfo = `已加载上次识别结果，已拥有 ${TOOLS_STATE.operOwnList.length} 人`;
     }
     if (data.recruit && Array.isArray(data.recruit.tags)) {
       TOOLS_STATE.recruitTags = data.recruit.tags;
       TOOLS_STATE.recruitCombinations = Array.isArray(data.recruit.result) ? data.recruit.result : [];
-      TOOLS_STATE.recruitSyncTime = data.recruit.synced_at || "";
+      TOOLS_STATE.recruitSyncTime = toolSnapshotDate(data.recruit.synced_at);
+      TOOLS_STATE.recruitSpecialTag = data.recruit.special || "";
+      TOOLS_STATE.recruitInfo = "上次识别结果，仅供参考，请核对游戏当前标签。";
     }
     if (typeof state !== "undefined" && state.currentView === "tools") renderToolsView();
   } catch (error) {
@@ -738,11 +788,9 @@ async function loadToolsStateFromServer() {
   }
 }
 
-function saveToolsStateToServer(payload) {
-  if (typeof api !== "function" || !toolsIdentity || currentToolsScope() !== toolsScope) return;
-  const query = new URLSearchParams({profile_name: state.profile.name, identity: toolsIdentity});
-  api(`/api/tools/state?${query}`, { method: "PUT", body: JSON.stringify(payload) })
-    .catch(error => addLocalLog("warning", "tools.write", error.message || "无法保存识别结果"));
+function toolSnapshotDate(value) {
+  if (typeof value !== "string" || !Number.isFinite(Date.parse(value))) return "";
+  return new Date(value).toLocaleString();
 }
 
 function handleToolEvent(event) {
@@ -757,57 +805,19 @@ function handleToolEvent(event) {
     if (state.currentView === "tools" && TOOLS_STATE.tab === 2) renderToolsView();
     return;
   }
-  if (event.type === "maa.tools.recruit_calc") {
+  if (event.type === "maa.tools.recognition") {
     const detail = event.detail || {};
-    // MaaCore RecruitResult 回调带的组合结果才是公招识别真正要看的东西。
-    if (detail.what === "result") {
-      TOOLS_STATE.recruitCombinations = Array.isArray(detail.result) ? detail.result : [];
-      TOOLS_STATE.recruitSyncTime = new Date().toLocaleTimeString();
-      TOOLS_STATE.recruitInfo = `识别完成，最高可锁定 ${detail.level || 0} 星`;
-      saveToolsStateToServer({
-        recruit: { tags: TOOLS_STATE.recruitTags, result: TOOLS_STATE.recruitCombinations, synced_at: TOOLS_STATE.recruitSyncTime }
-      });
-    }
-    if (detail.what === "tags_detected") {
-      TOOLS_STATE.recruitCombinations = [];
-      TOOLS_STATE.recruitTags = Array.isArray(detail.tags) ? detail.tags : [];
-      TOOLS_STATE.recruitSyncTime = new Date().toLocaleTimeString();
-      TOOLS_STATE.recruitInfo = TOOLS_STATE.recruitTags.length
-        ? `识别到 ${TOOLS_STATE.recruitTags.length} 个 Tag`
-        : "识别完成（无 Tags）";
-    }
-    if (detail.what === "special_tag" && detail.tag) {
-      TOOLS_STATE.recruitSpecialTag = detail.tag;
-      TOOLS_STATE.recruitInfo = `识别到 ${TOOLS_STATE.recruitTags.length} 个 Tag ⭐ 含高稀有度`;
-    }
-    if (typeof state !== "undefined" && state.currentView === "tools" && TOOLS_STATE.tab === 0) {
-      renderToolsView();
-    }
+    if (!detail.identity || !["recruit", "operbox"].includes(detail.tool)) return;
+    if (detail.saved === true) return loadToolsStateFromServer();
+    const key = detail.tool === "recruit" ? "recruitInfo" : "operInfo";
+    TOOLS_STATE[key] = event.message || "未收到完整识别结果，未覆盖历史。";
+    if (state.currentView === "tools") renderToolsView();
     return;
   }
   if (event.type === "maa.tools.depot") {
     // DepotInfo.done is not TaskChainCompleted. Only the server can publish a snapshot.
     TOOLS_STATE.depotInfo = event.detail?.done ? "已收到识别结果，等待任务成功及账号校验。" : "识别中…";
     if (typeof state !== "undefined" && state.currentView === "tools" && TOOLS_STATE.tab === 2) {
-      renderToolsView();
-    }
-    return;
-  }
-  if (event.type === "maa.tools.operbox") {
-    const detail = event.detail || {};
-    TOOLS_STATE.operOwnList = Array.isArray(detail.own_oper) ? detail.own_oper : [];
-    TOOLS_STATE.operNotOwnList = Array.isArray(detail.not_own_oper) ? detail.not_own_oper : [];
-    TOOLS_STATE.operDone = Boolean(detail.done);
-    TOOLS_STATE.operSyncTime = new Date().toLocaleTimeString();
-    TOOLS_STATE.operInfo = TOOLS_STATE.operDone
-      ? `识别完成，已拥有 ${TOOLS_STATE.operOwnList.length} 人`
-      : "识别中…";
-    if (TOOLS_STATE.operDone) {
-      saveToolsStateToServer({
-        operbox: { own: TOOLS_STATE.operOwnList, not_own: TOOLS_STATE.operNotOwnList, synced_at: TOOLS_STATE.operSyncTime }
-      });
-    }
-    if (typeof state !== "undefined" && state.currentView === "tools" && TOOLS_STATE.tab === 1) {
       renderToolsView();
     }
     return;

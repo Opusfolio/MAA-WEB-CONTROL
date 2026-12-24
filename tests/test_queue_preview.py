@@ -71,9 +71,19 @@ class ProjectionTest(unittest.TestCase):
             call("x", "Custom", task_names=["GreenTicket@Store@Begin"], params={"data": "private-data"})])
         self.assertEqual(result["budget"], dict(medicine=4, stone=2, expiring=True, recruit=4,
                          expedited=True, shopping=False, unlimited=True, unknown=True))
-        self.assertEqual(len(result["risks"]), 4)
-        for word in ["不受普通次数", "当前/上次", "不切换倍率", "加急计划 2", "临期药", "定时"]:
+        self.assertEqual(len(result["risks"]), 5)
+        for word in ["不受普通次数", "当前/上次", "不切换倍率", "自动加急（无用券上限）", "临期药", "定时"]:
             self.assertIn(word, str(result))
+
+    def test_recruit_choices_not_raw_tags_and_zero_is_not_recognition(self):
+        result = self.preview(profile(task("r", "Recruit")), [call(
+            "r", "Recruit", times=0, select=[4], confirm=[5, 3], force_refresh=True, refresh=True,
+            level3_recruitment_permit_reserve=7, first_tags=["private-first"], extra_tags_mode=2,
+            preserve_tags=["private-hidden", "private-more"])])
+        self.assertEqual(result["rows"][0]["status"], "ready")
+        for text in ("仍可能领取", "点选星级 4", "确认星级 3/5", "无许可也尝试", "三星保留 7", "三星首选词 1",
+                     "保留标签 2", "可能冲突", "自动确认五星"):
+            self.assertIn(text, str(result))
 
     def test_stock_cap_uses_both_switches_and_first_is_not_sum(self):
         targets = [dict(use_medicine=True, medicine=4, use_stone=True, stone=1),

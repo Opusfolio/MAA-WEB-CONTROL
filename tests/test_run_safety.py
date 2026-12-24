@@ -19,7 +19,7 @@ class Call:
 class SafetyTest(unittest.TestCase):
     def test_risk_matrix(self):
         for call in [Call("Fight", {"stone": 1}), Call("Recruit", {"confirm": [3, 6]}),
-                     Call("Award", {"recruit": True}),
+                     Call("Award", {"recruit": True}), Call("Recruit", {"expedite": True, "expedite_times": 0}),
                      Call("DepotMaintain", {"use_stone": True, "targets": [{"use_stone": True, "stone": 2}]}),
                      Call("Fight", {"stage": "SSReopen-XY"}),
                      *[Call("Custom", {"task_names": [name]}) for name in

@@ -1,18 +1,43 @@
 let executionRecords = null;
-let executionRecordsProfile = "";
+let executionRecordsScope = "";
+let executionRead = 0;
+
+function resetExecutionRecords() {
+  ++executionRead;
+  executionRecords = null;
+  executionRecordsScope = "";
+}
+
+function currentRecordsScope() {
+  return JSON.stringify([currentToolsScope(), toolsIdentity]);
+}
 
 async function loadExecutionRecords() {
   const name = state.profile?.name;
   if (!name) return;
-  const records = await api(`/api/execution/state?profile_name=${encodeURIComponent(name)}`);
-  if (state.profile?.name !== name) return;
-  executionRecords = records;
-  executionRecordsProfile = name;
-  if (TOOLS_STATE.tab === 6) renderToolsView();
+  const requestScope = currentToolsScope();
+  if (!toolsReady()) await loadToolsStateFromServer();
+  if (requestScope !== currentToolsScope()) return;
+  if (!toolsReady()) throw new Error("请先重新载入当前配置，再读取执行记录。");
+  const read = ++executionRead;
+  const scope = currentRecordsScope();
+  const query = new URLSearchParams({profile_name:name, identity:toolsIdentity});
+  try {
+    const records = await api(`/api/execution/state?${query}`);
+    if (read !== executionRead || scope !== currentRecordsScope()) return;
+    executionRecords = records;
+    executionRecordsScope = scope;
+  } catch (error) {
+    if (read !== executionRead || scope !== currentRecordsScope()) return;
+    executionRecords = null;
+    throw error;
+  } finally {
+    if (read === executionRead && TOOLS_STATE.tab === 6) renderToolsView();
+  }
 }
 
 function renderExecutionRecords() {
-  const data = executionRecordsProfile === state.profile?.name ? executionRecords : null;
+  const data = executionRecordsScope === currentRecordsScope() ? executionRecords : null;
   const reports = data?.reports || [];
   const daily = new Map();
   for (const session of reports) {
@@ -35,6 +60,8 @@ function renderExecutionRecords() {
     ${daily.size ? `<table class="recordsTable"><thead><tr><th>游戏日</th><th>场次 / 轮次</th><th>理智</th><th>药剂 / 临期药 / 源石</th></tr></thead><tbody>${[...daily].sort(([a],[b])=>b.localeCompare(a)).map(([day,row])=>`<tr><td>${escapeHtml(day)}</td><td>${row.battles} / ${row.rounds}</td><td>${row.sanity}${row.known ? "" : "（部分未知）"}</td><td>${row.medicine} / ${row.expiring} / ${row.stone}</td></tr>`).join("")}</tbody></table>` : "<p>暂无作战结算记录。</p>"}
     <h3>最近关卡与掉落</h3>
     ${reports.slice(-30).reverse().map((session) => `<details><summary>${escapeHtml(session.day)} · ${escapeHtml(session.stage)} · ${session.battles} 场${Number.isInteger(session.stars) ? ` · ${session.stars} ★` : ""}</summary><p>${Object.values(session.drops).map((drop)=>`${escapeHtml(drop.name)} × ${drop.quantity}`).join("；") || "无已识别掉落"}</p></details>`).join("")}
+    <h3>自动公招回执</h3>
+    ${data ? renderRecruitHistory(data.recruit_receipts) : ""}
     <h3>干员培养进度</h3>
     ${progress.length ? `<table class="recordsTable"><thead><tr><th>干员</th><th>结果</th><th>详细信息</th><th>更新时间</th></tr></thead><tbody>${progress.map((item) => `<tr><td>${escapeHtml(item.name)}</td><td>${escapeHtml(item.result || "")}</td><td>${escapeHtml(item.result_detail || "")}<br/>${escapeHtml(JSON.stringify({elite:item.elite,skill_level:item.skill_level,skill_mastery:item.skill_mastery}))}</td><td>${escapeHtml(item.updated_at || "")}</td></tr>`).join("")}</tbody></table>` : "<p>暂无培养记录。</p>"}
     <h3>后端库存</h3><p>${data?.inventory?.updated_at ? `上次成功识别：${escapeHtml(data.inventory.updated_at)}；${Object.keys(data.inventory.items || {}).length} 种物品。执行库存保持时仍会重新识别，避免使用离线消耗前的数据。` : "暂无完整识别记录。"}</p>

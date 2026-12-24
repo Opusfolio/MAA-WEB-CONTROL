@@ -96,8 +96,13 @@ function onTaskEditorChange(event) {
     } catch (error) {
       // 严格校验失败时撤销本次输入，不能把无效/重复目标写入自动保存队列。
       if (fight && event.target.closest('[data-drop-row], #paramSeries, #paramTimes, [name="paramStagePlan"], [data-fight-stages]')) renderEditor();
+      if (selectedTask()?.type === "Recruit") renderEditor();
       showError(error);
       return;
+    }
+    if (selectedTask()?.type === "Recruit") {
+      syncRecruitForm(selectedTask().params);
+      lastTaskForm = taskFormValues();
     }
     if (fight) {
       if (event.target.id === "paramSeries") $("fightSeriesWarning")?.remove();
@@ -136,6 +141,8 @@ function onTaskEditorClick(event) {
   }
   const accountAction = event.target.closest("[data-startup-account]");
   if (accountAction && selectedTask()?.type === "StartUp") return editStartUpAccount(accountAction);
+  const recruit = event.target.closest("[data-recruit-action]");
+  if (recruit && selectedTask()?.type === "Recruit") return editRecruit(recruit);
   const series = event.target.closest("[data-fight-series]");
   if (series && selectedTask()?.type === "Fight") return editFightSeries(series);
   const stock = event.target.closest("[data-fight-stock]");

@@ -10,7 +10,7 @@ const RECRUIT_CALC = {
 function renderRecruitCalc() {
   const c = RECRUIT_CALC;
   const configured = activeClientType();
-  const profile = JSON.stringify([state.profile?.name, configured]);
+  const profile = currentToolsScope();
   if (profile !== c.profile) {
     c.profile = profile;
     c.minimum = 0;
@@ -22,6 +22,7 @@ function renderRecruitCalc() {
       <label>公招服务器 <select data-rc-field="client">${RECRUIT_CALC_CLIENTS.map(([key, name]) => option(key, name, c.client)).join("")}</select></label>
       <button type="button" data-rc-action="reload">重读资源</button>
       <label class="toolCheck"><input type="checkbox" data-rc-field="nine" ${checked(c.nineHours)}/>按 9 小时排除 1、2 星</label>
+      ${toolCheck("showPotential", "显示干员潜能与持有状态", TOOLS_STATE.showPotential)}
     </div>
     <p class="toolsInfo">只读取本地公招池，不操作游戏。最多选 5 个标签，每组使用 1–3 个。仅含「高级资深干员」的组合可出 6 星。</p>
     <div data-rc-picker>${renderRecruitCalcPicker()}</div>
@@ -61,19 +62,13 @@ function renderRecruitCalcResults() {
   if (!c.selected.length) return `<p class="toolsInfo">请选择游戏中出现的标签。</p>`;
   const labels = new Map(c.tags.map(t => [t.value, t.label]));
   const query = c.search.trim().toLowerCase();
-  const matches = text => text.toLowerCase().includes(query);
+  const matches = text => String(text ?? "").toLowerCase().includes(query);
   // Filter whole combinations: hiding individual operators would inflate the apparent floor.
   const rows = c.rows.filter(row => row.level >= c.minimum && (!query ||
     row.tags.some(t => matches(t) || matches(labels.get(t))) ||
     row.opers.some(op => matches(op.name) || matches(op.id))));
   if (!rows.length) return `<p class="toolsInfo">没有符合条件的组合，请检查标签、时长和筛选条件。</p>`;
-  return `<div class="recruitCombos"><strong>可选组合：${rows.length} 组</strong>${rows.map(row => `
-    <div class="recruitCombo"><div class="comboHead">
-      <strong class="comboLevel lv${Number(row.level)}">最低 ${Number(row.level)}★</strong>
-      ${row.tags.map(t => `<span class="recruitTag">${escapeHtml(labels.get(t))}</span>`).join("")}
-    </div><div class="comboOpers">${row.opers.map(op =>
-      `<span class="comboOper lv${Number(op.level)}" title="${escapeHtml(op.id)}">${Number(op.level)}★ ${escapeHtml(op.name)}</span>`).join("")}
-    </div></div>`).join("")}</div>`;
+  return recruitResults(rows, c.client, labels);
 }
 
 function updateRecruitCalc(resultsOnly = false) {
@@ -86,6 +81,7 @@ function updateRecruitCalc(resultsOnly = false) {
 
 function changeRecruitCalcClient(client) {
   const c = RECRUIT_CALC;
+  recruitReviewScope(client);
   c.client = client;
   c.tags = [];
   c.selected = [];
@@ -105,6 +101,7 @@ async function loadRecruitCalc() {
       method: "POST", body: JSON.stringify({client_type: c.client, tags: c.selected, nine_hours: c.nineHours})
     });
     if (generation !== c.generation) return;
+    if (Array.isArray(data.selected)) c.selected = data.selected;
     c.tags = data.tags;
     c.poolSize = Number(data.pool_size);
     c.rows = data.combinations;

@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from app.recruit_calc import calculate_recruit
+from app.recruit_calc import calculate_recruit, recruit_tags
 
 
 def sample_pool():
@@ -52,10 +52,12 @@ class RecruitCalcTest(unittest.TestCase):
             path = Path("resource/global") / client / "resource/recruitment.json"
             with self.subTest(client=client), self.assertRaises(ValueError):
                 self.calc([], client_type=client)  # Do not fall back to the CN pool.
+            self.assertEqual(recruit_tags(self.root, client), [])
             pool = sample_pool()
             pool["tags"]["高级资深干员"] = label
             self.files[self.root / path] = pool
             result = self.calc([label], client_type=client)
+            self.assertEqual(recruit_tags(self.root, client), result["tags"])
             self.assertEqual(result["selected"], ["高级资深干员"])
             self.assertEqual(result["combinations"][0]["level"], 6)
             with self.assertRaises(ValueError):
@@ -65,6 +67,14 @@ class RecruitCalcTest(unittest.TestCase):
             self.files[self.root / "cache" / path] = cached
             robot = self.calc(["支援机械"], client_type=client, nine_hours=False)
             self.assertEqual(robot["combinations"][0]["opers"][0]["name"], client)
+
+    def test_ambiguous_translated_tag_cannot_replay_as_another_label(self):
+        self.files[self.local]["tags"].update({"治疗": "ambiguous", "支援": "ambiguous"})
+        with self.assertRaises(ValueError):
+            self.calc(["ambiguous"])
+        self.assertEqual(self.calc(["治疗"])["selected"], ["治疗"])
+        self.files[self.local]["operators"] = []
+        self.assertEqual(recruit_tags(self.root, "Official"), [])
 
     def test_top_operator_is_required_in_each_subset(self):
         rows = self.calc(["高级资深干员", "资深干员", "治疗", "召唤"])["combinations"]
@@ -108,7 +118,7 @@ class RecruitCalcFrontendTest(unittest.TestCase):
         script = r"""
         const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
         const context = vm.createContext({assert, window:{}});
-        for (const file of ['core/storage','core/state','views/tools/index','views/tools/recruitCalc']) {
+        for (const file of ['core/storage','core/state','views/tools/index','views/tools/recruitCalc','views/tools/recruitReview']) {
           vm.runInContext(fs.readFileSync('web/' + file + '.js','utf8'), context, {filename:file});
         }
         vm.runInContext(`

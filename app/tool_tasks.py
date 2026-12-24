@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from .models import AppendCall, ToolRequest
+from .recruit_policy import recognition_params
 
 
 TOOL_TASKS = {
@@ -49,6 +50,8 @@ def tool_append_call(request: ToolRequest) -> AppendCall:
         raise ValueError(f"Unknown tool: {request.tool}")
     task_type, defaults = TOOL_TASKS[request.tool]
     params: dict[str, Any] = {**defaults, **request.params}
+    if request.tool == "recruit_calc":
+        params = recognition_params(request.params)
     if request.tool == "stronghold_protocol":
         params = _stronghold_params(request.params)
     if request.tool == "auto_potential":

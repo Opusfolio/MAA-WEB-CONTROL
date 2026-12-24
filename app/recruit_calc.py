@@ -56,6 +56,18 @@ def _read_pool(root: Path, client: str) -> tuple[dict[str, str], list[dict[str, 
     return {key: label for key, label in labels.items() if key in used}, sorted(pool, key=lambda op: -op["rarity"])
 
 
+def recruit_tags(source: Path, client: str) -> list[dict[str, str]]:
+    """No cross-server fallback, and never take a newly observed word as trusted."""
+    client = resource_client_type(client)
+    if client not in _CLIENTS:
+        return []
+    try:
+        labels, _ = _read_pool(source, client)
+    except ValueError:
+        return []
+    return [{"value": key, "label": label} for key, label in labels.items()]
+
+
 def _rank(row: dict[str, Any]) -> tuple:
     # AutoRecruitTask: special tags, minimum, maximum, average, then fewer tags.
     tags, opers = row["tags"], row["opers"]
@@ -79,7 +91,9 @@ def calculate_recruit(source_dir: Path, payload: dict[str, Any]) -> dict[str, An
 
     labels, pool = _read_pool(source_dir, client)
     # Operator tags are canonical Chinese keys, even on non-CN servers.
-    aliases = {label: key for key, label in labels.items()}
+    aliases = {}
+    for key, label in labels.items():
+        aliases[label] = key if label not in aliases else None
     selected = [tag if tag in labels else aliases.get(tag) for tag in selected]
     if None in selected or len(set(selected)) != len(selected):
         raise ValueError("所选公招标签重复或不在当前服务器的招募池中。")

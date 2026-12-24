@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from .recruit_calc import recruit_tags
 from .resource_paths import (
     CLIENT_OPTIONS,
     DEFAULT_CLIENT_TYPE,
@@ -125,7 +126,7 @@ def _build_client_options(source: Path, client_type: str, *, now_utc: datetime |
         "roguelike": {"operators": _load_roguelike_operators(source)},
         "infrast": {"custom_files": _load_custom_infrast_files(source)},
         "operators": _load_operator_options(source, resource_client),
-        "recruit": {"tags": _load_recruit_tags(source, resource_client)},
+        "recruit": {"tags": recruit_tags(source, resource_client)},
         "fight": {"series_max": fight_series_max(source, resource_client)},
         "tools": {"mini_games": _load_mini_games(source, resource_client, now_utc)},
     }
@@ -144,11 +145,6 @@ def _load_operator_options(source: Path, client_type: str) -> list[dict[str, Any
         if role:
             result.append({"name": item["name"], "role": role, "names": {code: item.get(f"name_{code}", item["name"]) for code in ("en","jp","kr","tw")}})
     return sorted(result, key=lambda item: (item["name"], item["role"]))
-
-
-def _load_recruit_tags(source: Path, client_type: str) -> list[dict[str, str]]:
-    data = _read_json(_client_resource_dir(source, client_type) / "recruitment.json") or {}
-    return [{"label": str(label), "value": str(key)} for key, label in data.get("tags", {}).items()]
 
 
 def _version_tuple(value: str) -> tuple[int, ...]:

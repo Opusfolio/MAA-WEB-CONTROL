@@ -140,8 +140,8 @@ function applyLoadedProfile(loaded, session) {
   state.profileLabels?.set(session.name, loaded.display_name || "");
   $("profileConflictButton").hidden = true;
   if ($("profileConflictDialog").open) $("profileConflictDialog").close();
-  if (typeof loadToolsStateFromServer === "function") loadToolsStateFromServer();
   session.savedVersion = bumpProfileEditVersion();
+  if (typeof loadToolsStateFromServer === "function") loadToolsStateFromServer();
   state.selectedTask = preferredTaskIndex(state.profile.tasks, restoreSelectedTask(state.profile));
   persistSelectedTask();
   if (typeof loadVersionInfo === "function") loadVersionInfo();

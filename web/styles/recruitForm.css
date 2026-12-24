@@ -1,0 +1,79 @@
+.recruitForm {
+  min-width: 0;
+  gap: 9px;
+  overflow-wrap: anywhere;
+}
+
+.recruitForm [hidden],
+.recruitForm .recruitWarning:empty { display: none; }
+
+.recruitForm .sectionTitle {
+  text-align: left;
+  margin: 4px 0 0;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.wideForm.recruitForm :is(input:not([type="checkbox"]), select) {
+  width: 100%;
+  min-width: 0;
+}
+
+.recruitCount {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(74px, 32%) auto;
+  align-items: center;
+}
+
+.recruitSummary, .recruitWarning {
+  padding: 8px 10px;
+  background: var(--panel-2);
+  border-radius: var(--radius);
+  line-height: 1.6;
+}
+
+.recruitSummary span, .recruitNote {
+  color: var(--muted);
+  line-height: 1.55;
+}
+
+.recruitWarning {
+  border-left: 3px solid var(--warning);
+  color: var(--warning-fg);
+}
+
+.recruitWarning[role="alert"] {
+  border-color: var(--danger);
+  color: var(--danger-fg);
+}
+
+.recruitStars {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.recruitStars th, .recruitStars td {
+  padding: 3px 2px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.recruitStars thead th { font-weight: normal; color: var(--muted); }
+.recruitStars th:first-child { width: 17%; }
+.recruitStars thead th:last-child { width: 33%; }
+.recruitStars label { display: grid; min-height: var(--control-h); place-items: center; }
+.recruitStars input[readonly] { color: var(--muted); background: var(--panel-2); }
+
+.recruitTags { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.recruitTagTitle { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.recruitTagTitle button { min-width: 48px; }
+.recruitTags summary { cursor: pointer; color: var(--info-fg); line-height: var(--control-h); }
+.recruitChoices { display: flex; flex-wrap: wrap; gap: 6px; padding-block: 4px; }
+.recruitChoices button { min-width: 44px; max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
+.recruitChoices button[aria-pressed="true"] {
+  background: var(--blue-soft);
+  border-color: var(--blue);
+  color: var(--blue-fg);
+}

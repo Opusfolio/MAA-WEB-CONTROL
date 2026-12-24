@@ -325,6 +325,26 @@ class CopilotRuntimeContractTest(unittest.TestCase):
         self.assertEqual(adapter.connect_calls, 0)
         self.assertFalse(adapter.append_calls)
 
+    def test_recruit_tool_cannot_be_converted_to_daily_recruitment(self):
+        adapter, client = self._client()
+        body = {"tool": "recruit_calc", "profile_name": "daily"}
+        for params in ({"confirm": [3]}, {"times": 5}, {"expedite": True}, {"force_refresh": True}):
+            response = client.post("/api/tools/run", json={**body, "params": params})
+            self.assertEqual(response.status_code, 400)
+        stale = client.post("/api/tools/run", json=body, headers={"X-MAA-Tools-Identity": "stale"})
+        self.assertEqual(stale.status_code, 409)
+        self.assertEqual(adapter.append_calls, [])
+        self.assertEqual(adapter.connect_calls, 0)
+        identity = client.get("/api/tools/state?profile_name=daily").json()["identity"]
+        result = client.post("/api/tools/run", json={**body, "params": {"confirm": [], "select": [4]}},
+                             headers={"X-MAA-Tools-Identity": identity})
+        self.assertTrue(result.json()["ok"])
+        call, = adapter.append_calls
+        self.assertEqual(call.task_id, "tool-recruit_calc")
+        self.assertEqual(call.params["confirm"], [-1])
+        self.assertEqual(call.params["select"], [4])
+        self.assertEqual(call.params["times"], 0)
+
     def test_tools_run_uses_core_task_types_only(self):
         adapter, client = self._client()
         core_types = {

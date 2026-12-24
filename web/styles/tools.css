@@ -622,6 +622,29 @@
 
 .comboOper.lv5, .comboOper.lv6 { color: var(--warning-fg); }
 
+.recruitHistory, .recruitReview, .recruitReview .recruitCombo, .recruitReview .comboOpers {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.recruitReview .comboOper {
+  height: auto;
+  min-height: 30px;
+  max-width: 100%;
+  white-space: normal;
+  border: 1px solid var(--line);
+}
+.recruitReview .comboOper[aria-pressed="true"] {
+  border-color: currentColor;
+  background: var(--blue-soft);
+  color: var(--info-fg);
+}
+.recruitHistory summary { cursor: pointer; padding: 8px 0; }
+.recruitHistory ol { padding-left: 24px; line-height: 1.8; }
+@media (max-width: 640px) {
+  .recruitReview .comboOper, .recruitHistory button, .recruitHistory summary,
+  .toolsContent .comboHead button, .recruitReview select { min-width: 44px; min-height: 44px; }
+}
+
 .comboEmpty {
   color: var(--muted);
 }

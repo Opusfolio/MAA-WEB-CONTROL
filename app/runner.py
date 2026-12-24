@@ -22,6 +22,7 @@ from .mapper import TaskMappingError, profile_to_append_calls
 from .models import AppendCall, EventRecord, PostAction, Profile, RunnerStatus
 from .queue_preview import queue_preview
 from .queue_rules import target_allowance, validate_compiled_calls, validate_queue_source
+from .recruit_calc import recruit_tags
 from .run_guard import ReviewRequired, RunGuard
 from .run_safety import RunApprovals
 from .startup_policy import (RunStopped, StartupRetryConfig, allow_post_action, configured_account,
@@ -497,6 +498,8 @@ class MaaRunnerService:
             task_id = await self._append_call(call)
             if self._stop_requested:
                 raise RunStopped("任务已停止。")
+            if ledger_active and call.type in ("Recruit", "OperBox"):
+                self.ledger.dispatch_recognition(task_id)
 
             def announce_start() -> None:
                 self._status.state = "Running"
@@ -513,6 +516,8 @@ class MaaRunnerService:
                 raise RunStopped("任务已停止。")
             if ledger_active:
                 self._check_ledger()
+                if call.type in ("Recruit", "OperBox"):
+                    self._finish_recognition(status)
             self._status.state = status
             self._status.current_task = None
             self._events.publish(EventRecord.now("tool.finished", status))
@@ -624,6 +629,18 @@ class MaaRunnerService:
                 self.guard.protect("unknown")
                 raise ReviewRequired("任务回执未能正确记账，结果待复核。") from exc
 
+    def _finish_recognition(self, status: str) -> None:
+        assert self.ledger is not None
+        info = self.ledger.finish_recognition(status)
+        if not info:
+            return
+        message = "未收到完整的识别回执，未覆盖上次记录。"
+        if info["saved"]:
+            message = "识别结果已保存。"
+        elif info.get("write_failed"):
+            message = "写入失败，保留上次识别结果。"
+        self._events.emit("maa.tools.recognition", message, level="info" if info["saved"] else "warning", detail=info)
+
     async def _run_calls_and_finish(self, profile: Profile, plan: CompiledQueue) -> None:
         calls = plan.calls
         if not calls:
@@ -711,14 +728,23 @@ class MaaRunnerService:
         return await self._run_batch([call])
 
     async def _run_batch(self, calls: list[AppendCall]) -> str:
+        tags = set()
+        if self.ledger and self._profile and any(c.type == "Recruit" for c in calls):
+            options = await asyncio.to_thread(recruit_tags, resolve_maa_root(adapter=self._adapter),
+                                              self._profile.adb.client_type)
+            tags = {word for option in options for word in option.values()}
         if self._stop_requested:
             raise RunStopped("Run stopped.")
         await self._append_tasks(calls)
+        if self.ledger:
+            self.ledger.dispatch_recruit_batch(tags=tags)
         self._status.state = "Running"
         status = await self._execute_native()
         if status == "Stopped":
             raise RunStopped("Run stopped.")
         self._check_ledger()
+        if self.ledger and any(c.type == "OperBox" for c in calls):
+            self._finish_recognition(status)
         return status
 
     async def _maintain_inventory(self, call: AppendCall) -> None:

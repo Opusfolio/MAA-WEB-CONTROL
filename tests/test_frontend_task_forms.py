@@ -118,7 +118,9 @@ class FrontendTaskFormTest(unittest.TestCase):
         for key in ("use_expiring_medicine", "orundum", "investment_enabled", "exclude_operators"):
             self.assertNotIn(f'id="{key}" type="checkbox" checked', default)
             self.assertIn(f'id="{key}" type="checkbox" checked', custom)
-        self.assertRegex(default, r'id="paramRecruitTimes"[^>]+value="4"')
+        self.assertRegex(default, r'id="paramRecruitTimes"[^>]+value="0"')
+        self.assertRegex(run_collect({}, 'renderRecruitGeneral(defaultParams("Recruit"))'),
+                         r'id="paramRecruitTimes"[^>]+value="4"')
         self.assertRegex(default, r'id="paramRoguelikeStarts"[^>]+value="1"')
         self.assertRegex(custom, r'id="paramRecruitTimes"[^>]+value="99"')
         self.assertRegex(custom, r'id="paramRoguelikeStarts"[^>]+value="42"')

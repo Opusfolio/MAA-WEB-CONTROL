@@ -392,7 +392,7 @@ function collectParams(type, previous) {
   if (type === "Fight") return collectFightParams(previous);
   if (type === "Custom") return collectCustomParams();
   if (type === "StartUp") return collectStartUpParams(previous);
-  if (type === "Recruit") return collectRecruitParams();
+  if (type === "Recruit") return collectRecruitParams(previous);
   if (type === "Infrast") return collectInfrastParams();
   if (type === "Mall") return collectMallParams();
   if (type === "Award") return collectAwardParams();
@@ -587,6 +587,13 @@ function dropOptions() {
 }
 
 function dynamicOptions(key, fallback) {
+  if (key === "recruit_tags") {
+    const client = activeClientType();
+    const options = UI_OPTIONS?.by_client ? UI_OPTIONS.by_client[client] :
+      (UI_OPTIONS?.resource?.default_client || "Official") === client ? UI_OPTIONS : null;
+    const tags = options?.recruit?.tags;
+    return Array.isArray(tags) ? tags : fallback;
+  }
   const values = activeClientOptions()?.[key] || UI_OPTIONS?.[key];
   return Array.isArray(values) && values.length ? values : fallback;
 }

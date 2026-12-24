@@ -27,6 +27,9 @@ def check_scheduled_profile(profile: Profile) -> None:
             continue
         if task.type == "Award" and (task.params.get("free_gacha") or task.params.get("recruit")):
             raise ValueError("定时配置不能包含每日免费单抽。")
+        if (task.type == "Recruit" and task.params.get("enable", True) is not False
+                and task.params.get("expedite", task.params.get("auto_expedited", False))):
+            raise ValueError("定时配置不能包含自动加急公招，核心不限制加急许可用量。")
         if task.type == "Custom":
             names = str(task.params.get("task_names", task.params.get("custom_tasks", []))).casefold()
             if any(name in names for name in ("gacha", "freerecruit", "greenticket", "yellowticket")):
@@ -42,8 +45,11 @@ def risk_reasons(calls: list[AppendCall]) -> list[str]:
                 reasons.append(f"理智作战允许消耗 {p['stone']} 颗至纯源石。")
             if str(p.get("stage", "")).lower().startswith("ssreopen"):
                 reasons.append("SS 复刻将连续代理普通关卡，无固定关数上限，可能耗尽理智。")
-        elif call.type == "Recruit" and any(str(x) == "6" for x in p.get("confirm", [])):
-            reasons.append("公招将自动确认六星，可能错过手动选择标签的机会。")
+        elif call.type == "Recruit" and p.get("enable", True) is not False:
+            if any(str(x) == "6" for x in p.get("confirm", [])):
+                reasons.append("公招将自动确认六星，可能错过手动选择标签的机会。")
+            if p.get("expedite"):
+                reasons.append("公招开启自动加急，核心不限制加急许可用量，可能超过招募次数。")
         elif call.type == "Award" and p.get("recruit"):
             reasons.append("领取奖励将尝试限定池每日免费单抽，禁止定时执行。")
         elif call.type == "DepotMaintain" and p.get("use_stone"):

@@ -135,7 +135,7 @@ def _parameters(task: dict, edit: dict, notes: list[str]) -> None:
     if "expedite_times" in edit:
         count = edit["expedite_times"]
         params.update(expedite=count > 0, auto_expedited=count > 0, expedite_times=count)
-        notes.append(f"加急计划 {count} 次（不保证耗券上限）" if count else "关闭加急")
+        notes.append("开启自动加急（不保证耗券上限）" if count else "关闭加急")
     if task["type"] == "Fight" and params.get("has_times_limited", True) is True:
         times, series = params.get("times"), params.get("series")
         if (type(times) is int and 0 < times < 99999 and type(series) is int and 1 < series <= 10

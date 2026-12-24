@@ -29,6 +29,7 @@ profile_portable profile_import profile_transfer_ui
 task_copy task_copy_storage queue_edits_ui
 startup_policy callback_privacy startup_form
 fight_series fight_stages_ui fight_targets fight_targets_ui
+recruit_policy recruit_form_ui recruit_receipts recruit_recognition recruit_review_ui
 """.split()
 
 

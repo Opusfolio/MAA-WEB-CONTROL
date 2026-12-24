@@ -20,6 +20,7 @@ from .image_codec import encode_log_preview
 from .inference import prepare_inference, read_inference_config
 from .logs import MaaLogService
 from .models import AppendCall, EventRecord, InferenceConfig, Profile
+from .recruit_recognition import parse_recruit_combinations as _parse_recruit_combinations
 from .resource_paths import normalize_client_type, resource_incremental_roots
 from .runner import DryRunMaaAdapter, MaaAdapter
 
@@ -788,15 +789,11 @@ class OfficialMaaAdapter:
         # 未拥有列表由 all_opers 里 own=false 的项算出（OperBoxRecognitionTask.cpp:62-101）。
         if extra_what in {"OperBoxInfo", "OperBox"}:
             own, not_own = _split_oper_box(d)
-            done = bool(d.get("done", False))
+            done = d.get("done") is True and isinstance(d.get("all_opers"), list) and bool(own)
             text = f"干员识别完成: 已拥有 {len(own)} 人，未拥有 {len(not_own)} 人" if done else "干员识别中…"
             ls.append(text, color_key="InfoLogBrush", split_mode="Before",
                       tooltip={"kind": "operbox", "own_count": len(own), "not_own_count": len(not_own), "done": done},
                       raw=raw_detail)
-            self._publish_callback_event(EventRecord.now(
-                "maa.tools.operbox", "干员识别完成" if done else "干员识别中", level="info",
-                detail={"done": done, "own_oper": own, "not_own_oper": not_own},
-            ))
             return
 
         # ── 公招 ──────────────────────────────────────────────────────────────
@@ -806,30 +803,22 @@ class OfficialMaaAdapter:
             ls.append(f"公招识别结果:\n{tag_text}", color_key="InfoLogBrush", split_mode="Before",
                       thumbnail={"capture": True, "placeholder": True},
                       tooltip={"kind": "recruit_tags", "tags": tags}, raw=raw_detail)
-            self._publish_callback_event(EventRecord.now(
-                "maa.tools.recruit_calc", "公招识别", level="info",
-                detail={"what": "tags_detected", "tags": tags},
-            ))
             return
 
         if extra_what == "RecruitResult":
-            level = int(d.get("level") or 0)
+            level = d.get("level") if type(d.get("level")) is int else 0
             combinations = _parse_recruit_combinations(d)
             color_key = "RareOperatorLogBrush" if level >= 5 else "InfoLogBrush"
             ls.append(f"{level} ★ Tags", color_key=color_key,
                       weight="Bold" if level >= 5 else "Regular",
                       tooltip={"kind": "recruit_result", "level": level, "result": combinations},
                       raw=raw_detail)
-            self._publish_callback_event(EventRecord.now(
-                "maa.tools.recruit_calc", "公招组合结果", level="info",
-                detail={"what": "result", "level": level, "result": combinations},
-            ))
             return
 
         if extra_what == "RecruitTagsSelected":
             tags = d.get("tags") or []
             tag_text = "\n".join(str(t) for t in tags) if tags else "无"
-            ls.append(f"选择 Tags:\n{tag_text}", color_key="MessageLogBrush", raw=raw_detail)
+            ls.append(f"尝试点选标签:\n{tag_text}", color_key="MessageLogBrush", raw=raw_detail)
             return
 
         if extra_what == "RecruitTagsRefreshed":
@@ -837,17 +826,13 @@ class OfficialMaaAdapter:
             return
 
         if extra_what == "RecruitConfirm":
-            ls.append("已确认招募", color_key="SuccessLogBrush", raw=raw_detail)
+            ls.append("公招确认操作（不代表已获得干员）", color_key="MessageLogBrush", raw=raw_detail)
             return
 
         if extra_what == "RecruitSpecialTag":
             tag = d.get("tag", "")
             ls.append(f"高稀有度 Tag: {tag}", color_key="RareOperatorLogBrush",
                       weight="Bold", raw=raw_detail)
-            self._publish_callback_event(EventRecord.now(
-                "maa.tools.recruit_calc", "高稀有度Tag", level="info",
-                detail={"what": "special_tag", "tag": tag},
-            ))
             return
 
         if extra_what == "RecruitRobotTag":
@@ -1295,37 +1280,9 @@ def _split_oper_box(details: Any) -> tuple[list[dict[str, Any]], list[dict[str, 
     owned_ids = {str(item.get("id") or item.get("name")) for item in own}
     not_own = [
         item for item in all_opers
-        if not item.get("own") and str(item.get("id") or item.get("name")) not in owned_ids
+        if item.get("own") is False and str(item.get("id") or item.get("name")) not in owned_ids
     ]
     return own, not_own
-
-
-def _parse_recruit_combinations(details: Any) -> list[dict[str, Any]]:
-    """RecruitResult.details["result"] = [{tags, opers:[{name,id,level}], level}]。"""
-    if not isinstance(details, dict):
-        return []
-    result = details.get("result")
-    if not isinstance(result, list):
-        return []
-    combinations: list[dict[str, Any]] = []
-    for entry in result:
-        if not isinstance(entry, dict):
-            continue
-        opers = entry.get("opers")
-        combinations.append({
-            "tags": [str(tag) for tag in entry.get("tags", []) if str(tag)],
-            "level": int(entry.get("level") or 0),
-            "opers": [
-                {
-                    "name": str(oper.get("name", "")),
-                    "id": str(oper.get("id", "")),
-                    "level": int(oper.get("level") or 0),
-                }
-                for oper in (opers if isinstance(opers, list) else [])
-                if isinstance(oper, dict)
-            ],
-        })
-    return combinations
 
 
 def _task_name(details: Any) -> str:

@@ -1,4 +1,4 @@
-"""Shared tools state. Only the completed-task handler can advance scoped depot history."""
+"""Shared tools state. Browser replays cannot advance server-owned recognition snapshots."""
 
 from __future__ import annotations
 
@@ -95,11 +95,27 @@ def write_tools_state(project_root: Path | None, payload: dict[str, Any], *, ide
         data = _load(path)
         state = _scope(data, identity)
         allowed = TOOLS_STATE_KEYS - {"depot"} if identity else TOOLS_STATE_KEYS
+        if identity:
+            # Keep the old API for legacy records, but never downgrade an authoritative result.
+            allowed = {key for key in allowed if not state.get("_completed_" + key)}
         changes = {key: value for key, value in payload.items() if key in allowed and state.get(key) != value}
         if changes:
             state.update(changes)
             _save(path, data)
         return _public(state)
+
+
+def record_recognition(project_root: Path, identity: str, kind: str, result: dict, synced_at: str) -> None:
+    """The ledger calls this once, only after observing successful native completion."""
+    if not identity or kind not in ("recruit", "operbox"):
+        raise ValueError("无效的识别来源。")
+    path = _path(project_root)
+    with _locked(path):
+        data = _load(path)
+        state = _scope(data, identity)
+        state[kind] = {**result, "synced_at": synced_at}
+        state["_completed_" + kind] = True
+        _save(path, data)
 
 
 def _depot_items(items: Any, item_names: dict[str, str]) -> list[dict[str, Any]] | None:

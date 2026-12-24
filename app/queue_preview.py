@@ -128,10 +128,28 @@ def _describe(call: AppendCall, state: dict, day: str, root: Path, now: datetime
     if kind == "Recruit":
         count = checked_count(p.get("times", 0), "公招次数")
         budget["recruit"] += count
-        detail = f"公招 {count} 次 · 三星保留 {p.get('level3_recruitment_permit_reserve', 0)} 张许可"
+        def levels(key: str) -> str:
+            return "/".join(str(n) for n in sorted(p.get(key, []))) or "无"
+
+        detail = f"公招 {count} 次 · 点选星级 {levels('select')} · 确认星级 {levels('confirm')}"
+        if not count:
+            warnings.append("公招 0 次仍可能领取已完成的招募。仅识别请使用公招识别工具。")
+        if p.get("refresh"):
+            detail += " · 刷新三星" + ("（无许可也尝试）" if p.get("force_refresh") else "")
+        if p.get("level3_recruitment_permit_reserve"):
+            detail += f" · 三星保留 {p['level3_recruitment_permit_reserve']} 张许可"
+        if p.get("preserve_tags"):
+            detail += f" · 保留标签 {len(p['preserve_tags'])} 个"
+        if p.get("first_tags"):
+            detail += f" · 三星首选词 {len(p['first_tags'])} 个"
+            warnings.append("命中首选词时即使不勾选点选三星也可能选词；重叠片段可能重复点击。")
+        if p.get("extra_tags_mode"):
+            warnings.append("公招额外选择的标签可能冲突，请检查多选策略。")
+        if 5 in p.get("confirm", []):
+            warnings.append("公招允许自动确认五星，若要手动选择请先取消。")
         if p.get("expedite"):
             budget["expedited"] = True
-            detail += f" · 加急计划 {checked_count(p.get('expedite_times', count), '加急次数')} 次"
+            detail += " · 自动加急（无用券上限）"
         return "ready", detail
     if kind == "Infrast" and p.get("mode") == 10000:
         plan = selected_plan(call, state, root, now)

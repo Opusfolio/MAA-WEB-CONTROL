@@ -32,10 +32,13 @@ class ToolsStateApiTest(unittest.TestCase):
             client = build_client(root)
             url = "/api/tools/state?profile_name=test"
             first = client.get(url).json()["identity"]
+            headers = {"If-Match": client.get("/api/profiles/test").headers["ETag"]}
+            self.assertEqual(client.get(url, headers=headers).json()["identity"], first)
             result = client.put(url, json={"depot": {"items": []}, "recruit": {"tags": ["治疗"]}})
             self.assertEqual(result.json(), {"recruit": {"tags": ["治疗"]}})
             profile.adb.client_type = "YoStarJP"
             store.save(profile)
+            self.assertEqual(client.get(url, headers=headers).status_code, 412)
             self.assertEqual(client.put(url + "&identity=" + first, json={"recruit": {}}).status_code, 409)
             self.assertNotIn("recruit", client.get(url).json())
             self.assertEqual(client.get("/api/tools/state").json(), {})

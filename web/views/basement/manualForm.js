@@ -5,7 +5,7 @@ const MANUAL_NUMBERS = new Map([
     ["times", "作战次数", 1, 9999], ["series", "代理倍率", 0, 10],
     ["medicine", "普通药", 0, 999], ["expire_days", "临期药天数", 0, 999], ["stone", "源石", 0, 999]
   ]],
-  ["Recruit", [["expedite_times", "计划加急次数", 0, 999]]]
+  ["Recruit", [["expedite_times", "自动加急", 0, 999]]]
 ]);
 const MANUAL_RESOURCES = new Set(["medicine", "expire_days", "stone"]);
 const MANUAL_SCOPES = new Map([
@@ -117,7 +117,10 @@ function manualParamsMarkup(type, override, params) {
   if (Object.keys(override).some(key => !fields.has(key))) throw new Error("该任务不支持指定的临时参数。");
   if (!natural && !numbers.length) return "";
   const open = override.natural || override.target_stock || override.drop_targets || numbers.some(([key]) => Object.hasOwn(override, key));
-  const controls = numbers.map(([key, label, min, max]) => `
+  const controls = numbers.map(([key, label, min, max]) => key === "expedite_times" ? `
+    <label>${label}<select data-manual-field="expedite_times">${manualOptions([
+      ["", "跟随配置"], ["0", "仅本次关闭"], [String(Number(override.expedite_times) || 1), "仅本次开启"]
+    ], String(override.expedite_times ?? ""))}</select></label>` : `
     <label>${label}<input type="text" inputmode="numeric" autocomplete="off" data-manual-field="${key}"
       placeholder="${min}–${max}" value="${escapeHtml(override[key] ?? "")}" /></label>`).join("");
   return `<details${open ? " open" : ""}>
@@ -129,7 +132,7 @@ function manualParamsMarkup(type, override, params) {
       ${manualDropControls(params, override)}
       <p class="manualHint">次数、倍率和药石留空沿用配置。倍率填 0 为 AUTO（自动），1–10 为固定倍率，受区服资源限制。药剂、临期天数和源石填 0 禁用。</p>
       <p class="manualRisk">使用源石会消耗付费资源；复刻连战不受普通次数上限约束。</p>` : ""}
-    ${type === "Recruit" ? `<p class="manualHint">留空沿用配置，填 0 禁用加急。计划次数不是加急许可消耗的硬上限。</p>` : ""}
+    ${type === "Recruit" ? `<p class="manualHint">开启需手动确认。核心不限制加急许可用量，可能超过招募次数。</p>` : ""}
   </details>`;
 }
 
@@ -241,7 +244,8 @@ function syncManualForm(root, profile) {
       const ignored = natural && MANUAL_RESOURCES.has(key);
       input.disabled = !active || ignored;
       if (ignored || input.value === "") continue;
-      const text = key === "series" && input.value === "0" ? "AUTO" : input.value;
+      const text = key === "expedite_times" ? (input.value === "0" ? "关闭" : "开启") :
+        key === "series" && input.value === "0" ? "AUTO" : input.value;
       summary.push(`${label} ${manualInteger(input.value, min, max) ? text : "待修正"}`);
     }
     if (row.dataset.manualType === "Fight") syncManualDrops(item, summary);
