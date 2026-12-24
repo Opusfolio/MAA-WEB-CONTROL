@@ -4,15 +4,16 @@ import json
 import re
 from collections.abc import Callable
 from copy import deepcopy
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
 from typing import Any
 
 from .default_profiles import MALL_OPERATORS
 from .models import AppendCall, Profile, TaskDefinition
-from .options import (CLIENT_TIMEZONE_OFFSETS, EXCLUDED_DROP_IDS, activity_medicine_days,
+from .options import (EXCLUDED_DROP_IDS, activity_medicine_days,
                       fight_series_max, stage_availability)
+from .queue_rules import UNLIMITED_TASK_TIMES, game_day
 from .resource_paths import normalize_client_type, resolve_maa_root
 from .inventory import CORE_UNLIMITED_TIMES
 
@@ -38,7 +39,6 @@ SUPPORTED_TASK_TYPES = {
     "UserDataUpdate",
 }
 
-UNLIMITED_TASK_TIMES = 99999
 # 原版 StageManager 对已从活动表移除的两字母关卡按过期处理。
 ACTIVITY_STAGE_CODE = re.compile(r"[a-zA-Z]{2}-[0-9]+")
 HIDDEN_PERMANENT_STAGES = {"OF-1", "OF-F3"}
@@ -346,13 +346,14 @@ def profile_to_append_calls(
     source_dir: Path | None = None,
     report_stage: Callable[[str], None] | None = None,
     defer_save: list[Callable[[], None]] | None = None,
+    now_utc: datetime | None = None,
 ) -> list[AppendCall]:
     state = _load_interval_state(state_path) if state_path else {}
     calls: list[AppendCall] = []
-    today = datetime.now().date()
-    now = datetime.now(timezone.utc)
+    now = now_utc or datetime.now(timezone.utc)
+    today = now.astimezone().date()  # legacy interval file stores host dates
     client = normalize_client_type(profile.adb.client_type)
-    weekday = (now + timedelta(hours=CLIENT_TIMEZONE_OFFSETS.get(client, 8) - 4)).weekday()
+    weekday = game_day(client, now).weekday()
     availability = None
     state_changed = False
     for task in profile.tasks:

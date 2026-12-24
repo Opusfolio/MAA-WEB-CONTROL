@@ -5,7 +5,7 @@ import platform
 import subprocess
 from contextlib import suppress
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from inspect import isawaitable
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Protocol
@@ -14,10 +14,12 @@ from .events import EventBus
 from .execution_ledger import ExecutionLedger, profile_identity
 from .host_commands import arbitrary_shell_allowed, spawn_command, validate_command
 from .inventory import inventory_context, stock_with_dual_chips
-from .resource_paths import normalize_client_type, resolve_maa_root
+from .resource_paths import resolve_maa_root
 from .logs import MaaLogService
-from .mapper import profile_to_append_calls
+from .mapper import TaskMappingError, profile_to_append_calls
 from .models import AppendCall, EventRecord, PostAction, Profile, RunnerStatus
+from .queue_preview import queue_preview
+from .queue_rules import target_allowance, validate_compiled_calls, validate_queue_source
 from .run_safety import RunApprovals
 
 
@@ -45,6 +47,15 @@ class StartupRetryConfig:
     wait_a_seconds: int = 60
     command_b: str = ""
     wait_b_seconds: int = 60
+
+
+@dataclass(frozen=True)
+class CompiledQueue:
+    calls: list[AppendCall]
+    messages: list[str]
+    on_claim: list[Callable[[], None]]
+    source_dir: Path
+    now: datetime
 
 
 class MaaAdapter(Protocol):
@@ -184,6 +195,33 @@ class MaaRunnerService:
             raise RuntimeError("Runner is busy.")
         await self._ownership.acquire()
 
+    def _compile_queue(self, profile: Profile) -> CompiledQueue:
+        validate_queue_source(profile)
+        source_dir = resolve_maa_root(adapter=self._adapter)
+        now = datetime.now(timezone.utc)
+        messages: list[str] = []
+        on_claim: list[Callable[[], None]] = []
+        try:
+            calls = profile_to_append_calls(
+                profile, state_path=None if self.ledger else self._userdata_state_path,
+                source_dir=source_dir, report_stage=messages.append, defer_save=on_claim, now_utc=now,
+            )
+        except TaskMappingError:
+            raise
+        except (TypeError, AttributeError, ValueError, KeyError, OverflowError) as exc:
+            # Built-in conversion errors can contain raw values from private parameters.
+            raise ValueError("任务参数格式无效，请检查数值、列表和开关。") from exc
+        validate_compiled_calls(profile, calls, has_ledger=self.ledger is not None)
+        return CompiledQueue(calls, messages, on_claim, source_dir, now)
+
+    def preview(self, profile: Profile) -> dict[str, Any]:
+        profile = profile.model_copy(deep=True)
+        plan = self._compile_queue(profile)
+        # In particular, do not prepare on the live ledger or touch pending approvals.
+        state = self.ledger.planning_state(profile) if self.ledger else {}
+        return queue_preview(profile, plan.calls, state=state, source_dir=plan.source_dir,
+                             now=plan.now, messages=plan.messages, post_action=self._post_action)
+
     async def run(self, profile: Profile, *, context_profile: Profile | None = None,
                   confirmation: str | None = None, force_start: bool = False) -> RunnerStatus:
         if self._maintenance or self._switching or (self.is_running() and not force_start):
@@ -191,29 +229,8 @@ class MaaRunnerService:
         # Validate before interrupting a live run. Freeze the exact approved queue,
         # including stage fallback and day-dependent plans, across any await below.
         profile = profile.model_copy(deep=True)
-        warnings: list[str] = []
-        saves: list[Callable[[], None]] = []
-        calls = profile_to_append_calls(
-            profile, state_path=None if self.ledger else self._userdata_state_path,
-            source_dir=resolve_maa_root(adapter=self._adapter), report_stage=warnings.append,
-            defer_save=saves,
-        )
-        for index, call in enumerate(calls):
-            if not self.ledger and (
-                (call.type == "Infrast" and call.params.get("mode") == 10000)
-                or (call.type == "Mall" and (call.params.get("visit_friends_once") or call.params.get("credit_fight_once")))
-            ):
-                raise ValueError("执行记录不可用，无法安全处理自定义排班或每日限次。")
-            if call.type == "StartUp":
-                if call.params.get("auto_update_game") is True:
-                    client = normalize_client_type(profile.adb.client_type)
-                    if index != 0 or client not in {"Official", "Bilibili"} or normalize_client_type(
-                            call.params.get("client_type") or client) != client:
-                        raise ValueError("游戏资源自动更新仅支持首项开始唤醒，且须与连接的官服或 B 服一致。")
-                for key in ("startup_retry_command_a", "startup_retry_command_b"):
-                    command = str(call.params.get(key) or "").strip()
-                    if command:
-                        validate_command(command)
+        plan = self._compile_queue(profile)
+        calls = plan.calls
         self._approvals.check(profile, calls, confirmation or "", interactive=confirmation is not None)
         if self.is_running():
             if not calls or (self._external_reserved and not self._external_task):
@@ -228,7 +245,7 @@ class MaaRunnerService:
                 self._switching = False
         await self._claim()
         try:
-            for save in saves:
+            for save in plan.on_claim:
                 save()
             self._stop_requested = False
             self._timed_out = False
@@ -236,7 +253,7 @@ class MaaRunnerService:
             self._run_had_errors = False
             self._logs.clear()
             self._logs.append(_build_resource_log(), color_key="TraceLogBrush")
-            for warning in warnings:
+            for warning in plan.messages:
                 self._logs.append(warning, color_key="WarningLogBrush")
             self._status = RunnerStatus(state="Connecting", current_profile=profile.name)
             self._task = asyncio.create_task(self._run_profile(profile, calls))
@@ -553,8 +570,8 @@ class MaaRunnerService:
                 task_id=f"{call.task_id}:fight-{index}", type="Fight",
                 params={"stage": row["stage"], "drops": {row["item_id"]: deficit},
                         "times": params["max_times"],
-                        "medicine": row["medicine"] if params["use_medicine"] and row["use_medicine"] else 0,
-                        "stone": row["stone"] if params["use_stone"] and row["use_stone"] else 0,
+                        "medicine": target_allowance(params, row, "medicine"),
+                        "stone": target_allowance(params, row, "stone"),
                         "medicine_expire_days": 2 if params["use_expiring_medicine"] else 0,
                         "series": 0 if params["use_auto_series"] else 1},
             ))

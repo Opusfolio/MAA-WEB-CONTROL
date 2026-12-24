@@ -3,22 +3,21 @@ from __future__ import annotations
 import hashlib
 import json
 from copy import deepcopy
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
 from typing import Any, Callable
 from uuid import uuid4
 
 from .events import EventBus
-from .infrast_plans import InfrastPlan, select_infrast_plan
+from .infrast_plans import InfrastPlan
 from .models import AppendCall, EventRecord, Profile
+from .queue_rules import game_day, mall_params, selected_plan, userdata_due
 from .resource_paths import resolve_maa_root
 from .storage import _replace_with_retry
 from .tools_state import record_depot
 
 
-CLIENT_UTC_OFFSETS = {"Official": 8, "Bilibili": 8, "txwy": 8, "YoStarEN": -7, "YoStarJP": 9, "YoStarKR": 9}
-GAME_DAY_START_HOUR = 4
 MAX_REPORT_SESSIONS = 1000
 
 
@@ -109,6 +108,11 @@ class ExecutionLedger:
     def snapshot(self, profile: Profile) -> dict[str, Any]:
         return deepcopy(self._data["profiles"].get(profile_identity(profile), {}))
 
+    def planning_state(self, profile: Profile) -> dict[str, Any]:
+        """Do not begin a run, create an account entry or copy private reports."""
+        record = self._data["profiles"].get(profile_identity(profile), {})
+        return {key: deepcopy(record.get(key, {})) for key in ("daily", "infrast", "userdata")}
+
     def stock(self, item_id: str) -> int:
         self.check()
         if not self.account_verified:
@@ -131,17 +135,12 @@ class ExecutionLedger:
         result = call.model_copy(deep=True)
         if call.type == "Mall":
             daily = self._state().get("daily", {}).get(self._day(), {})
-            for flag, alias in (("visit_friends", "visit_once"), ("credit_fight", "mall_fight_once")):
-                legacy = result.params.pop(alias, False)
-                once = bool(result.params.pop(f"{flag}_once", legacy))
-                if once and daily.get(flag):
-                    result.params[flag] = False
+            result.params = mall_params(result.params, daily)
         if call.type == "Infrast":
             self._prepared_plans.pop(call.task_id, None)
             if result.params.get("mode") == 10000 and result.params.get("enable", True):
                 root = source_dir or resolve_maa_root()
-                cursors = self._state().get("infrast", {}).get(call.task_id, {})
-                plan = select_infrast_plan(root, result.params, self._now().astimezone(), cursors)
+                plan = selected_plan(result, self._state(), root, self._now())
                 result.params["filename"] = str((root / "resource" / "custom_infrast" / plan.filename).resolve())
                 result.params["plan_index"] = plan.index
                 if plan.next_index is not None:
@@ -154,14 +153,7 @@ class ExecutionLedger:
 
     def userdata_due(self, task_id: str, interval: str) -> bool:
         last = self._state().get("userdata", {}).get(task_id)
-        if not last or interval == "EveryTime":
-            return True
-        last_date, today = datetime.fromisoformat(last).date(), datetime.fromisoformat(self._day()).date()
-        if interval == "Daily":
-            return last_date != today
-        if interval == "Weekly":
-            return last_date.isocalendar()[:2] != today.isocalendar()[:2]
-        return True
+        return userdata_due(last, self._day(), interval)
 
     def mark_userdata(self, task_id: str) -> None:
         self._state().setdefault("userdata", {})[task_id] = self._day()
@@ -177,8 +169,7 @@ class ExecutionLedger:
 
     def _day(self) -> str:
         client = self._profile.adb.client_type if self._profile else "Official"
-        local = self._now().astimezone(timezone(timedelta(hours=CLIENT_UTC_OFFSETS.get(client, 8))))
-        return (local - timedelta(hours=GAME_DAY_START_HOUR)).date().isoformat()
+        return game_day(client, self._now()).isoformat()
 
     def _save(self) -> None:
         if not self.available:

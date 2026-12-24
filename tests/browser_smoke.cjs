@@ -24,6 +24,7 @@ const browser = spawn(chrome, [
 ], {windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe']});
 const closed = once(browser, 'exit');
 const pending = new Map(), errors = [], requests = new Set();
+let previewPosts = 0;
 let seq = 0, remaining = '', sessionId;
 function send(method, params = {}, session = sessionId) {
   const id = ++seq;
@@ -45,6 +46,19 @@ const fixture = {name:'offline', adb:{address:'emulator.invalid:5555',client_typ
 function mockApi(url, request) {
   const query = url.pathname.slice(5);
   if (request.method !== 'GET') {
+    if (query === 'queue/preview' && request.method === 'POST') {
+      const {profile:draft} = JSON.parse(request.postData);
+      assert.equal(draft.name, 'offline');
+      assert.equal(draft.tasks[0].type, 'StartUp');
+      assert.equal(draft.tasks[0].params.auto_update_game, false);
+      assert.ok(!Object.keys(request.headers).some(k => k.toLowerCase() === 'x-maa-confirmation'));
+      previewPosts++;
+      return {client_type:'Official',game_day:'2026-12-24',post_action:'无',
+        warnings:['信用作战与当前关卡互斥。'],risks:['高风险测试 <img src="unexpected">'],
+        budget:{medicine:2,stone:1,recruit:3,expiring:true,expedited:false,shopping:true,unlimited:true,unknown:true},
+        rows:tasks.map((task,i)=>({id:task.id,name:task.name + 'x'.repeat(80),type:task.type,
+          status:['ready','skipped','conditional'][i%3],detail:'只读候选 · ' + task.type}))};
+    }
     if (query === 'tools/recruit/calculate' && request.method === 'POST') {
       const {tags:selected} = JSON.parse(request.postData);
       return {tags:[{value:'治疗',label:'治疗'}], pool_size:1, selected,
@@ -154,6 +168,25 @@ async function exercise() {
   click('[data-setting-mode="general"]');
   if (!document.querySelector('#auto_update_game') || document.querySelector('#auto_update_game').checked) throw Error('Game update must be opt-in');
   await inspect('startup');
+  const previous = JSON.stringify(state.profile);
+  const previewButton = document.querySelector('#queuePreviewButton');
+  previewButton.focus();
+  click('#queuePreviewButton');
+  const dialog = document.querySelector('#queuePreviewDialog');
+  await until(()=>dialog.querySelector('ol li:last-child'));
+  await inspect('preview');
+  const panel = dialog.querySelector('#queuePreviewBody');
+  if (!dialog.open || dialog.querySelector('img') || !dialog.textContent.includes('条件执行') ||
+      !dialog.textContent.includes('高风险测试') || !dialog.textContent.includes('1 颗') ||
+      dialog.querySelectorAll('ol li').length!==8 || previous!==JSON.stringify(state.profile)) throw Error('Preview failed');
+  for (const el of [dialog,panel]) {
+    if (el.scrollWidth>el.clientWidth+1 || el.getBoundingClientRect().bottom>innerHeight+1) issues.push('Preview overflow '+el.id);
+  }
+  panel.scrollTop=panel.scrollHeight;
+  await frame();
+  if (Math.abs(panel.scrollHeight-panel.clientHeight-panel.scrollTop)>2) issues.push('Preview end unreachable');
+  click('#queuePreviewClose');
+  if (dialog.open || document.activeElement!==previewButton) issues.push('Preview focus not restored');
   click('#layoutToggle');
   if (!document.querySelector('.windowShell.pageFit')) throw Error('Fit toggle failed');
   await inspect('fit');
@@ -224,6 +257,7 @@ async function run() {
     console.log(JSON.stringify(result));
     if (result.issues.length) process.exitCode=1;
   }
+  assert.equal(previewPosts,5);
   console.log(`${requests.size} local fixture paths; ${errors.length} console/resource errors`);
   if (errors.length) process.exitCode=1;
 }

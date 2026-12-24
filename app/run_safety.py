@@ -7,6 +7,8 @@ import secrets
 import time
 from typing import TYPE_CHECKING
 
+from .queue_rules import inventory_allowance
+
 if TYPE_CHECKING:
     from .models import AppendCall, Profile
 
@@ -45,7 +47,7 @@ def risk_reasons(calls: list[AppendCall]) -> list[str]:
         elif call.type == "Award" and p.get("recruit"):
             reasons.append("领取奖励将尝试限定池每日免费单抽，禁止定时执行。")
         elif call.type == "DepotMaintain" and p.get("use_stone"):
-            total = sum(t["stone"] for t in p["targets"] if t["use_stone"])
+            total = inventory_allowance(p, "stone")
             if total:
                 reasons.append(f"库存保持允许消耗至多 {total} 颗至纯源石。")
         elif call.type == "Custom":

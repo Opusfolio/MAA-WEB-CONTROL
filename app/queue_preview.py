@@ -1,0 +1,170 @@
+"""Public projection of a compiled queue. Never invoke the runner or an adapter here."""
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from .inventory import CORE_UNLIMITED_TIMES
+from .queue_rules import (
+    UNLIMITED_TASK_TIMES, checked_count, game_day, inventory_allowance, mall_params, selected_plan, userdata_due,
+)
+from .resource_paths import normalize_client_type
+from .run_safety import check_scheduled_profile, risk_reasons
+
+if TYPE_CHECKING:
+    from .models import AppendCall, PostAction, Profile
+
+
+POST_ACTIONS = {
+    "none": "无", "exit_game": "请求停止核心（不保证退出游戏）",
+    "exit_emulator": "请求停止核心（不保证关闭模拟器）", "exit_maa": "退出 MAA（当前未执行）",
+    "shutdown": "宿主机关机", "sleep": "宿主机睡眠", "hibernate": "宿主机休眠",
+    "run_command": "运行宿主机命令",
+}
+
+
+def _fight(p: dict, budget: dict) -> str:
+    for key, label in (("medicine", "药剂数量"), ("stone", "源石数量")):
+        budget[key] += checked_count(p.get(key, 0), label)
+    budget["expiring"] |= p.get("medicine_expire_days", 0) > 0
+    stage = p.get("stage") or "当前/上次"
+    times = checked_count(p.get("times", CORE_UNLIMITED_TIMES), "作战次数")
+    if stage.startswith("SSReopen-"):
+        limit = "复刻连续代理，不受普通次数限制"
+        budget["unlimited"] = budget["unknown"] = True
+    elif times in (CORE_UNLIMITED_TIMES, UNLIMITED_TASK_TIMES):
+        limit = "未限制次数"
+        budget["unlimited"] = True
+    else:
+        limit = f"指定 {times} 次"
+    series = p.get("series", 0)
+    parts = [stage, limit, {0: "自动倍率", -1: "不切换倍率"}.get(series, f"{series} 倍代理")]
+    if p.get("drops"):
+        parts.append("掉落目标 " + "、".join(f"{key} × {n}" for key, n in p["drops"].items()))
+    if p.get("use_remaining_sanity_stage"):
+        parts.append("剩余理智：" + (p.get("remaining_sanity_stage") or "当前/上次"))
+        budget["unknown"] = True
+    return " · ".join(parts)
+
+
+def _inventory(p: dict, budget: dict) -> str:
+    for key in ("medicine", "stone"):
+        budget[key] += inventory_allowance(p, key)
+    budget["expiring"] |= bool(p["use_expiring_medicine"])
+    unlimited = p["max_times"] == CORE_UNLIMITED_TIMES
+    budget["unlimited"] |= unlimited
+    budget["unknown"] = True
+    parts = [f"{len(p['targets'])} 个目标", "先识别仓库" if p["update_depot"] else "需要可信库存",
+             "各项不限次" if unlimited else f"每项至多 {p['max_times']} 次"]
+    if p["only_first"]:
+        parts.append("只打首个可执行目标，药、石分别取最大值")
+    parts.append("运行时按开放关卡、实际库存与回执计算缺口")
+    return " · ".join(parts)
+
+
+def _mall(p: dict, daily: dict, budget: dict, warnings: list[str]) -> str:
+    actual = mall_params(p, daily)
+    parts = []
+    for flag, label in (("visit_friends", "访问好友"), ("credit_fight", "信用作战 OF-1"), ("shopping", "信用购物")):
+        if actual.get(flag):
+            parts.append(label)
+        elif p.get(flag):
+            parts.append(f"{label}今日已完成")
+    if actual.get("shopping"):
+        budget["shopping"] = True
+        if actual.get("only_buy_discount"):
+            parts.append("只买折扣")
+        if actual.get("reserve_max_credit"):
+            parts.append("保留信用")
+        if set(p.get("buy_first", [])) & set(p.get("blacklist", [])):
+            warnings.append("信用购物的优先购买与黑名单存在相同商品，请复核。")
+        if actual.get("force_shopping_if_credit_full"):
+            warnings.append("信用溢出时允许突破黑名单。")
+    return " · ".join(parts) or "未开启访问、购物或信用作战"
+
+
+def _describe(call: AppendCall, state: dict, day: str, root: Path, now: datetime,
+              budget: dict, warnings: list[str]) -> tuple[str, str]:
+    p, kind = call.params, call.type
+    if p.get("enable") is False:
+        return "skipped", "核心任务开关已关闭"
+    if kind == "Fight":
+        return "ready", _fight(p, budget)
+    if kind == "DepotMaintain":
+        return "conditional", _inventory(p, budget)
+    if kind == "Mall":
+        detail = _mall(p, state.get("daily", {}).get(day, {}), budget, warnings)
+        if p.get("visit_friends_once") or p.get("credit_fight_once"):
+            return "conditional", detail + "；派发前复核当日回执"
+        return "ready", detail
+    if kind == "Recruit":
+        count = checked_count(p.get("times", 0), "公招次数")
+        budget["recruit"] += count
+        detail = f"公招 {count} 次 · 三星保留 {p.get('level3_recruitment_permit_reserve', 0)} 张许可"
+        if p.get("expedite"):
+            budget["expedited"] = True
+            detail += f" · 加急计划 {checked_count(p.get('expedite_times', count), '加急次数')} 次"
+        return "ready", detail
+    if kind == "Infrast" and p.get("mode") == 10000:
+        plan = selected_plan(call, state, root, now)
+        return "conditional", f"当前匹配第 {plan.index + 1} 班，换班前按主机时间和成功记录复核"
+    if kind == "StartUp":
+        parts = ["启动唤醒"]
+        if p.get("account_name"):
+            parts.append("指定账号，未验证登录状态")
+        if p.get("auto_update_game") is True:
+            parts.append("允许游戏内资源下载")
+        if p.get("startup_retry_command_a") or p.get("startup_retry_command_b"):
+            parts.append("重试时可能执行宿主机命令")
+        return "ready", " · ".join(parts)
+    if kind in {"Custom", "Copilot", "SSSCopilot", "Roguelike", "Reclamation"}:
+        budget["unknown"] = True
+        return "conditional", "消耗由任务脚本或局内情况决定，未计入固定预算"
+    return "ready", {"Depot": "识别仓库", "OperBox": "识别干员", "CloseDown": "关闭游戏",
+                     "Infrast": "基建换班", "Award": "领取所选奖励"}.get(kind, "按所选参数执行")
+
+
+def queue_preview(profile: Profile, calls: list[AppendCall], *, state: dict, source_dir: Path,
+                  now: datetime, messages: list[str], post_action: PostAction) -> dict[str, Any]:
+    client = normalize_client_type(profile.adb.client_type)
+    day = game_day(client, now).isoformat()
+    warnings = list(messages)
+    risks = risk_reasons(calls)
+    try:
+        check_scheduled_profile(profile)
+    except ValueError as exc:
+        warnings.append(str(exc))
+    if risks:
+        warnings.append("高风险操作只能手动确认，不能通过定时或远程直接执行。")
+    budget = dict(medicine=0, stone=0, expiring=False, recruit=0, expedited=False,
+                  shopping=False, unlimited=False, unknown=False)
+    by_id = {call.task_id: call for call in calls}
+    rows = []
+    for task in profile.tasks:
+        if not task.enabled:
+            continue
+        ids = [task.id]
+        why = {"Fight": "今日周计划为空或无开放候选关卡", "Infrast": "今日不在换班计划内"}.get(task.type, "没有展开步骤")
+        if task.type == "UserDataUpdate":
+            ids = [task.id + ":depot", task.id + ":operbox"]
+            last = state.get("userdata", {}).get(task.id)
+            if not userdata_due(last, day, task.params.get("trigger_interval", "EveryTime")):
+                ids = []
+            why = "本周期已更新或未勾选识别项"
+        matching = [by_id[key] for key in ids if key in by_id]
+        if not matching:
+            rows.append(dict(id=task.id, name=task.name or task.type, type=task.type, status="skipped", detail=why))
+        for call in matching:
+            status, detail = _describe(call, state, day, source_dir, now, budget, warnings)
+            rows.append(dict(id=call.task_id, name=task.name or task.type, type=call.type, status=status, detail=detail))
+    if not any(row["status"] != "skipped" for row in rows):
+        warnings.append("当前没有可执行的任务，请检查启用项、周计划与更新间隔。")
+    if budget["expiring"]:
+        warnings.append("临期药按期限使用，不受普通药剂数量限制。")
+    if budget["shopping"]:
+        warnings.append("信用点实际支出取决于商店、折扣和余额，无法离线计算金额。")
+    if post_action.type != "none":
+        warnings.append("已设置全局后置动作，停止或失败后也可能触发，请在启动前核对。")
+    return dict(client_type=client, game_day=day, rows=rows, warnings=list(dict.fromkeys(warnings)),
+                risks=risks, budget=budget, post_action=POST_ACTIONS[post_action.type])

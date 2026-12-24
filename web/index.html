@@ -8,6 +8,7 @@
     <link rel="stylesheet" href="/styles/base.css" />
     <link rel="stylesheet" href="/styles/layout.css" />
     <link rel="stylesheet" href="/styles/basement.css" />
+    <link rel="stylesheet" href="/styles/queuePreview.css" />
     <link rel="stylesheet" href="/styles/logs.css" />
     <link rel="stylesheet" href="/styles/forms.css" />
     <link rel="stylesheet" href="/styles/tools.css" />
@@ -61,6 +62,12 @@
                   <button id="moveUpButton" type="button">全选</button>
                   <button id="deleteTaskButton" type="button">清空</button>
                 </div>
+                <button id="queuePreviewButton" type="button" aria-haspopup="dialog" aria-controls="queuePreviewDialog" hidden>
+                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+                    <path d="m1 4 2 2 3-4 M8 4h7 M1 9h5 M8 9h7 M1 13h5 M8 13h7" />
+                  </svg>
+                  校验队列<span>仅模拟</span>
+                </button>
               </div>
               <div class="afterRun">
                 <span>完成后</span>
@@ -145,6 +152,18 @@
       </main>
     </div>
 
+    <dialog id="queuePreviewDialog" aria-labelledby="queuePreviewTitle" aria-describedby="queuePreviewHint">
+      <header>
+        <h2 id="queuePreviewTitle">校验队列</h2>
+        <button id="queuePreviewClose" type="button" autofocus>关闭</button>
+      </header>
+      <div id="queuePreviewBody" tabindex="0">
+        <p id="queuePreviewHint">仅模拟当前配置，不执行任务、不保存配置、不预授权，也不代替实际运行时的检查。编辑时的自动保存照常进行。</p>
+        <p id="queuePreviewStatus" role="status"></p>
+        <div id="queuePreviewResult"></div>
+      </div>
+    </dialog>
+
     <!-- Core infrastructure -->
     <script src="/core/storage.js"></script>
     <script src="/core/featureRegistry.js"></script>
@@ -177,6 +196,7 @@
     <script src="/views/basement/profiles.js"></script>
     <script src="/views/basement/taskList.js"></script>
     <script src="/views/basement/taskEditor.js"></script>
+    <script src="/views/basement/queuePreview.js"></script>
     <script src="/views/basement/postAction.js"></script>
     <script src="/views/basement/runner.js"></script>
     <script src="/views/basement/stageTips.js"></script>

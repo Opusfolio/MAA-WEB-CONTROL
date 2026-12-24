@@ -69,6 +69,8 @@ class PrivateValidationRoute(APIRoute):
             try:
                 return await handler(request)
             except RequestValidationError as exc:
+                if self.path == "/api/queue/preview":
+                    raise HTTPException(status_code=400, detail="队列校验请求无效，请检查配置字段。") from exc
                 if self.path not in {"/api/notifications", "/api/notifications/test", "/api/remote"}:
                     raise
                 raise HTTPException(status_code=422, detail=[
@@ -260,6 +262,24 @@ def create_api_router(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     # ── Run & Stop ─────────────────────────────────────────────────
+
+    @router.post("/queue/preview")
+    async def preview_queue(request: RunRequest, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        if (request.profile is None) == (request.profile_name is None):
+            raise HTTPException(status_code=400, detail="请选择一份配置或提交一份队列草稿，不能同时指定。")
+        try:
+            profile = _resolve_run_profile(request, store)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="指定配置不存在。") from exc
+        except (ValueError, OSError) as exc:
+            raise HTTPException(status_code=400, detail="无法读取指定配置，请检查名称和配置内容。") from exc
+        try:
+            return runner.preview(profile)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except (TypeError, AttributeError, KeyError, OverflowError, OSError) as exc:
+            raise HTTPException(status_code=400, detail="无法校验队列，请检查任务参数、资源及执行记录。") from exc
 
     @router.post("/profiles/{name}/run")
     async def run_profile(name: str, x_maa_confirmation: str = Header(default="")):
