@@ -21,6 +21,7 @@ function fightDropRow(id, count, escapeHtml) {
       <input type="number" data-drop-count aria-label="目标掉落数量" class="shortInput" min="1" max="999999" step="1" value="${escapeHtml(count)}" />
     </div>
     <button class="stageRemoveButton" type="button" data-drop-action="remove" aria-label="删除材料目标">×</button>
+    ${typeof fightStockMarkup === "function" ? fightStockMarkup() : ""}
   </div>`;
 }
 
@@ -80,29 +81,34 @@ function editFightDrops(button) {
 
 function fightReopenNote(p) {
   const week = p.weekly_schedule && p.weekly_plan ? Object.values(p.weekly_plan).flat() : [];
-  const codes = [...stagePlanOf(p), ...week].filter(code => /^SSReopen/i.test(code));
+  const codes = [...stagePlanOf(p), ...week, p.custom_annihilation ? p.annihilation_stage : ""]
+    .filter(code => typeof code === "string").map(code => code.trim()).filter(code => /^SSReopen/i.test(code));
   if (!codes.length && !p.custom_stage_code) return "";
   const invalid = codes.some(code => !/^SSReopen-[A-Za-z]{2}$/.test(code));
   return `<p class="formNote">${invalid ? '<strong class="redText">复刻关卡格式有误。</strong>' : ""}SSReopen-XX 需填写两个字母，例如 SSReopen-IC。连续代理复刻普通关，<strong>无固定关数上限，不受普通指定次数限制</strong>。按 TilePack 查找连续关卡，缺少关卡数据时最多尝试 12 关。可能用尽理智和已允许使用的理智药、源石。</p>`;
 }
 
 function renderFightGeneral(p, escapeHtml) {
-  const stagePlan = stagePlanOf(p);
+  const stagePlan = fightStageCandidates(p);
   const useAlternate = p.use_alternate_stage === true || stagePlan.length > 1;
-  const addButton = '<button class="addStageButton" type="button" data-stage-action="add">添加候选</button>';
+  const addButton = `<button class="addStageButton" type="button" data-stage-action="add" title="添加候选关卡" aria-label="添加候选关卡">添加候选</button>
+    <button class="addStageButton" type="button" data-stage-action="fallback" title="添加当前/上次关卡兜底" aria-label="添加当前/上次关卡兜底">当前/上次兜底</button>`;
+  const limited = p.has_times_limited ?? (p.times != null && ![99999, 2147483647].includes(Number(p.times)));
   return `
     <div class="maaParams fightForm">
-      ${checkNumberRow("use_medicine", `使用药剂${hint(FIGHT_TOOLTIPS.onceAsNull, escapeHtml)}`, "paramMedicine", p.use_medicine, p.medicine, 0)}
-      ${checkNumberRow("use_stone", `使用源石*${hint(FIGHT_TOOLTIPS.once, escapeHtml)}`, "paramStone", p.use_stone, p.stone, 0)}
-      ${checkNumberRow("has_times_limited", `指定次数${hint(FIGHT_TOOLTIPS.onceAsNull, escapeHtml)}`, "paramTimes", p.has_times_limited, p.times, 6)}
+      ${checkNumberRow("use_medicine", `使用药剂${hint(FIGHT_TOOLTIPS.onceAsNull, escapeHtml)}`, "paramMedicine", p.use_medicine ?? (p.medicine > 0), p.medicine, 0)}
+      ${checkNumberRow("use_stone", `使用源石*${hint(FIGHT_TOOLTIPS.once, escapeHtml)}`, "paramStone", p.use_stone ?? (p.stone > 0), p.stone, 0)}
+      ${checkNumberRow("has_times_limited", `指定次数${hint(FIGHT_TOOLTIPS.onceAsNull, escapeHtml)}`, "paramTimes", limited, p.times, 6)}
       ${renderFightDrops(p, escapeHtml)}
       <div class="paramRow"><span>代理倍率${hint(FIGHT_TOOLTIPS.series, escapeHtml)}</span><select id="paramSeries">${seriesOptions(p.series, escapeHtml)}</select></div>
       ${validFightSeries(p.series ?? 0) ? "" : `<p id="fightSeriesWarning" class="formNote" role="alert">原代理倍率不适用于当前资源，请重新选择（最高 ${fightSeriesMax()} 倍）。</p>`}
-      <div class="stageBlock">
+      <div id="fightSeriesAdvice">${typeof fightSeriesAdvice === "function" ? fightSeriesAdvice(p) : ""}</div>
+      <div class="stageBlock fightStageBlock">
         <div class="stageLabel"><span>${useAlternate ? "候选关卡" : "关卡指定"}</span>${addButton}</div>
-        <div class="stagePlanList ${useAlternate ? "bordered" : ""}">
-          ${stagePlan.map((stage, index) => stageSelect(stage, index, p.custom_stage_code, stagePlan.length > 1, escapeHtml)).join("")}
+        <div id="fightStageList" class="stagePlanList ${useAlternate ? "bordered" : ""}">
+          ${stagePlan.map((stage, index) => stageSelect(stage, index, p.custom_stage_code, stagePlan.length > 1, escapeHtml, stagePlan.length, p.use_alternate_stage === false)).join("")}
         </div>
+        <div id="fightStageAdvice" aria-live="polite">${fightStageAdvice(p)}</div>
       </div>
       <div id="fightReopenNote">${fightReopenNote(p)}</div>
     </div>
@@ -131,6 +137,7 @@ function updateFightWeek(target) {
   const p = selectedTask()?.params || {};
   const current = stagePlanOf(p).map(stage => stage === "CurrentStage" ? "" : stage);
   if (target.dataset.fightWeek === "apply") {
+    if (!current.length) throw new Error("常规计划为空，未改动周计划。请先添加关卡。");
     FIGHT_WEEKDAYS.forEach((_, i) => {
       $(`fightDay${i}`).checked = true;
       $(`fightWeek${i}`).value = fightWeekText(current);
@@ -146,7 +153,10 @@ function updateFightWeek(target) {
 function collectFightWeek() {
   return Object.fromEntries(FIGHT_WEEKDAYS.map((_, i) => {
     if ($(`fightDay${i}`)?.checked === false) return [i, []];
-    const stages = valueOf(`fightWeek${i}`, "").split(/[;；\n]/).map(value => value.trim()).filter(Boolean);
+    const text = valueOf(`fightWeek${i}`, "");
+    const stages = text.split(/[;；\n]/).map(value => value.trim()).filter(Boolean);
+    if (text && !stages.length) throw new Error(`${FIGHT_WEEKDAYS[i]}请用分号分隔关卡，留空跳过。`);
+    stages.forEach(fightStageInputValue);
     return [i, stages.map(stage => stage === "当前/上次" ? "" : stage)];
   }));
 }
@@ -205,14 +215,13 @@ function collectFightParams(previous) {
   addBool(params, "use_medicine", "use_medicine");
   addBool(params, "use_stone", "use_stone");
   addBool(params, "has_times_limited", "has_times_limited");
+  if (params.has_times_limited && $("paramTimes") && (!/^\d+$/.test($("paramTimes").value) || !Number.isInteger(params.times) || params.times < 0 || params.times > 2147483647)) {
+    throw new Error("指定作战次数须为非负整数，填 0 跳过。需要不限次数请取消勾选。");
+  }
   addBool(params, "use_drops", "paramUseDrops");
   collectFightDrops(previous, params);
   // 下拉框用 CurrentStage 表示「当前/上次」；新配置存空串，旧配置保留原有别名。
-  const previousPlan = previous?.stage_plan ?? [previous?.stage];
-  const stagePlan = valuesByName("paramStagePlan").map((stage, index) => {
-    const value = normalizeStageValue(stage.trim());
-    return value === "CurrentStage" && previousPlan[index] !== "CurrentStage" ? "" : value;
-  });
+  const stagePlan = collectFightStageValues(previous, valuesByName("paramStagePlan"));
   if (stagePlan.length) {
     params.stage_plan = stagePlan;
     params.stage = stagePlan[0];

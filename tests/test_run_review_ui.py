@@ -98,6 +98,17 @@ class RunReviewFrontendTest(unittest.TestCase):
           assert.ok(requests.every(r=>r.method==='POST'));
         """)
 
+    def test_manual_drop_warning_uses_only_reviewed_non_skipped_rows(self):
+        self.run_js(MANUAL + r"""
+          form.overrides[0].drop_targets={};
+          form.overrides.push({id:'other',target_stock:{30011:200}});
+          preview.rows.push({id:'other',type:'Fight',name:'已达标',status:'skipped',detail:'跳过'});
+          await reviewNow(); accept=false; await startManual();
+          assert.match(prompts.at(-1),/1 项将替换或清空原材料停止条件/);
+          assert.equal(requests.length,1);
+          assert.ok($('manualQueueDialog').open);
+        """)
+
     def test_manual_generation_revision_and_draft_rechecked_across_confirmation(self):
         self.run_js(MANUAL + r"""
           await reviewNow(); applyRunnerStatus({...idle,start_token:'c'.repeat(32)});

@@ -49,6 +49,14 @@
   margin: 8px 0;
 }
 #manualForm .manualRisk { color: var(--warning-fg); font-size: var(--fs); }
+#manualForm .manualDrops { margin-top: 10px; }
+#manualForm .manualDrops label:not([hidden]) { display: grid; gap: 4px; margin-top: 6px; }
+#manualForm .manualDrops [hidden] { display: none; }
+#manualForm [data-drop-text]:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: 6px;
+}
 @media (max-width: 640px) {
   #manualForm summary { padding-block: 10px; }
   #manualForm .manualNatural input { width: 22px; height: 22px; }

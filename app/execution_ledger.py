@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, Callable
 from uuid import uuid4
 
 from .events import EventBus
+from .fight_targets import FightReceipts, StockReading, read_stock
 from .infrast_plans import InfrastPlan
 from .queue_rules import game_day, mall_params, selected_plan, userdata_due
 from .resource_paths import normalize_client_type, resolve_maa_root
@@ -62,6 +63,7 @@ class ExecutionLedger:
         self._prepared_plans: dict[str, tuple[str, InfrastPlan]] = {}
         self._rotations: dict[int, InfrastPlan] = {}
         self._pending_fights: dict[int, dict[str, Any]] = {}
+        self._fight_receipts = FightReceipts()
         self._sessions: dict[int, dict[str, Any]] = {}
         self._error: str | None = None
         self._switch_task: str | None = None
@@ -79,6 +81,7 @@ class ExecutionLedger:
         self._prepared_plans.clear()
         self._rotations.clear()
         self._pending_fights.clear()
+        self._fight_receipts = FightReceipts()
         self._sessions.clear()
         self._error = None
         self._switch_task = (next(t.id for t in profile.tasks if t.type == "StartUp")
@@ -108,6 +111,8 @@ class ExecutionLedger:
             self._bindings.pop(core_id, None)
             return
         self._bindings[core_id] = call.model_copy(deep=True)
+        if call.type == "Fight" and call.params.get("enable", True) is not False:
+            self._fight_receipts.expect(core_id)
         self._started.discard(core_id)
         self._complete_depots.discard(core_id)
         self._depot_pending.pop(core_id, None)
@@ -128,6 +133,23 @@ class ExecutionLedger:
         """Do not begin a run, create an account entry or copy private reports."""
         record = self._data["profiles"].get(profile_identity(profile), {})
         return {key: deepcopy(record.get(key, {})) for key in ("daily", "infrast", "userdata")}
+
+    def stock_reading(self, profile: Profile, item_id: str) -> StockReading | None:
+        """Read one item without starting a run, creating a record or copying reports."""
+        record = self._data["profiles"].get(profile_identity(profile))
+        if self.available and not self._error and isinstance(record, dict):
+            return read_stock(record.get("inventory"), item_id)
+        return None
+
+    def dispatched_stock(self, item_id: str) -> StockReading | None:
+        self.check()
+        if self._profile is not None and self.account_verified:
+            return self.stock_reading(self._profile, item_id)
+        return None
+
+    @property
+    def earlier_fights_confirmed(self) -> bool:
+        return self._fight_receipts.confirmed
 
     def stock(self, item_id: str) -> int:
         self.check()
@@ -303,6 +325,15 @@ class ExecutionLedger:
             item["actions"] = [*item.get("actions", []), detail][-30:]
             changed = True
         if call.type == "Fight":
+            self._fight_receipts.observe(core_id, message, outer, detail)
+            inventory = state.get("inventory")
+            if self._fight_receipts.failed and inventory and not inventory.get("uncertain_drops"):
+                inventory["uncertain_drops"] = True
+                changed = True
+            if outer.get("taskchain", "Fight") != "Fight":
+                if changed:
+                    self._save()
+                return
             changed = self._consume_fight(core_id, message, outer, detail) or changed
         if message in (10000, 10002, 10004):
             plan = self._rotations.pop(core_id, None)
@@ -384,6 +415,8 @@ class ExecutionLedger:
         state = self._state()
         # drops 是单次结算；stats.quantity 是整段累计，绝不能相加。
         for drop in detail.get("drops", []):
+            if not isinstance(drop, dict):
+                raise ValueError("掉落回执格式无效")
             item_id = str(drop.get("itemId", ""))
             count = max(0, int(drop.get("quantity", 0)))
             if item_id:
@@ -392,9 +425,15 @@ class ExecutionLedger:
         inventory = state.get("inventory", {})
         if inventory.get("trusted") and self.account_verified:
             for stat in detail.get("stats", []):
+                if not isinstance(stat, dict):
+                    raise ValueError("掉落统计格式无效")
                 item_id = str(stat.get("itemId", ""))
                 if item_id:
                     items = inventory["items"]
+                    # Keep historical totals for reports/DepotMaintain, but a
+                    # delta alone does not establish the pre-fight stock.
+                    if item_id not in items:
+                        inventory.setdefault("unscanned_items", []).append(item_id)
                     items[item_id] = items.get(item_id, 0) + max(0, int(stat.get("addQuantity", 0)))
         return True
 

@@ -17,6 +17,7 @@ from .default_profiles import BUILTIN_TASK_ORDER, complete_profile_tasks
 from .diagnostics import build_log_archive
 from .events import EventBus
 from .execution_ledger import profile_identity
+from .fight_targets import valid_item
 from .host_commands import validate_adb_path, validate_command
 from .image_codec import encode_peep_frame
 from .logs import MaaLogService
@@ -275,6 +276,25 @@ def create_api_router(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except RuntimeError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @router.get("/profiles/{name}/fight-stock/{item_id}")
+    async def fight_stock(name: str, item_id: str, response: Response, if_match: str | None = Header(default=None)):
+        response.headers["Cache-Control"] = "no-store"
+        if not valid_item(item_id):
+            raise HTTPException(status_code=400, detail="请选择可作为掉落目标的材料。")
+        try:
+            if not if_match:
+                raise ProfileConflict()
+            profile = store.load(name, expected=if_match)
+            if profile.name != name:
+                raise ProfileConflict()
+            reading = runner.ledger.stock_reading(profile, item_id) if runner.ledger else None
+        except ProfileConflict as exc:
+            raise HTTPException(status_code=412, detail=str(exc)) from exc
+        except (ValueError, OSError) as exc:
+            raise HTTPException(status_code=400, detail="无法核对库存来源。") from exc
+        return {"item_id": item_id, "count": reading.count if reading else None,
+                "scanned": reading.scanned if reading else None}
 
     @router.get("/execution/state")
     async def get_execution_state(profile_name: str):

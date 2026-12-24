@@ -1,0 +1,57 @@
+"""Candidate resolution after applying the game-day plan, before any device work."""
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+
+
+def select_stage(params: dict, availability: dict[str, bool], normalize: Callable[[str], str],
+                 report: Callable[[str], None] | None = None) -> bool:
+    # Missing stage: old profiles mean current/last. Empty list: explicitly
+    # skip. Malformed data must never become an implicit current-stage run.
+    plan = params.get("stage_plan", [params.get("stage", "")])
+    if not isinstance(plan, list):
+        raise ValueError("候选关卡须为关卡列表。")
+    if params.get("use_alternate_stage") is False and not params.get("weekly_schedule"):
+        plan = plan[:1]
+    candidates = []
+    for value in plan:
+        if (not isinstance(value, str) or (value and not value.strip())
+                or re.search(r"[,;，；\x00-\x1f\x7f-\x9f\u2028\u2029]", value)):
+            raise ValueError("每个候选只填一个关卡，不能仅填空格或分隔符；要使用当前关卡请选择「当前/上次」。")
+        stage = normalize(value.strip())
+        if stage.lower().startswith("ssreopen"):
+            if not re.fullmatch(r"SSReopen-[A-Za-z]{2}", stage):
+                raise ValueError("复刻连战关卡应为 SSReopen-XX，末尾为两个活动字母。")
+            stage = "SSReopen-" + stage[-2:].upper()
+        candidates.append(stage)
+    if "stage_plan" in params:
+        params["stage_plan"] = candidates
+    for index, stage in enumerate(candidates):
+        if stage in availability:
+            if not availability[stage]:
+                continue
+        elif re.fullmatch(r"[a-zA-Z]{2}-[0-9]+", stage) and stage != "OF-1":
+            # Expired two-letter activities can disappear from the calendar.
+            continue
+        params["stage"] = stage
+        if index and report:
+            report(f"关卡 {'、'.join(candidates[:index])} 未开放，改用 {stage or '当前/上次'}。")
+        return True
+    if report:
+        report(f"没有开放的候选关卡（{'、'.join(candidates) or '空计划'}），跳过本项作战。")
+    return False
+
+
+def fight_limit(params: dict, unlimited: int) -> int | None:
+    if "has_times_limited" not in params and "times" not in params:
+        return None
+    enabled = params.get("has_times_limited", True)
+    if enabled is False:
+        return unlimited
+    count = params.get("times")
+    if isinstance(count, str) and re.fullmatch(r"[0-9]{1,10}", count.strip()):
+        count = int(count)
+    if enabled is not True or type(count) is not int or not 0 <= count <= 2_147_483_647:
+        raise ValueError("指定作战次数须为有效整数，不能把无效输入改成不限次数。")
+    return count

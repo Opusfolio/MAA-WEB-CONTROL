@@ -12,6 +12,7 @@ from typing import Any, Awaitable, Callable, Protocol
 
 from .events import EventBus
 from .execution_ledger import ExecutionLedger
+from .fight_targets import StockGoal, bind_stock_goals
 from .host_commands import arbitrary_shell_allowed, spawn_command, validate_command
 from .inventory import inventory_context, stock_with_dual_chips
 from .resource_paths import resolve_maa_root
@@ -49,6 +50,7 @@ class CompiledQueue:
     before_dispatch: list[Callable[[], None]]
     source_dir: Path
     now: datetime
+    stock_goals: dict[str, StockGoal]
 
 
 class MaaAdapter(Protocol):
@@ -272,7 +274,7 @@ class MaaRunnerService:
             raise RuntimeError("Runner is busy.")
         await self._ownership.acquire()
 
-    def _compile_queue(self, profile: Profile) -> CompiledQueue:
+    def _compile_queue(self, profile: Profile, manual: ManualReview | None = None) -> CompiledQueue:
         validate_queue_source(profile)
         source_dir = resolve_maa_root(adapter=self._adapter)
         now = datetime.now(timezone.utc)
@@ -288,12 +290,19 @@ class MaaRunnerService:
         except (TypeError, AttributeError, ValueError, KeyError, OverflowError) as exc:
             # Built-in conversion errors can contain raw values from private parameters.
             raise ValueError("任务参数格式无效，请检查数值、列表和开关。") from exc
+        goals = {}
+        if manual:
+            calls, goals = bind_stock_goals(calls, manual.request.get("overrides", []),
+                                             lambda item: self.ledger.stock_reading(profile, item) if self.ledger else None)
+            for goal in goals.values():
+                if not goal.gap:
+                    messages.append(goal.describe())
         validate_compiled_calls(profile, calls, has_ledger=self.ledger is not None)
-        return CompiledQueue(calls, messages, before_dispatch, source_dir, now)
+        return CompiledQueue(calls, messages, before_dispatch, source_dir, now, goals)
 
     def preview(self, profile: Profile, *, manual: ManualReview | None = None) -> dict[str, Any]:
         profile = profile.model_copy(deep=True)
-        plan = self._compile_queue(profile)
+        plan = self._compile_queue(profile, manual)
         action = self._manual_action(manual) if manual else self._post_action
         return self._describe_queue(profile, plan, action, manual)
 
@@ -312,7 +321,7 @@ class MaaRunnerService:
         # In particular, do not prepare on the live ledger or touch pending approvals.
         state = self.ledger.planning_state(profile) if self.ledger else {}
         preview = queue_preview(profile, plan.calls, state=state, source_dir=plan.source_dir,
-                                now=plan.now, messages=plan.messages, post_action=action)
+                                now=plan.now, messages=plan.messages, post_action=action, stock_goals=plan.stock_goals)
         if blocker := self._switch_blocker(plan.calls):
             preview["blocker"] = blocker
             preview["warnings"].append(blocker)
@@ -334,7 +343,7 @@ class MaaRunnerService:
             validate_switch_context(profile, context)
             if configured_account(profile) != configured_account(context):
                 raise ValueError("唤醒账号与执行记录来源不一致。")
-        plan = self._compile_queue(profile)
+        plan = self._compile_queue(profile, manual)
         calls = plan.calls
         if blocker := self._switch_blocker(calls):
             raise ValueError(blocker)
@@ -598,7 +607,7 @@ class MaaRunnerService:
                 with suppress(ReviewRequired):
                     self.guard.check_adapter(self._adapter)
             if (run_post_action and not self.guard.blocked and not self._switching and not self._stop_tasks
-                    and (not switching(calls) or self._appended_work)
+                    and (self._appended_work or not (switching(calls) or plan.stock_goals))
                     and allow_post_action(calls, self._status.state, stopped=self._stop_requested, errors=self._run_had_errors)):
                 await self._execute_post_action(reviewed_action)
 
@@ -638,14 +647,15 @@ class MaaRunnerService:
         for save in plan.before_dispatch:
             save()
         if self.ledger:
-            await self._run_tracked_calls(profile, remaining)
+            await self._run_tracked_calls(profile, remaining, plan.stock_goals)
             return
         if any(call.type == "DepotMaintain" for call in remaining):
             raise RuntimeError("库存保持需要启用执行记录服务。")
         await self._append_tasks(remaining)
         await self._start_and_finish()
 
-    async def _run_tracked_calls(self, profile: Profile, calls: list[AppendCall]) -> None:
+    async def _run_tracked_calls(self, profile: Profile, calls: list[AppendCall],
+                                 goals: dict[str, StockGoal]) -> None:
         assert self.ledger is not None
         userdata = {t.id: t for t in profile.tasks if t.enabled and t.type == "UserDataUpdate"}
         batch: list[AppendCall] = []
@@ -677,6 +687,16 @@ class MaaRunnerService:
                 await flush()
                 await self._maintain_inventory(call)
                 continue
+            if call.type == "Fight" and call.task_id in goals:
+                await flush()
+                goal = goals[call.task_id]
+                drops, note = goal.dispatch(self.ledger.dispatched_stock(goal.item),
+                                            confirmed=self.ledger.earlier_fights_confirmed)
+                self._logs.append(note)
+                if not drops:
+                    continue
+                call = call.model_copy(deep=True)
+                call.params["drops"] = drops
             if call.type in {"Mall", "Infrast"}:
                 # 重复的每日任务需要先消费此前同类的成功回调，再应用每日限次。
                 if any(previous.type == call.type for previous in batch):

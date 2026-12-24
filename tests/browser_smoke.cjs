@@ -136,7 +136,7 @@ function mockApi(url, request) {
       assert.equal(body.scope, 'from');
       assert.equal(body.anchor, 'fight');
       assert.equal(body.post_action, 'none');
-      assert.deepEqual(body.overrides,[{id:'fight',enabled:true,natural:true,times:7,series:3}]);
+      assert.deepEqual(body.overrides,[{id:'fight',enabled:true,natural:true,times:7,series:3,target_stock:{30011:50}}]);
       assert.equal(body.profile.tasks[3].enabled,false);
       assert.notEqual(body.profile.tasks[3].params.times,7);
       if (query.endsWith('/run')) {
@@ -190,6 +190,12 @@ function mockApi(url, request) {
       return body;
     }
     throw Error('Unexpected operation: ' + request.method + ' ' + query);
+  }
+  if (query === 'profiles/offline/fight-stock/30011') {
+    const headers = Object.fromEntries(Object.entries(request.headers).map(([k,v])=>[k.toLowerCase(),v]));
+    assert.equal(headers['if-match'],profileTag());
+    assert.ok(!headers['x-maa-start-token'] && !headers['x-maa-confirmation']);
+    return {item_id:'30011',count:31,scanned:'2026-12-23T01:01:01+00:00'};
   }
   const data = {
     access:{enabled:false}, profiles:{profiles:['offline',...imported.keys()],
@@ -351,6 +357,20 @@ async function exercise() {
   click(fight+'summary');
   manualField(fight+'[data-manual-field="times"]','7');
   manualField(fight+'[data-manual-field="series"]','3');
+  if (!manual.querySelector(fight+'[data-manual-series-advice]').textContent.includes('余 1 次')) throw Error('No series remainder');
+  click(fight+'[data-manual-series="down"]');
+  if (manual.querySelector(fight+'[data-manual-field="times"]').value!=='6') throw Error('Manual whole runs');
+  manualField(fight+'[data-manual-field="times"]','7');
+  click(fight+'[data-manual-series="auto"]');
+  if (manual.querySelector(fight+'[data-manual-field="series"]').value!=='0') throw Error('Manual auto series');
+  manualField(fight+'[data-manual-field="series"]','3');
+  manualField(fight+'[data-manual-field="dropMode"]','stock');
+  manualField(fight+'[data-manual-field="stockText"]','30011:50');
+  manualField(fight+'[data-manual-field="dropMode"]','fixed');
+  if (manual.querySelector(fight+'[data-manual-field="dropText"]').value==='30011:50') throw Error('Total became a drop quantity');
+  manualField(fight+'[data-manual-field="dropMode"]','stock');
+  await inspect('manual stock and series');
+  if (manual.querySelector('#manualBody').scrollWidth>manual.querySelector('#manualBody').clientWidth+1) issues.push('Manual stock overflow');
   click(fight+'[data-manual-field="natural"]');
   if (!manual.querySelector(fight+'[data-manual-field="stone"]').disabled) throw Error('Natural sanity must disable stone');
   await inspect('manual queue form');
@@ -373,7 +393,8 @@ async function exercise() {
     await until(()=>!manual.open && !start.disabled);
     if (accepts!==2 || previous!==JSON.stringify(state.profile) || !start.textContent.includes('核对')) throw Error('Manual submission changed source or lost fixed mode');
     click('#manualQueueButton');
-    if (manual.querySelector('#manualScope').value!=='all' || manual.querySelector(fight+'[data-manual-field="times"]').value!=='') throw Error('Consumed overrides survived');
+    if (manual.querySelector('#manualScope').value!=='all' || manual.querySelector(fight+'[data-manual-field="times"]').value!=='' ||
+        manual.querySelector(fight+'[data-manual-field="dropMode"]').value!=='follow') throw Error('Consumed overrides survived');
     click('#manualPin');
     click('#manualClose');
     if (!start.textContent.includes('Link Start') || document.activeElement!==document.querySelector('#manualQueueButton')) throw Error('Manual queue did not reset');
@@ -644,6 +665,49 @@ async function exercise() {
   if (profileSession.pending) await profileSession.pending;
   state.profile=JSON.parse(beforeSwitch);
   syncSettingsFromProfile();renderEditor();
+  await flushProfileSave();
+  click('[data-task-select="3"]');
+  const selectedFight = () => state.profile.tasks[3].params;
+  const originalFight = JSON.stringify(selectedFight());
+  const readGap='[data-fight-stock="read"]', fillGap='[data-fight-stock="apply"]';
+  click('.fightStock summary');
+  setValue(document.querySelector('[data-stock-total]'),'50');
+  click(readGap);
+  await until(()=>!document.querySelector(fillGap).hidden);
+  if (JSON.stringify(selectedFight())!==originalFight || !document.querySelector(fillGap).textContent.includes('19')) throw Error('Gap preview mutated profile');
+  await inspect('stock read only');
+  click(fillGap);
+  await until(()=>selectedFight().drops['30011']===19);
+  if (Object.hasOwn(selectedFight(),'times') || !selectedFight().use_drops) throw Error('Stock conversion rewrote legacy settings');
+  setValue(document.querySelector('#paramTimes'),'7');
+  click('#has_times_limited');
+  setValue(document.querySelector('#paramSeries'),'3');
+  await inspect('fight remainder');
+  click('[data-fight-series="down"]');
+  if (selectedFight().times!==6 || selectedFight().series!==3) throw Error('Fight series floor');
+  setValue(document.querySelector('#paramTimes'),'2');
+  if (document.querySelector('[data-fight-series="down"]')) throw Error('Offered a zero count');
+  click('[data-fight-series="auto"]');
+  if (selectedFight().series!==0 || selectedFight().times!==2) throw Error('Fight series auto');
+  const stageAction = (action, index) => `[data-stage-action="${action}"]`+(index===undefined?'':`[data-stage-index="${index}"]`);
+  click(stageAction('add'));
+  const draft=document.querySelector('#fightStageDraft');
+  setValue(draft,'1-7');
+  await inspect('stage draft');
+  click(stageAction('confirm'));
+  click(stageAction('first',1));
+  if (selectedFight().stage!=='1-7' || selectedFight().weekly_plan[0][0]!=='1-7') throw Error('Reorder lost primary stage or week');
+  click(stageAction('down',0));
+  click(stageAction('up',1));
+  click(stageAction('remove',1));
+  click(stageAction('fallback'));
+  click(stageAction('fallback'));
+  if (JSON.stringify(selectedFight().stage_plan)!=='["1-7",""]') throw Error('Stage fallback was duplicated');
+  await inspect('stage candidates');
+  cancelProfileTimers();
+  if (profileSession.pending) await profileSession.pending;
+  state.profile=JSON.parse(beforeSwitch);
+  renderEditor();
   await flushProfileSave();
   for (const log of state.logs) if (log.level === 'error') issues.push(log.message);
   return {viewport:[innerWidth,innerHeight],checks,hits,issues:[...new Set(issues)].slice(0,18)};

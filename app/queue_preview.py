@@ -5,6 +5,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .fight_stages import fight_limit
+from .fight_targets import StockGoal
 from .inventory import CORE_UNLIMITED_TIMES
 from .queue_rules import (
     UNLIMITED_TASK_TIMES, checked_count, game_day, inventory_allowance, mall_params, selected_plan, userdata_due,
@@ -36,7 +38,7 @@ def require_unattended_queue(profile: Profile, preview: dict[str, Any]) -> None:
         raise ValueError("本次没有可执行的定时任务。")
 
 
-def _fight(p: dict, budget: dict) -> str:
+def _fight(p: dict, budget: dict, warnings: list[str]) -> str:
     for key, label in (("medicine", "药剂数量"), ("stone", "源石数量")):
         budget[key] += checked_count(p.get(key, 0), label)
     budget["expiring"] |= p.get("medicine_expire_days", 0) > 0
@@ -54,6 +56,19 @@ def _fight(p: dict, budget: dict) -> str:
     parts = [stage, limit, {0: "自动倍率", -1: "不切换倍率"}.get(series, f"{series} 倍代理")]
     if p.get("drops"):
         parts.append("掉落目标 " + "、".join(f"{key} × {n}" for key, n in p["drops"].items()))
+        if len(p["drops"]) > 1:
+            parts.append("任一达标即停止")
+    if 1 < series <= 10 and 0 < times < UNLIMITED_TASK_TIMES and not stage.startswith("SSReopen-"):
+        full, rest = divmod(times, series)
+        parts.append(f"{full} 整轮，余 {rest} 次")
+        if rest:
+            warnings.append(f"{stage}：指定 {times} 次、固定 {series} 倍，余 {rest} 次不足一轮，"
+                            + ("可能提前停止。" if full else "可能无法开始作战。"))
+    plan = p.get("stage_plan")
+    if isinstance(plan, list) and len(plan) > 1:
+        parts.append("候选顺序：" + " → ".join(s or "当前/上次" for s in plan))
+        if p.get("stage") in plan:
+            parts.append(f"选中第 {plan.index(p['stage']) + 1} 项；进图失败不自动换关")
     if p.get("use_remaining_sanity_stage"):
         parts.append("剩余理智：" + (p.get("remaining_sanity_stage") or "当前/上次"))
         budget["unknown"] = True
@@ -102,7 +117,7 @@ def _describe(call: AppendCall, state: dict, day: str, root: Path, now: datetime
     if p.get("enable") is False:
         return "skipped", "核心任务开关已关闭"
     if kind == "Fight":
-        return "ready", _fight(p, budget)
+        return "ready", _fight(p, budget, warnings)
     if kind == "DepotMaintain":
         return "conditional", _inventory(p, budget)
     if kind == "Mall":
@@ -138,7 +153,8 @@ def _describe(call: AppendCall, state: dict, day: str, root: Path, now: datetime
 
 
 def queue_preview(profile: Profile, calls: list[AppendCall], *, state: dict, source_dir: Path,
-                  now: datetime, messages: list[str], post_action: PostAction) -> dict[str, Any]:
+                  now: datetime, messages: list[str], post_action: PostAction,
+                  stock_goals: dict[str, StockGoal] | None = None) -> dict[str, Any]:
     client = normalize_client_type(profile.adb.client_type)
     day = game_day(client, now).isoformat()
     warnings = list(messages)
@@ -165,10 +181,18 @@ def queue_preview(profile: Profile, calls: list[AppendCall], *, state: dict, sou
                 ids = []
             why = "本周期已更新或未勾选识别项"
         matching = [by_id[key] for key in ids if key in by_id]
+        goal = (stock_goals or {}).get(task.id) if task.type == "Fight" else None
         if not matching:
+            if goal:
+                why = goal.describe()
+            elif task.type == "Fight" and task.params.get("times") in (0, "0") and fight_limit(task.params, UNLIMITED_TASK_TIMES) == 0:
+                why = "指定作战次数为 0"
             rows.append(dict(id=task.id, name=task.name or task.type, type=task.type, status="skipped", detail=why))
         for call in matching:
             status, detail = _describe(call, state, day, source_dir, now, budget, warnings)
+            if goal:
+                status, detail = "conditional", f"{detail} · {goal.describe()}"
+                warnings.append("目标库存按保存的识别记录估算，可能过时。派发前仅扣减已确认的新增掉落；重新识别、记录失效或前序作战缺掉落凭据时跳过。")
             rows.append(dict(id=call.task_id, name=task.name or task.type, type=call.type, status=status, detail=detail))
     if not any(row["status"] != "skipped" for row in rows):
         warnings.append("当前没有可执行的任务，请检查启用项、周计划与更新间隔。")

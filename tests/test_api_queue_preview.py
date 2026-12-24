@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from app.api import create_api_router
 from app.events import EventBus
 from app.execution_ledger import ExecutionLedger
+from app.fight_targets import StockReading
 from app.models import PostAction, Profile, TaskDefinition
 from app.runner import DryRunMaaAdapter, MaaRunnerService
 from app.storage import ProfileStore
@@ -43,6 +44,27 @@ class PreviewEndpointTest(unittest.TestCase):
 
     def files(self):
         return {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+
+    def test_single_material_get_requires_current_tag_and_only_returns_public_quantity(self):
+        self.open_app()
+        profile, tag = self.store.load_versioned('daily')
+        before = self.files()
+        path = '/api/profiles/daily/fight-stock/'
+        scanned = '2026-11-10T13:47:09+00:00'
+        with patch.object(self.runner.ledger, 'stock_reading', return_value=StockReading(0, scanned)) as lookup:
+            self.assertEqual(self.client.get(path+'30011').status_code, 412)
+            self.assertEqual(self.client.get(path+'30011',headers={'If-Match':'wrong'}).status_code, 412)
+            self.assertEqual(self.client.get(path+'4002',headers={'If-Match':tag}).status_code, 400)
+            lookup.assert_not_called()
+            result = self.client.get(path+'30011',headers={'If-Match':tag})
+            self.assertEqual(result.status_code,200,result.text)
+            self.assertEqual(result.json(),dict(item_id='30011',count=0,scanned=scanned))
+            self.assertIn('no-store',result.headers['cache-control'])
+            lookup.assert_called_once_with(profile,'30011')
+        self.assertEqual(self.client.get(path+'30011',headers={'If-Match':tag}).json(),
+                         dict(item_id='30011',count=None,scanned=None))
+        self.assertEqual(before,self.files())
+        self.runner.adapter.connect.assert_not_awaited()
 
     def test_inline_or_named_no_challenge_no_commit_no_live_ledger_change(self):
         self.open_app()
@@ -147,6 +169,21 @@ class ManualQueueApiTests(unittest.TestCase):
     def start(self, plan_id, **headers):
         return self.client.post("/api/queue/manual/run", headers={**self.headers, **headers},
                                 json={**self.body, "plan_id": plan_id})
+
+    def test_unknown_stock_cannot_start_and_fixed_targets_are_one_shot(self):
+        change = self.body['overrides'][0]
+        change['target_stock'] = {'30011':50}
+        result = self.preview()
+        self.assertFalse(result['can_run'])
+        self.assertEqual(self.start(result['plan_id']).status_code,409)
+        self.runner._run_profile.assert_not_called()
+        del change['target_stock']
+        change['drop_targets'] = {'30011':3,'30012':4}
+        result = self.preview()
+        self.assertIn('任一达标',result['preview']['rows'][0]['detail'])
+        self.assertEqual(self.start(result['plan_id']).status_code,200)
+        self.assertEqual(self.runner._run_profile.call_args.args[1].calls[0].params['drops'],change['drop_targets'])
+        self.assertEqual(self.store.load('manual'),self.profile)
 
     def test_natural_sanity_scoped_run_preserves_original_profile_and_global_action(self):
         result = self.preview()

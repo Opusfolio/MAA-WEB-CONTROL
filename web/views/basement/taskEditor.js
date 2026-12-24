@@ -2,7 +2,8 @@
 let lastTaskForm = null;
 function taskFormValues() {
   const controls = $("taskEditor")?.querySelectorAll?.("input,select,textarea");
-  return controls ? JSON.stringify(Array.from(controls, c => [c.id, c.value, c.checked])) : null;
+  return controls ? JSON.stringify(Array.from(controls).filter(c => c.id !== "fightStageDraft" && !c.hasAttribute?.("data-stock-total"))
+    .map(c => [c.id, c.value, c.checked])) : null;
 }
 
 function renderEditor() {
@@ -74,6 +75,7 @@ function onTaskEditorChange(event) {
   if (event.target.id === "paramInfrastFileSelect" && typeof onInfrastFileSelect === "function") {
     onInfrastFileSelect(event.target);
   }
+  if (event.target.hasAttribute?.("data-stock-total")) return;
   const rerenderFields = new Set(["paramRoguelikeTheme", "paramRoguelikeStrategy", "paramReclamationTheme", "paramReclamationStrategy", "paramInfrastMode"]);
   if (rerenderFields.has(event.target.id)) {
     collectTaskForm();
@@ -93,7 +95,7 @@ function onTaskEditorChange(event) {
       collectTaskForm();
     } catch (error) {
       // 严格校验失败时撤销本次输入，不能把无效/重复目标写入自动保存队列。
-      if (fight && event.target.closest("[data-drop-row], #paramSeries")) renderEditor();
+      if (fight && event.target.closest('[data-drop-row], #paramSeries, #paramTimes, [name="paramStagePlan"], [data-fight-stages]')) renderEditor();
       showError(error);
       return;
     }
@@ -101,6 +103,12 @@ function onTaskEditorChange(event) {
       if (event.target.id === "paramSeries") $("fightSeriesWarning")?.remove();
       const note = $("fightReopenNote");
       if (note) note.innerHTML = fightReopenNote(selectedTask().params);
+      const advice = $("fightStageAdvice"), series = $("fightSeriesAdvice");
+      if (advice) advice.innerHTML = fightStageAdvice(selectedTask().params);
+      if (series && typeof fightSeriesAdvice === "function") {
+        const markup = fightSeriesAdvice(selectedTask().params);
+        if (series.innerHTML !== markup) series.innerHTML = markup;
+      }
     }
     renderTasks();
     renderStageTips();
@@ -128,6 +136,10 @@ function onTaskEditorClick(event) {
   }
   const accountAction = event.target.closest("[data-startup-account]");
   if (accountAction && selectedTask()?.type === "StartUp") return editStartUpAccount(accountAction);
+  const series = event.target.closest("[data-fight-series]");
+  if (series && selectedTask()?.type === "Fight") return editFightSeries(series);
+  const stock = event.target.closest("[data-fight-stock]");
+  if (stock && selectedTask()?.type === "Fight") return editFightStock(stock);
   const dropButton = event.target.closest("[data-drop-action]");
   const weekButton = event.target.closest("[data-fight-week]");
   if (dropButton || weekButton) {
@@ -173,28 +185,63 @@ function onTaskEditorClick(event) {
 }
 
 function updateStagePlan(button) {
-  collectTaskForm();
   const task = selectedTask();
-  if (!task) return;
-
-  const params = task.params || {};
-  const plan = currentStagePlan(params);
-  if (button.dataset.stageAction === "add") {
-    plan.push("CurrentStage");
-    params.use_alternate_stage = true;
-  } else if (button.dataset.stageAction === "remove" && plan.length > 1) {
-    plan.splice(Number(button.dataset.stageIndex), 1);
+  if (task?.type !== "Fight" || isProfileEditingLocked() || button.disabled || button.isConnected === false) return;
+  if (state.settingMode === "advanced" || (state.currentView && state.currentView !== "basement")) return;
+  const { stageAction: action, stageIndex } = button.dataset;
+  if (action === "add") return openFightStageDraft(task.params?.custom_stage_code);
+  const draft = $("fightStageDraft");
+  if (action === "cancel") {
+    draft?.closest(".fightStageDraft").remove();
+    $("taskEditor")?.querySelector('[data-stage-action="add"]')?.focus();
+    return;
   }
 
-  params.stage_plan = plan;
-  params.stage = plan[0] || "CurrentStage";
-  task.params = params;
+  const adding = action === "confirm" || action === "fallback";
+  if (action === "confirm" && !draft?.value.trim()) return draft?.focus();
+  if (!adding && (!["first", "up", "down", "remove"].includes(action) || !/^(0|[1-9]\d*)$/.test(stageIndex))) return;
+  let value;
+  try {
+    if (adding) value = action === "fallback" ? "CurrentStage" : fightStageInputValue(draft.value);
+    collectTaskForm();
+  } catch (error) {
+    if (action === "confirm") draft.focus();
+    showError(error);
+    return;
+  }
+  const plan = currentStagePlan(task.params);
+  const index = Number(stageIndex);
+  let target;
+  if (adding) {
+    if (value === "CurrentStage") {
+      const existing = plan.findIndex(stage => normalizeStageValue(stage) === "CurrentStage");
+      if (existing >= 0) {
+        if (action === "confirm") draft.closest(".fightStageDraft").remove();
+        return focusFightStage(existing);
+      }
+    }
+    target = plan.length;
+    plan.push(value === "CurrentStage" ? "" : value);
+  } else {
+    if (plan.length <= 1 || index >= plan.length) return;
+    if (action === "remove") {
+      plan.splice(index, 1);
+      target = Math.min(index, plan.length - 1);
+    } else {
+      target = action === "first" ? 0 : index + (action === "up" ? -1 : 1);
+      if (target < 0 || target >= plan.length || target === index) return;
+      const [stage] = plan.splice(index, 1);
+      plan.splice(target, 0, stage);
+    }
+  }
+
+  // 编辑列表不能隐式打开已停用的备选，也不能改动独立的周计划。
+  task.params = { ...task.params, stage_plan: plan, stage: plan[0] };
   renderEditor();
   scheduleSave();
+  focusFightStage(target, action);
 }
 
 function currentStagePlan(params) {
-  const plan = Array.isArray(params.stage_plan) ? params.stage_plan : [params.stage || "CurrentStage"];
-  const values = plan.length ? [...plan] : ["CurrentStage"];
-  return typeof normalizeStageValue === "function" ? values.map(normalizeStageValue) : values;
+  return storedFightStages(params);
 }

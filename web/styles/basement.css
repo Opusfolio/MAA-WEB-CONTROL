@@ -379,6 +379,26 @@ label {
   width: 80px;
 }
 
+.fightStock {
+  grid-column: 1 / -1;
+  min-width: 0;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.fightStock summary { cursor: pointer; color: var(--info-fg); padding: 6px 0; }
+.fightStock label { display: flex; align-items: center; gap: 8px; }
+.fightStock [data-stock-total] { width: 110px; min-width: 0; }
+.fightStock p, .fightSeriesNote { color: var(--muted); line-height: 1.55; margin: 6px 0; }
+.fightStock [data-stock-result] { color: var(--text); }
+.fightSeriesActions { display: flex; gap: 6px; flex-wrap: wrap; }
+.fightSeriesActions button { height: auto; white-space: normal; overflow-wrap: anywhere; }
+.fightSeriesActions button[hidden], #fightSeriesAdvice:empty, #fightStageAdvice:empty { display: none; }
+@media (max-width: 640px) {
+  .fightStock summary { padding-block: 12px; min-height: 44px; }
+  .fightSeriesActions button { min-height: 44px; }
+}
+
 .paramRow.wide {
   grid-template-columns: 100px 1fr;
 }
@@ -672,6 +692,65 @@ input[type="checkbox"] {
   background: transparent;
   color: #8f949b;
 }
+
+.fightStageBlock,
+.fightStageBlock .stagePlanList,
+.fightStageRow,
+.fightStageDraft {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+}
+
+.fightStageBlock .stageLabel {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  align-items: stretch;
+  justify-items: stretch;
+  padding: 0;
+}
+
+.fightStageBlock .stageLabel > span {
+  grid-column: 1 / -1;
+  text-align: left;
+  font-weight: 600;
+}
+
+.fightStageBlock .stagePlanList:not(:has(> *)) { display: none; }
+.fightStageBlock .stagePlanList.bordered { min-height: 0; padding: 8px; }
+.fightStageBlock .addStageButton,
+.fightStageActions button,
+.fightStageBlock .stagePlanSelect {
+  min-width: 0;
+  width: 100%;
+  min-height: 44px;
+  padding-inline: 4px;
+}
+
+.fightStageRow + .fightStageRow,
+.fightStageRow + .fightStageDraft {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+
+.fightStageField {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  color: var(--muted);
+}
+
+.fightStageRow:first-child .fightStageField { color: var(--info-fg); }
+.fightStageActions {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(44px, 1fr));
+  gap: 4px;
+}
+
+.fightStageActions [data-stage-action="remove"] { color: var(--danger-fg); }
+.fightStageDraft .fightStageActions { grid-template-columns: 1fr 1fr; }
+.fightStageAdvice { margin: 0; overflow-wrap: anywhere; }
 
 .redText {
   color: #ff2929;

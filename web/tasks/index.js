@@ -88,8 +88,8 @@ const RECLAMATION_THEMES = [{ label: "沙洲遗闻", value: "沙洲遗闻" }, { 
 const RECLAMATION_STRATEGIES = ["无存档，通过进出关卡刷生息点数", "有存档，通过组装支援道具刷生息点数"];
 const RECLAMATION_INCREMENT_MODES = ["连点", "长按"];
 const FIGHT_TOOLTIPS = {
-  onceAsNull: "该选项右键选中时仅生效一次",
-  once: "该选项仅生效一次",
+  onceAsNull: "这里的修改会保存到配置。只改这一轮，请使用「手动队列」。",
+  once: "启用后会保存到配置并消耗源石。要临时使用，请在「手动队列」中填写。",
   drops: "按本次任务掉落统计；不会自动计算最优关卡。勾选后请至少指定一种材料。",
   series: "AUTO 按剩余次数和关卡上限调整倍率。固定倍率不会拆分不足一轮的剩余次数；不切换时沿用游戏内设置。",
   customStage: "支持主线关卡名与列表关卡名（如 4-10、AP-5、H10-1-HARD）。\nSSReopen-XX 中 XX 为两个字母，如 SSReopen-IC；将连续代理复刻普通关，无固定关数上限。"
@@ -441,18 +441,63 @@ function timeRow(id, value, disabled = false) {
   return `<div class="timeRow"><input id="${id}h" type="number" value="${hour || "09"}"${disabledAttr} /><span>:</span><input id="${id}m" type="number" value="${minute || "00"}"${disabledAttr} /></div>`;
 }
 
-function stageSelect(value, index, manual, removable, escapeHtmlFn) {
+function stageSelect(value, index, manual, removable, escapeHtmlFn, count, alternatesOff) {
+  const position = index + 1;
+  const label = index === 0 ? "首选" : alternatesOff ? "停用" : "备选";
+  const field = `class="stagePlanSelect" name="paramStagePlan" aria-label="第 ${position} 项${label}关卡"`;
   const control = manual
-    ? `<input class="stagePlanSelect" name="paramStagePlan" value="${escapeHtmlFn(value)}" />`
-    : `<select class="stagePlanSelect" name="paramStagePlan">${stageOptions(value, escapeHtmlFn)}</select>`;
-  const removeButton = removable
-    ? `<button class="stageRemoveButton" type="button" data-stage-action="remove" data-stage-index="${index}" title="删除候选关卡">×</button>`
-    : "";
-  return `<div class="stagePlanItem ${removable ? "" : "single"}">${control}${removeButton}</div>`;
+    ? `<input ${field} value="${escapeHtmlFn(value === "CurrentStage" ? "当前/上次" : value)}" />`
+    : `<select ${field}>${stageOptions(value, escapeHtmlFn)}</select>`;
+  const action = (id, text, title, disabled = false) => `<button type="button" data-stage-action="${id}" data-stage-index="${index}"
+    title="${title}" aria-label="${title}"${disabled ? " disabled" : ""}>${text}</button>`;
+  const actions = removable ? `<div class="fightStageActions">
+    ${action("first", "置顶", `将第 ${position} 项设为首选`, index === 0)}
+    ${action("up", "上移", `上移第 ${position} 项`, index === 0)}
+    ${action("down", "下移", `下移第 ${position} 项`, position === count)}
+    ${action("remove", "移除", index === 0 ? "移除首项，下一项将成为首选" : `移除第 ${position} 项`)}
+  </div>` : "";
+  return `<div class="fightStageRow" data-stage-row="${index}">
+    <div class="fightStageField"><span>${position} · ${label}</span>${control}</div>${actions}
+  </div>`;
 }
 
 function stageOptions(current, escapeHtmlFn) {
   return selectOptions(stageOptionsList(), normalizeStageValue(current), escapeHtmlFn);
+}
+
+// 草稿不带 paramStagePlan 名称，未确认时不能被表单收集为「当前/上次」。
+function openFightStageDraft(manual) {
+  const list = $("fightStageList");
+  if (!list) return;
+  if (!$("fightStageDraft")) {
+    const field = manual
+      ? '<input class="stagePlanSelect" id="fightStageDraft" placeholder="输入关卡名" />'
+      : `<select class="stagePlanSelect" id="fightStageDraft">${selectOptions([{ label: "请选择关卡", value: "" }, ...stageOptionsList()], "", escapeHtmlFallback)}</select>`;
+    list.insertAdjacentHTML("beforeend", `<div class="fightStageDraft">
+      <label for="fightStageDraft">新候选 · 确认后添加到末尾</label>${field}
+      <div class="fightStageActions">
+        <button type="button" data-stage-action="confirm" title="确认添加候选关卡" aria-label="确认添加候选关卡">确认添加</button>
+        <button type="button" data-stage-action="cancel" title="取消添加候选关卡" aria-label="取消添加候选关卡">取消</button>
+      </div>
+    </div>`);
+    const draft = $("fightStageDraft");
+    draft.addEventListener("change", event => event.stopPropagation());
+    draft.addEventListener("keydown", event => {
+      if (event.isComposing || !["Enter", "Escape"].includes(event.key)) return;
+      if (event.key === "Enter" && !draft.value.trim()) return;
+      event.preventDefault();
+      const action = event.key === "Enter" ? "confirm" : "cancel";
+      list.querySelector(`[data-stage-action="${action}"]`).click();
+    });
+  }
+  $("fightStageDraft").focus();
+}
+
+function focusFightStage(index, action) {
+  const row = $("fightStageList")?.querySelector(`[data-stage-row="${index}"]`);
+  if (!row) return;
+  const move = action === "up" || action === "down" ? row.querySelector(`[data-stage-action="${action}"]:not(:disabled)`) : null;
+  (move || row.querySelector('[name="paramStagePlan"]'))?.focus();
 }
 
 function selectOptions(options, current, escapeHtmlFn) {
@@ -479,13 +524,58 @@ function normalizeOption(option) {
   return { label: String(option ?? ""), value: String(option ?? "") };
 }
 
+// [] 跳过作战；[""] 是明确的当前/上次。排序时保留原始别名，不把停用的尾项丢掉。
+function storedFightStages(params) {
+  return Array.isArray(params?.stage_plan) ? params.stage_plan.filter(stage => stage != null) : [params?.stage ?? ""];
+}
+
+function fightStageCandidates(params) {
+  return storedFightStages(params).map(normalizeStageValue);
+}
+
 function stagePlanOf(params) {
-  const plan = Array.isArray(params.stage_plan) ? params.stage_plan : [params.stage || "CurrentStage"];
-  const normalized = plan.map((stage) => normalizeStageValue(stage)).filter(Boolean);
-  if (params.use_alternate_stage === false) {
-    return [normalized[0] || "CurrentStage"];
+  const candidates = fightStageCandidates(params);
+  return params?.use_alternate_stage === false ? candidates.slice(0, 1) : candidates;
+}
+
+function fightStageInputValue(text) {
+  if (!text.trim()) throw new Error("关卡名不能为空。请明确填写「当前/上次」或移除该项。");
+  const invalid = /[,;，；\x00-\x1f\x7f-\x9f\u2028\u2029]/;
+  const value = normalizeStageValue(text);
+  if (invalid.test(text) || invalid.test(value)) throw new Error("每项只填一个关卡，不能包含逗号、分号或控制字符。");
+  return value;
+}
+
+function collectFightStageValues(previous, values) {
+  if (!values.length) return []; // 高级面板没有常规候选，保留原始字段。
+  const stored = storedFightStages(previous);
+  const edited = values.map((text, index) => {
+    const value = fightStageInputValue(text);
+    if (index < stored.length && normalizeStageValue(stored[index]) === value) return stored[index];
+    return value === "CurrentStage" ? "" : value;
+  });
+  // 只有显式的移除动作才缩短列表，局部表单不得抹去停用项。
+  return edited.concat(stored.slice(values.length));
+}
+
+function fightStageAdvice(p) {
+  const plan = stagePlanOf(p);
+  const tips = [];
+  if (p.weekly_schedule) tips.push("周计划已开启：按当天的周计划选关，修改常规候选不会改动周计划。");
+  if (!plan.length) {
+    tips.push("常规计划为空，未启用周计划时会跳过本项。可添加候选或明确选择当前/上次。");
+  } else if (p.use_alternate_stage === false) {
+    tips.push("备选已停用，常规计划只用首项。新增备选仅保存，可在高级设置中启用。移动或移除首项会更换执行关卡。");
+  } else if (plan.length > 1) {
+    tips.push("常规计划从上到下只选首个开放的关卡，并非逐个执行。全部未开放则跳过。");
+    const always = ["CurrentStage", "1-7", "R8-11", "12-17-HARD", "LS-6", "OF-1", "OF-F3"];
+    const index = plan.findIndex(stage => always.includes(stage));
+    if (index >= 0 && index < plan.length - 1) {
+      const stage = plan[index] === "CurrentStage" ? "当前/上次" : `常驻关卡 ${plan[index]}`;
+      tips.push(`第 ${index + 1} 项为${stage}，后续候选可能不会被选中。建议将它移到末尾。`);
+    }
   }
-  return normalized.length ? normalized : ["CurrentStage"];
+  return tips.length ? `<p class="formNote fightStageAdvice">${tips.map(escapeHtmlFallback).join("<br>")}</p>` : "";
 }
 
 function stageOptionsList() {
@@ -527,8 +617,8 @@ function clientTypeOptionsList() {
 }
 
 function normalizeStageValue(value) {
-  const text = String(value || "CurrentStage");
-  return normalizeOptionValue(STAGE_VALUE_ALIASES[text] || text, stageOptionsList());
+  const text = String(value ?? "").trim() || "CurrentStage";
+  return normalizeOptionValue(Object.hasOwn(STAGE_VALUE_ALIASES, text) ? STAGE_VALUE_ALIASES[text] : text, stageOptionsList());
 }
 
 function normalizeDropValue(value) {

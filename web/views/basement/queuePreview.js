@@ -9,12 +9,14 @@ function queuePreviewProfile() {
   const updateState = update && { disabled: update.disabled, checked: update.checked };
   const warning = $("fightDropWarning");
   const hidden = warning?.hidden;
+  const previousForm = typeof lastTaskForm === "undefined" ? undefined : lastTaskForm;
   try {
     state.profile = profile;
     collectTaskForm();
     return profile;
   } finally {
     state.profile = original;
+    if (previousForm !== undefined) lastTaskForm = previousForm;
     Object.assign(SETTINGS_STATE, { clientType, touchMode });
     if (update) Object.assign(update, updateState);
     if (warning) warning.hidden = hidden;

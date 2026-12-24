@@ -10,6 +10,8 @@ from threading import Lock
 from typing import Any
 
 from .default_profiles import MALL_OPERATORS
+from .fight_stages import fight_limit, select_stage
+from .fight_targets import valid_item
 from .models import AppendCall, Profile, TaskDefinition
 from .options import (EXCLUDED_DROP_IDS, activity_medicine_days,
                       fight_series_max, stage_availability)
@@ -38,10 +40,6 @@ SUPPORTED_TASK_TYPES = {
     "Custom",
     "UserDataUpdate",
 }
-
-# 原版 StageManager 对已从活动表移除的两字母关卡按过期处理。
-ACTIVITY_STAGE_CODE = re.compile(r"[a-zA-Z]{2}-[0-9]+")
-HIDDEN_PERMANENT_STAGES = {"OF-1", "OF-F3"}
 
 STARTUP_CLIENT_TYPES = {
     "官服": "Official",
@@ -263,8 +261,18 @@ def _single_append_call(
         now = now or datetime.now(timezone.utc)
         if availability is None:
             availability = stage_availability(source, client, now)
-        if not _select_fight_stage(params, availability, report_stage):
+        try:
+            if not select_stage(params, availability, _normalize_stage_str, report_stage):
+                return None
+            limit = fight_limit(params, UNLIMITED_TASK_TIMES)
+        except ValueError as exc:
+            raise TaskMappingError(str(exc)) from exc
+        if limit == 0:
+            if report_stage:
+                report_stage("指定作战次数为 0，跳过本项作战。")
             return None
+        if limit is not None:
+            params["times"] = limit
         _map_fight(params)
         if params["series"] > 6 and params["series"] > fight_series_max(source, client):
             raise TaskMappingError(f"{client} 当前资源仅支持最高 6 倍代理。")
@@ -502,12 +510,6 @@ def _map_fight_resources(params: dict[str, Any]) -> None:
     if "use_stone" in params or "stone" in params:
         params["stone"] = (_require_int(params.get("stone", 0), 0, 999, "源石数量")
                            if params.get("use_stone", True) is True else 0)
-    if "has_times_limited" in params:
-        params["times"] = (
-            _int_or_default(params.get("times"), UNLIMITED_TASK_TIMES)
-            if params.get("has_times_limited")
-            else UNLIMITED_TASK_TIMES
-        )
     params["series"] = _require_int(params.get("series", 0), -1, 10, "代理倍率")
     params["DrGrandet"] = bool(params.get("DrGrandet", params.get("dr_grandet", False)))
     # MaaCore FightTask::set_params 优先读 medicine_expire_days，只有该键缺失时才回退到
@@ -517,7 +519,7 @@ def _map_fight_resources(params: dict[str, Any]) -> None:
 
     drops = _build_drops(params)
     if drops:
-        if len(drops) > 100 or any(not key.isascii() or not key.isdigit() or key in EXCLUDED_DROP_IDS for key in drops):
+        if len(drops) > 100 or any(not valid_item(key) for key in drops):
             raise TaskMappingError("作战掉落须为最多 100 个有效材料 ID。")
         params["drops"] = {key: _require_int(value, 1, 999999, "掉落数量") for key, value in drops.items()}
     elif params.get("use_drops"):
@@ -1019,33 +1021,6 @@ def _map_custom(params: dict[str, Any]) -> None:
         raise TaskMappingError("Custom 任务未填写任务名（task_names），请在任务配置中填写至少一个任务名。")
 
 
-def _select_fight_stage(
-    params: dict[str, Any], availability: dict[str, bool], report: Callable[[str], None] | None,
-) -> bool:
-    plan = params.get("stage_plan")
-    if isinstance(plan, list):
-        candidates = [_normalize_stage_str(str(value).strip()) for value in plan if value is not None]
-        if params.get("use_alternate_stage") is False and not params.get("weekly_schedule"):
-            candidates = candidates[:1]
-        params["stage_plan"] = candidates
-    else:
-        candidates = [_normalize_stage_str(str(params.get("stage", "")).strip())]
-    for index, stage in enumerate(candidates):
-        # 空字符串是用户明确选择的“当前/上次”，不能用它代表“没有开放关卡”。
-        if stage in availability:
-            if not availability[stage]:
-                continue
-        elif ACTIVITY_STAGE_CODE.fullmatch(stage) and stage not in HIDDEN_PERMANENT_STAGES:
-            continue
-        params["stage"] = stage
-        if index and report:
-            report(f"关卡 {'、'.join(candidates[:index])} 未开放，改用 {stage or '当前/上次'}。")
-        return True
-    if report:
-        report(f"没有开放的候选关卡（{'、'.join(candidates) or '空计划'}），跳过本项作战。")
-    return False
-
-
 def _normalize_stage_str(stage: str) -> str:
     return STAGE_VALUE_ALIASES.get(stage, stage)
 
@@ -1227,7 +1202,12 @@ def _build_drops(params: dict[str, Any]) -> dict[str, int]:
         return {}
 
     drop = params.get("drop", MALL_DROP_FALLBACK)
-    drop_count = _int_or_default(params.get("drop_count", params.get("drop_quantity", 1)), 1)
+    def quantity(value: object) -> int:
+        if isinstance(value, str) and re.fullmatch(r"[0-9]{1,6}", value.strip()):
+            value = int(value)
+        return _require_int(value, 1, 999999, "掉落数量")
+
+    drop_count = params.get("drop_count", params.get("drop_quantity", 1))
 
     # Support list of drops
     if isinstance(drop, list):
@@ -1235,15 +1215,15 @@ def _build_drops(params: dict[str, Any]) -> dict[str, int]:
         name_map = _drop_name_to_id_map()
         for item in drop:
             if isinstance(item, dict):
-                name = str(item.get("name", ""))
-                count = _int_or_default(item.get("count", item.get("quantity", 1)), 1)
+                name = str(item.get("item_id", item.get("name", "")))
+                count = item.get("count", item.get("quantity", 1))
             else:
                 name = str(item)
                 count = drop_count
-            if name and name != MALL_DROP_FALLBACK:
-                item_id = name_map.get(name, name if name.isdigit() else "")
-                if item_id:
-                    result[item_id] = count
+            item_id = name_map.get(name, name if name.isdigit() else "")
+            if not item_id or item_id in result:
+                raise TaskMappingError("旧版材料列表包含无效或重复目标，请核对后重选。")
+            result[item_id] = quantity(count)
         return result
 
     drop_name = str(drop or MALL_DROP_FALLBACK)
@@ -1253,4 +1233,4 @@ def _build_drops(params: dict[str, Any]) -> dict[str, int]:
     item_id = _drop_name_to_id_map().get(drop_name, drop_name if drop_name.isdigit() else "")
     if not item_id:
         return {}
-    return {item_id: drop_count}
+    return {item_id: quantity(drop_count)}

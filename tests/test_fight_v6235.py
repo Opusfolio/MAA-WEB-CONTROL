@@ -42,6 +42,24 @@ class FightContractTest(unittest.TestCase):
             with self.assertRaises(TaskMappingError):
                 self.compile(use_drops=True, drops=bad)
 
+    @patch('app.mapper._drop_name_to_id_map', return_value={'源岩':'30011'})
+    def test_legacy_drop_rows_must_resolve_uniquely(self, _):
+        legacy = [{'item_id':'30012', 'name':'源岩', 'quantity':'2'}, {'name':'源岩', 'count':3}]
+        self.assertEqual(self.compile(use_drops=True, drop=legacy)['drops'], {'30012':2, '30011':3})
+        for bad in ['30011', '无法识别', {'name':'30013','count':True}, {'name':'30013','quantity':'3.1'}]:
+            with self.assertRaises(TaskMappingError):
+                self.compile(use_drops=True, drop=legacy+[bad])
+
+    def test_zero_empty_plan_and_invalid_fight_limits_do_not_launch_unbounded(self):
+        for params in [{'times':0}, {'stage_plan':[], 'stage':'1-7'}]:
+            profile = Profile(name='daily', tasks=[TaskDefinition(id='fight', type='Fight', params=params)])
+            self.assertEqual(profile_to_append_calls(profile,source_dir=self.root), [])
+        self.assertEqual(self.compile(times='7')['times'], 7)
+        for params in [{'times':True}, {'times':-1}, {'has_times_limited':True}, {'stage_plan':['1-7',' ']},
+                       {'stage_plan':'CE-6'}, {'stage':'1-7;CE-6'}]:
+            with self.assertRaises(TaskMappingError):
+                self.compile(**params)
+
     @patch("app.mapper.activity_medicine_days", return_value=3)
     def test_fixed_and_activity_windows_are_independent(self, days):
         self.assertEqual(self.compile(use_activity_expire=True, use_expiring_medicine=False)["medicine_expire_days"], 3)

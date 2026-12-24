@@ -28,6 +28,7 @@ manual_queue manual_review manual_form_ui
 profile_portable profile_import profile_transfer_ui
 task_copy task_copy_storage queue_edits_ui
 startup_policy callback_privacy startup_form
+fight_series fight_stages_ui fight_targets fight_targets_ui
 """.split()
 
 

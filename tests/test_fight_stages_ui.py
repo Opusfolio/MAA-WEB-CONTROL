@@ -1,0 +1,222 @@
+import json
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+
+
+HARNESS = r"""
+const assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm');
+const context = vm.createContext({assert, window:{}, document:{}, MaaStorage:{get:()=>null}});
+for (const file of ['web/core/state.js', 'web/tasks/index.js', 'web/tasks/fight.js', 'web/views/basement/taskEditor.js']) {
+  vm.runInContext(fs.readFileSync(file, 'utf8'), context, {filename:file});
+}
+vm.runInContext(__TEST__, context);
+"""
+
+SETUP = r"""
+const elements = {taskIdInput:{}, taskTypeInput:{value:'Fight'}, taskNameInput:{value:'Fight'}, taskStrategyInput:{value:'{}'}};
+let locked = false, saves = 0, focus, fields, html, draftHTML;
+function isProfileEditingLocked() { return locked; }
+function scheduleSave() { saves++; }
+function syncProfileEditingControls() {}
+document.getElementById = id => elements[id] || null;
+document.querySelectorAll = key => key === '[name="paramStagePlan"]' ? fields : [];
+elements.taskEditor = {
+  set innerHTML(text) {
+    html = text;
+    delete elements.fightStageDraft;
+    fields = fightStageCandidates(selectedTask().params).map(value => ({value}));
+  },
+  querySelectorAll: () => elements.fightStageDraft ? [...fields, elements.fightStageDraft] : fields,
+  querySelector: () => ({focus: () => focus = 'add'})
+};
+elements.fightStageList = {
+  querySelector(key) {
+    const row = key.match(/data-stage-row="(\d+)"/);
+    if (!row) return {click: () => click(key.match(/data-stage-action="(\w+)"/)[1])};
+    return {querySelector: () => ({focus: () => focus = Number(row[1])})};
+  },
+  insertAdjacentHTML(where, text) {
+    assert.equal(where, 'beforeend');
+    draftHTML = text;
+    elements.fightStageDraft = {
+      id:'fightStageDraft', value:'', focus: () => focus = 'draft',
+      addEventListener(key, fn) { this[key] = fn; },
+      closest: () => ({remove: () => delete elements.fightStageDraft})
+    };
+  }
+};
+function mount(params, id = 'fight') {
+  const task = {id, type:'Fight', params};
+  state.profile = {tasks:[task, {id:'other',type:'Fight',params:{stage_plan:['1-7']}}]};
+  elements.taskIdInput.value = id;
+  saves = 0;
+  renderEditor();
+  return task;
+}
+function click(stageAction, index, extra = {}) {
+  const button = {dataset:{stageAction, stageIndex:String(index)}, ...extra};
+  onTaskEditorClick({preventDefault(){}, target:{closest: key => key === '[data-stage-action]' ? button : null}});
+}
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not available")
+class FightStagesUITest(unittest.TestCase):
+    def check_js(self, script):
+        result = subprocess.run(
+            ["node", "-e", HARNESS.replace("__TEST__", json.dumps(SETUP + script))],
+            cwd=Path(__file__).resolve().parents[1], encoding="utf-8", capture_output=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+
+    def test_empty_plan_and_disabled_backups_when_applying_week(self):
+        self.check_js(r"""
+          const task = mount({stage:'1-7', stage_plan:[], weekly_schedule:true});
+          assert.deepEqual(stagePlanOf(task.params), []);
+          assert.deepEqual(stagePlanOf({stage_plan:[null]}), []);
+          assert.deepEqual(stagePlanOf({stage:'上次'}), ['CurrentStage']);
+          assert.doesNotMatch(html, /name="paramStagePlan"/);
+          assert.match(html, /计划为空/);
+          assert.match(html, /周计划已开启/);
+          FIGHT_WEEKDAYS.forEach((_, i) => {
+            elements['fightDay'+i] = {checked:false};
+            elements['fightWeek'+i] = {value:''};
+          });
+          const apply = () => {updateFightWeek({dataset:{fightWeek:'apply'}}); return collectFightWeek();};
+          elements.fightDay2.checked = true;
+          elements.fightWeek2.value = 'IC-9';
+          const weekly = collectFightWeek();
+          assert.throws(apply, /常规计划为空/);
+          assert.deepEqual(collectFightWeek(), weekly);
+          task.params.stage_plan = ['', 'CE'];
+          task.params.use_alternate_stage = false;
+          assert.deepEqual(apply()[0], ['']);
+          task.params.use_alternate_stage = true;
+          assert.deepEqual(apply()[0], ['', 'CE-6']);
+        """)
+
+    def test_both_fights_reorder_without_losing_dormant_or_legacy_fields(self):
+        self.check_js(r"""
+          for (const id of ['fight','remaining-sanity']) {
+            const other = {use_alternate_stage:false, weekly_schedule:true, weekly_plan:{3:['AP-5']},
+              custom_stage_code:true, use_stone:false, stone:3, medicine:2, times:7, legacy:{x:1}};
+            const task = mount({...other, stage:'stale', stage_plan:['龙门币','CurrentStage','IC-9']}, id);
+            assert.equal((html.match(/name="paramStagePlan"/g) || []).length, 3);
+            assert.match(html, /备选已停用/);
+            fields[2].value = ' CA ';
+            click('first', 2);
+            assert.deepEqual(task.params.stage_plan, ['CA-5','龙门币','CurrentStage']);
+            assert.equal(focus, 0);
+            click('down', 0);
+            assert.deepEqual(task.params.stage_plan, ['龙门币','CA-5','CurrentStage']);
+            assert.equal(focus, 1);
+            click('up', 2);
+            assert.deepEqual(task.params.stage_plan, ['龙门币','CurrentStage','CA-5']);
+            click('remove', 2);
+            assert.equal(focus, 1);
+            click('remove', 0);
+            assert.deepEqual(task.params, {...other, stage:'CurrentStage', stage_plan:['CurrentStage']});
+            assert.deepEqual(state.profile.tasks[1].params, {stage_plan:['1-7']});
+            click('remove', 0);
+            assert.equal(saves, 5);
+            assert.doesNotMatch(html, /data-stage-action="remove"/);
+          }
+        """)
+
+    def test_locked_invalid_boundary_and_duplicate_actions_do_not_save(self):
+        self.check_js(r"""
+          for (const alias of ['', 'CurrentStage', '当前', '上次', '当前/上次']) {
+            const task = mount({stage_plan:['CE-6',alias]});
+            click('fallback');
+            assert.equal(focus, 1);
+            for (const index of [-1, 2, '', '0.5', '0x0', null, undefined]) click('remove', index);
+            click('up', 0); click('first', 0); click('down', 1); click('unknown', 0);
+            click('remove', 1, {disabled:true}); click('remove', 1, {isConnected:false});
+            locked = true;
+            updateStagePlan({dataset:{stageAction:'remove', stageIndex:'1'}});
+            click('first', 1);
+            locked = false;
+            assert.deepEqual(task.params, {stage_plan:['CE-6',alias]});
+            assert.equal(saves, 0);
+          }
+        """)
+
+    def test_invalid_edits_do_not_replace_old_candidates_or_enable_current(self):
+        self.check_js(r"""
+          const original = {stage_plan:['CE','上次','1-7'], custom_stage_code:true, use_alternate_stage:false};
+          const task = mount({...original});
+          assert.deepEqual(collectFightStageValues(original, ['AP']), ['AP-5','上次','1-7']);
+          fields = [];
+          elements.use_alternate_stage = {checked:true};
+          collectTaskForm();
+          assert.deepEqual(task.params, {...original, use_alternate_stage:true});
+          delete elements.use_alternate_stage;
+          renderEditor();
+          click('add');
+          const failures = [];
+          showError = error => failures.push(error.message);
+          for (const text of ['', '   ', 'A,1', 'B；2', 'C，3', 'D;4', 'A\n', '\tB', 'C\x00']) {
+            assert.throws(() => collectFightStageValues(original,[text]), /不能为空|控制字符/);
+            elements.fightStageDraft.value = text;
+            click('confirm');
+          }
+          assert.equal(failures.length, 7);
+          assert.equal(saves, 0);
+          assert.deepEqual(task.params, {...original, use_alternate_stage:true});
+        """)
+
+    def test_draft_is_never_a_fallback_until_explicitly_chosen(self):
+        self.check_js(r"""
+          const task = mount({stage:'stale', stage_plan:[], use_alternate_stage:false});
+          click('add');
+          assert.equal(focus, 'draft');
+          assert.match(draftHTML, /<select/);
+          assert.doesNotMatch(draftHTML, /name="paramStagePlan"/);
+          click('confirm');
+          elements.fightStageDraft.value = '1-7';
+          collectTaskForm();
+          click('cancel');
+          assert.equal(focus, 'add');
+          assert.equal(saves, 0);
+          assert.deepEqual(task.params, {stage:'stale', stage_plan:[], use_alternate_stage:false});
+          click('add');
+          elements.fightStageDraft.value = 'CE-6';
+          elements.fightStageDraft.keydown({key:'Enter',preventDefault(){}});
+          assert.deepEqual(task.params, {stage:'CE-6', stage_plan:['CE-6'], use_alternate_stage:false});
+          click('fallback'); click('fallback');
+          assert.deepEqual(task.params, {stage:'CE-6', stage_plan:['CE-6',''], use_alternate_stage:false});
+          assert.equal(saves, 2);
+          const manual = mount({custom_stage_code:true, stage_plan:[]});
+          click('add');
+          assert.match(draftHTML, /<input/);
+          elements.fightStageDraft.value = '  IC-9  ';
+          click('confirm');
+          assert.deepEqual(manual.params, {custom_stage_code:true, stage:'IC-9', stage_plan:['IC-9']});
+          const blank = mount({stage:'ignored', stage_plan:[]});
+          click('fallback');
+          assert.deepEqual(blank.params, {stage:'', stage_plan:['']});
+        """)
+
+    def test_controls_and_conservative_advice_are_safe(self):
+        self.check_js(r"""
+          const bad = '\"><img src=x onerror=fail()>';
+          for (const custom_stage_code of [true, false]) {
+            mount({stage_plan:['1-7',bad], custom_stage_code});
+            assert.doesNotMatch(html, /<img/);
+            assert.match(html, /&lt;img/);
+            assert.match(html, /常驻关卡 1-7/);
+            assert.match(html, /data-stage-action="first" data-stage-index="0"[^>]*disabled/);
+            assert.match(html, /data-stage-action="down" data-stage-index="1"[^>]*disabled/);
+            const actions = html.match(/<button[^>]+data-stage-action=[^>]+>/g);
+            assert.equal(actions.length, 10);
+            for (const action of actions) {
+              assert.match(action, /aria-label="[^"]+"/);
+              assert.match(action, /title="[^"]+"/);
+            }
+          }
+          assert.match(fightStageAdvice({stage_plan:['当前', 'CE']}), /当前\/上次.*后续候选/);
+          assert.doesNotMatch(fightStageAdvice({stage_plan:['DS-6','CE','1-7']}), /后续候选/);
+          assert.doesNotMatch(fightStageAdvice({stage_plan:['1-7','CE'], use_alternate_stage:false}), /后续候选/);
+        """)

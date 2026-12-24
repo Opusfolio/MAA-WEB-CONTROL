@@ -71,7 +71,7 @@ function syncManualQueue() {
 function showManualForm(panel, draft) {
   const form = $("manualForm");
   form.innerHTML = manualFormMarkup(panel.profile, draft);
-  syncManualForm(form);
+  syncManualForm(form, panel.profile);
   const pinned = Boolean(panel.fixed);
   $("manualSourceLabel").textContent = `${panel.session.name} · ${pinned ? "已固定" : "跟随本页配置"}`;
   $("manualPin").textContent = pinned ? "改回跟随" : "固定当前队列";
@@ -206,7 +206,8 @@ async function previewManual() {
     target.innerHTML = `<h3>本次调整</h3><p>${escapeHtml(summary)}</p>
       <ul>${result.changes.map(line => `<li>${escapeHtml(line)}</li>`).join("")}</ul>${markup}`;
     const ready = result.can_run && data.rows.some(r => r.status !== "skipped");
-    panel.review = { body, tag, generation, ready, id: result.plan_id, summary,
+    const fightIds = new Set(data.rows.filter(row => row.type === "Fight" && row.status !== "skipped").map(row => row.id));
+    panel.review = { body, tag, generation, ready, id: result.plan_id, summary, fightIds,
       count: data.rows.filter(r => r.status !== "skipped").length, budget: data.budget };
     manualMessage(!ready ? "没有可执行的任务。" : runnerStartBlocked() || isRunnerBusy() || !state.runnerStartToken
       ? "仅校验，当前不能启动。请先核查运行状态。" : "请核对范围、消耗和后置动作，确认后才会启动。");
@@ -231,12 +232,14 @@ async function startManual() {
   try {
     verify();
     const { budget, summary, count } = review;
-    if (!window.confirm(`启动${panel.fixed ? "固定" : "手动"}队列「${panel.session.name}」？\n${summary}\n预计或条件执行 ${count} 项。普通药最多 ${budget.medicine} 瓶，源石最多 ${budget.stone} 颗。${budget.expiring ? "另含临期药。" : ""}${budget.unknown ? "部分消耗未知。" : ""}\n请先核实设备及游戏账号。`)) return;
+    const request = JSON.parse(review.body);
+    const drops = request.overrides.filter(change => review.fightIds.has(change.id) && (change.target_stock || change.drop_targets));
+    const warning = drops.length ? `\n${drops.length} 项将替换或清空原材料停止条件，可能增加消耗。` : "";
+    if (!window.confirm(`启动${panel.fixed ? "固定" : "手动"}队列「${panel.session.name}」？\n${summary}\n预计或条件执行 ${count} 项。普通药最多 ${budget.medicine} 瓶，源石最多 ${budget.stone} 颗。${budget.expiring ? "另含临期药。" : ""}${budget.unknown ? "部分消耗未知。" : ""}${warning}\n请先核实设备及游戏账号。`)) return;
     verify();
     panel.saving = runRequestPending = true;
     syncRunnerControls();
     manualMessage("正在提交，若断线请核查运行状态，不要重复启动。");
-    const request = JSON.parse(review.body);
     const status = await profileRequest(panel.session, "/api/queue/manual/run", {
       method: "POST", body: JSON.stringify({ ...request, plan_id: review.id }),
       signal: globalThis.AbortSignal?.timeout?.(60000), beforeStart: verify
@@ -269,11 +272,22 @@ function wireManualQueue() {
   for (const name of ["Pin", "Update", "Reset"]) {
     $("manual" + name).addEventListener("click", () => changeManualSource(name.toLowerCase()));
   }
-  for (const type of ["input", "change"]) $("manualForm").addEventListener(type, () => {
+  const form = $("manualForm");
+  const changed = event => {
     if (!manualPanel || manualPanel.saving) return;
+    if (event?.type === "change" && event.target.dataset.manualField === "pickDrop") pickManualDrop(event.target);
     invalidateManual(manualPanel);
-    syncManualForm($("manualForm"));
+    syncManualForm(form, manualPanel.profile);
     syncManualQueue();
+  };
+  for (const type of ["input", "change"]) form.addEventListener(type, changed);
+  form.addEventListener("click", event => {
+    const button = event.target.closest("[data-manual-series]");
+    if (!button || !manualPanel || manualPanel.saving || typeof editFightSeries !== "function") return;
+    const row = button.closest("[data-manual-row]");
+    const item = manualSelection(form).rows.find(entry => entry.row === row);
+    const context = manualSeriesContext(item, manualPanel.profile);
+    if (context && editFightSeries(button, context)) changed();
   });
   $("manualPreview").addEventListener("click", previewManual);
   $("manualStart").addEventListener("click", startManual);

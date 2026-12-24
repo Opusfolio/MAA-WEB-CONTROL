@@ -35,6 +35,7 @@ function wireBasementView() {
   addListener("#newProfileButton", "click", () => runFeatureAction("basement", "createProfile")?.catch(showError));
   addListener(".afterRun", "change", onPostActionChange);
   addListener("#taskEditor", "change", onTaskEditorChange);
+  addListener("#taskEditor", "input", event => resetFightStock(event.target));
   addListener("#taskEditor", "click", onTaskEditorClick);
   basementWired = true;
 }

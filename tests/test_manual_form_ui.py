@@ -10,11 +10,14 @@ ROOT = Path(__file__).resolve().parents[1]
 HARNESS = r"""
 const fs = require('node:fs'), vm = require('node:vm');
 const context = vm.createContext({
-  assert: require('node:assert/strict'), window: {}, MaaStorage: {get: () => null},
+  assert: require('node:assert/strict'), window: {}, MaaStorage: {get: () => null}, AbortController,
 });
-for (const file of ['web/core/state.js', 'web/views/basement/manualForm.js'])
+for (const file of ['web/core/state.js', 'web/views/basement/manualForm.js', ...process.argv.slice(1)])
   vm.runInContext(fs.readFileSync(file, 'utf8'), context, {filename: file});
-vm.runInContext(fs.readFileSync(0, 'utf8'), context, {filename: 'check.js'});
+let done = false;
+process.on('beforeExit', () => context.assert.ok(done, 'unresolved UI operation'));
+Promise.resolve(vm.runInContext(fs.readFileSync(0, 'utf8'), context, {filename: 'check.js'}))
+  .then(() => done = true, error => { done = true; console.error(error); process.exitCode = 1; });
 """
 
 FORM = r"""
@@ -54,8 +57,9 @@ function build(draft=initial, source=profile) {
   const rows = Array.from(markup.matchAll(/<section\b([^>]*)>([\s\S]*?)<\/section>/g), ([,attrs,text], index) => {
     assert.equal(attr(attrs,'data-manual-row'),String(index));
     const fields = controls(text);
-    for (const key of ['data-manual-status','data-manual-summary']) if (text.includes(key)) fields.set(`[${key}]`,{});
-    return { dataset:{manualId:attr(attrs,'data-manual-id'),manualType:attr(attrs,'data-manual-type'),
+    for (const key of ['data-manual-status','data-manual-summary','data-manual-series-advice'])
+      if (text.includes(key)) fields.set(`[${key}]`,{});
+    return { dataset:{manualRow:String(index),manualId:attr(attrs,'data-manual-id'),manualType:attr(attrs,'data-manual-type'),
                        manualSaved:attr(attrs,'data-manual-saved')},
              querySelector:selector=>fields.get(selector) ?? null };
   });
@@ -63,7 +67,7 @@ function build(draft=initial, source=profile) {
     querySelectorAll:selector=>{assert.equal(selector,'[data-manual-row]'); return rows;},
     field:(n,key)=>rows[n].querySelector(`[data-manual-field="${key}"]`),
     count:()=>globals.get('#manualCount').textContent};
-  syncManualForm(root);
+  syncManualForm(root,source);
   return root;
 }
 """
@@ -71,8 +75,8 @@ function build(draft=initial, source=profile) {
 
 @unittest.skipUnless(shutil.which("node"), "Node is required for the isolated form tests")
 class ManualFormUiTest(unittest.TestCase):
-    def check_js(self, source):
-        result = subprocess.run(["node", "-e", HARNESS], cwd=ROOT, input=FORM + source,
+    def check_js(self, source, *scripts):
+        result = subprocess.run(["node", "-e", HARNESS, *scripts], cwd=ROOT, input=FORM + source,
                                 encoding="utf-8", capture_output=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -166,7 +170,7 @@ class ManualFormUiTest(unittest.TestCase):
     def test_numeric_boundaries_and_invalid_text_are_not_coerced(self):
         self.check_js(r"""
             const form=build();
-            for(const [key,min,max] of [['times',1,9999],['series',1,10],['medicine',0,999],['expire_days',0,999],
+            for(const [key,min,max] of [['times',1,9999],['series',0,10],['medicine',0,999],['expire_days',0,999],
                                        ['stone',0,999],['expedite_times',0,999]]) {
               const input=form.field(key==='expedite_times'?4:1,key);
               for(const value of [min,max]) {
@@ -182,6 +186,89 @@ class ManualFormUiTest(unittest.TestCase):
               assert.deepEqual(readManualForm(form),initial);
             }
         """)
+
+    def test_series_inherits_only_effective_limits_and_never_prefills_overrides(self):
+        self.check_js(r"""
+            const source={tasks:[
+              {id:'a',type:'Fight',params:{has_times_limited:false,times:11,series:4}},
+              {id:'b',type:'Fight',params:{times:13,series:-1},enabled:false},
+              {id:'c',type:'Fight',params:{times:11,series:4,stage:'SSReopen-IC'}},
+              {id:'d',type:'Fight',params:{times:99999,series:4}},
+              {id:'e',type:'Fight',params:{times:12001,series:10}}
+            ]};
+            const before=JSON.stringify(source), form=build(initial,source);
+            const tip=i=>form.rows[i].querySelector('[data-manual-series-advice]').innerHTML;
+            const set=(i,key,value)=>{ form.field(i,key).value=value; syncManualForm(form,source); };
+            assert.match(form.markup,/0 为 AUTO/);
+            for(const i of [0,1,2,3]) assert.equal(tip(i),'');
+            assert.doesNotMatch(tip(4),/data-manual-series="down"/); // outside the override range
+            set(0,'series','5'); assert.equal(tip(0),'');
+            set(0,'times','11'); assert.match(tip(0),/2 整轮，余 1 次/);
+            set(0,'series',''); assert.match(tip(0),/2 整轮，余 3 次/);
+            set(0,'times','1e2'); assert.equal(tip(0),'');
+            set(0,'times',''); assert.equal(tip(0),'');
+            set(1,'enabled','run'); assert.equal(tip(1),'');
+            set(1,'series','10'); assert.match(tip(1),/1 整轮，余 3 次/);
+            set(1,'series','01'); assert.equal(tip(1),'');
+            set(1,'series','0'); assert.equal(tip(1),'');
+            assert.match(form.rows[1].querySelector('[data-manual-summary]').textContent,/AUTO/);
+            assert.deepEqual(readManualForm(form).overrides,[{id:'b',enabled:true,series:0}]);
+            assert.deepEqual(readManualForm(build(readManualForm(form),source)),readManualForm(form));
+            set(1,'series',''); set(1,'enabled','follow');
+            assert.deepEqual(readManualForm(form),initial);
+            assert.equal(JSON.stringify(source),before);
+        """, "web/tasks/fightSeries.js")
+
+    def test_pinned_series_buttons_preserve_resources_and_invalidate_inflight_preview(self):
+        self.check_js(r"""
+          (async()=>{
+            const fixed={tasks:[{id:'fight',type:'Fight',params:{times:11,series:4,medicine:3,stone:2}}]};
+            state.profile={tasks:[{id:'fight',type:'Fight',params:{times:21,series:10}}]};
+            const before=JSON.stringify([fixed,state.profile]);
+            const form=build(initial,fixed), elements={manualForm:form};
+            function listen(type,fn){this[type]=fn;}
+            form.addEventListener=listen;
+            globalThis.document={getElementById:id=>elements[id]??={addEventListener:listen,showModal(){},open:true,
+              classList:{toggle(){}},replaceChildren(){this.innerHTML=''},focus(){},scrollIntoView(){}}};
+            const pending=[];
+            Object.assign(globalThis, {profileSession:{name:'test'},profileEditVersion:1,runnerStartGeneration:0,
+              runRequestPending:false,isRunnerBusy:()=>false,runnerStartBlocked:()=>false,
+              profileRequest:(session,path,opts)=>new Promise(resolve=>pending.push({resolve,...opts})),
+              queuePreviewMarkup:()=>'<p>ready</p>'});
+            state.runnerStartToken='token';
+            manualPanel={session:profileSession,profile:fixed,fixed,version:1,saving:false};
+            wireManualQueue();
+            const advice=()=>form.rows[0].querySelector('[data-manual-series-advice]').innerHTML;
+            const set=(key,text)=>{form.field(0,key).value=text;form.input();};
+            const click=manualSeries=>form.click({target:{closest:()=>({dataset:{manualSeries},closest:()=>form.rows[0]})}});
+            const plan={plan_id:'a'.repeat(64),can_run:true,changes:[],preview:{rows:[{status:'ready'}]}};
+            assert.match(advice(),/2 整轮，余 3 次/);
+            assert.match(advice(),/data-manual-series="down"/);
+            assert.doesNotMatch(advice(),/data-fight-series=/);
+            set('medicine','2'); set('expire_days','0'); set('stone','1');
+            const stale=previewManual();
+            click('down');
+            assert.ok(pending[0].signal.aborted);
+            assert.deepEqual(readManualForm(form).overrides,[{id:'fight',times:8,medicine:2,expire_days:0,stone:1}]);
+            assert.match(advice(),/2 整轮/); assert.doesNotMatch(advice(),/<button/);
+            const fresh=previewManual(); pending[1].resolve(plan); await fresh;
+            assert.ok(!$('manualStart').disabled);
+            pending[0].resolve({...plan,can_run:false}); await stale;
+            assert.ok(!$('manualStart').disabled && manualPanel.review.ready);
+            assert.match(manualPanel.review.body,/"times":8/);
+            set('times',''); form.field(0,'natural').checked=true;form.change();
+            const review=previewManual();pending[2].resolve(plan);await review;
+            manualPanel.saving=true;click('auto');assert.ok(manualPanel.review.ready);manualPanel.saving=false;
+            click('auto');
+            assert.equal(manualPanel.review,null); assert.ok($('manualStart').disabled);
+            assert.equal($('manualResult').innerHTML,'');
+            assert.deepEqual(readManualForm(form).overrides,[{id:'fight',series:0,natural:true}]);
+            assert.equal(form.field(0,'stone').value,'1'); assert.equal(form.field(0,'times').value,'');
+            set('series','');set('times','2');click('down');assert.equal(form.field(0,'times').value,'2');
+            set('enabled','skip');click('auto');assert.equal(form.field(0,'series').value,'');
+            assert.equal(advice(),''); assert.equal(JSON.stringify([fixed,state.profile]),before);
+          })()
+        """, "web/tasks/fightSeries.js", "web/views/basement/manualQueue.js")
 
     def test_refuses_ambiguous_ids_and_invalid_enums_and_escapes_html(self):
         self.check_js(r"""

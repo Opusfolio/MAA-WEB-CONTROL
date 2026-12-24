@@ -115,7 +115,7 @@ class ManualQueueTest(unittest.TestCase):
             self.invalid(bad, scope="from", anchor="stock")
 
     def test_strict_number_types_and_endpoints(self):
-        for key, low, high in (("times", 1, 9999), ("series", 1, 10), ("medicine", 0, 999),
+        for key, low, high in (("times", 1, 9999), ("series", 0, 10), ("medicine", 0, 999),
                                ("stone", 0, 999), ("expire_days", 0, 999), ("expedite_times", 0, 999)):
             task = "hr" if key == "expedite_times" else "fight"
             for bad in (False, True, 1.0, "1", [1], {}, None, low - 1, high + 1, float("nan")):
@@ -155,6 +155,34 @@ class ManualQueueTest(unittest.TestCase):
         for count in (99999, 2147483647):
             self.source["tasks"][1]["params"].update(times=count, has_times_limited=True)
             self.assertNotIn("整轮", self.prepare({"id": "fight", "series": 2})[1])
+
+    def test_auto_is_explicit_and_only_replaces_series(self):
+        params = self.source["tasks"][1]["params"]
+        del params["has_times_limited"]
+        params["series"] = -1
+        before = deepcopy(params)
+        self.assertNotIn("整轮", self.prepare()[1])
+        result, notes = self.prepare({"id": "fight", "series": 0})
+        self.assertEqual(result["tasks"][1]["params"], dict(before, series=0))
+        self.assertEqual(params, before)
+        self.assertIn("自动倍率", notes)
+        self.assertNotIn("0 倍代理", notes)
+        self.assertNotIn("整轮", notes)
+        result, notes = self.prepare({"id": "fight", "series": 10})
+        self.assertEqual(result["tasks"][1]["params"], dict(before, series=10))
+        self.assertIn("0 整轮，余 5 次", notes)
+
+    def test_reopen_candidates_never_promise_an_ordinary_limit(self):
+        p = self.source["tasks"][1]["params"]
+        p["has_times_limited"] = True
+        p["stage"] = " SSReopen-IC "
+        self.assertNotIn("整轮", self.prepare()[1])
+        p.update(stage="1-7", stage_plan=["1-7", "SSReopen-XX"])
+        self.assertNotIn("整轮", self.prepare()[1])
+        p["use_alternate_stage"] = False
+        self.assertIn("1 整轮，余 2 次", self.prepare()[1])
+        p.update(weekly_schedule=True, weekly_plan={"0": ["1-7", "SSReopen-IC"]})
+        self.assertNotIn("整轮", self.prepare()[1])
 
     def test_natural_clears_both_levels_and_disallows_conflicting_resource_edits(self):
         for key in ("medicine", "stone", "expire_days"):

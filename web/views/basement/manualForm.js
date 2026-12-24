@@ -2,7 +2,7 @@
 // properties or CSS selectors. Keep the user's text intact until validation.
 const MANUAL_NUMBERS = new Map([
   ["Fight", [
-    ["times", "作战次数", 1, 9999], ["series", "代理倍率", 1, 10],
+    ["times", "作战次数", 1, 9999], ["series", "代理倍率", 0, 10],
     ["medicine", "普通药", 0, 999], ["expire_days", "临期药天数", 0, 999], ["stone", "源石", 0, 999]
   ]],
   ["Recruit", [["expedite_times", "计划加急次数", 0, 999]]]
@@ -29,14 +29,94 @@ function manualOptions(choices, selected) {
   ).join("");
 }
 
-function manualParamsMarkup(type, override) {
+function manualDropControls(params, override) {
+  const mode = Object.hasOwn(override, "target_stock") ? "stock"
+    : Object.hasOwn(override, "drop_targets") ? (Object.keys(override.drop_targets).length ? "fixed" : "clear") : "follow";
+  const previous = typeof fightDropEntries === "function" && params ? fightDropEntries(params) : [];
+  const fixed = mode === "fixed" ? Object.entries(override.drop_targets) : previous;
+  const stock = mode === "stock" ? Object.entries(override.target_stock) : [];
+  const content = entries => escapeHtml(entries.map(([key, amount]) => `${key}:${amount}`).join(";"));
+  const options = typeof dropOptions === "function" ? dropOptions().map(normalizeOption)
+    .filter(item => /^[1-9]\d{0,15}$/.test(item.value)).map(item => [item.value, `${item.label} · ${item.value}`]) : [];
+  return `<div class="manualDrops">
+    <label>材料停止条件<select data-manual-field="dropMode">${manualOptions([
+      ["follow", "跟随配置"], ["fixed", "本次替换掉落量"], ["stock", "本次补到目标库存"], ["clear", "本次清空材料目标"]
+    ], mode)}</select></label>
+    <div data-drop-text>
+      ${options.length ? `<label>按名称添加<select data-manual-field="pickDrop">${manualOptions([["", "选择材料…"], ...options], "")}</select></label>` : ""}
+      <label data-fixed-label>材料 ID:本次掉落量<input type="text" autocomplete="off" data-manual-field="dropText"
+        value="${content(fixed)}" placeholder="30012:5" maxlength="2500" /></label>
+      <label data-stock-label>材料 ID:目标库存<input type="text" autocomplete="off" data-manual-field="stockText"
+        value="${content(stock)}" placeholder="30012:50" maxlength="32" /></label>
+    </div>
+    <p class="manualHint" data-target-hint></p>
+  </div>`;
+}
+
+function readManualDrops(field, index) {
+  const mode = field("dropMode")?.value;
+  if (mode === undefined || mode === "follow") return {};
+  if (mode === "clear") return {drop_targets:{}};
+  const parts = field(mode === "stock" ? "stockText" : "dropText").value.split(/[;；\n]/);
+  if (!["stock", "fixed"].includes(mode) || parts.length > (mode === "stock" ? 1 : 100)) {
+    throw new Error(`第 ${index + 1} 项目标库存限 1 种，固定掉落最多 100 种。`);
+  }
+  const targets = {};
+  for (const part of parts) {
+    const pair = part.trim().match(/^([1-9]\d{0,15})\s*[:：]\s*([1-9]\d{0,5})$/);
+    if (!pair || Object.hasOwn(targets, pair[1])) {
+      throw new Error(`第 ${index + 1} 项请按「材料 ID:数量」填写，数量 1–999999，不能重复或留空。`);
+    }
+    targets[pair[1]] = Number(pair[2]);
+  }
+  return mode === "stock" ? {target_stock:targets} : {drop_targets:targets};
+}
+
+function pickManualDrop(select) {
+  const row = select.closest("[data-manual-row]");
+  if (!row || select.disabled || !select.value) return;
+  const stock = row.querySelector('[data-manual-field="dropMode"]').value === "stock";
+  const text = row.querySelector(stock ? '[data-manual-field="stockText"]' : '[data-manual-field="dropText"]');
+  const prefix = stock || !text.value.trim() ? "" : text.value.trim() + ";";
+  text.value = prefix + select.value + ":1";
+  select.value = "";
+  text.focus();
+  text.setSelectionRange(text.value.length - 1, text.value.length);
+}
+
+function syncManualDrops({ row, field, active }, summary) {
+  const control = field("dropMode");
+  if (!control) return;
+  const mode = control.value, editing = mode === "fixed" || mode === "stock";
+  control.disabled = !active;
+  // Never reinterpret the saved stock total as a single-run drop quantity.
+  field("dropText").disabled = !active || mode !== "fixed";
+  field("stockText").disabled = !active || mode !== "stock";
+  if (field("pickDrop")) field("pickDrop").disabled = !active || !editing;
+  const group = row.querySelector("[data-drop-text]");
+  if (group) group.hidden = !editing;
+  const fixed = row.querySelector("[data-fixed-label]"), stock = row.querySelector("[data-stock-label]");
+  if (fixed) fixed.hidden = mode !== "fixed";
+  if (stock) stock.hidden = mode !== "stock";
+  const hint = row.querySelector("[data-target-hint]");
+  const messages = {
+    stock: "单一材料，按当前配置已记录的库存补缺。缺数量、已达标、重新扫描或前序作战缺掉落回执时跳过。",
+    fixed: "用分号分隔多项，如 30011:3;30012:5。任一达标就停止。",
+    clear: "本次不再按掉落停止，仍可能消耗理智、药剂和源石。"
+  };
+  if (hint) hint.textContent = mode === "follow" ? "" : `${messages[mode]} 须有 1–9999 次上限，不适用于复刻连战。`;
+  if (mode !== "follow") summary.push({fixed:"替换掉落", stock:"库存补缺", clear:"清空材料"}[mode]);
+}
+
+function manualParamsMarkup(type, override, params) {
   const numbers = MANUAL_NUMBERS.get(type) || [];
   const natural = type === "Fight" || type === "DepotMaintain";
   const fields = new Set(["id", "enabled", ...numbers.map(([key]) => key)]);
   if (natural) fields.add("natural");
+  if (type === "Fight") { fields.add("target_stock"); fields.add("drop_targets"); }
   if (Object.keys(override).some(key => !fields.has(key))) throw new Error("该任务不支持指定的临时参数。");
   if (!natural && !numbers.length) return "";
-  const open = override.natural || numbers.some(([key]) => Object.hasOwn(override, key));
+  const open = override.natural || override.target_stock || override.drop_targets || numbers.some(([key]) => Object.hasOwn(override, key));
   const controls = numbers.map(([key, label, min, max]) => `
     <label>${label}<input type="text" inputmode="numeric" autocomplete="off" data-manual-field="${key}"
       placeholder="${min}–${max}" value="${escapeHtml(override[key] ?? "")}" /></label>`).join("");
@@ -45,7 +125,9 @@ function manualParamsMarkup(type, override) {
     ${natural ? `<label class="manualNatural"><input type="checkbox" data-manual-field="natural"${override.natural ? " checked" : ""} />
       仅用自然理智</label><p class="manualHint">勾选后不使用普通药、临期药或源石，仍会消耗已有理智。</p>` : ""}
     ${controls ? `<div class="manualNumbers">${controls}</div>` : ""}
-    ${type === "Fight" ? `<p class="manualHint">留空沿用配置；药剂、临期天数和源石填 0 禁用。倍率受当前区服资源限制。</p>
+    ${type === "Fight" ? `<div data-manual-series-advice></div>
+      ${manualDropControls(params, override)}
+      <p class="manualHint">次数、倍率和药石留空沿用配置。倍率填 0 为 AUTO（自动），1–10 为固定倍率，受区服资源限制。药剂、临期天数和源石填 0 禁用。</p>
       <p class="manualRisk">使用源石会消耗付费资源；复刻连战不受普通次数上限约束。</p>` : ""}
     ${type === "Recruit" ? `<p class="manualHint">留空沿用配置，填 0 禁用加急。计划次数不是加急许可消耗的硬上限。</p>` : ""}
   </details>`;
@@ -78,7 +160,7 @@ function manualFormMarkup(profile, draft = {}) {
           ${manualOptions([["follow", "跟随配置"], ["run", "仅运行一次"], ["skip", "仅跳过一次"]], enabled)}
         </select>
       </div>
-      ${manualParamsMarkup(task.type, change)}
+      ${manualParamsMarkup(task.type, change, task.params)}
     </section>`;
   });
   if (scope !== "all" && !tasks.has(anchor)) throw new Error("请指定有效的起始任务。");
@@ -124,12 +206,31 @@ function manualInteger(text, min, max) {
   return /^(?:0|[1-9][0-9]{0,3})$/.test(text) && Number(text) >= min && Number(text) <= max;
 }
 
-function syncManualForm(root) {
+// Use the panel's source (possibly pinned), not the page's live profile. Blank
+// controls inherit for the estimate only and must stay blank in the draft.
+function manualSeriesContext(item, profile) {
+  if (!item?.active || item.row.dataset.manualType !== "Fight") return null;
+  const task = profile?.tasks?.[Number(item.row.dataset.manualRow)];
+  if (task?.type !== "Fight" || task.id !== item.id) return null;
+  const params = { ...task.params };
+  for (const [key, , min, max] of item.numbers) {
+    if (key !== "times" && key !== "series") continue;
+    const text = item.field(key).value;
+    if (text === "") continue;
+    if (!manualInteger(text, min, max)) return null;
+    params[key] = Number(text);
+    if (key === "times") params.has_times_limited = true;
+  }
+  return { params, field: item.field };
+}
+
+function syncManualForm(root, profile) {
   const { rows, scope } = manualSelection(root);
   root.querySelector("#manualAnchor").disabled = scope === "all";
   root.querySelector("#manualScopeHint").textContent = MANUAL_SCOPES.get(scope);
   root.querySelector("#manualCount").textContent = `已选 ${rows.filter(item => item.active).length} / ${rows.length} 项`;
-  for (const { row, field, forced, inside, active, natural, numbers } of rows) {
+  for (const item of rows) {
+    const { row, field, forced, inside, active, natural, numbers } = item;
     field("enabled").disabled = forced || !inside;
     row.dataset.manualActive = String(active);
     row.querySelector("[data-manual-status]").textContent = forced ? "单项必选" : !inside ? "范围外" : active ? "已选" : "跳过";
@@ -140,10 +241,19 @@ function syncManualForm(root) {
       const ignored = natural && MANUAL_RESOURCES.has(key);
       input.disabled = !active || ignored;
       if (ignored || input.value === "") continue;
-      summary.push(`${label} ${manualInteger(input.value, min, max) ? input.value : "待修正"}`);
+      const text = key === "series" && input.value === "0" ? "AUTO" : input.value;
+      summary.push(`${label} ${manualInteger(input.value, min, max) ? text : "待修正"}`);
     }
+    if (row.dataset.manualType === "Fight") syncManualDrops(item, summary);
     const hint = row.querySelector("[data-manual-summary]");
     if (hint) hint.textContent = summary.join(" · ") || "跟随配置";
+    const advice = row.querySelector("[data-manual-series-advice]");
+    if (advice && typeof fightSeriesAdvice === "function") {
+      const context = manualSeriesContext(item, profile);
+      const markup = context ? fightSeriesAdvice(context.params, true) : "";
+      // A blur/change just before click must not replace the pressed button.
+      if (advice.innerHTML !== markup) advice.innerHTML = markup;
+    }
   }
 }
 
@@ -164,6 +274,7 @@ function readManualForm(root) {
       }
       change[key] = Number(value);
     }
+    if (field("dropMode")) Object.assign(change, readManualDrops(field, index));
     if (Object.keys(change).length > 1) overrides.push(change);
   });
   return { scope, anchor, post_action, overrides };

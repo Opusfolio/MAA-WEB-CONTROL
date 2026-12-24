@@ -6,6 +6,8 @@ from unittest.mock import AsyncMock, patch
 
 from app.events import EventBus
 from app.execution_ledger import ExecutionLedger
+from app.manual_queue import prepare_manual
+from app.manual_review import ManualPlanChanged, ManualReview
 from app.models import AppendCall, EventRecord, Profile, TaskDefinition
 from app.runner import MaaRunnerService
 
@@ -108,6 +110,38 @@ class TrackedRunnerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status.state, "Completed")
         self.assertEqual(self.adapter.starts, 1)
         self.assertEqual([call.type for call in self.adapter.calls], ["Award", "Recruit"])
+
+    async def stock_plan(self):
+        self.adapter._core_dir = Path(self.temp.name)
+        await self.run_profile([TaskDefinition(id='update',type='UserDataUpdate',params={'trigger_interval':'EveryTime'})])
+        self.adapter.batches.clear()
+        source = Profile(name='daily',tasks=[TaskDefinition(id=k,type='Fight',params={'stage':'1-7','times':5})
+                                            for k in ('one','two')]).model_dump(mode='json')
+        request = dict(profile=source, scope='all', anchor=None, post_action='none',
+                       overrides=[dict(id='two',target_stock={'30011':10})])
+        raw, notes = prepare_manual(source,source,'all',None,request['overrides'])
+        profile = Profile.model_validate(raw)
+        result = self.runner.preview(profile,manual=ManualReview('tag',request,notes))
+        self.assertIn('30011 × 8', result['preview']['rows'][1]['detail'])
+        return profile, ManualReview('tag',request,notes,result['plan_id'])
+
+    async def test_second_fight_subtracts_first_settlement_only_after_native_batch_completes(self):
+        effective, review = await self.stock_plan()
+        self.adapter.fight_drops = 3
+        await self.runner.run(effective,manual=review,confirmation='')
+        self.assertEqual((await self.runner.wait_for_completion()).state, 'Completed')
+        self.assertEqual(self.adapter.batches, [['Fight'],['Fight']])
+        self.assertEqual(self.adapter.calls[-1].params['drops'],{'30011':5})
+        self.assertEqual(effective.tasks[1].params['drops'],{'30011':1})
+        with self.assertRaises(ManualPlanChanged):
+            await self.runner.run(effective,manual=review,confirmation='')
+        self.assertEqual(len(self.adapter.batches),2)
+
+    async def test_no_dynamic_append_after_empty_settlement(self):
+        effective, review = await self.stock_plan()
+        await self.runner.run(effective,manual=review,confirmation='')
+        self.assertEqual((await self.runner.wait_for_completion()).state, 'Completed')
+        self.assertEqual(self.adapter.batches, [['Fight']])
 
     async def test_inventory_uses_real_deficits_and_independent_budgets_even_if_first_incomplete(self):
         status = await self.run_profile([self.inventory_task(use_medicine=True, use_stone=False, use_auto_series=True, use_expiring_medicine=True)])

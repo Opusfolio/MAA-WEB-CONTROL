@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 
+from .fight_targets import valid_targets
 from .schedule_snapshots import snapshot_identity_changed, validate_candidate
 from .startup_policy import validate_switch
 
@@ -20,12 +21,12 @@ class ManualSourceChanged(ManualQueueError):
 
 
 _FIELDS = {
-    "Fight": {"times", "series", "medicine", "stone", "expire_days", "natural"},
+    "Fight": {"times", "series", "medicine", "stone", "expire_days", "natural", "drop_targets", "target_stock"},
     "DepotMaintain": {"natural"},
     "Recruit": {"expedite_times"},
 }
 _LIMITS = {
-    "times": (1, 9999, "作战次数"), "series": (1, 10, "代理倍率"),
+    "times": (1, 9999, "作战次数"), "series": (0, 10, "代理倍率"),
     "medicine": (0, 999, "理智药数量"), "stone": (0, 999, "源石数量"),
     "expire_days": (0, 999, "临期药天数"), "expedite_times": (0, 999, "加急次数"),
 }
@@ -51,6 +52,11 @@ def _validated_edits(overrides: list[dict], tasks: dict[str, dict]) -> dict[str,
                 raise ManualQueueError(f"{label}须为 {low}–{high} 的整数。")
         if edit.get("natural") and {"medicine", "stone", "expire_days"}.intersection(edit):
             raise ManualQueueError("仅用自然理智不能同时设置理智药、临期药或源石。")
+        if "drop_targets" in edit and "target_stock" in edit:
+            raise ManualQueueError("本次掉落与目标库存不能同时设置。")
+        for field in ("drop_targets", "target_stock"):
+            if field in edit and not valid_targets(edit[field], stock=field == "target_stock"):
+                raise ManualQueueError("请填写有效材料 ID 和 1–999999 的整数数量；目标库存仅限一种材料。")
         edits[key] = edit
     return edits
 
@@ -73,6 +79,23 @@ def _natural(params: dict, inventory: bool) -> None:
             row.update(use_medicine=False, medicine=0, use_stone=False, stone=0)
 
 
+def _has_reopen(params: dict) -> bool:
+    # Selection by date and availability happens later in the mapper. Never
+    # imply that the ordinary count limits a possible SSReopen chain.
+    if params.get("weekly_schedule"):
+        week = params.get("weekly_plan")
+        stages = [s for row in week.values() if isinstance(row, list) for s in row] if isinstance(week, dict) else []
+    elif isinstance(params.get("stage_plan"), list):
+        stages = [s for s in params["stage_plan"] if s is not None]
+        if params.get("use_alternate_stage") is False:
+            stages = stages[:1]
+    else:
+        stages = [params.get("stage")]
+    if params.get("custom_annihilation"):
+        stages.append(params.get("annihilation_stage"))
+    return any(isinstance(s, str) and s.strip().lower().startswith("ssreopen") for s in stages)
+
+
 def _parameters(task: dict, edit: dict, notes: list[str]) -> None:
     params = task.get("params", {})
     if edit.keys() - {"id", "enabled"}:
@@ -82,7 +105,21 @@ def _parameters(task: dict, edit: dict, notes: list[str]) -> None:
         notes.append(f"指定作战 {edit['times']} 次")
     if "series" in edit:
         params["series"] = edit["series"]
-        notes.append(f"{edit['series']} 倍代理")
+        notes.append(f"{edit['series']} 倍代理" if edit["series"] else "AUTO（自动倍率）")
+    if "drop_targets" in edit or "target_stock" in edit:
+        stock = "target_stock" in edit
+        targets = edit["target_stock" if stock else "drop_targets"]
+        times = params.get("times")
+        if (params.get("has_times_limited", True) is not True or type(times) is not int
+                or not 1 <= times <= 9999 or _has_reopen(params)):
+            raise ManualQueueError("本次调整或清空材料须先限制次数为 1–9999，不适用于复刻连战。")
+        for key in ("drop", "drop_count", "drop_quantity"):
+            params.pop(key, None)
+        # Never put a stock total in the native drops field. Use a minimum
+        # stop value for mapper validation; bind_stock_goals sets the real gap.
+        params.update(use_drops=bool(targets), drops=dict.fromkeys(targets, 1) if stock else dict(targets))
+        notes.append("本次按目标库存补缺，替换原材料停止条件" if stock else
+                     (f"本次替换掉落目标（{len(targets)} 项）" if targets else "本次清空材料停止条件，仅按次数限制"))
     if edit.get("natural"):
         _natural(params, task["type"] == "DepotMaintain")
         notes.append("仅用自然理智")
@@ -102,7 +139,7 @@ def _parameters(task: dict, edit: dict, notes: list[str]) -> None:
     if task["type"] == "Fight" and params.get("has_times_limited", True) is True:
         times, series = params.get("times"), params.get("series")
         if (type(times) is int and 0 < times < 99999 and type(series) is int and 1 < series <= 10
-                and times % series):
+                and times % series and not _has_reopen(params)):
             notes.append(f"按普通连战计算为 {times // series} 整轮，余 {times % series} 次")
 
 
