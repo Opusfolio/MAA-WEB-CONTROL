@@ -137,16 +137,20 @@ class AdapterConnectionStateTest(unittest.IsolatedAsyncioTestCase):
         from pathlib import Path
 
         adapter = OfficialMaaAdapter(core_dir=Path("."), user_dir=Path("."))
-        adapter._resolve_asst_cls = lambda: MagicMock()
+        wrapper = MagicMock()
+        wrapper.return_value.connect.return_value = False
+        adapter._resolve_asst_cls = lambda: wrapper
         adapter._load_resources = lambda cls, profile: True
         adapter._build_callback = lambda cls: None
         adapter._set_connection_extras = lambda profile, cls: None
         adapter._set_instance_options = lambda profile: None
-        adapter._connect_with_retry = lambda profile: False
+        adapter._ensure_adb_connected = MagicMock()
+        adapter._restart_adb_server = MagicMock()
 
         connected = await adapter.connect(Profile(name="daily"))
 
         self.assertFalse(connected)
+        wrapper.return_value.connect.assert_called()
         self.assertIsNotNone(adapter._asst)
         self.assertFalse(adapter.is_connected)
 

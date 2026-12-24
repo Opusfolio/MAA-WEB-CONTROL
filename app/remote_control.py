@@ -151,6 +151,7 @@ class RemoteControlService:
     async def poll_once(self) -> None:
         config = self.config
         generation = self._generation
+        guard_epoch = self.runner.guard.epoch
         if not config.enabled:
             return
         result = await asyncio.to_thread(post_json, config.poll_url, {"user": config.user, "device": config.device})
@@ -192,7 +193,8 @@ class RemoteControlService:
                 break
             if status == "FAILED":
                 continue
-            task = {**task, "_record_key": record_key, "_config": config, "_generation": generation}
+            task = {**task, "_record_key": record_key, "_config": config, "_generation": generation,
+                    "_guard_epoch": guard_epoch}
             if kind in IMMEDIATE_COMMANDS:
                 await self._execute(task)
             else:
@@ -205,7 +207,8 @@ class RemoteControlService:
             task = self._queue.popleft()
             self._active_id = task["id"]
             try:
-                while self.runner.is_running() and task["_generation"] == self._generation:
+                while (self.runner.is_running() and task["_generation"] == self._generation
+                       and not self.runner.guard.blocked and self.runner.guard.epoch == task["_guard_epoch"]):
                     await asyncio.sleep(0.2)
                 if task["_generation"] != self._generation:
                     self._records[task["_record_key"]].update(status="FAILED", payload="远控配置已变更，任务未执行")
@@ -218,6 +221,8 @@ class RemoteControlService:
     async def _execute(self, task: dict[str, Any]) -> None:
         record = self._records[task["_record_key"]]
         try:
+            if task["type"] not in {"HeartBeat", "StopTask"}:
+                self.runner.guard.check(task["_guard_epoch"])
             payload = await self._command(task["type"], task.get("params") or "", task["_config"])
             record.update(status="SUCCESS", payload=payload)
         except (RuntimeError, ValueError, OSError) as exc:
@@ -234,7 +239,8 @@ class RemoteControlService:
             self._stop_requests.add(task)
             task.add_done_callback(self._stop_finished)
             return ""
-        profile = self.store.load(config.profile_name)
+        self.runner.guard.check()
+        profile, version = self.store.load_versioned(config.profile_name)
         context_profile = profile.model_copy(deep=True)
         if kind in {"CaptureImage", "CaptureImageNow"}:
             image = await self.runner.capture_image(profile)
@@ -257,7 +263,7 @@ class RemoteControlService:
                 fights[0].params.update(stage=value, stage_plan=[value])
             else:
                 raise ValueError("不支持的远控设置")
-            self.store.save(profile)
+            self.store.save_versioned(profile, expected=version)
             return ""
         if kind in {"Toolbox-GachaOnce", "Toolbox-GachaTenTimes"}:
             task = kind.removeprefix("Toolbox-")
@@ -280,7 +286,7 @@ class RemoteControlService:
             # 不从远端接收配置/系统命令，只选择本机已经保存的任务配置。
             await self.runner.run(profile, context_profile=context_profile)
         status = await self.runner.wait_for_completion()
-        if status.state != "Completed":
+        if status.review or status.state != "Completed":
             raise RuntimeError(status.last_error or f"任务未完成：{status.state}")
         return ""
 

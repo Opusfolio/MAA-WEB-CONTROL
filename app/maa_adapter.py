@@ -7,11 +7,10 @@ import json
 import os
 import subprocess
 import sys
-import time
 from pathlib import Path
-from threading import Lock
 from typing import Any, Mapping
 
+from .callback_safety import CallbackBarrier
 from .events import EventBus
 from .execution_ledger import profile_identity
 from .game_update import load_game_update
@@ -34,11 +33,11 @@ SCREENSHOT_BUFFER_SIZE = 32 * 1024 * 1024
 LOG_THUMBNAIL_CAPTURE_DELAY = 0.4
 CALLBACK_DRAIN_TIMEOUT_SECONDS = 10.0
 TASK_CHAIN_EVENTS = {
-    "TaskChainStart": ("maa.task_chain.start", None, "Task chain started.", "info"),
-    "TaskChainCompleted": ("maa.task_chain.completed", "Completed", "Task chain completed.", "info"),
-    "TaskChainError": ("maa.task_chain.error", "Failed", "Task chain failed.", "error"),
-    "TaskChainStopped": ("maa.task_chain.stopped", "Stopped", "Task chain stopped.", "warning"),
-    "AllTasksCompleted": ("maa.task_chain.completed", "Completed", "All tasks completed.", "info"),
+    "TaskChainStart": ("maa.task_chain.start", "Task chain started.", "info"),
+    "TaskChainCompleted": ("maa.task_chain.completed", "Task chain completed.", "info"),
+    "TaskChainError": ("maa.task_chain.error", "Task chain failed.", "error"),
+    "TaskChainStopped": ("maa.task_chain.stopped", "Task chain stopped.", "warning"),
+    "AllTasksCompleted": ("maa.task_chain.completed", "All tasks completed.", "info"),
 }
 SUB_TASK_EVENTS = {
     "SubTaskStart": ("maa.sub_task.start", "Sub task started.", "info"),
@@ -89,8 +88,9 @@ class OfficialMaaAdapter:
         self._events = events
         self._log_service = log_service
         self._callback_events: list[EventRecord] = []
-        self._task_chain_status: str | None = None
-        self._status_lock = Lock()
+        self._native_lock = asyncio.Lock()
+        self._generation = object()
+        self._receipts = CallbackBarrier()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._poll_interval = poll_interval
         self._last_image_error: str | None = None
@@ -103,11 +103,7 @@ class OfficialMaaAdapter:
         self._inference_library: Any = None
         self._inference_prepared = False
         self._queued_ids: set[int] = set()
-        self._active_ids: set[int] = set()
-        self._succeeded: set[int] = set()
-        self._failed: set[int] = set()
-        self._queue_finished = False
-        self._terminal = asyncio.Event()
+        self._last_task_id = 0
         self.connection_target: tuple[str, str, str] | None = None
         self.resources_loaded = False
         self._has_started = False
@@ -121,26 +117,28 @@ class OfficialMaaAdapter:
 
     @property
     def task_chain_status(self) -> str | None:
-        with self._status_lock:
-            return self._task_chain_status
+        return self._receipts.status
+
+    @property
+    def uncertain_reason(self) -> str | None:
+        return self._receipts.reason
+
+    @property
+    def restart_required(self) -> bool:
+        return self._faulted
 
     def task_completed(self, task_id: int) -> bool:
-        with self._status_lock:
-            return task_id in self._succeeded and task_id not in self._failed
+        return self._receipts.task_completed(task_id)
 
     @property
     def completed_with_errors(self) -> bool:
-        # AllTasksCompleted alone can follow a wholly failed queue. Require both
-        # outcomes, all IDs accounted for, and an actual queue-drained callback.
-        with self._status_lock:
-            return bool(self._queue_finished and self._failed and self._succeeded - self._failed
-                        and self._active_ids <= self._failed | self._succeeded)
+        return self._receipts.completed_with_errors
 
     @property
     def is_connected(self) -> bool:
-        # 不能只看 _asst 是否创建：_connect_sync 在真正 connect 之前就已经赋值，
+        # 不能只看 _asst 是否创建：_prepare_handle 在真正 connect 之前就已经赋值，
         # 连接失败后仍为非 None，会让小工具/自动战斗永远跳过重连。
-        return self._asst is not None and self._connected and not self._update_connection
+        return self._asst is not None and self._connected and not self._update_connection and not self.uncertain_reason
 
     @property
     def screenshot_benchmark(self) -> dict[str, Any] | None:
@@ -160,77 +158,105 @@ class OfficialMaaAdapter:
             self._update_requested = False
 
     async def connect(self, profile: Profile) -> bool:
-        self._loop = asyncio.get_running_loop()
-        operation = asyncio.create_task(asyncio.to_thread(self._connect_sync, profile))
-        try:
-            return await asyncio.shield(operation)
-        except asyncio.CancelledError:
-            await operation
-            raise
+        async with self._native_lock:
+            if self._faulted:
+                raise RuntimeError("MaaCore 上次停止结果未知，请重启服务后再连接。")
+            if self._has_started:
+                raise RuntimeError("请在重新连接前先确认 MaaCore 已停止。")
+            self._loop = asyncio.get_running_loop()
+            self._generation = object()
+            self._receipts = CallbackBarrier()
+            self._queued_ids.clear()
+            self._last_task_id = 0
+            self._capture_results.clear()
+            self._capture_result_changed.set()
+            self._connected = False
+            self.connection_target = None
+            operation = asyncio.create_task(self._connect_with_retry(profile))
+            try:
+                connected = await asyncio.shield(operation)
+            except asyncio.CancelledError:
+                await operation
+                raise
+            self._receipts.check()
+            if connected:
+                self.connection_target = (profile.adb.adb_path, profile.adb.address, profile.adb.client_type)
+                self._connected = True
+            return connected
 
     async def append_task(self, call: AppendCall) -> int:
+        async with self._native_lock:
+            return await self._append_task(call)
+
+    async def _append_task(self, call: AppendCall) -> int:
         asst = self._require_asst()
+        if self._has_started:
+            raise RuntimeError("MaaCore 当前批次尚未结束，不能追加任务。")
         operation = asyncio.create_task(asyncio.to_thread(asst.append_task, call.type, call.params))
         try:
             task_id = await asyncio.shield(operation)
         except asyncio.CancelledError:
             task_id = await operation
-            if task_id:
+            if type(task_id) is int and task_id > 0:
                 self._queued_ids.add(task_id)
             raise
         except Exception as exc:
             raise RuntimeError(f"MaaCore append_task failed for {call.type}.") from exc
         # AsstAppendTask 在参数校验失败时返回 0 而不是抛异常（Assistant.cpp:258-285），
         # 不检查就会出现「日志显示已添加、实际任务被静默丢弃」。
-        if not task_id:
+        self._receipts.check()
+        if type(task_id) is not int or task_id <= 0:
             raise RuntimeError(
                 f"MaaCore 拒绝了任务 {call.type}：参数校验未通过，请检查该任务的配置。"
             )
+        if task_id <= self._last_task_id:
+            self._receipts.invalidate("missing_receipt")
+            raise RuntimeError("MaaCore 返回了重复或乱序的任务编号。")
+        self._last_task_id = task_id
         self._queued_ids.add(task_id)
         return task_id
 
     async def start(self, wait: bool = True) -> bool:
         """wait=False 用于小工具/自动战斗：立刻返回，不阻塞 HTTP 请求到任务链结束。"""
-        asst = self._require_asst()
-        try:
+        # Keep stop behind the native start call, but never behind the idle wait.
+        async with self._native_lock:
+            asst = self._require_asst()
+            if self._has_started or not self._queued_ids:
+                raise RuntimeError("MaaCore 正在运行或没有已追加的任务。")
             self._loop = asyncio.get_running_loop()
-            self._terminal.clear()
-            self._active_ids, self._queued_ids = self._queued_ids, set()
-            operation = asyncio.create_task(asyncio.to_thread(self._start_sync, asst))
+            self._receipts = CallbackBarrier(self._queued_ids)
+            self._queued_ids.clear()
+            self._has_started = True  # a throwing wrapper may already have started the worker
+            operation = asyncio.create_task(asyncio.to_thread(asst.start))
             try:
-                started = await asyncio.shield(operation)
+                started = bool(await asyncio.shield(operation))
             except asyncio.CancelledError:
-                # 不让尚未返回的原生 start 在调用者 stop 之后迟到启动。
-                self._has_started = bool(await operation)
+                await operation  # keep the idle-check requirement even on rejection
                 raise
-            self._has_started = started
-            if started and wait:
-                await self.wait_until_idle()
-            return started
-        except Exception as exc:
-            raise RuntimeError("MaaCore start failed.") from exc
+            except Exception as exc:
+                self._receipts.invalidate("missing_receipt")
+                raise RuntimeError("MaaCore start failed.") from exc
+            # A false return means the native thread wasn't idle. Retain the
+            # idle-check requirement until stop has positively confirmed it.
+            self._receipts.check()
+        if started and wait:
+            await self.wait_until_idle()
+        return started
 
     async def stop(self) -> bool:
-        if self._asst is None:
-            return True
-        try:
-            stopped = await asyncio.to_thread(self._asst.stop)
+        async with self._native_lock:
+            if self._asst is None:
+                return True
+            if self._faulted:
+                raise RuntimeError("MaaCore 上次停止结果未知，请重启服务。")
             self._queued_ids.clear()
-            if self._has_started:
-                deadline = time.monotonic() + CALLBACK_DRAIN_TIMEOUT_SECONDS
-                while await asyncio.to_thread(self._asst.running):
-                    if time.monotonic() >= deadline:
-                        self._faulted = True
-                        raise RuntimeError("MaaCore 停止后未确认空闲，请重启服务后再运行任务。")
-                    await asyncio.sleep(max(self._poll_interval, 0.01))
-                # stop 可能抢在 TaskChainStart 之前清空队列，此时 Core 不发结束回调。
-                # 这里只确认显式停止，不将无回调的自然结束当作成功。
-                self._has_started = False
-                self._set_task_chain_status("Stopped")
-                self._terminal.set()
-            return stopped
-        except Exception as exc:
-            raise RuntimeError("MaaCore stop failed.") from exc
+            try:
+                await self._receipts.stop(self._asst.stop, self._asst.running, started=self._has_started,
+                                          poll=self._poll_interval, timeout=CALLBACK_DRAIN_TIMEOUT_SECONDS)
+            finally:
+                self._faulted = self.uncertain_reason == "stop_failed"
+            self._has_started = False
+            return True
 
     async def get_image(self) -> bytes | None:
         """Capture current screen image from MaaCore (returns PNG bytes).
@@ -256,7 +282,35 @@ class OfficialMaaAdapter:
 
     async def capture_image(self) -> bytes | None:
         asst = self._require_asst()
+        generation = self._generation
         target = self.connection_target
+
+        def check_handle() -> None:
+            if generation is not self._generation or self._asst is not asst or self.connection_target != target:
+                raise RuntimeError("截图期间连接已改变，未发送画面。")
+            self._receipts.check()
+
+        call_id = await asyncio.to_thread(self._request_capture, asst)
+        if call_id <= 0:
+            raise RuntimeError("MaaCore 主动截图失败")
+        deadline = asyncio.get_running_loop().time() + CALLBACK_DRAIN_TIMEOUT_SECONDS
+        while call_id not in self._capture_results:
+            check_handle()
+            self._capture_result_changed.clear()
+            try:
+                await asyncio.wait_for(self._capture_result_changed.wait(), max(0, deadline - asyncio.get_running_loop().time()))
+            except TimeoutError as exc:
+                raise RuntimeError("主动截图没有返回成功确认，未发送缓存画面。") from exc
+        check_handle()  # an old request must not consume the new handle's matching call ID
+        if not self._capture_results.pop(call_id):
+            raise RuntimeError("主动截图失败，未发送缓存画面。")
+        image = await self._read_image(asst)
+        check_handle()
+        return image
+
+    @staticmethod
+    def _request_capture(asst: Any) -> int:
+        # Keep the actual wrapper alive on the worker, even if the HTTP request is cancelled.
         # v6.22 官方 Python wrapper 未包装此导出；固定 ABI 为 (handle, bool) -> int。
         library = getattr(type(asst), "_Asst__lib", None)
         handle = getattr(asst, "_Asst__ptr", None)
@@ -265,36 +319,12 @@ class OfficialMaaAdapter:
         capture = library.AsstAsyncScreencap
         capture.argtypes = [ctypes.c_void_p, ctypes.c_bool]
         capture.restype = ctypes.c_int
-        call_id = await asyncio.to_thread(capture, handle, False)
-        if call_id <= 0:
-            raise RuntimeError("MaaCore 主动截图失败")
-        deadline = asyncio.get_running_loop().time() + CALLBACK_DRAIN_TIMEOUT_SECONDS
-        while call_id not in self._capture_results:
-            self._capture_result_changed.clear()
-            try:
-                await asyncio.wait_for(self._capture_result_changed.wait(), max(0, deadline - asyncio.get_running_loop().time()))
-            except TimeoutError as exc:
-                raise RuntimeError("主动截图没有返回成功确认，未发送缓存画面。") from exc
-        if not self._capture_results.pop(call_id):
-            raise RuntimeError("主动截图失败，未发送缓存画面。")
-        if self._asst is not asst or self.connection_target != target:
-            raise RuntimeError("截图期间连接已改变，未发送画面。")
-        image = await self._read_image(asst)
-        if self._asst is not asst or self.connection_target != target:
-            raise RuntimeError("截图期间连接已改变，未发送画面。")
-        return image
+        return capture(handle, False)
 
-    def _connect_sync(self, profile: Profile) -> bool:
+    def _prepare_handle(self, profile: Profile) -> bool:
         validate_adb_path(profile.adb.adb_path)
         self._update_connection = self._update_requested
         self._tools_identity = profile_identity(profile)
-        if self._faulted:
-            raise RuntimeError("MaaCore 上次停止结果未知，请重启服务后再连接。")
-        self._queued_ids.clear()
-        self._active_ids.clear()
-        self._terminal.clear()
-        self._connected = False
-        self.connection_target = None
         asst_cls = self._resolve_asst_cls()
         self._user_dir.mkdir(parents=True, exist_ok=True)
         self._screenshot_benchmark = None
@@ -303,59 +333,50 @@ class OfficialMaaAdapter:
                 return False
         except Exception as exc:
             raise RuntimeError(f"Failed to load MaaCore from MAA_CORE_DIR: {self._core_dir}") from exc
-        self._callback = self._build_callback(asst_cls)
-        self._asst = asst_cls(callback=self._callback)
-        if self._log_service is not None:
-            self._log_service.set_thumbnail_callback(self._schedule_thumbnail_capture)
+        # The wrapper can outlive our current handle during a thumbnail/capture.
+        # Pin the ctypes callback through the old wrapper's destruction, too.
+        callback = self._build_callback(asst_cls)
+        instance = asst_cls(callback=callback)
+        if hasattr(asst_cls, "CallBackType"):
+            instance._maa_web_callback = callback
+        self._asst = instance
+        self._callback = callback
         try:
             self._set_connection_extras(profile, asst_cls)
             self._set_instance_options(profile)
         except Exception as exc:
             raise RuntimeError(f"MaaCore connect failed for ADB address: {profile.adb.address}") from exc
-        try:
-            self._connected = self._connect_with_retry(profile)
-            if self._connected:
-                self.connection_target = (profile.adb.adb_path, profile.adb.address, profile.adb.client_type)
-            return self._connected
-        except Exception as exc:
-            raise RuntimeError(f"MaaCore connect failed for ADB address: {profile.adb.address}") from exc
+        return True
 
-    def _connect_with_retry(self, profile: Profile) -> bool:
-        self._ensure_adb_connected(profile)
-        connected = bool(
-            self._asst.connect(
-                profile.adb.adb_path,
-                profile.adb.address,
-                _profile_connect_config(profile, self._connect_config),
-            )
-        )
-        if connected:
-            return True
-        if profile.adb.allow_adb_restart:
-            self._publish_adb_event("adb.restart", "重启 ADB 服务后重试连接……", level="warning")
-            self._restart_adb_server(profile.adb.adb_path, hard=False)
-            self._ensure_adb_connected(profile)
-            connected = bool(
-                self._asst.connect(
-                    profile.adb.adb_path,
-                    profile.adb.address,
-                    _profile_connect_config(profile, self._connect_config),
-                )
-            )
-            if connected:
-                return True
-        if profile.adb.allow_adb_hard_restart:
-            self._publish_adb_event("adb.hard_restart", "强制结束 ADB 进程后重试连接……", level="warning")
-            self._restart_adb_server(profile.adb.adb_path, hard=True)
-            self._ensure_adb_connected(profile)
-            connected = bool(
-                self._asst.connect(
-                    profile.adb.adb_path,
-                    profile.adb.address,
-                    _profile_connect_config(profile, self._connect_config),
-                )
-            )
-        return connected
+    async def _connect_with_retry(self, profile: Profile) -> bool:
+        if not await asyncio.to_thread(self._prepare_handle, profile):
+            return False
+        if self._log_service is not None:
+            self._log_service.set_thumbnail_callback(self._schedule_thumbnail_capture)
+        adb = profile.adb
+        attempts: list[bool | None] = [None]
+        if adb.allow_adb_restart:
+            attempts.append(False)
+        if adb.allow_adb_hard_restart:
+            attempts.append(True)
+        for hard in attempts:
+            self._receipts.check()
+            if hard is not None:
+                # EventBus, logs and the decision to retry all belong to the owner loop.
+                self._publish_adb_event("adb.hard_restart" if hard else "adb.restart",
+                                        "强制结束 ADB 进程后重试连接……" if hard else "重启 ADB 服务后重试连接……",
+                                        level="warning")
+                await asyncio.to_thread(self._restart_adb_server, adb.adb_path, hard=hard)
+                self._receipts.check()
+            await asyncio.to_thread(self._ensure_adb_connected, profile)
+            self._receipts.check()
+            try:
+                if await asyncio.to_thread(self._asst.connect, adb.adb_path, adb.address,
+                                           _profile_connect_config(profile, self._connect_config)):
+                    return True
+            except Exception as exc:
+                raise RuntimeError(f"MaaCore connect failed for ADB address: {adb.address}") from exc
+        return False
 
     def _ensure_adb_connected(self, profile: Profile) -> None:
         address = (profile.adb.address or "").strip()
@@ -466,13 +487,48 @@ class OfficialMaaAdapter:
         return Asst
 
     def _build_callback(self, asst_cls: type[Any]) -> Any:
-        callback_type = getattr(asst_cls, "CallBackType", None)
-        if callback_type is None:
-            return self._handle_callback
-        return callback_type(self._handle_callback)
+        generation = self._generation
 
-    def _handle_callback(self, message: int, details: Any, arg: Any = None) -> None:
+        def callback(message: int, details: Any, arg: Any = None) -> None:
+            self._handle_callback(message, details, arg, generation=generation)
+
+        callback_type = getattr(asst_cls, "CallBackType", None)
+        return callback if callback_type is None else callback_type(callback)
+
+    def _handle_callback(self, message: int, details: Any, arg: Any = None, *, generation: object | None = None) -> None:
+        # MaaCore has its own FIFO callback thread. Marshal the whole receipt,
+        # including ledger publication, onto the loop that owns this handle.
+        if generation is None:
+            generation = self._generation
+        if generation is not self._generation:
+            return
+        batch = self._receipts
         decoded_details = _decode_callback_details(details)
+        loop = self._loop
+        try:
+            current = asyncio.get_running_loop()
+        except RuntimeError:
+            current = None
+        if loop is None or current is loop:
+            self._consume_callback(generation, batch, message, decoded_details)
+        elif loop.is_running():
+            try:
+                loop.call_soon_threadsafe(self._consume_callback, generation, batch, message, decoded_details)
+            except RuntimeError:
+                pass  # loop closed during shutdown, never publish on the native thread
+
+    def _consume_callback(self, generation: object, batch: CallbackBarrier, message: int, decoded_details: Any) -> None:
+        if generation is not self._generation:
+            return  # new handles may reuse IDs and the old handle emits Destroyed
+        if batch is not self._receipts and (message == 3 or message >= 10000):
+            return
+        accepted = self._receipts.accept(message, decoded_details)
+        if self.uncertain_reason:
+            self._connected = False
+            self.connection_target = None
+            self._capture_result_changed.set()
+        if not accepted:
+            return
         event = EventRecord.now(
             "maa.callback",
             f"MAA callback {message}",
@@ -483,16 +539,7 @@ class OfficialMaaAdapter:
         for semantic_event in self._semantic_callback_events(message, decoded_details):
             self._publish_callback_event(semantic_event)
         if message == 4 and isinstance(decoded_details, dict) and decoded_details.get("what") == "Screencap":
-            if self._loop is not None and self._loop.is_running():
-                self._loop.call_soon_threadsafe(self._accept_capture_result, decoded_details)
-            else:
-                self._accept_capture_result(decoded_details)
-        if message in (3, 10004):
-            loop = self._loop
-            if loop is not None and loop.is_running():
-                loop.call_soon_threadsafe(self._accept_terminal, message, decoded_details)
-            else:
-                self._accept_terminal(message, decoded_details)
+            self._accept_capture_result(decoded_details)
 
     def _accept_capture_result(self, details: dict[str, Any]) -> None:
         call_id = details.get("async_call_id")
@@ -501,19 +548,6 @@ class OfficialMaaAdapter:
             if len(self._capture_results) > 32:
                 self._capture_results.pop(next(iter(self._capture_results)))
             self._capture_result_changed.set()
-
-    def _accept_terminal(self, message: int, details: Any) -> None:
-        if not isinstance(details, dict):
-            return
-        if message == 3 and self._active_ids and not self._active_ids.issubset(set(details.get("finished_tasks", []))):
-            return
-        if message == 10004 and details.get("taskid") not in self._active_ids and details.get("taskid") is not None:
-            return
-        if message == 3:
-            with self._status_lock:
-                self._queue_finished = True
-        # 与原始事件按同一回调线程顺序入 loop；置位时账本已消费此前回调。
-        self._terminal.set()
 
     def _semantic_callback_events(self, message: int, details: Any) -> list[EventRecord]:
         # "what" is meaningful only for ConnectionInfo (msg=2) and SubTaskExtraInfo (msg=20003).
@@ -530,16 +564,11 @@ class OfficialMaaAdapter:
         # ── TaskChain events (10001 / 10002 / 10000 / 10004 / 3) ──────────────
         msg_name = _MSG_EVENT_MAP.get(message, "")
         if msg_name in TASK_CHAIN_EVENTS:
-            if self._active_ids and isinstance(details, dict) and details.get("taskid") is not None and details["taskid"] not in self._active_ids:
-                return []
-            if message in (10000, 10002) and isinstance(details, dict) and details.get("taskid") in self._active_ids:
-                with self._status_lock:
-                    (self._failed if message == 10000 else self._succeeded).add(details["taskid"])
             if self._log_service is not None:
                 self._append_task_chain_log(msg_name, details, detail)
-            event_type, final_status, text, level = TASK_CHAIN_EVENTS[msg_name]
-            if final_status is not None:
-                self._set_task_chain_status(final_status)
+            event_type, text, level = TASK_CHAIN_EVENTS[msg_name]
+            if message == 3 and self.task_chain_status == "Failed":
+                event_type, text, level = "maa.task_chain.error", "Queue drained with errors.", "error"
             return [EventRecord.now(event_type, text, level=level, detail=detail)]
 
         # ── SubTask Start / Completed / Error (20001 / 20002 / 20000) ─────────
@@ -556,12 +585,6 @@ class OfficialMaaAdapter:
             return [EventRecord.now("maa.sub_task.extra", sub_what or "extra", level="debug", detail=detail)]
 
         return []
-
-    def _set_task_chain_status(self, status: str) -> None:
-        with self._status_lock:
-            if self._task_chain_status == "Failed" or (self._task_chain_status == "Stopped" and status == "Completed"):
-                return
-            self._task_chain_status = status
 
     def _record_screenshot_benchmark(self, details: Any, raw_detail: dict[str, Any]) -> None:
         benchmark = _screenshot_benchmark(details)
@@ -998,27 +1021,28 @@ class OfficialMaaAdapter:
             return
 
     def _schedule_thumbnail_capture(self, card_id: str) -> None:
-        """Called from MaaLogService (on MaaCore callback thread) when a placeholder thumbnail is attached.
-
-        Schedules an async coroutine on the main event loop to capture a real
-        screenshot and replace the placeholder via attach_real_thumbnail().
-        """
+        """Pin the generation so a delayed thumbnail never uses a new connection."""
         loop = self._loop
         if loop is not None and loop.is_running():
             asyncio.run_coroutine_threadsafe(
-                self._capture_and_attach_thumbnail(card_id), loop
+                self._capture_and_attach_thumbnail(card_id, self._generation), loop
             )
 
-    async def _capture_and_attach_thumbnail(self, card_id: str) -> None:
+    async def _capture_and_attach_thumbnail(self, card_id: str, generation: object | None = None) -> None:
         """Capture a real screenshot and replace the placeholder on the given card."""
         if self._log_service is None or self._asst is None:
             return
+        if generation is None:
+            generation = self._generation
         try:
             await asyncio.sleep(LOG_THUMBNAIL_CAPTURE_DELAY)
+            if generation is not self._generation:
+                return
             image_data = await self.get_image()
             if image_data:
                 preview_image = await asyncio.to_thread(encode_log_preview, image_data)
-                self._log_service.attach_real_thumbnail(card_id, image_data, preview_image)
+                if generation is self._generation and not self.uncertain_reason:
+                    self._log_service.attach_real_thumbnail(card_id, image_data, preview_image)
         except Exception:
             pass
 
@@ -1027,40 +1051,19 @@ class OfficialMaaAdapter:
             return
         if event.type.startswith("maa.tools.") and self._tools_identity:
             event.detail["identity"] = self._tools_identity
-        loop = self._loop
-        try:
-            if loop is not None and loop.is_running():
-                loop.call_soon_threadsafe(self._events.publish, event)
-            else:
-                self._events.publish(event)
-        except RuntimeError:
-            self._events.publish(event)
-
-    def _start_sync(self, asst: Any) -> bool:
-        with self._status_lock:
-            self._task_chain_status = None
-            self._queue_finished = False
-            self._succeeded.clear()
-            self._failed.clear()
-        return bool(asst.start())
+        # Do not defer this a second time: the ledger must consume all preceding
+        # callbacks before the task waiting for terminal confirmation can resume.
+        self._events.publish(event)
 
     async def wait_until_idle(self) -> None:
         asst = self._require_asst()
-        idle_since: float | None = None
-        while True:
-            running = await asyncio.to_thread(asst.running)
-            if running:
-                idle_since = None
-            elif self._terminal.is_set():
-                self._has_started = False
-                return
-            else:
-                idle_since = idle_since or time.monotonic()
-                if time.monotonic() - idle_since > CALLBACK_DRAIN_TIMEOUT_SECONDS:
-                    raise RuntimeError("MaaCore 已空闲但未收到对应任务的结束回调，不能确认执行结果。")
-            await asyncio.sleep(max(self._poll_interval, 0.01))
+        batch = self._receipts
+        await batch.wait(asst.running, poll=self._poll_interval, timeout=CALLBACK_DRAIN_TIMEOUT_SECONDS)
+        if batch is self._receipts:
+            self._has_started = False
 
     def _require_asst(self) -> Any:
+        self._receipts.check()
         if self._asst is None:
             raise RuntimeError("MaaCore is not connected.")
         return self._asst

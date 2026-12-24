@@ -142,6 +142,7 @@ function wireEvents() {
   wireLayoutToggle();
   if (typeof wireQueuePreview === "function") wireQueuePreview();
   if (typeof wireProfileConflict === "function") wireProfileConflict();
+  wireRunReview();
   document.querySelector(".mainNav").addEventListener("click", switchView);
   $("refreshButton").addEventListener("click", () => boot().catch(showError));
   document.addEventListener("click", onDocumentClick);
@@ -184,7 +185,9 @@ function onDocumentClick(event) {
 
   const contextAction = event.target.closest("[data-task-context-action]");
   if (contextAction) {
-    if (!isProfileEditingLocked()) {
+    if (contextAction.dataset.taskContextAction === "runOnce" && runnerStartBlocked()) {
+      showNotice("新任务已暂停，请先核查运行状态。", "warning");
+    } else if (!isProfileEditingLocked()) {
       runTaskContextAction(contextAction.dataset.taskContextAction);
     }
     closeTaskContextMenu();
@@ -202,10 +205,21 @@ function onDocumentKeyDown(event) {
   closeTaskMenus();
 }
 
+let eventSocket = null;
+
 function connectEvents() {
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
   const socket = new WebSocket(`${protocol}//${location.host}/api/events`);
+  eventSocket = socket;
+  socket.onopen = () => {
+    if (eventSocket !== socket || !state.eventsDisconnected) return;
+    state.eventsDisconnected = false;
+    renderRunnerConnection();
+    // Reconnect is read-only. Never replay a start, stop or review request.
+    refreshRunnerStatus().catch(showError);
+  };
   socket.onmessage = (message) => {
+    if (eventSocket !== socket) return;
     try {
       addLogItem(JSON.parse(message.data));
     } catch (error) {
@@ -213,7 +227,13 @@ function connectEvents() {
     }
     scheduleRefreshStatus();
   };
-  socket.onclose = () => setTimeout(reconnectEvents, 2000);
+  socket.onclose = () => {
+    if (eventSocket !== socket) return;
+    eventSocket = null;
+    state.eventsDisconnected = true;
+    renderRunnerConnection();
+    setTimeout(reconnectEvents, 2000);
+  };
 }
 
 async function reconnectEvents() {
@@ -230,7 +250,7 @@ async function boot() {
   renderMainNav();
   await loadOptions();
   await loadProfiles();
-  await refreshStatus();
+  await refreshStatus().catch(showError);
   await loadLogCards();
   if (typeof loadSchedulerConfig === "function") await loadSchedulerConfig();
   await loadPostActionConfig();

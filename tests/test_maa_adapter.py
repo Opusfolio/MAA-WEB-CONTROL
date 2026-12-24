@@ -132,6 +132,7 @@ class MaaAdapterFactoryTest(unittest.TestCase):
 class OfficialMaaAdapterTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         FakeAsst.reset()
+        self.enterContext(patch("app.maa_adapter.subprocess.run"))  # never invoke local ADB
 
     async def test_official_client_loads_main_and_cache_resources(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -389,6 +390,7 @@ class OfficialMaaAdapterTest(unittest.IsolatedAsyncioTestCase):
             profile = Profile(name="daily")
 
             await adapter.connect(profile)
+            await adapter.append_task(AppendCall(task_id="award", type="Award", params={}))
             await adapter.start()
             await asyncio.sleep(0)
 
@@ -436,11 +438,15 @@ class OfficialMaaAdapterTest(unittest.IsolatedAsyncioTestCase):
             )
 
             await adapter.connect(Profile(name="daily"))
-            FakeAsst.instances[0].callback(10000, b'{"taskchain":"StartUp"}', None)
-            FakeAsst.instances[0].callback(3, b'{"taskchain":"StartUp","finished_tasks":[1]}', None)
-            await asyncio.sleep(0)
+            await adapter.append_task(AppendCall(task_id="wake", type="StartUp", params={}))
+            FakeAsst.instances[0].start = lambda: True
+            await adapter.start(wait=False)
+            FakeAsst.instances[0].callback(10000, b'{"taskid":123,"taskchain":"StartUp"}', None)
+            FakeAsst.instances[0].callback(3, b'{"taskid":123,"taskchain":"StartUp","finished_tasks":[123]}', None)
+            await asyncio.wait_for(adapter.wait_until_idle(), 1)
 
         self.assertEqual(adapter.task_chain_status, "Failed")
+        self.assertIsNone(adapter.uncertain_reason)
 
     async def test_callback_maps_common_subtask_extra_info_to_log_item(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -3,6 +3,7 @@ let stopRequestPending = false;
 
 async function runProfile() {
   if (isRunnerBusy() || runRequestPending || !state.profile) return;
+  const generation = checkRunnerStart();
   runRequestPending = true;
   syncRunnerControls();
   try {
@@ -10,6 +11,7 @@ async function runProfile() {
     checkProfileSession(session);
     const saved = await saveProfile();
     if (isRunnerBusy() || saved !== state.profile) throw new Error("配置或运行状态已变化，请重新核对。");
+    checkRunnerStart(generation);
     await profileRequest(session, `${profileUrl(session.name)}/run`, { method: "POST" });
     await refreshStatus();
   } finally {
@@ -40,9 +42,12 @@ function syncRunnerControls() {
   const busy = isRunnerBusy();
   if (runButton) {
     runButton.classList.toggle("stopStart", busy);
-    runButton.disabled = runRequestPending || stopRequestPending || state.runnerState === "Stopping";
-    runButton.textContent = state.runnerState === "Stopping" ? "停止中" : (busy ? "停止" : "Link Start!");
+    runButton.disabled = stopRequestPending || state.runnerState === "Stopping" ||
+      (!busy && (runRequestPending || runnerStartBlocked()));
+    const startText = state.runReview ? "等待复核" : (runnerStartBlocked() ? "等待状态确认" : "Link Start!");
+    runButton.textContent = state.runnerState === "Stopping" ? "停止中" : (busy ? "停止" : startText);
   }
+  renderRunReview();
   syncProfileEditingControls();
   if (typeof syncSettingsEditingLock === "function") syncSettingsEditingLock();
 }

@@ -66,8 +66,16 @@ class AppendCall(BaseModel):
     params: dict[str, Any]
 
 
+class ReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
 class RunnerStatus(BaseModel):
     state: RunnerStateName = "Idle"
+    run_id: str | None = None
+    start_token: str | None = None
+    review: dict[str, Any] | None = None
     current_profile: str | None = None
     current_task: str | None = None
     total_tasks: int = 0

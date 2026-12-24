@@ -1,23 +1,55 @@
+// A start waiting on a profile save or approval must not cross an execution hold,
+// even if another tab has already acknowledged it by the time the wait ends.
+let runnerStartGeneration = 0;
+
+function runnerStartBlocked() {
+  return typeof state !== "undefined" && Boolean(state.runReview || state.reviewPending ||
+    state.runnerStatusReady === false || state.runnerStartToken === null);
+}
+
+function checkRunnerStart(generation = runnerStartGeneration) {
+  if (runnerStartBlocked()) {
+    throw new Error(state.runReview ? "新任务已暂停，请先到一键长草复核上次执行。" : "运行状态未确认，请先刷新状态。");
+  }
+  if (generation !== runnerStartGeneration) throw new Error("等待期间执行保护状态已变化，请核查后重新启动。");
+  return generation;
+}
+
 async function api(path, options = {}, onResponse = null) {
+  // Include single-task, tool and copilot starts, but never gate stop, preview or editing.
+  const start = options.method === "POST" && /^\/api\/(?:run|profiles\/[^/]+\/run|tools\/run|copilot\/(?:start|run))\/?(?:\?.*)?$/.test(path);
+  const generation = start && checkRunnerStart();
   const headers = { "Content-Type": "application/json", ...options.headers };
-  let response = await fetch(path, { ...options, headers });
+  if (start && typeof state !== "undefined" && state.runnerStartToken) {
+    headers["X-MAA-Start-Token"] = state.runnerStartToken;
+  }
+  const lostResponse = error => {
+    if (!start) throw error;
+    reconcileRunnerStart();
+    throw new Error("启动请求的结果未确认，任务可能已开始。请核查运行状态，未自动重发。");
+  };
+  const send = () => fetch(path, { ...options, headers, ...(start ? { redirect: "error" } : {}) }).catch(lostResponse);
+  let response = await send();
   // Challenges are bound to this exact request and are never saved with profiles.
-  if (response.status === 428 && options.method === "POST") {
-    const { detail } = await response.json();
+  if (response.status === 428 && start) {
+    const { detail } = await response.json().catch(lostResponse);
+    checkRunnerStart(generation);
     if (!detail?.confirmation || !window.confirm(`${detail.message}\n\n仅批准本次执行？`)) {
       throw new Error("已取消高风险操作，未执行任务。");
     }
+    checkRunnerStart(generation);
     headers["X-MAA-Confirmation"] = detail.confirmation;
-    response = await fetch(path, { ...options, headers });
+    response = await send();
     if (response.status === 428) throw new Error("确认已失效或配置已变化，请重新检查后启动。");
   }
   if (response.status === 401 && typeof promptForAccess === "function") promptForAccess();
   if (!response.ok) {
+    if (start && (response.status === 409 || response.status >= 500)) reconcileRunnerStart();
     const error = new Error(await response.text() || response.statusText);
     error.status = response.status;
     throw error;
   }
-  const data = await response.json();
+  const data = await response.json().catch(lostResponse);
   if (onResponse) onResponse(response);
   return data;
 }
@@ -37,18 +69,110 @@ function scheduleRefreshStatus() {
   }, 600);
 }
 
-async function refreshStatus() {
-  const [status, adb] = await Promise.all([
-    api("/api/status"),
-    api("/api/adb/devices")
-  ]);
-  state.runnerState = status.state || "Idle";
+let runnerStatusRequest = 0;
+let adbStatusRequest = 0;
+let refreshAfterReview = false;
+let settleTimer = null;
+
+function invalidateRunnerStatus() {
+  ++runnerStartGeneration;
+  state.runnerStatusReady = false;
+  state.runnerStatusUnavailable = true;
+  syncRunnerControls();
+}
+
+function reconcileRunnerStart() {
+  // The POST may already have reached the runner. Invalidate the previous idle
+  // display and read only status, even if the interrupted POST was a 428 approval.
+  invalidateRunnerStatus();
+  refreshRunnerStatus().catch(showError);
+}
+
+function applyRunnerStatus(status) {
+  // Older servers may omit review, but a missing field cannot clear a known hold.
+  if (typeof status?.state !== "string" || !status.state || (state.runReview && !Object.hasOwn(status, "review")) ||
+      (state.runnerStartToken !== undefined && !Object.hasOwn(status, "start_token")) ||
+      (status.start_token != null && (typeof status.start_token !== "string" || !/^[0-9a-f]{32}$/.test(status.start_token))) ||
+      (status.review != null && typeof status.review !== "object")) {
+    throw new Error("运行状态不完整，请刷新状态后再核查。");
+  }
+  state.runnerStatusReady = true;
+  state.runnerStatusUnavailable = false;
+  if ((status.review && !state.runReview) || state.runnerStartToken !== status.start_token) ++runnerStartGeneration;
+  state.runnerStartToken = status.start_token;
+  state.runReview = status.review ?? null;
+  state.runnerState = status.state;
   setText("runnerState", status.state);
   setText("sideRunnerState", status.state);
   setText("taskProgress", `${status.appended_tasks} / ${status.total_tasks}`);
   setText("sideTaskProgress", `${status.appended_tasks} / ${status.total_tasks}`);
-  setText("adbStatus", statusMessage(adb, "未配置"));
-  setText("toolsAdbStatus", statusMessage(adb, "未配置"));
   syncRunnerControls();
   if (typeof syncCopilotRunState === "function") syncCopilotRunState(state.runnerState);
+  // A terminal task-chain event may precede cleanup or a long post-action.
+  if (state.runnerStartToken === null && !state.runReview && !isRunnerBusy() && !settleTimer) {
+    settleTimer = setTimeout(() => {
+      settleTimer = null;
+      if (state.runnerStartToken === null && !state.runReview) refreshRunnerStatus().catch(showError);
+    }, 1500);
+  }
+}
+
+async function refreshRunnerStatus() {
+  if (state.reviewPending) {
+    refreshAfterReview = true;
+    return;
+  }
+  const request = ++runnerStatusRequest;
+  try {
+    const status = await api("/api/status", { cache: "no-store" });
+    if (request === runnerStatusRequest) applyRunnerStatus(status);
+  } catch (error) {
+    if (request !== runnerStatusRequest) return;
+    invalidateRunnerStatus();
+    throw error;
+  }
+}
+
+async function submitRunnerReview(id) {
+  // Invalidate reads already on the wire. Coalesce event-driven reads until the
+  // single POST has settled, then reconcile any intervening events or lost reply.
+  if (state.reviewPending) return;
+  ++runnerStatusRequest;
+  state.reviewPending = true;
+  syncRunnerControls();
+  try {
+    const status = await api("/api/runner/review", {
+      method: "POST", redirect: "error", body: JSON.stringify({ id })
+    });
+    applyRunnerStatus(status);
+  } catch (error) {
+    state.runnerStatusReady = false;
+    refreshAfterReview = true;
+    throw error;
+  } finally {
+    state.reviewPending = false;
+    syncRunnerControls();
+    if (refreshAfterReview) {
+      refreshAfterReview = false;
+      await refreshRunnerStatus();
+    }
+  }
+}
+
+async function refreshAdbStatus() {
+  const request = ++adbStatusRequest;
+  let message;
+  try {
+    message = statusMessage(await api("/api/adb/devices"), "未配置");
+  } catch {
+    message = "设备状态读取失败";
+  }
+  if (request !== adbStatusRequest) return;
+  setText("adbStatus", message);
+  setText("toolsAdbStatus", message);
+}
+
+async function refreshStatus() {
+  // A slow or unavailable ADB endpoint must not delay the execution hold.
+  await Promise.all([refreshRunnerStatus(), refreshAdbStatus()]);
 }

@@ -40,6 +40,7 @@ from .models import (
     PostAction,
     Profile,
     RedroidStatus,
+    ReviewRequest,
     RunnerConfig,
     RunRequest,
     SchedulerConfig,
@@ -52,6 +53,7 @@ from .options import build_ui_options
 from .recruit_calc import calculate_recruit
 from .resource_paths import resolve_maa_root
 from .runner import MaaRunnerService
+from .run_guard import ReviewRequired
 from .run_safety import ConfirmationRequired, check_scheduled_profile
 from .remote_control import RemoteControlService
 from .scheduler import SchedulerConflict, SchedulerService
@@ -99,8 +101,17 @@ def create_api_router(
     # ── Status & Profiles ──────────────────────────────────────────
 
     @router.get("/status")
-    async def get_status():
+    async def get_status(response: Response):
+        response.headers["Cache-Control"] = "no-store"
         return runner.status()
+
+    @router.post("/runner/review")
+    async def acknowledge_run_review(request: ReviewRequest, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        try:
+            return runner.acknowledge_review(request.id)
+        except ReviewRequired as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @router.get("/profiles")
     async def list_profiles():
@@ -212,6 +223,8 @@ def create_api_router(
     async def update_adapter_config(config: AdapterConfig):
         if project_root is None:
             raise HTTPException(status_code=501, detail="Project root not configured")
+        if runner.guard.blocked:
+            raise HTTPException(status_code=409, detail="上次执行结果待复核，未切换适配器。")
         if runner.is_running():
             raise HTTPException(status_code=409, detail="正在执行任务或维护核心，未改动适配器配置。")
         if config.adapter in {"official", "real"} and not config.core_dir.strip():
@@ -296,8 +309,10 @@ def create_api_router(
 
     @router.post("/profiles/{name}/run")
     async def run_profile(name: str, x_maa_confirmation: str = Header(default=""),
+                          x_maa_start_token: str | None = Header(default=None),
                           if_match: str | None = Header(default=None)):
         try:
+            runner.guard.check_start(x_maa_start_token)
             profile = store.load(name, expected=if_match)
             return await runner.run(profile, confirmation=x_maa_confirmation)
         except ProfileConflict as exc:
@@ -313,8 +328,10 @@ def create_api_router(
 
     @router.post("/run")
     async def run_request(request: RunRequest, x_maa_confirmation: str = Header(default=""),
+                          x_maa_start_token: str | None = Header(default=None),
                           if_match: str | None = Header(default=None)):
         try:
+            runner.guard.check_start(x_maa_start_token)
             profile = _resolve_run_profile(request, store, expected=if_match)
             context = profile
             baseline = (store.load(profile.name, expected=if_match)
@@ -338,7 +355,10 @@ def create_api_router(
 
     @router.post("/stop")
     async def stop_runner():
-        return await runner.stop()
+        try:
+            return await runner.stop()
+        except ReviewRequired as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     # ── Logs ───────────────────────────────────────────────────────
 
@@ -459,13 +479,17 @@ def create_api_router(
         return Response(path.read_bytes(), media_type="image/jpeg", headers={"Cache-Control": "no-cache"})
 
     @router.post("/tools/run")
-    async def run_tool(request: ToolRequest, x_maa_confirmation: str = Header(default="")):
+    async def run_tool(request: ToolRequest, x_maa_confirmation: str = Header(default=""),
+                       x_maa_start_token: str | None = Header(default=None)):
         tool = request.tool
         try:
+            runner.guard.check_start(x_maa_start_token)
             call = tool_append_call(request)
             result = await runner.run_external(_resolve_tool_profile(store, runner, request.profile_name), call,
                                                confirmation=x_maa_confirmation)
             return {**result, "tool": tool}
+        except ReviewRequired as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ConfirmationRequired as exc:
             raise _confirmation_response(exc) from exc
         except HTTPException:
@@ -477,7 +501,7 @@ def create_api_router(
 
     @router.post("/tools/stop")
     async def stop_tool():
-        await runner.stop()
+        await stop_runner()
         return {"ok": True}
 
     @router.post("/tools/recruit/calculate")
@@ -540,18 +564,20 @@ def create_api_router(
     # ── Copilot ────────────────────────────────────────────────────
 
     @router.post("/copilot/start")
-    async def start_copilot(request: CopilotStartRequest):
-        return await _start_copilot(runner, request, _resolve_tool_profile(store, runner, request.profile_name))
+    async def start_copilot(request: CopilotStartRequest, x_maa_start_token: str | None = Header(default=None)):
+        return await _start_copilot(runner, request, _resolve_tool_profile(store, runner, request.profile_name),
+                                    start_token=x_maa_start_token)
 
     @router.post("/copilot/run")
-    async def run_copilot(job: CopilotJob):
-        return await _start_copilot(runner, _legacy_copilot_request(job), _resolve_status_profile(store, runner))
+    async def run_copilot(job: CopilotJob, x_maa_start_token: str | None = Header(default=None)):
+        return await _start_copilot(runner, _legacy_copilot_request(job), _resolve_status_profile(store, runner),
+                                    start_token=x_maa_start_token)
 
     @router.post("/copilot/stop")
     async def stop_copilot():
         if runner.status().current_task and not runner.status().current_task.startswith("copilot"):
             raise HTTPException(status_code=409, detail="当前不是自动战斗任务，请从当前任务入口停止。")
-        await runner.stop()
+        await stop_runner()
         return {"ok": True}
 
     @router.post("/copilot/resolve")
@@ -729,6 +755,7 @@ async def adapter_stop_safe(runner: MaaRunnerService) -> None:
 
 async def ensure_adapter_connected(runner: MaaRunnerService, profile: Profile | None) -> None:
     """小工具/自动战斗直接驱动 adapter，必须自己保证已经连接过一次模拟器。"""
+    runner.guard.check()
     if runner.is_running():
         raise RuntimeError("一键长草任务正在运行，请先停止后再使用该功能。")
     if getattr(runner.adapter, "is_connected", True):
@@ -743,8 +770,10 @@ async def _start_copilot(
     runner: MaaRunnerService,
     request: CopilotStartRequest,
     profile: Profile | None = None,
+    *, start_token: str | None = None,
 ) -> dict[str, Any]:
     try:
+        runner.guard.check_start(start_token)
         call = _copilot_append_call(request)
         result = await runner.run_external(profile, call)
         return {
@@ -752,6 +781,8 @@ async def _start_copilot(
             "name": request.name,
             "task_type": call.type,
         }
+    except ReviewRequired as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:

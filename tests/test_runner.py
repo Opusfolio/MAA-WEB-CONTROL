@@ -3,11 +3,12 @@ import platform
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from app.events import EventBus
 from app.models import AppendCall, PostAction, Profile, TaskDefinition
 from app.runner import MaaRunnerService
+from app.run_guard import ReviewRequired, RunGuard
 
 
 class FakeRunnerAdapter:
@@ -89,6 +90,129 @@ def _extract_card_text(card) -> str:
 
 
 class RunnerStateTest(unittest.IsolatedAsyncioTestCase):
+    async def test_stop_interrupts_recovery_delay_without_another_command_or_connect(self):
+        adapter = SequenceStatusAdapter(["Failed", "Completed"])
+        commands = AsyncMock()
+        events = EventBus()
+        waiting = asyncio.Event()
+        events.add_listener(lambda event: waiting.set() if event.type == "runner.startup_retry.waiting" else None)
+        runner = MaaRunnerService(adapter, events, command_runner=commands)
+        await runner.run(profile_with_startup_retry())
+        await asyncio.wait_for(waiting.wait(), 1)
+        await runner.stop()
+        result = await asyncio.wait_for(runner.wait_for_completion(), 1)
+        self.assertEqual(result.state, "Stopped")
+        self.assertEqual((adapter.connect_calls, adapter.start_calls), (1, 1))
+        commands.assert_awaited_once()
+        self.assertIsNone(result.review)
+
+    async def test_disconnect_during_final_notification_suppresses_post_command(self):
+        adapter = FakeRunnerAdapter()
+        commands = AsyncMock()
+
+        async def notify(kind, payload):
+            if kind == "complete":
+                adapter.uncertain_reason = "disconnected"
+
+        runner = MaaRunnerService(adapter, EventBus(), command_runner=commands, run_event_callback=notify)
+        runner.set_post_action(PostAction(type="run_command", command="docker stop redroid"))
+        await runner.run(profile_with_task())
+        result = await runner.wait_for_completion()
+        self.assertEqual(result.review["reason"], "disconnected")
+        commands.assert_not_awaited()
+
+    async def test_incomplete_startup_cannot_run_recovery_or_post_action_or_force_restart(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "guard.json"
+            adapter = FakeRunnerAdapter(None)
+            commands = AsyncMock()
+            runner = MaaRunnerService(adapter, EventBus(), guard=RunGuard(path), command_runner=commands)
+            runner.set_post_action(PostAction(type="run_command", command="docker stop redroid"))
+            profile = profile_with_startup_retry()
+            initial = await runner.run(profile)
+            self.assertRegex(initial.run_id, r"^[0-9a-f]{32}$")
+            self.assertEqual(RunGuard(path).review(idle=True)["reason"], "interrupted")
+            result = await runner.wait_for_completion()
+            self.assertEqual(result.state, "Failed")
+            self.assertEqual(result.review["reason"], "missing_receipt")
+            self.assertTrue(result.review["can_acknowledge"])
+            self.assertEqual(result.run_id, initial.run_id)
+            self.assertEqual(adapter.start_calls, 1)
+            self.assertEqual([call.type for call in adapter.appended], ["StartUp"])
+            self.assertTrue(adapter.stop_called)
+            commands.assert_not_awaited()
+            with self.assertRaises(ReviewRequired):
+                await runner.run(profile, force_start=True)
+            with self.assertRaises(ReviewRequired):
+                await runner.run_external(profile, AppendCall(task_id="tool", type="Award", params={}))
+            self.assertFalse(runner.begin_maintenance())
+            self.assertTrue(RunGuard(path).blocked)
+            self.assertTrue(runner.preview(profile)["rows"])
+            self.assertIsNone(runner.acknowledge_review(result.review["id"]).review)
+            self.assertEqual(adapter.start_calls, 1)
+            commands.assert_not_awaited()
+            self.assertFalse(RunGuard(path).blocked)
+            runner.set_post_action(PostAction())
+            adapter._task_chain_status = "Completed"
+            await runner.run(profile_with_task())
+            self.assertEqual((await runner.wait_for_completion()).state, "Completed")
+
+    async def test_cancelled_stop_request_cannot_leave_late_native_stop_racing_another_job(self):
+        adapter = FakeRunnerAdapter(wait_for_stop=True)
+        entered, release = asyncio.Event(), asyncio.Event()
+        async def stop():
+            adapter.stop_called = True
+            entered.set()
+            await release.wait()
+            return False
+        adapter.stop = stop
+        runner = MaaRunnerService(adapter, EventBus())
+        await runner.run(profile_with_task())
+        await asyncio.wait_for(adapter.started.wait(), 1)
+        stop_task = asyncio.create_task(runner.stop())
+        await asyncio.wait_for(entered.wait(), 1)
+        stop_task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await stop_task
+        await asyncio.wait_for(runner.wait_for_completion(), 1)
+        self.assertTrue(runner.is_running())
+        with self.assertRaises(RuntimeError):
+            await runner.run(profile_with_task())
+        release.set()
+        await runner.shutdown()
+        self.assertFalse(runner.is_running())
+        review = runner.status().review
+        self.assertEqual(review["reason"], "stop_failed")
+        self.assertFalse(review["can_acknowledge"])
+        with self.assertRaises(ReviewRequired):
+            runner.acknowledge_review(review["id"])
+
+    async def test_external_acknowledgement_does_not_make_disconnect_a_success(self):
+        adapter = FakeRunnerAdapter()
+        release = asyncio.Event()
+        adapter.wait_until_idle = release.wait
+        runner = MaaRunnerService(adapter, EventBus())
+        result = await runner.run_external(profile_with_task(), AppendCall(task_id="tool", type="Award", params={}))
+        self.assertTrue(result["ok"])
+        adapter.uncertain_reason = "disconnected"
+        release.set()
+        status = await runner.wait_for_completion()
+        self.assertEqual(status.state, "Failed")
+        self.assertEqual(status.review["reason"], "disconnected")
+        self.assertTrue(adapter.stop_called)
+
+    async def test_marker_failure_blocks_before_any_device_access(self):
+        adapter = FakeRunnerAdapter()
+        runner = MaaRunnerService(adapter, EventBus())
+        with patch.object(runner.guard, "_write", side_effect=OSError("disk full")):
+            with self.assertRaises(ReviewRequired):
+                await runner.run(profile_with_task())
+        self.assertFalse(runner.is_running())
+        self.assertEqual(adapter.connect_calls, 0)
+        self.assertEqual(adapter.start_calls, 0)
+        self.assertFalse(adapter.stop_called)
+        self.assertEqual(runner.status().review["reason"], "storage_error")
+
     async def test_expired_fight_is_logged_and_does_not_block_later_tasks(self):
         with tempfile.TemporaryDirectory() as directory:
             adapter = FakeRunnerAdapter()
@@ -169,6 +293,7 @@ class RunnerStateTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual([event for event, _ in captured], ["start", "timeout"])
         self.assertEqual(runner.status().state, "Failed")
+        self.assertEqual(runner.status().review["reason"], "timeout")
 
     async def test_mixed_queue_uses_only_error_marked_completion(self):
         adapter = FakeRunnerAdapter("Failed")

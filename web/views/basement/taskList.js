@@ -115,19 +115,20 @@ async function runTaskOnce(index) {
     addLocalLog("warning", "task.once", "当前有任务在运行，请先停止");
     return;
   }
-  // 先收集屏幕上的表单，否则单次运行用的是上一次保存的旧参数。
-  if (index === state.selectedTask) collectTaskForm();
-  const task = state.profile?.tasks?.[index];
-  if (!task) return;
-  const title = task.name || task.id;
-  addLocalLog("info", "task.once", `单次运行：${title}`);
   try {
+    const generation = checkRunnerStart();
+    // 先收集屏幕上的表单，否则单次运行用的是上一次保存的旧参数。
+    if (index === state.selectedTask) collectTaskForm();
+    const task = state.profile?.tasks?.[index];
+    if (!task) return;
     const onceProfile = { ...state.profile, tasks: [{ ...task, enabled: true }] };
     const session = profileSession;
     checkProfileSession(session);
     const version = profileEditVersion;
     if (session.pending) await session.pending;
     if (version !== profileEditVersion || isRunnerBusy()) throw new Error("配置或运行状态已变化，请重新核对。");
+    checkRunnerStart(generation);
+    addLocalLog("info", "task.once", `单次运行：${task.name || task.id}`);
     await profileRequest(session, "/api/run", {
       method: "POST",
       body: JSON.stringify({ profile: onceProfile })

@@ -24,6 +24,7 @@ from app.notification_channels import NoRedirect, STORED_SECRET, send_channel
 from app.notifications import MAX_PENDING_NOTIFICATIONS, NotificationService
 from app.remote_control import RemoteControlService
 from app.runner import DryRunMaaAdapter, MaaRunnerService
+from app.run_guard import RunGuard
 from app.storage import ProfileStore
 
 
@@ -172,6 +173,7 @@ class RemoteContractTest(unittest.IsolatedAsyncioTestCase):
         self.store.save(Profile(name="daily"))
         self.store.save(Profile(name="other"))
         self.runner = Mock()
+        self.runner.guard = RunGuard()
         self.runner.is_running.return_value = False
         self.runner.run_external = AsyncMock(return_value={"ok": True})
         self.runner.run = AsyncMock()
@@ -203,6 +205,41 @@ class RemoteContractTest(unittest.IsolatedAsyncioTestCase):
         self.runner.stop.assert_not_awaited()
         self.assertEqual(self.service.state["queued"], 0)
         self.service.update_config(self.config)
+
+    async def test_review_refuses_execution_and_remote_edits_without_replaying_after_ack(self):
+        self.runner.guard.protect("unknown")
+        tasks = [{"id": "launch", "type": "LinkStart"}, {"id": "heartbeat", "type": "HeartBeat"},
+                 {"id": "stop", "type": "StopTask"}, {"id": "screen", "type": "CaptureImageNow"},
+                 {"id": "edit", "type": "Settings-ConnectAddress", "params": "other.invalid:5555"}]
+        before = self.store.load("daily")
+        await self.poll(tasks)
+        records = {record["task"]: record["status"] for record in self.service._records.values()}
+        self.assertEqual(records, {"heartbeat": "SUCCESS", "stop": "SUCCESS", "launch": "FAILED",
+                                   "edit": "FAILED", "screen": "FAILED"})
+        self.runner.guard.acknowledge(self.runner.guard.review(idle=True)["id"], idle=True)
+        await self.poll(tasks)
+        self.runner.stop.assert_awaited_once()
+        self.runner.run.assert_not_awaited()
+        self.runner.capture_image.assert_not_awaited()
+        self.assertEqual(self.store.load("daily"), before)
+
+    async def test_poll_started_before_a_pause_must_not_dispatch_after_ack(self):
+        entered, release = threading.Event(), threading.Event()
+        def slow_post(*args):
+            entered.set()
+            release.wait(2)
+            return {"tasks": [{"id": "late-run", "type": "LinkStart"}]}
+        with patch("app.remote_control.post_json", side_effect=slow_post):
+            job = asyncio.create_task(self.service.poll_once())
+            await asyncio.to_thread(entered.wait, 1)
+            self.runner.guard.protect("timeout")
+            self.runner.guard.acknowledge(self.runner.guard.review(idle=True)["id"], idle=True)
+            release.set()
+            await job
+            if self.service._worker:
+                await self.service._worker
+        self.runner.run.assert_not_awaited()
+        self.assertEqual(next(iter(self.service._records.values()))["status"], "FAILED")
 
     async def test_mutating_task_dedup_survives_profile_or_report_changes(self):
         tasks = [{"id": "gacha-1", "type": "Toolbox-GachaOnce"}]

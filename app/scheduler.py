@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from .events import EventBus
 from .host_commands import is_docker_command, spawn_command
 from .models import EmulatorLaunchConfig, EventRecord, SchedulerConfig, TimerSlot
+from .run_guard import ReviewRequired, RunGuard
 from .schedule_policy import plan_minute, requires_once_confirmation, resolve_once_at
 from .storage import _replace_with_retry
 
@@ -47,11 +48,13 @@ class SchedulerService:
         config_path: Path,
         run_callback: Any = None,
         preflight: Callable[[str], None] | None = None,
+        guard: RunGuard | None = None,
     ) -> None:
         self._events = events
         self._config_path = config_path
         self._run_callback = run_callback
         self._preflight = preflight
+        self._guard = guard or RunGuard()
         self._config = SchedulerConfig(revision=0)
         self._runtime = _Runtime()
         self._task: asyncio.Task[None] | None = None
@@ -190,7 +193,7 @@ class SchedulerService:
                 self._publish_result(entry)
                 continue
             slot = snapshot.slots[entry.slot_index]
-            task = asyncio.create_task(self._fire_slot(slot, snapshot.emulator_launch))
+            task = asyncio.create_task(self._fire_slot(slot, snapshot.emulator_launch, self._guard.epoch))
             self._dispatches[task] = entry
             task.add_done_callback(self._finish_dispatch)
             self._events.publish(EventRecord.now(
@@ -221,12 +224,13 @@ class SchedulerService:
             detail=entry.model_dump(),
         ))
 
-    async def _fire_slot(self, slot: TimerSlot, launch: EmulatorLaunchConfig) -> tuple[str, str]:
+    async def _fire_slot(self, slot: TimerSlot, launch: EmulatorLaunchConfig, epoch: int) -> tuple[str, str]:
         if not slot.profile_name.strip():
             return "missing_profile", "未选择配置，已跳过"
         if self._run_callback is None:
             return "error", "未配置派发回调"
         try:
+            self._guard.check(epoch)
             if self._preflight is not None:
                 self._preflight(slot.profile_name)
             if slot.start_emulator and launch.enabled and launch.command.strip():
@@ -236,9 +240,12 @@ class SchedulerService:
                     return "policy_rejected", "安全策略拒绝启动命令"
                 except Exception as exc:
                     return "launch_failed", f"模拟器或容器启动失败：{type(exc).__name__}"
+            self._guard.check(epoch)
             await self._run_callback(slot.profile_name, force_start=slot.force_start)
         except FileNotFoundError:
             return "missing_profile", "配置不存在，已跳过"
+        except ReviewRequired:
+            return "review", "触发执行保护，已跳过，不会补跑"
         except RuntimeError:
             return "busy", "已有任务运行，已跳过"
         except ValueError:

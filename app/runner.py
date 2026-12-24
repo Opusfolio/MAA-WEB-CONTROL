@@ -20,6 +20,7 @@ from .mapper import TaskMappingError, profile_to_append_calls
 from .models import AppendCall, EventRecord, PostAction, Profile, RunnerStatus
 from .queue_preview import queue_preview
 from .queue_rules import target_allowance, validate_compiled_calls, validate_queue_source
+from .run_guard import ReviewRequired, RunGuard
 from .run_safety import RunApprovals
 
 
@@ -123,6 +124,7 @@ class MaaRunnerService:
         command_runner: CommandRunner | None = None,
         sleep: SleepRunner | None = None,
         ledger: ExecutionLedger | None = None,
+        guard: RunGuard | None = None,
     ) -> None:
         self._adapter = adapter
         self._events = events
@@ -137,7 +139,8 @@ class MaaRunnerService:
         self._task_timeout_minutes = max(0, int(task_timeout_minutes))
         self._timed_out = False
         self._command_runner = command_runner
-        self._sleep = sleep or asyncio.sleep
+        self._sleep = sleep
+        self._stop_wakeup = asyncio.Event()
         self.ledger = ledger if ledger is not None and ledger.available else None
         self._verified_identity: str | None = None
         self._ownership = asyncio.Lock()
@@ -146,6 +149,12 @@ class MaaRunnerService:
         self._approvals = RunApprovals()
         self._external_reserved = False
         self._external_task: asyncio.Task[None] | None = None
+        self.guard = guard or RunGuard()
+        self._stop_tasks: set[asyncio.Task[None]] = set()
+        self._stop_lock = asyncio.Lock()
+        self._stop_unconfirmed = False
+        if self.guard.blocked:
+            self._announce_review()
 
     def set_run_event_callback(self, callback: RunEventCallback | None) -> None:
         self._run_event_callback = callback
@@ -158,7 +167,80 @@ class MaaRunnerService:
         return self._task_timeout_minutes
 
     def status(self) -> RunnerStatus:
-        return self._status.model_copy()
+        return self._status.model_copy(update={"review": self.guard.review(idle=self._review_ready()),
+                                               "start_token": self.guard.start_token})
+
+    def _review_ready(self) -> bool:
+        return (not self.is_running() and not self._stop_unconfirmed
+                and getattr(self._adapter, "restart_required", False) is not True)
+
+    def acknowledge_review(self, review_id: str) -> RunnerStatus:
+        self.guard.acknowledge(review_id, idle=self._review_ready())
+        self._verified_identity = None
+        self._events.publish(EventRecord.now("runner.review.cleared", "复核已确认，未重试任何任务。"))
+        return self.status()
+
+    def _announce_review(self) -> None:
+        self._approvals = RunApprovals()
+        self._verified_identity = None
+        message = "执行结果待复核，已暂停启动新任务。核查设备和消耗后，请在一键长草解除保护。"
+        self._logs.append(message, color_key="WarningLogBrush", split_mode="Both")
+        self._events.publish(EventRecord.now("runner.review", message, level="warning"))
+
+    def _settle_execution(self) -> None:
+        # An HTTP stop may still be running after the queue coroutine returns.
+        if self._ownership.locked() or self._stop_tasks:
+            return
+        self.guard.finish()
+        if self.guard.blocked:
+            self._announce_review()
+
+    def _execution_done(self, task: asyncio.Task[None]) -> None:
+        if task.cancelled() or task.exception() is not None:
+            self.guard.protect("cancelled" if task.cancelled() else "unknown")
+            self._external_reserved = False
+            self._status.state = "Failed"
+            self._status.last_error = "执行被中断，结果待复核。"
+        self._ownership.release()
+        self._settle_execution()
+
+    def _external_done(self, task: asyncio.Task[None], started: asyncio.Future[dict[str, Any]]) -> None:
+        self._execution_done(task)
+        if not started.done():  # even cancellation before the coroutine's first instruction
+            started.set_exception(ReviewRequired("外部任务中断，启动结果未确认。"))
+
+    async def _issue_stop(self) -> None:
+        async with self._stop_lock:
+            try:
+                if not await self._adapter.stop():
+                    raise RuntimeError("停止未获确认。")
+            except Exception as exc:
+                self._stop_unconfirmed = True
+                self.guard.protect("stop_failed")
+                message = "核心未确认停止。请先检查设备并重启服务，随后复核运行结果。"
+                self._events.publish(EventRecord.now("runner.stop_failed", message, level="error"))
+                raise ReviewRequired(message) from exc
+
+    def _stop_done(self, task: asyncio.Task[None]) -> None:
+        self._stop_tasks.discard(task)
+        if task.cancelled():
+            self._stop_unconfirmed = True
+            self.guard.protect("stop_failed")
+        else:
+            task.exception()  # also consume errors if the HTTP caller disconnected
+        self._settle_execution()
+
+    async def _stop_adapter(self) -> None:
+        task = asyncio.create_task(self._issue_stop())
+        self._stop_tasks.add(task)
+        task.add_done_callback(self._stop_done)
+        await asyncio.shield(task)
+
+    async def _cleanup_after_error(self) -> None:
+        with suppress(ReviewRequired):
+            await self._stop_adapter()
+        with suppress(ReviewRequired):
+            self.guard.check_adapter(self._adapter)
 
     def profile(self) -> Profile | None:
         return self._profile.model_copy(deep=True) if self._profile is not None else None
@@ -176,6 +258,7 @@ class MaaRunnerService:
         return self._events
 
     def set_adapter(self, adapter: MaaAdapter) -> None:
+        self.guard.check()
         if self.is_running():
             raise RuntimeError("Cannot change adapter while a run is in progress.")
         self._adapter = adapter
@@ -191,6 +274,7 @@ class MaaRunnerService:
 
     async def _claim(self) -> None:
         # Fail fast rather than queueing requests that may no longer be safe later.
+        self.guard.check()
         if self.is_running():
             raise RuntimeError("Runner is busy.")
         await self._ownership.acquire()
@@ -224,6 +308,7 @@ class MaaRunnerService:
 
     async def run(self, profile: Profile, *, context_profile: Profile | None = None,
                   confirmation: str | None = None, force_start: bool = False) -> RunnerStatus:
+        self.guard.check()
         if self._maintenance or self._switching or (self.is_running() and not force_start):
             raise RuntimeError("Runner is busy.")
         # Validate before interrupting a live run. Freeze the exact approved queue,
@@ -240,14 +325,17 @@ class MaaRunnerService:
                 await self.stop()
                 await asyncio.wait_for(self.wait_for_completion(), timeout=30)
             except TimeoutError as exc:
+                self.guard.protect("timeout")
                 raise RuntimeError("未确认旧任务退出，拒绝强制启动。") from exc
             finally:
                 self._switching = False
         await self._claim()
         try:
+            run_id = self.guard.begin()
             for save in plan.on_claim:
                 save()
             self._stop_requested = False
+            self._stop_wakeup.clear()
             self._timed_out = False
             self._profile = (context_profile or profile).model_copy(deep=True)
             self._run_had_errors = False
@@ -255,20 +343,21 @@ class MaaRunnerService:
             self._logs.append(_build_resource_log(), color_key="TraceLogBrush")
             for warning in plan.messages:
                 self._logs.append(warning, color_key="WarningLogBrush")
-            self._status = RunnerStatus(state="Connecting", current_profile=profile.name)
+            self._status = RunnerStatus(state="Connecting", current_profile=profile.name, run_id=run_id)
             self._task = asyncio.create_task(self._run_profile(profile, calls))
         except BaseException:
             self._ownership.release()
+            self._settle_execution()
             raise
-        self._task.add_done_callback(lambda _: self._ownership.release())
+        self._task.add_done_callback(self._execution_done)
         return self.status()
 
     def is_running(self) -> bool:
-        return self._maintenance or self._switching or self._ownership.locked()
+        return self._maintenance or self._switching or self._ownership.locked() or bool(self._stop_tasks)
 
     def begin_maintenance(self) -> bool:
         # Synchronous event-loop reservation: no gap before the worker is scheduled.
-        if self.is_running():
+        if self.is_running() or self.guard.blocked:
             return False
         self._maintenance = True
         return True
@@ -281,9 +370,10 @@ class MaaRunnerService:
         task = self._external_task if self._external_reserved else self._task
         if task:
             await asyncio.shield(task)
-        return status.model_copy()
+        return status.model_copy(update={"review": self.guard.review(idle=self._review_ready())})
 
     async def capture_image(self, profile: Profile) -> bytes | None:
+        self.guard.check()
         if self._maintenance:
             raise RuntimeError("核心维护期间不能截图。")
         getter = getattr(self._adapter, "capture_image", None)
@@ -309,6 +399,7 @@ class MaaRunnerService:
     async def run_external(self, profile: Profile | None, call: AppendCall, *,
                            confirmation: str | None = None) -> dict[str, Any]:
         # 在首次 await 之前占用，同样保护连接/追加期间，不能只检查 Core.running。
+        self.guard.check()
         if self.is_running():
             raise RuntimeError("已有任务正在运行，请先停止。")
         if profile is None and not self._adapter.is_connected:
@@ -319,20 +410,27 @@ class MaaRunnerService:
         started: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
         await self._claim()
         try:
+            status.run_id = self.guard.begin()
             self._external_task = asyncio.create_task(self._run_external(target, call, started))
         except BaseException:
             self._ownership.release()
+            self._settle_execution()
             raise
         self._external_reserved = True
         self._stop_requested = False
         self._profile = target
         self._status = status
-        self._external_task.add_done_callback(lambda _: self._ownership.release())
+        job = self._external_task
+        job.add_done_callback(lambda task: self._external_done(task, started))
         try:
             return await asyncio.shield(started)
         except asyncio.CancelledError:
-            self._stop_requested = True
-            await asyncio.shield(self._external_task)
+            # A cancelled HTTP handshake is not a stop for any subsequent job.
+            if not job.done() and self._external_task is job:
+                self._stop_requested = True
+                if self._status.state == "Running":
+                    await self._cleanup_after_error()
+            await asyncio.shield(job)
             if started.done() and not started.cancelled():
                 started.exception()
             raise
@@ -349,32 +447,34 @@ class MaaRunnerService:
             task_id = await self._append_call(call)
             if self._stop_requested:
                 raise RunStopped("任务已停止。")
-            if not await self._adapter.start(wait=False):
-                raise RuntimeError("MaaCore start failed.")
-            if self._stop_requested:
+
+            def announce_start() -> None:
+                self._status.state = "Running"
+                self._status.appended_tasks = 1
+                started.set_result({"ok": True, "task_id": task_id})
+
+            try:
+                async with asyncio.timeout(self._task_timeout_minutes * 60 or None):
+                    status = await self._execute_native(started=announce_start)
+            except TimeoutError as exc:
+                self.guard.protect("timeout")
+                raise ReviewRequired("执行超时，结果待复核。") from exc
+            if not started.done():
                 raise RunStopped("任务已停止。")
-            self._status.state = "Running"
-            self._status.appended_tasks = 1
-            started.set_result({"ok": True, "task_id": task_id})
-            wait_idle = getattr(self._adapter, "wait_until_idle", None)
-            if wait_idle:
-                await wait_idle()
-            elif self._adapter.task_chain_status is None:
-                raise RuntimeError("适配器未提供任务结束屏障。")
             if ledger_active:
-                self.ledger.check()
-            status = "Stopped" if self._stop_requested else self._adapter.task_chain_status
-            if status is None:
-                raise RuntimeError("未收到核心任务结束状态。")
+                self._check_ledger()
             self._status.state = status
             self._status.current_task = None
             self._events.publish(EventRecord.now("tool.finished", status))
+        except asyncio.CancelledError:
+            self.guard.protect("cancelled")
+            await self._cleanup_after_error()
+            if not started.done():
+                started.set_exception(ReviewRequired("外部任务被中断，结果待复核。"))
+            raise
         except Exception as exc:
             # Always settle the start handshake, even on an unexpected adapter error.
-            try:
-                await self._adapter.stop()
-            except (RuntimeError, OSError) as stop_exc:
-                self._events.publish(EventRecord.now("runner.stop_failed", str(stop_exc), level="error"))
+            await self._cleanup_after_error()
             self._stop(str(exc)) if isinstance(exc, RunStopped) else self._fail(str(exc))
             if not started.done():
                 started.set_exception(exc)
@@ -386,16 +486,20 @@ class MaaRunnerService:
 
     async def stop(self) -> RunnerStatus:
         # An idle stop must not race a subsequent start or stop a capture-only lease.
-        if not self._ownership.locked() or (self._external_reserved and self._external_task is None):
+        if (not self._ownership.locked() or (self._external_reserved and self._external_task is None)
+                or self._status.state in ("Stopped", "Failed", "Completed")):
             return self.status()
         self._stop_requested = True
+        self._stop_wakeup.set()
         self._status.state = "Stopping"
         self._logs.append("正在停止……", color_key="WarningLogBrush", split_mode="Before")
         self._events.publish(EventRecord.now("runner.stopping", "Stop requested."))
-        await self._adapter.stop()
+        await self._stop_adapter()
         return self.status()
 
     async def shutdown(self) -> None:
+        if self._stop_tasks:
+            await asyncio.gather(*self._stop_tasks, return_exceptions=True)
         if self._external_reserved:
             await self.stop()
             if self._external_task:
@@ -433,39 +537,54 @@ class MaaRunnerService:
                     await self._handle_timeout()
             else:
                 await self._run_calls_and_finish(profile, calls)
+        except asyncio.CancelledError:
+            self.guard.protect("cancelled")
+            await self._cleanup_after_error()
+            raise
         except RunStopped as exc:
-            try:
-                await self._adapter.stop()
-            except (RuntimeError, OSError) as stop_exc:
-                self._events.publish(EventRecord.now("runner.stop_failed", str(stop_exc), level="error"))
+            await self._cleanup_after_error()
             self._stop(str(exc))
             await self._fire_run_event("stopped", str(exc))
         except Exception as exc:
-            try:
-                await self._adapter.stop()
-            except (RuntimeError, OSError) as stop_exc:
-                self._events.publish(EventRecord.now("runner.stop_failed", str(stop_exc), level="error"))
+            await self._cleanup_after_error()
             self._fail(str(exc))
             await self._fire_run_event("error", str(exc))
         finally:
             if self.ledger:
                 self._verified_identity = profile_identity(self._profile) if self.ledger.account_verified and self._profile else None
                 self.ledger.end()
-            if run_post_action and not self._switching and not (
+            # A disconnect can arrive while the terminal notification is in flight.
+            if self._status.appended_tasks:
+                with suppress(ReviewRequired):
+                    self.guard.check_adapter(self._adapter)
+            if run_post_action and not self.guard.blocked and not self._switching and not self._stop_tasks and not (
                 calls and calls[0].params.get("auto_update_game") is True and self._status.state != "Completed"
             ):
                 await self._execute_post_action()
+
+    async def _execute_native(self, *, started: Callable[[], None] | None = None,
+                              require_task: int | None = None) -> str:
+        return await self.guard.execute(self._adapter, started=started, stopped=lambda: self._stop_requested,
+                                        require_task=require_task)
+
+    def _check_ledger(self) -> None:
+        if self.ledger:
+            try:
+                self.ledger.check()
+            except RuntimeError as exc:
+                self.guard.protect("unknown")
+                raise ReviewRequired("任务回执未能正确记账，结果待复核。") from exc
 
     async def _run_calls_and_finish(self, profile: Profile, calls: list[AppendCall]) -> None:
         if not calls:
             raise RunStopped("No enabled tasks selected.")
         startup, startup_retry, remaining = self._split_startup_retry_calls(calls)
         if startup is not None:
-            await self._run_startup_with_retry(profile, startup, startup_retry)
+            status = await self._run_startup_with_retry(profile, startup, startup_retry)
             if remaining:
                 await self._connect(profile)
             else:
-                await self._finish_from_status(self._adapter.task_chain_status or "Failed")
+                await self._finish_from_status(status)
                 return
         if self.ledger:
             await self._run_tracked_calls(profile, remaining)
@@ -473,9 +592,6 @@ class MaaRunnerService:
         if any(call.type == "DepotMaintain" for call in remaining):
             raise RuntimeError("库存保持需要启用执行记录服务。")
         await self._append_tasks(remaining)
-        if not remaining:
-            await self._finish_from_status(self._adapter.task_chain_status or "Completed")
-            return
         await self._start_and_finish()
 
     async def _run_tracked_calls(self, profile: Profile, calls: list[AppendCall]) -> None:
@@ -528,15 +644,10 @@ class MaaRunnerService:
             raise RunStopped("Run stopped.")
         await self._append_tasks(calls)
         self._status.state = "Running"
-        if not await self._adapter.start():
-            raise RuntimeError("MaaCore start failed.")
-        if self._stop_requested or self._adapter.task_chain_status == "Stopped":
+        status = await self._execute_native()
+        if status == "Stopped":
             raise RunStopped("Run stopped.")
-        if self.ledger:
-            self.ledger.check()
-        status = self._adapter.task_chain_status
-        if status is None:
-            raise RuntimeError("未收到核心任务结束状态。")
+        self._check_ledger()
         return status
 
     async def _maintain_inventory(self, call: AppendCall) -> None:
@@ -584,16 +695,18 @@ class MaaRunnerService:
                 return
 
     async def _handle_timeout(self) -> None:
-        message = f"任务执行超过 {self._task_timeout_minutes} 分钟，自动停止。"
-        try:
-            await self._adapter.stop()
-        except Exception:
-            pass
+        message = f"任务执行超过 {self._task_timeout_minutes} 分钟，已请求停止，结果待复核。"
+        self.guard.protect("timeout")
+        await self._cleanup_after_error()
         self._fail(message)
         self._events.publish(EventRecord.now("runner.timeout", message, level="error"))
         await self._fire_run_event("timeout", message)
 
     async def _connect(self, profile: Profile, *, update_game: bool = False) -> None:
+        capture_only = self._external_reserved and self._external_task is None
+        if self._stop_requested and not capture_only:
+            raise RunStopped("任务已停止，未重新连接。")
+        self.guard.check()
         self._logs.append("正在连接模拟器……", color_key="MessageLogBrush")
         self._events.publish(EventRecord.now("runner.connecting", "Connecting to emulator."))
         connect = self._adapter.connect
@@ -602,7 +715,15 @@ class MaaRunnerService:
             if not callable(connect):
                 raise RuntimeError("适配器不支持游戏资源更新识别。")
             self._logs.append("已启用游戏内资源包确认，等待唤醒成功后再继续任务。", color_key="WarningLogBrush")
-        if not await connect(profile):
+        try:
+            connected = await connect(profile)
+        except Exception:
+            if not capture_only:
+                self.guard.check_adapter(self._adapter)
+            raise
+        if not capture_only:
+            self.guard.check_adapter(self._adapter)
+        if not connected:
             raise RuntimeError("MaaCore connect failed.")
 
     async def _append_tasks(self, calls: list[AppendCall]) -> None:
@@ -621,11 +742,17 @@ class MaaRunnerService:
             self._events.publish(EventRecord.now("task.appended", f"Appended {call.type}.", detail=detail))
 
     async def _append_call(self, call: AppendCall) -> int:
+        self.guard.check_adapter(self._adapter)
         target = call
         if call.type == "StartUp":
             target = call.model_copy(deep=True)
             target.params = _strip_startup_retry_params(target.params)
-        core_id = await self._adapter.append_task(target)
+        try:
+            core_id = await self._adapter.append_task(target)
+        except Exception:
+            self.guard.check_adapter(self._adapter)
+            raise
+        self.guard.check_adapter(self._adapter)
         if self._stop_requested:
             raise RunStopped("任务已停止，未启动刚追加的任务。")
         if core_id <= 0:
@@ -638,13 +765,7 @@ class MaaRunnerService:
         self._status.state = "Running"
         self._logs.append("正在运行中……", color_key="MessageLogBrush")
         self._events.publish(EventRecord.now("runner.running", "MaaCore start requested."))
-        if not await self._adapter.start():
-            raise RuntimeError("MaaCore start failed.")
-        if self._stop_requested:
-            self._stop("Run stopped.")
-            await self._fire_run_event("stopped", "Run stopped.")
-            return
-        await self._finish_from_status(self._adapter.task_chain_status or "Completed")
+        await self._finish_from_status(await self._execute_native())
 
     def _split_startup_retry_calls(
         self,
@@ -659,7 +780,7 @@ class MaaRunnerService:
         startup.params = _strip_startup_retry_params(startup.params)
         return startup, cfg, calls[1:]
 
-    async def _run_startup_with_retry(self, profile: Profile, startup: AppendCall, cfg: StartupRetryConfig) -> None:
+    async def _run_startup_with_retry(self, profile: Profile, startup: AppendCall, cfg: StartupRetryConfig) -> str:
         for attempt in range(1, cfg.attempts + 1):
             if self._stop_requested:
                 raise RunStopped("Run stopped before start.")
@@ -670,13 +791,14 @@ class MaaRunnerService:
                         timeout=GAME_UPDATE_TIMEOUT_SECONDS,
                     )
                 except TimeoutError as exc:
+                    self.guard.protect("timeout")
                     raise RuntimeError("游戏资源更新或登录超过 30 分钟，已取消后续任务。") from exc
             else:
                 status = await self._run_single_startup(startup, attempt, cfg.attempts)
             if status == "Stopped" or self._stop_requested:
                 raise RunStopped("开始唤醒已停止。")
-            if status != "Failed":
-                return
+            if status == "Completed":
+                return status
             if attempt >= cfg.attempts:
                 if cfg.auto_update_game:
                     raise RuntimeError("未确认游戏资源更新及唤醒成功，停止后续任务；请检查网络或客户端版本。")
@@ -688,8 +810,9 @@ class MaaRunnerService:
                 ))
                 self._logs.append("开始唤醒重试次数已用完，继续后续任务。", color_key="WarningLogBrush")
                 self._run_had_errors = True
-                return
+                return status
             await self._run_startup_recovery(profile, cfg, attempt)
+        raise RuntimeError("开始唤醒未执行。")
 
     async def _run_single_startup(self, call: AppendCall, attempt: int, attempts: int, *,
                                   require_receipt: bool = False) -> str:
@@ -710,14 +833,11 @@ class MaaRunnerService:
             f"StartUp attempt {attempt}/{attempts}.",
             detail={"attempt": attempt, "attempts": attempts},
         ))
-        if not await self._adapter.start():
-            raise RuntimeError("MaaCore start failed.")
-        if require_receipt and self._adapter.task_chain_status != "Stopped":
-            completed = getattr(self._adapter, "task_completed", None)
-            if self._adapter.task_chain_status != "Completed" or not callable(completed) or not completed(task_id):
-                return "Failed"
+        status = await self._execute_native(require_task=task_id if require_receipt else None)
+        self._check_ledger()
+        if require_receipt and status == "Completed":
             self._logs.append("已确认开始唤醒成功，继续原任务队列。", color_key="InfoLogBrush")
-        return self._adapter.task_chain_status or "Completed"
+        return status
 
     async def _run_startup_recovery(self, profile: Profile, cfg: StartupRetryConfig, attempt: int) -> None:
         self._events.publish(EventRecord.now(
@@ -731,9 +851,13 @@ class MaaRunnerService:
         await self._wait_retry_interval("A", cfg.wait_a_seconds)
         await self._run_retry_command("B", cfg.command_b)
         await self._wait_retry_interval("B", cfg.wait_b_seconds)
+        self.guard.check_adapter(self._adapter)
         await self._connect(profile, update_game=cfg.auto_update_game)
 
     async def _run_retry_command(self, label: str, command: str) -> None:
+        self.guard.check_adapter(self._adapter)
+        if self._stop_requested:
+            raise RunStopped("任务已停止，取消后续恢复命令。")
         command = (command or "").strip()
         if not command:
             return
@@ -759,11 +883,21 @@ class MaaRunnerService:
             detail={"label": label, "seconds": wait},
         ))
         self._logs.append(f"开始唤醒恢复等待 {label}: {wait}s", color_key="WarningLogBrush")
-        result = self._sleep(wait)
-        if isawaitable(result):
-            await result
+        if self._sleep is None:
+            with suppress(TimeoutError):
+                await asyncio.wait_for(self._stop_wakeup.wait(), wait)
+        else:
+            result = self._sleep(wait)
+            if isawaitable(result):
+                await result
+        if self._stop_requested:
+            raise RunStopped("任务已停止，取消后续恢复命令。")
 
     async def _finish_from_status(self, final_status: str) -> None:
+        self.guard.check_adapter(self._adapter)
+        if final_status not in ("Completed", "Failed", "Stopped"):
+            self.guard.protect("missing_receipt")
+            raise ReviewRequired("未收到明确的结束回执，结果待复核。")
         if final_status == "Failed" and getattr(self._adapter, "completed_with_errors", False) is True:
             self._run_had_errors = True
             final_status = "Completed"
@@ -838,9 +972,9 @@ class MaaRunnerService:
         ))
         try:
             if action.type == "exit_game":
-                await self._adapter.stop()
+                await self._stop_adapter()
             elif action.type == "exit_emulator":
-                await self._adapter.stop()
+                await self._stop_adapter()
                 self._logs.append("后置动作: 已请求关闭模拟器（通过 ADB stop）", color_key="WarningLogBrush")
             elif action.type == "shutdown":
                 await self._run_power_action("shutdown")
@@ -881,11 +1015,15 @@ class MaaRunnerService:
             )
             try:
                 stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-            except asyncio.TimeoutError:
-                proc.kill()
+            except (TimeoutError, asyncio.CancelledError) as exc:
+                if proc.returncode is None:
+                    with suppress(ProcessLookupError):
+                        proc.kill()
                 with suppress(Exception):
-                    await proc.wait()
-                raise RuntimeError(f"自定义命令超时（>{timeout}s）")
+                    await asyncio.wait_for(proc.communicate(), 5)
+                if isinstance(exc, asyncio.CancelledError):
+                    raise
+                raise RuntimeError(f"自定义命令超时（>{timeout}s）") from exc
         except FileNotFoundError as exc:
             raise RuntimeError(f"自定义命令找不到可执行：{exc}") from exc
         stdout = stdout_b.decode("utf-8", errors="replace").strip() if stdout_b else ""

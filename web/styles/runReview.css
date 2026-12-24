@@ -1,0 +1,35 @@
+/* Keep the normal three-column workspace intact. Notices are separate rows in
+   the existing scroll container, not overlays covering the stop button. */
+@media (min-width: 960px) {
+  #view-basement.active { display: flex; flex-direction: column; }
+}
+
+.runnerNotice:not([hidden]) {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin: 12px 20px 0;
+  padding: 10px 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--warning);
+  border-radius: var(--radius-lg);
+  overflow-wrap: anywhere;
+}
+
+#runReviewTitle, #runReviewWait, #runnerConnectionHint { color: var(--warning-fg); }
+#runReviewTitle { margin-right: 6px; font-size: var(--fs-lg); }
+#runReviewSince { color: var(--muted); }
+#runReviewPanel p { margin: 4px 0 0; }
+.runReviewActions { display: flex; flex-wrap: wrap; gap: 8px; }
+#runReviewAcknowledge { border-color: var(--warning); }
+
+@media (max-width: 680px) {
+  .runnerNotice:not([hidden]) { margin: 12px 12px 0; }
+  #runReviewTitle, #runReviewSince { display: block; }
+  .runReviewActions { width: 100%; }
+  .runnerNotice button { flex: auto; min-height: 44px; }
+}

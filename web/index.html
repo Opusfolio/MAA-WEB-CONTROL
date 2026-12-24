@@ -10,6 +10,7 @@
     <link rel="stylesheet" href="/styles/basement.css" />
     <link rel="stylesheet" href="/styles/queuePreview.css" />
     <link rel="stylesheet" href="/styles/profileConflict.css" />
+    <link rel="stylesheet" href="/styles/runReview.css" />
     <link rel="stylesheet" href="/styles/logs.css" />
     <link rel="stylesheet" href="/styles/forms.css" />
     <link rel="stylesheet" href="/styles/tools.css" />
@@ -54,6 +55,23 @@
 
       <main class="content">
         <section id="view-basement" class="view active">
+          <div id="eventConnectionWarning" class="runnerNotice" hidden>
+            <span role="status" id="runnerConnectionHint"></span>
+            <button type="button" id="runnerConnectionRefresh">刷新状态</button>
+          </div>
+          <section id="runReviewPanel" class="runnerNotice" aria-labelledby="runReviewTitle" hidden>
+            <div>
+              <strong id="runReviewTitle">已暂停新任务，需人工复核</strong>
+              <span role="alert" id="runReviewReason"></span>
+              <time id="runReviewSince"></time>
+              <p id="runReviewHint">请先核查设备、游戏内任务进度和资源消耗。解除保护不会重试、续跑或触发后置动作。</p>
+              <p id="runReviewWait" role="status" hidden></p>
+            </div>
+            <div class="runReviewActions">
+              <button type="button" id="runReviewRefresh">刷新状态</button>
+              <button type="button" id="runReviewAcknowledge" aria-describedby="runReviewReason runReviewHint runReviewWait" disabled>已核查，解除保护</button>
+            </div>
+          </section>
           <div class="maaLayout">
             <aside class="taskColumn">
               <div class="taskBox">
@@ -75,7 +93,7 @@
                 <span>完成后</span>
                 <strong>无动作</strong>
               </div>
-              <button id="runButton" type="button" class="linkStart">Link Start!</button>
+              <button id="runButton" type="button" class="linkStart" disabled>Link Start!</button>
                 </aside>
 
             <section class="settingsArea">
@@ -213,6 +231,7 @@
     <script src="/views/basement/taskEditor.js"></script>
     <script src="/views/basement/queuePreview.js"></script>
     <script src="/views/basement/postAction.js"></script>
+    <script src="/views/basement/runReview.js"></script>
     <script src="/views/basement/runner.js"></script>
     <script src="/views/basement/stageTips.js"></script>
     <script src="/views/basement/index.js"></script>

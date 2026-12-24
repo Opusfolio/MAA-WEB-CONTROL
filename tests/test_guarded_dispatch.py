@@ -68,7 +68,12 @@ class OwnershipTest(unittest.IsolatedAsyncioTestCase):
         adapter = DryRunMaaAdapter()
         idle = asyncio.Event()
         adapter.wait_until_idle = idle.wait
-        adapter.stop = AsyncMock(side_effect=idle.set)
+
+        async def confirmed_stop():
+            idle.set()
+            return True
+
+        adapter.stop = AsyncMock(side_effect=confirmed_stop)
         runner = MaaRunnerService(adapter, EventBus())
         await runner.run_external(make_profile("Award"), AppendCall(task_id="tool-x", type="Depot", params={}))
         with self.assertRaises(RuntimeError):

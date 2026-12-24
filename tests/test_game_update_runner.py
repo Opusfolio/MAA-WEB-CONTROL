@@ -66,8 +66,12 @@ class ResourceUpdateRunnerTest(unittest.IsolatedAsyncioTestCase):
     async def test_all_tasks_completed_without_specific_receipt_is_insufficient(self):
         self.adapter.receipt = 42
         self.adapter.resume.set()
-        await self.runner.run(profile())
+        draft = profile()
+        draft.tasks[0].params["startup_retry_times"] = 3
+        self.runner._sleep = lambda seconds: None
+        await self.runner.run(draft)
         self.assertEqual((await self.runner.wait_for_completion()).state, "Failed")
+        self.assertEqual(self.runner.status().review["reason"], "missing_receipt")
         self.assertEqual(len(self.adapter.calls), 1)
 
     async def test_stop_and_timeout_do_not_dispatch_rest(self):

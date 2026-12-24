@@ -25,6 +25,7 @@ const browser = spawn(chrome, [
 const closed = once(browser, 'exit');
 const pending = new Map(), errors = [], requests = new Set();
 let previewPosts = 0;
+let activeReview = null, acknowledged = 0;
 let seq = 0, remaining = '', sessionId;
 function send(method, params = {}, session = sessionId) {
   const id = ++seq;
@@ -48,6 +49,13 @@ const profileTag = () => `"${offlineRevision.toString(16).padStart(64, '0')}"`;
 function mockApi(url, request) {
   const query = url.pathname.slice(5);
   if (request.method !== 'GET') {
+    if (query === 'runner/review' && request.method === 'POST') {
+      assert.ok(activeReview?.can_acknowledge);
+      assert.deepEqual(JSON.parse(request.postData), {id:activeReview.id});
+      acknowledged++;
+      activeReview = null;
+      return {state:'Idle',review:null,start_token:'c'.repeat(32),appended_tasks:0,total_tasks:0};
+    }
     if (query === 'queue/preview' && request.method === 'POST') {
       const {profile:draft} = JSON.parse(request.postData);
       assert.equal(draft.name, 'offline');
@@ -76,7 +84,7 @@ function mockApi(url, request) {
   }
   const data = {
     access:{enabled:false}, profiles:{profiles:['offline']}, 'profiles/offline':fixture,
-    status:{state:'Idle',appended_tasks:0,total_tasks:0}, 'adb/devices':{available:false},
+    status:{state:'Idle',appended_tasks:0,total_tasks:0,review:activeReview,start_token:activeReview?null:'c'.repeat(32)}, 'adb/devices':{available:false},
     'logs/cards':{cards:[]}, 'scheduler/history':[
       {slot_index:1,status:'conflict',profile_name:'offline',scheduled_at:'2026-12-23 07:00',message:'同一时刻已有计划'},
       {slot_index:2,status:'expired',profile_name:'offline',scheduled_at:'2026-12-22 07:00',message:'未补跑'}
@@ -181,6 +189,24 @@ async function exercise() {
   click('[data-setting-mode="general"]');
   if (!document.querySelector('#auto_update_game') || document.querySelector('#auto_update_game').checked) throw Error('Game update must be opt-in');
   await inspect('startup');
+  await refreshRunnerStatus();
+  const guard = document.querySelector('#runReviewPanel');
+  const start = document.querySelector('#runButton');
+  if (guard.hidden || !start.disabled) throw Error('Missing protection or enabled start during review');
+  await inspect('review');
+  click('#runReviewRefresh');
+  await until(()=>!document.querySelector('#runReviewAcknowledge').disabled);
+  const originalConfirm = window.confirm;
+  let confirms = 0;
+  try {
+    window.confirm = () => ++confirms > 1;
+    click('#runReviewAcknowledge');
+    await frame();
+    if (guard.hidden || !start.disabled) throw Error('Cancelled review unlocked the run');
+    click('#runReviewAcknowledge');
+    await until(()=>guard.hidden && !start.disabled);
+    if (confirms !== 2) throw Error('Expected explicit acknowledgement each time');
+  } finally { window.confirm = originalConfirm; }
   const previous = JSON.stringify(state.profile);
   const previewButton = document.querySelector('#queuePreviewButton');
   previewButton.focus();
@@ -276,12 +302,14 @@ async function run() {
         } ready();
       })`);
     }
+    activeReview = {id:width.toString(16).padStart(32,'0'),reason:'interrupted',since:'2026-12-23T16:22:00+00:00',can_acknowledge:true};
     const result = await evaluate(`(${exercise.toString()})()`);
     assert.deepEqual(result.viewport,[width,height]);
     console.log(JSON.stringify(result));
     if (result.issues.length) process.exitCode=1;
   }
   assert.equal(previewPosts,5);
+  assert.equal(acknowledged,5);
   console.log(`${requests.size} local fixture paths; ${errors.length} console/resource errors`);
   if (errors.length) process.exitCode=1;
 }

@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, Mock, call, patch
 
 from app.events import EventBus
 from app.models import EmulatorLaunchConfig, SchedulerConfig, TimerSlot
+from app.run_guard import RunGuard
 from app.scheduler import SchedulerConflict, SchedulerService
 
 
@@ -261,6 +262,32 @@ class SchedulerDispatchTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(preflight.call_args_list, [call("missing"), call("forbidden")])
         self.assertEqual([entry["status"] for entry in reversed(scheduler.history)], ["missing_profile", "policy_rejected"])
         self.spawn.assert_not_awaited()
+        self.run_profile.assert_not_awaited()
+
+    async def test_review_blocks_even_force_start_and_consumes_the_once_minute(self):
+        guard = RunGuard()
+        guard.protect("interrupted")
+        service = self.service(guard=guard)
+        service.update_config(config(slot(once=True, force_start=True), launch=True))
+        service._tick(MONDAY)
+        await self.drain(service)
+        self.assertEqual(service.history[0]["status"], "review")
+        self.assertFalse(service.config.slots[0].enabled)
+        guard.acknowledge(guard.review(idle=True)["id"], idle=True)
+        service._tick(MONDAY)
+        service._tick(MONDAY + timedelta(days=1))
+        self.spawn.assert_not_awaited()
+        self.run_profile.assert_not_awaited()
+
+    async def test_mid_launch_protection_invalidates_already_claimed_task_even_after_ack(self):
+        guard = RunGuard()
+        service = self.service(guard=guard)
+        async def simulate_launch(_):
+            guard.protect("missing_receipt")
+            guard.acknowledge(guard.review(idle=True)["id"], idle=True)
+        with patch.object(service, "_launch_emulator", side_effect=simulate_launch):
+            await self.run_in_separate_minutes(service, ["daily"], launch=True)
+        self.assertEqual(service.history[0]["status"], "review")
         self.run_profile.assert_not_awaited()
 
     async def test_unsafe_missing_or_unsuccessful_launch_never_starts_run(self):
