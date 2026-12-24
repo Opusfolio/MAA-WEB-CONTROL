@@ -48,6 +48,10 @@ let offlineRevision = 1;
 const profileTag = () => `"${offlineRevision.toString(16).padStart(64, '0')}"`;
 let snapshotWrites = 0;
 let manualPreviews = 0, manualStarts = 0, manualProof;
+const templateDocument = {format:'maa-web-control-template',version:1,tasks:[{type:'Fight',params:{stage:'1-7',times:2}}]};
+const templateReview = {document:templateDocument,rows:[{type:'Fight',fields:2}],warnings:['已过滤 <img src="unexpected">']};
+const imported = new Map();
+let lastImport, importPreviews = 0, exportsRead = 0;
 const schedule = {revision:4,enabled:true,slots:[
   {enabled:true,once:true,profile_name:'offline',time:'07:00',once_at:'2026-12-25 07:00',snapshot_id:null},
   {enabled:false,once:false,profile_name:'offline',time:'18:00',once_at:null,snapshot_id:'a'.repeat(32)}
@@ -75,6 +79,34 @@ function mockApi(url, request) {
     return schedule;
   }
   if (request.method !== 'GET') {
+    if (query === 'profiles/offline/template' || query.startsWith('profile-import/')) {
+      assert.equal(request.method,'POST');
+      const headers = Object.fromEntries(Object.entries(request.headers).map(([key,v])=>[key.toLowerCase(),v]));
+      assert.ok(!headers['x-maa-start-token'] && !headers['x-maa-confirmation']);
+      if (query === 'profiles/offline/template') {
+        assert.equal(headers['if-match'],profileTag());
+        assert.ok(!request.postData);
+        exportsRead++;
+        return templateReview;
+      }
+      const {plan_id,...payload} = JSON.parse(request.postData);
+      assert.deepEqual(JSON.parse(payload.document),templateDocument);
+      assert.match(payload.name,/^import-[0-9]+$/);
+      assert.ok(!imported.has(payload.name));
+      if (query === 'profile-import/preview') {
+        assert.ok(!plan_id && !headers['if-none-match']);
+        importPreviews++;
+        lastImport = payload;
+        return {...templateReview,plan_id:'a'.repeat(64),name:payload.name,display_name:payload.display_name};
+      }
+      assert.equal(query,'profile-import/create');
+      assert.deepEqual(payload,lastImport);
+      assert.equal(plan_id,'a'.repeat(64));
+      assert.equal(headers['if-none-match'],'*');
+      assert.equal(payload.display_name,'假日收菜');
+      imported.set(payload.name,payload.display_name);
+      return {name:payload.name,display_name:payload.display_name};
+    }
     if (query === 'queue/manual/preview' || query === 'queue/manual/run') {
       assert.equal(request.method, 'POST');
       const headers = Object.fromEntries(Object.entries(request.headers).map(([key,v])=>[key.toLowerCase(),v]));
@@ -129,13 +161,17 @@ function mockApi(url, request) {
     if (query === 'profiles/offline' && request.method === 'PUT') {
       const match = Object.entries(request.headers).find(([key])=>key.toLowerCase()==='if-match');
       assert.equal(match?.[1],profileTag());
+      const body = JSON.parse(request.postData);
+      assert.equal(body.name,'offline');
+      fixture.display_name = body.display_name;
       offlineRevision++;
-      return JSON.parse(request.postData);
+      return body;
     }
     throw Error('Unexpected operation: ' + request.method + ' ' + query);
   }
   const data = {
-    access:{enabled:false}, profiles:{profiles:['offline']}, 'profiles/offline':fixture,
+    access:{enabled:false}, profiles:{profiles:['offline',...imported.keys()],
+      display_names:{offline:fixture.display_name,...Object.fromEntries(imported)}}, 'profiles/offline':fixture,
     status:{state:'Idle',appended_tasks:0,total_tasks:0,review:activeReview,start_token:activeReview?null:'c'.repeat(32)}, 'adb/devices':{available:false},
     'logs/cards':{cards:[]}, 'scheduler/history':[
       {slot_index:1,status:'conflict',profile_name:'offline',scheduled_at:'2026-12-23 07:00',message:'同一时刻已有计划'},
@@ -368,6 +404,78 @@ async function exercise() {
     await inspect('settings-' + section.key);
   }
   if (!document.querySelector('[data-settings-action="coreRollback"]')?.disabled) throw Error('Missing or active rollback without backup');
+  const field = (selector,text) => {
+    const el = document.querySelector(selector);
+    el.value = text;
+    el.dispatchEvent(new Event('input',{bubbles:true}));
+  };
+  const name = `import-${innerWidth}`;
+  const label = `收菜 <img src="unexpected"> ${innerWidth}`;
+  const oldTasks = JSON.stringify(state.profile.tasks);
+  const oldTag = profileSession.tag;
+  field('[data-profile-label]',label);
+  click('[data-save-profile-label]');
+  await until(()=>!profileSession.savingLabel && profileSession.tag!==oldTag);
+  await inspect('profile label');
+  if (JSON.stringify(state.profile.tasks)!==oldTasks || state.profile.name!=='offline' ||
+      !document.querySelector('#windowTitleText').textContent.includes(label) ||
+      document.querySelector('[data-settings-current-config]').value!=='offline' ||
+      !document.querySelector('[data-settings-current-config] option:checked').textContent.includes(label)) throw Error('Display label changed identity or tasks');
+  const source = JSON.stringify(state.profile), savedTag = profileSession.tag;
+  const transfer = document.querySelector('#profileTransferDialog');
+  const checkTransfer = () => {
+    if (transfer.querySelector('img') || !transfer.textContent.includes('已过滤')) throw Error('Unsafe or missing template preview');
+    for (const el of [transfer,transfer.querySelector('#profileTransferBody')]) {
+      if (el.scrollWidth>el.clientWidth+1 || el.getBoundingClientRect().bottom>innerHeight+1) issues.push('Transfer overflow '+el.id);
+    }
+  };
+  click('[data-profile-transfer="export"]');
+  await until(()=>transfer.open && !transfer.querySelector('#profileTransferDownload')?.disabled);
+  await inspect('template export');
+  checkTransfer();
+  let download;
+  const downloadFn = window.downloadTextFile;
+  try {
+    window.downloadTextFile = (text,filename)=>{download={text,filename}};
+    click('#profileTransferDownload');
+  } finally { window.downloadTextFile=downloadFn; }
+  if (download?.filename!=='maa-web-control-template.json' || download.text!==transfer.querySelector('pre').textContent ||
+      download.text.includes('offline')) throw Error('Export mismatch');
+  click('#profileTransferClose');
+  if (transfer.childElementCount || !document.activeElement.matches('[data-profile-transfer="export"]')) throw Error('Export dialog not cleared');
+  click('[data-profile-transfer="import"]');
+  const dt = new DataTransfer();
+  dt.items.add(new File([download.text],'test.json',{type:'application/json'}));
+  const picker = transfer.querySelector('#profileTransferFile');
+  picker.files = dt.files;
+  picker.dispatchEvent(new Event('change',{bubbles:true}));
+  field('#profileTransferName',name);
+  const create = transfer.querySelector('#profileTransferCreate');
+  if (!create.hidden || !create.disabled) throw Error('Creation enabled before preview');
+  click('#profileTransferPreview');
+  await until(()=>!create.disabled);
+  field('#profileTransferDisplayName','假日收菜');
+  if (!create.disabled || !create.hidden || transfer.querySelector('pre')) throw Error('Stale import accepted');
+  click('#profileTransferPreview');
+  await until(()=>!create.disabled);
+  const detail=transfer.querySelector('details');
+  if (detail.open || detail.querySelector('pre').textContent!==download.text) throw Error('Import template verification missing');
+  click('#profileTransferResult summary');
+  await inspect('template preview');
+  checkTransfer();
+  let importConfirm = 0;
+  try {
+    window.confirm=()=>++importConfirm>1;
+    click('#profileTransferCreate');
+    if (create.disabled || !transfer.open) throw Error('Cancelled import lost its preview');
+    click('#profileTransferCreate');
+    await until(()=>!transfer.open);
+  } finally { window.confirm = originalConfirm; }
+  await inspect('template created');
+  if (importConfirm!==2 || transfer.childElementCount || !document.activeElement.matches('[data-profile-transfer="import"]') ||
+      JSON.stringify(state.profile)!==source || savedTag!==profileSession.tag ||
+      !document.querySelector(`[data-settings-current-config] option[value="${name}"]`)?.textContent.includes('假日收菜') ||
+      document.querySelector('.configReplica img')) throw Error('Import changed current profile or retained file');
   if (!document.querySelector('.timerReplica')?.textContent.includes('2026-12-25 07:00') ||
       !document.querySelector('[data-dispatch-status="conflict"]') ||
       !document.querySelector('[data-dispatch-status="expired"]')) throw Error('Missing fixed date or dispatch statuses');
@@ -431,6 +539,9 @@ async function run() {
   assert.equal(snapshotWrites,5);
   assert.equal(manualPreviews,5);
   assert.equal(manualStarts,5);
+  assert.equal(exportsRead,5);
+  assert.equal(importPreviews,10);
+  assert.equal(imported.size,5);
   console.log(`${requests.size} local fixture paths; ${errors.length} console/resource errors`);
   if (errors.length) process.exitCode=1;
 }

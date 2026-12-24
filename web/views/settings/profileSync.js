@@ -126,22 +126,15 @@ function saveSettingsProfile({ immediate = false } = {}) {
 async function addLocalConfig() {
   if (isSettingsEditingLocked()) return;
   const name = SETTINGS_STATE.newConfigName.trim() || `profile-${Date.now().toString().slice(-5)}`;
-  SETTINGS_STATE.newConfigName = "";
-  if (SETTINGS_STATE.configs.includes(name)) {
-    SETTINGS_STATE.currentConfig = name;
-    persistSettingsState();
-    if (typeof switchProfileConfig === "function") await switchProfileConfig(name);
-    renderSettingsView();
-    return;
-  }
-  SETTINGS_STATE.currentConfig = name;
-  SETTINGS_STATE.configsDirty = false;
   if (typeof createProfile === "function") {
     await createProfile(name);
+    SETTINGS_STATE.configsDirty = false;
   } else {
-    SETTINGS_STATE.configs = [...SETTINGS_STATE.configs, name];
+    if (!SETTINGS_STATE.configs.includes(name)) SETTINGS_STATE.configs = [...SETTINGS_STATE.configs, name];
     SETTINGS_STATE.configsDirty = true;
   }
+  SETTINGS_STATE.currentConfig = name;
+  SETTINGS_STATE.newConfigName = "";
   persistSettingsState();
   renderSettingsView();
 }

@@ -40,6 +40,7 @@ function persistSettingMode() {
 
 const state = {
   profiles: [],
+  profileLabels: new Map(),
   profile: null,
   selectedTask: 0,
   currentView: restoreCurrentView(),

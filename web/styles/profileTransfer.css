@@ -1,0 +1,78 @@
+#profileTransferDialog {
+  width: min(660px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  max-height: calc(100dvh - 16px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  padding: 0;
+  background: var(--panel);
+  color: var(--text);
+  font-size: var(--fs-md);
+  overflow-wrap: anywhere;
+}
+
+#profileTransferDialog[open] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+#profileTransferDialog::backdrop { background: rgba(0, 0, 0, .56); }
+#profileTransferDialog header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--bar);
+}
+#profileTransferTitle { font-size: var(--fs-lg); }
+#profileTransferDialog button { padding-inline: 14px; touch-action: manipulation; }
+#profileTransferClose { flex-shrink: 0; }
+#profileTransferBody {
+  min-height: 0;
+  padding: 14px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  outline-offset: -2px;
+}
+#profileTransferBody p { margin: 0 0 10px; }
+#profileTransferBody label { display: grid; min-width: 0; gap: 5px; margin-block: 12px; }
+#profileTransferBody input { width: 100%; min-width: 0; }
+#profileTransferFile { height: auto; padding: 6px; }
+#profileTransferBody .transferNames {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  column-gap: 10px;
+}
+#profileTransferBody .transferNames label { margin-top: 0; }
+#profileTransferBody .transferWarning { color: var(--warning-fg); }
+#profileTransferBody #profileTransferStatus { margin: 12px 0 0; font-weight: 600; }
+#profileTransferStatus.err { color: var(--danger-fg); }
+#profileTransferResult h3 { margin: 12px 0 6px; font-size: inherit; }
+#profileTransferResult :is(ol, ul) { margin: 0; padding-left: 1.6em; }
+#profileTransferResult li + li { margin-top: 4px; }
+#profileTransferResult summary {
+  margin-top: 8px;
+  padding-block: 8px;
+  cursor: pointer;
+  color: var(--info-fg);
+}
+#profileTransferJson {
+  max-height: 38vh;
+  max-height: 38dvh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+  padding: 10px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-line);
+  border-radius: var(--radius);
+}
+#profileTransferCreate, #profileTransferDownload { margin-top: 12px; border-color: var(--blue); }
+@media (max-width: 640px) {
+  #profileTransferDialog :is(input, button, summary) { min-height: 44px; }
+  #profileTransferBody button { width: 100%; }
+}

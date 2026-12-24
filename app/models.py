@@ -6,6 +6,8 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from .profile_metadata import display_label
+
 
 RunnerStateName = Literal[
     "Idle",
@@ -53,11 +55,28 @@ class TaskDefinition(BaseModel):
 
 class Profile(BaseModel):
     name: str
+    display_name: str = ""
     description: str = ""
     adb: AdbConfig = Field(default_factory=AdbConfig)
     tasks: list[TaskDefinition] = Field(default_factory=list)
     # 用户主动删除的内置任务 id，避免每次读写又被模板补回来。
     hidden_builtins: list[str] = Field(default_factory=list)
+
+    @field_validator("display_name")
+    @classmethod
+    def validate_display_name(cls, value: str) -> str:
+        return display_label(value)
+
+
+class ProfileImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    name: str
+    display_name: str = ""
+    document: str = Field(min_length=1, max_length=512 * 1024)
+
+
+class ProfileImportCreate(ProfileImportRequest):
+    plan_id: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 class AppendCall(BaseModel):

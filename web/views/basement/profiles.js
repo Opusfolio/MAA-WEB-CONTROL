@@ -6,6 +6,26 @@ function profileUrl(name) {
   return `/api/profiles/${encodeURIComponent(name)}`;
 }
 
+function newProfileId(value) {
+  const name = String(value || "").trim();
+  if (!PROFILE_NAME_PATTERN.test(name) || name.length > 250 || /^\.+$/.test(name) ||
+      /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(name)) {
+    throw new Error("配置 ID 限 1–250 个英文字母、数字、点、横线或下划线，不能是设备名或仅有点。");
+  }
+  if (state.profiles.some(key => key.toLowerCase() === name.toLowerCase())) {
+    throw new Error("同名配置已存在，请换一个配置 ID。要切换请使用配置列表。");
+  }
+  return name;
+}
+
+function checkedDisplayName(value) {
+  const label = value.trim();
+  if ([...label].length > 48 || /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value)) {
+    throw new Error("显示名最多 48 个字符，不能含控制符或隐藏方向标记。");
+  }
+  return label;
+}
+
 function cancelProfileTimers() {
   clearTimeout(state.saveTimer);
   if (typeof settingsSaveTimer !== "undefined") clearTimeout(settingsSaveTimer);
@@ -117,6 +137,7 @@ function applyLoadedProfile(loaded, session) {
   if (typeof clearManualSession === "function") clearManualSession();
   profileSession = session;
   state.profile = loaded;
+  state.profileLabels?.set(session.name, loaded.display_name || "");
   $("profileConflictButton").hidden = true;
   if ($("profileConflictDialog").open) $("profileConflictDialog").close();
   if (typeof loadToolsStateFromServer === "function") loadToolsStateFromServer();
@@ -177,6 +198,7 @@ async function deleteProfile(name) {
   bumpProfileEditVersion();
   const nextProfiles = state.profiles.filter((profileName) => profileName !== name);
   state.profiles = nextProfiles;
+  state.profileLabels?.delete(name);
   if (state.profile?.name === name) {
     state.profile = null;
     if (nextProfiles.length) await loadProfile(nextProfiles[0]);
@@ -189,25 +211,24 @@ async function deleteProfile(name) {
 
 async function createProfile(name = "") {
   if (isProfileEditingLocked()) return;
+  const profileName = newProfileId(name || `profile-${Date.now().toString().slice(-5)}`);
   await flushProfileSave();
-  const profileName = String(name || `profile-${Date.now().toString().slice(-5)}`).trim();
   await createProfileFrom(buildProfile(profileName));
 }
 
 async function copyCurrentProfile(name) {
   if (isProfileEditingLocked() || !state.profile) throw new Error("当前不能复制配置。");
+  const target = newProfileId(name);
   collectTaskForm();
   const copy = cloneObject(state.profile);
-  copy.name = String(name || "").trim();
+  copy.name = target;
   if (!profileSession?.conflict) await flushProfileSave();
   await createProfileFrom(copy);
 }
 
 async function createProfileFrom(profile) {
   const { name } = profile;
-  if (!PROFILE_NAME_PATTERN.test(name) || name === "." || name === "..") {
-    throw new Error("配置名称只能包含字母、数字、点、横线和下划线。");
-  }
+  if (isProfileEditingLocked()) throw new Error("任务运行中，请稍后再新建配置。");
   const session = { name, tag: null, pending: null, conflict: false };
   const version = profileEditVersion;
   const request = ++profileLoadRequest;
@@ -218,6 +239,7 @@ async function createProfileFrom(profile) {
     }, response => { session.tag = responseRevision(response); });
   } catch (error) {
     if (error.status === 412) throw new Error("同名配置已经存在，请换一个名称。原配置未被覆盖。");
+    if (error.status === 409) throw new Error("请检查定时或远控是否仍引用此 ID，或使用其他新 ID。");
     throw error;
   }
   if (request !== profileLoadRequest || version !== profileEditVersion) {
@@ -255,6 +277,7 @@ async function persistProfile(withFeedback, editVersion = profileEditVersion) {
   const applied = editVersion === profileEditVersion && profileSession === session;
   if (applied) {
     state.profile = savedProfile;
+    state.profileLabels?.set(name, savedProfile.display_name || "");
     if (typeof refreshToolsIdentity === "function") refreshToolsIdentity();
   }
   if (withFeedback) {

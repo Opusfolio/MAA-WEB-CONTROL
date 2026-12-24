@@ -103,13 +103,17 @@ class BrowserVersionTest(unittest.TestCase):
               json:async()=>result,text:async()=>JSON.stringify(result)})));
           },
           window:{confirm:()=>true}, clearTimeout, setTimeout, structuredClone,
+          document:{querySelector:()=>$('label'),querySelectorAll:()=>[]},
+          isSettingsEditingLocked:()=>false, renderWindowTitle(){}, setText(){}, showToast(){},
+          profileLabel:()=>state.profile.display_name,
           PROFILE_NAME_PATTERN:/^[A-Za-z0-9_.-]+$/, cloneObject:structuredClone,
           SELECTED_TASK_KEY:'tasks', FALLBACK_PROFILE_KEY:'default',
           MaaStorage:{readObject:()=>({}),writeObject(){}},preferredTaskIndex:()=>0,
-          loadProfiles:async()=>{},collectTaskForm(){},renderAll(){},showError:e=>errors.push(e),addLocalLog(){},
+          loadProfiles:async()=>{},collectTaskEditor(){},renderAll(){},showError:e=>errors.push(e),addLocalLog(){},
           BUSY_RUNNER_STATES:new Set(['Running']), frame:()=>new Promise(r=>setImmediate(r))
         });
-        for(const file of ['core/api','views/basement/profiles','views/basement/runner','views/basement/taskList']) {
+        for(const file of ['core/api','views/basement/profiles','views/basement/runner','views/basement/taskList',
+                          'views/basement/taskEditor','views/settings/sections/config']) {
           vm.runInContext(fs.readFileSync(`web/${file}.js`,'utf8'),context,{filename:file});
         }
         let done=false;
@@ -164,6 +168,58 @@ class BrowserVersionTest(unittest.TestCase):
           assert.equal(state.profile.name,'copy2');
           assert.equal(state.profile.tasks[0].params.times,7);
           assert.ok(!profileSession.conflict && !$('profileConflictDialog').open);
+        """)
+
+    def test_label_save_keeps_id_and_newer_draft_and_freezes_on_conflict(self):
+        self.run_js(r"""
+          for(const invalid of ['x'.repeat(49), 'a\u202eb', '\u200b']) {
+            $('label').value=invalid;
+            await assert.rejects(saveProfileLabel(),/显示名/);
+          }
+          assert.equal(requests.length,0);
+          $('label').value='  收菜  ';
+          const save=saveProfileLabel();
+          await saveProfileLabel();
+          assert.equal(requests.length,1);
+          assert.equal(requests[0].headers['If-Match'],tag(1));
+          assert.equal(requests[0].path,'/api/profiles/daily');
+          const body=JSON.parse(requests[0].body);
+          assert.equal(JSON.stringify(body),JSON.stringify({...original,display_name:'收菜'}));
+          profileSession.labelDraft=$('label').value='上班';
+          reply(200,body,2);await save;
+          assert.equal(profileSession.labelDraft,'上班');
+          assert.equal(state.profile.display_name,'收菜');
+          const next=saveProfileLabel();
+          assert.equal(requests[1].headers['If-Match'],tag(2));
+          reply(412,{});await assert.rejects(next,/未覆盖/);
+          assert.equal(state.profile.display_name,'上班');
+          assert.equal(state.profile.name,'daily');
+          assert.ok(profileSession.conflict && !profileSession.savingLabel);
+        """)
+
+    def test_hidden_task_editor_does_not_mutate_a_different_profile_on_switch(self):
+        self.run_js(r"""
+          collectTaskEditor=()=>{throw Error('should not collect hidden editor')};
+          state.currentView='basement';
+          assert.throws(collectTaskForm,/hidden editor/);
+          state.currentView='settings';
+          const save=switchProfileConfig('backup');
+          await frame();
+          assert.equal(requests[0].path,'/api/profiles/daily');
+          reply(200,JSON.parse(requests[0].body),2);await frame();
+          reply(200,{...original,name:'backup'},3);await save;
+          assert.equal(state.profile.name,'backup');
+        """)
+
+    def test_duplicate_or_invalid_target_does_not_flush_switch_or_copy(self):
+        self.run_js(r"""
+          for(const id of ['backup', 'BaCkUp', 'nul', '自己', '...', '../demo']) {
+            await assert.rejects(copyCurrentProfile(id),/ID/);
+            await assert.rejects(createProfile(id),/ID/);
+          }
+          assert.equal(requests.length,0);
+          assert.equal(state.profile.name,'daily');
+          assert.equal(profileSession.tag,tag(1));
         """)
 
     def test_change_after_save_or_after_challenge_blocks_actual_start(self):

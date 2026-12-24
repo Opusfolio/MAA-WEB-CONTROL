@@ -18,6 +18,7 @@ from uuid import uuid4
 from .events import EventBus
 from .models import AppendCall, EventRecord, RemoteControlConfig
 from .notification_channels import STORED_SECRET, open_without_redirect, post_json, validate_http_url
+from .profile_metadata import remaining_sanity
 from .runner import MaaRunnerService
 from .storage import ProfileStore, _replace_with_retry
 
@@ -257,7 +258,7 @@ class RemoteControlService:
             elif kind == "Settings-Stage1":
                 if not re.fullmatch(r"[A-Za-z0-9@_-]{1,100}", value):
                     raise ValueError("关卡代码格式无效")
-                fights = [t for t in profile.tasks if t.type == "Fight" and t.id != "remaining-sanity"]
+                fights = [t for t in profile.tasks if t.type == "Fight" and not remaining_sanity(t.id)]
                 if len(fights) != 1:
                     raise ValueError("无法唯一定位理智作战任务")
                 fights[0].params.update(stage=value, stage_plan=[value])
@@ -276,7 +277,7 @@ class RemoteControlService:
                 task_type = LINK_TASK_TYPES.get(key)
                 if not task_type:
                     raise ValueError("不支持的远控任务")
-                selected = [t for t in profile.tasks if t.type == task_type and t.id != "remaining-sanity"]
+                selected = [t for t in profile.tasks if t.type == task_type and not remaining_sanity(t.id)]
                 if len(selected) != 1:
                     raise ValueError("无法唯一定位对应任务")
                 selected[0].enabled = True

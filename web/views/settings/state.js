@@ -3,7 +3,7 @@ const SETTINGS_WRITE_SELECTOR = [
   "[data-settings-field]", "[data-settings-flag]", "[data-timer-enabled]", "[data-timer-once]",
   "[data-timer-weekday]", "[data-timer-hour]", "[data-timer-minute]", "[data-timer-config]", "[data-timer-show-config]",
   "[data-settings-current-config]", "[data-settings-new-config]", "[data-settings-add-config]", "[data-settings-delete-config]",
-  "[data-settings-copy-config]"
+  "[data-settings-copy-config]", "[data-profile-label]", "[data-save-profile-label]", "[data-profile-transfer]"
 ].join(", ");
 const TIMER_WEEKDAYS = [0, 1, 2, 3, 4, 5, 6]; // 周一到周日
 const SETTINGS_CONDITIONAL_FIELDS = new Set([
@@ -306,6 +306,7 @@ function syncSettingsEditingLock() {
   const locked = isSettingsEditingLocked();
   const schedulerLocked = typeof schedulerEditingBlocked === "function" && schedulerEditingBlocked();
   if (typeof syncTimerSnapshotLock === "function") syncTimerSnapshotLock();
+  if (typeof syncProfileTransferLock === "function") syncProfileTransferLock();
   root.classList.toggle("settingsLocked", locked);
   root.querySelectorAll(SETTINGS_WRITE_SELECTOR).forEach((control) => {
     const data = control.dataset;

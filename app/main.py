@@ -23,7 +23,7 @@ from .runner import MaaRunnerService
 from .run_guard import RunGuard
 from .run_safety import check_scheduled_profile
 from .remote_control import RemoteControlService
-from .scheduler import SchedulerService
+from .scheduler import SchedulerConflict, SchedulerService
 from .storage import ProfileStore
 from .update_service import UpdateService
 from .version import WEB_VERSION
@@ -58,7 +58,6 @@ def _schedule_process_restart() -> None:
 event_bus = EventBus()
 log_service = MaaLogService(event_bus)
 profile_store = ProfileStore(PROFILE_DIR)
-profile_store.ensure_defaults(build_default_profiles())
 notification_service = NotificationService(NOTIFICATION_CONFIG, event_bus)
 runner = MaaRunnerService(
     create_maa_adapter(PROJECT_ROOT, event_bus, log_service=log_service),
@@ -86,6 +85,15 @@ async def _scheduler_run_callback(profile: Profile, *, force_start: bool = False
 scheduler = SchedulerService(event_bus, SCHEDULER_CONFIG, run_callback=_scheduler_run_callback,
                              preflight=_scheduler_preflight, guard=runner.guard, profile_store=profile_store)
 remote_service = RemoteControlService(PROJECT_ROOT / "data" / "remote_control.json", profile_store, runner, event_bus)
+try:
+    scheduler.check_readable()
+except SchedulerConflict:
+    pass  # The scheduler already reported the damage; don't seed unknown bindings.
+else:
+    if not remote_service.state["last_error"]:
+        profile_store.ensure_defaults(build_default_profiles(), reserved=(
+            remote_service.config.profile_name, *(slot.profile_name for slot in scheduler.config.slots),
+        ))
 update_service = UpdateService(UPDATE_CONFIG, UPDATE_CACHE, runner, event_bus, restart_callback=_schedule_process_restart)
 
 app = FastAPI(title="MAA Web Control", version=WEB_VERSION)

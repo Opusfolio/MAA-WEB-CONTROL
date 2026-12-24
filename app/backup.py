@@ -18,6 +18,7 @@ from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
+from .profile_metadata import display_label
 from .schedule_snapshots import validate_snapshots
 from .version import WEB_VERSION
 
@@ -134,6 +135,10 @@ def _validate(name: str, raw: bytes) -> dict:
             _check(channel.get("type") in ("smtp", "telegram", "bark", "gotify", "qmsg", "serverchan", "discord", "dingtalk"))
     else:
         _check(doc.get("name") == Path(name).stem, "配置名称与文件名不符")
+        try:
+            display_label(doc.get("display_name", ""))
+        except ValueError:
+            raise BackupError("配置显示名无效") from None
         _fields(doc, adb=dict, tasks=list, hidden_builtins=list)
         for task in doc.get("tasks", []):
             _fields(task, id=str, type=str, enabled=bool, params=dict, strategy=dict)

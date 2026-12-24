@@ -42,10 +42,21 @@ async function loadOptions() {
   window.MaaFeatures?.call("copilot", "setOptions", state.options);
 }
 
-async function loadProfiles() {
-  const result = await api("/api/profiles");
+function profileLabel(name) {
+  if (!name) return "";
+  const title = state.profile?.name === name ? state.profile.display_name : state.profileLabels?.get(name);
+  return title && title !== name ? `${title}（${name}）` : name;
+}
+
+let profileCatalogRequest = 0;
+async function loadProfiles({ selectInitial = true } = {}) {
+  const request = ++profileCatalogRequest;
+  const result = await api("/api/profiles", { cache: "no-store" });
+  if (request !== profileCatalogRequest) return;
   state.profiles = Array.isArray(result.profiles) ? result.profiles : [];
-  if (!state.profile && state.profiles.length) await loadProfile(state.profiles[0]);
+  state.profileLabels = new Map(Object.entries(result.display_names || {})
+    .filter(([, label]) => typeof label === "string" && label));
+  if (selectInitial && !state.profile && state.profiles.length) await loadProfile(state.profiles[0]);
   renderProfiles();
 }
 
@@ -84,8 +95,9 @@ function renderWindowTitle() {
   const version = SETTINGS_STATE?.webVersion && SETTINGS_STATE.webVersion !== "—" ? ` - v${String(SETTINGS_STATE.webVersion).replace(/^v/, "")}` : "";
   const client = typeof activeClientType === "function" ? activeClientType() : "";
   const clientLabel = { Official: "官服", Bilibili: "B服", txwy: "繁中服", YoStarEN: "国际服", YoStarJP: "日服", YoStarKR: "韩服" }[client] || client;
-  const profile = state.profile?.name ? ` - ${state.profile.name}` : "";
+  const profile = state.profile?.name ? ` - ${profileLabel(state.profile.name)}` : "";
   el.textContent = `MAA Web${version}${profile}${clientLabel ? ` - ${clientLabel}` : ""}`;
+  el.title = el.textContent;
 }
 
 function renderView() {
@@ -103,7 +115,7 @@ function renderView() {
   activeNav?.classList.add("active");
   activeNav?.setAttribute("aria-selected", "true");
   setText("viewTitle", window.MaaFeatures?.title(state.currentView) || state.currentView);
-  setText("viewSubtitle", state.profile?.name || "");
+  setText("viewSubtitle", profileLabel(state.profile?.name || ""));
   window.MaaFeatures?.render(state.currentView, FEATURE_CONTEXT);
   renderLogs();
 }

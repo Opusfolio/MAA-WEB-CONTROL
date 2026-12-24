@@ -97,6 +97,25 @@
   gap: 10px;
 }
 
+.configReplica .configHint {
+  width: min(100%, 300px);
+  margin: 0 0 4px;
+  line-height: 1.5;
+  font-size: var(--fs-sm);
+}
+
+.configTransferActions {
+  display: grid;
+  width: min(100%, 250px);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.configReplica :is(select, input, button) {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .settingsField {
   align-items: center;
   width: 250px;
@@ -212,6 +231,9 @@
 .timerConfigSelect {
   grid-column: 2;
   width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .timerWeekdays {

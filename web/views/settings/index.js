@@ -12,7 +12,7 @@ function renderSettingsView() {
     </section>
   `;
   syncSettingsEditingLock();
-  if ($("timerSnapshotDialog")?.open) return; // 弹窗关闭时聚焦新渲染的原槽位，不跳回分组顶部。
+  if ($("timerSnapshotDialog")?.open || $("profileTransferDialog")?.open) return; // 弹窗关闭时聚焦新渲染的原控件。
   const restored = restoreSettingsFocus(restore);
   if (!restored && typeof state !== "undefined" && state.currentView === "settings") {
     requestAnimationFrame(() => scrollSettingsSection(SETTINGS_STATE.selected, "auto"));

@@ -1,14 +1,20 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api import create_api_router
 from app.events import EventBus
-from app.models import Profile, TaskDefinition
+from app.execution_ledger import profile_identity
+from app.mapper import task_to_append_call
+from app.models import Profile, RemoteControlConfig, SchedulerConfig, TaskDefinition, TimerSlot
+from app.remote_control import RemoteControlService
 from app.runner import DryRunMaaAdapter, MaaRunnerService
+from app.scheduler import SchedulerService
 from app.storage import ProfileStore
 
 
@@ -134,6 +140,98 @@ class ProfileApiTest(unittest.TestCase):
             project_root=root,
         ))
         return store, TestClient(app)
+
+
+class TemplateApiTest(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch("app.mapper.resolve_maa_root", return_value=root))
+        self.enterContext(patch("app.mapper.stage_availability", return_value={"1-7": True}))
+        self.store = ProfileStore(root / "profiles")
+        events = EventBus()
+        adapter = DryRunMaaAdapter()
+        adapter.connect = AsyncMock(side_effect=AssertionError("never connect during profile management"))
+        self.addCleanup(adapter.connect.assert_not_awaited)
+        self.runner = MaaRunnerService(adapter, events)
+        self.scheduler = SchedulerService(events, root / "scheduler.json", profile_store=self.store)
+        self.remote = RemoteControlService(root / "remote.json", self.store, self.runner, events)
+        app = FastAPI()
+        app.include_router(create_api_router(self.store, self.runner, events, scheduler=self.scheduler, remote=self.remote))
+        self.client = self.enterContext(TestClient(app))
+        self.source = Profile(name="old", display_name="早班", description="sensitive-text", tasks=[
+            TaskDefinition(id="foo", type="Fight", params={"times": 5, "stage": "1-7", "use_stone": True, "stone": 4}),
+            TaskDefinition(id="bar", type="Award", params={"recruit": True, "daily": True}),
+        ])
+        self.source.adb.address = "sensitive-device"
+        self.store.save(self.source)
+        self.payload = {"name": "new", "display_name": "新配置", "document": self.source.model_dump_json()}
+        self.url = "/api/profile-import/"
+        self.create = {"If-None-Match": "*"}
+
+    def preview(self):
+        response = self.client.post(self.url + "preview", json=self.payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertNotIn("sensitive", response.text)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(self.store.list_names(), ["old"])
+        return {**self.payload, "plan_id": response.json()["plan_id"]}
+
+    def test_saved_export_checks_versions_and_labels_do_not_move_the_ledger(self):
+        url = "/api/profiles/old"
+        old = self.client.get(url)
+        self.assertEqual(self.client.get("/api/profiles").json(), {"profiles": ["old"], "display_names": {"old": "早班"}})
+        headers = {"If-Match": old.headers["etag"]}
+        self.assertEqual(self.client.post(url + "/template").status_code, 412)
+        template = self.client.post(url + "/template", headers=headers)
+        self.assertEqual(template.status_code, 200)
+        self.assertNotIn("sensitive", template.text)
+        self.assertNotIn("早班", template.text)
+        self.assertEqual(template.json()["document"]["tasks"][0]["params"]["times"], 5)
+        saved = self.client.put(url, json={**old.json(), "display_name": " 晚班 "}, headers=headers)
+        self.assertEqual(saved.json()["display_name"], "晚班")
+        self.assertEqual(profile_identity(self.store.load("old")), profile_identity(self.source))
+        self.assertEqual(self.client.post(url + "/template", headers=headers).status_code, 412)
+        self.payload["document"] = json.dumps(template.json()["document"])
+        self.preview()
+
+    def test_full_projection_round_trip_is_create_only_and_mapper_resource_safe(self):
+        body = self.preview()
+        for headers in ({}, {"If-None-Match": "old"}, {**self.create, "If-Match": "*"}):
+            self.assertEqual(self.client.post(self.url + "create", headers=headers, json=body).status_code, 412)
+        response = self.client.post(self.url + "create", headers=self.create, json=body)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {"name": "new", "display_name": "新配置"})
+        self.assertEqual(self.client.post(self.url + "create", headers=self.create, json=body).status_code, 412)
+        loaded = self.client.get("/api/profiles/new")
+        self.assertEqual(loaded.headers["etag"], response.headers["etag"])
+        profile = Profile.model_validate(loaded.json())
+        self.assertEqual([task.type for task in profile.tasks], ["Fight", "Award"])
+        self.assertTrue(all(task_to_append_call(task) is None for task in profile.tasks))
+        fight, award = [task_to_append_call(task.model_copy(update={"enabled": True})).params for task in profile.tasks]
+        self.assertEqual([fight[k] for k in ("times", "stone", "medicine", "medicine_expire_days")], [5, 0, 0, 0])
+        self.assertFalse(award["recruit"])
+        self.assertNotIn("sensitive", loaded.text)
+        self.assertEqual(self.source, self.store.load("old"))
+
+    def test_validation_redacts_input_and_late_bindings_invalidate_previews(self):
+        for changes in ({"document": {"secret": "sensitive"}}, {"private": "sensitive"}, {"document": "{sensitive"}):
+            invalid = self.client.post(self.url + "preview", json={**self.payload, **changes})
+            self.assertEqual(invalid.status_code, 400)
+            self.assertNotIn("sensitive", invalid.text)
+        body = self.preview()
+        for change in ({"display_name": "changed"}, {"document": body["document"] + " "}):
+            self.assertEqual(self.client.post(self.url + "create", headers=self.create, json={**body, **change}).status_code, 409)
+        self.remote.update_config(RemoteControlConfig(enabled=False, profile_name="NEW"))
+        self.assertEqual(self.client.post(self.url + "create", headers=self.create, json=body).status_code, 409)
+        self.remote.update_config(RemoteControlConfig(enabled=False, profile_name=""))
+        self.scheduler.update_config(SchedulerConfig(slots=[TimerSlot(enabled=False, profile_name="new")]))
+        self.assertEqual(self.client.post(self.url + "create", headers=self.create, json=body).status_code, 409)
+        self.assertEqual(self.client.put("/api/profiles/new", headers=self.create, json={"name": "new"}).status_code, 409)
+        self.remote.update_config(RemoteControlConfig(enabled=False, profile_name="old"))
+        url = "/api/profiles/old"
+        tag = self.client.get(url).headers["etag"]
+        self.assertEqual(self.client.delete(url, headers={"If-Match": tag}).status_code, 409)
+        self.assertEqual(self.store.list_names(), ["old"])
 
 
 if __name__ == "__main__":

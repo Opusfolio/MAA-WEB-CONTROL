@@ -284,7 +284,7 @@
   .settingsField, .settingsComboLine, .settingsAddLine, .settingsFormRow,
   .settingsFormRowWide, .settingsSliderRow, .settingsSliderRow input[type="range"] { width: 100%; }
   .settingsComboLine { grid-template-columns: minmax(0, 1fr) 44px; }
-  .settingsAddLine { grid-template-columns: minmax(0, 1fr) auto; }
+  .settingsAddLine { grid-template-columns: minmax(0, 1fr) minmax(52px, auto); }
   .settingsSplit, .settingsFormReplica, .settingsFieldRow, .timerGrid, .timerHistoryList li {
     grid-template-columns: minmax(0, 1fr);
   }

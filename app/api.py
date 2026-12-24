@@ -13,7 +13,7 @@ from fastapi.routing import APIRoute
 
 from .capabilities import build_capabilities
 from .copilot_resolver import CopilotResolveError, resolve as resolve_copilot
-from .default_profiles import complete_profile_tasks
+from .default_profiles import BUILTIN_TASK_ORDER, complete_profile_tasks
 from .diagnostics import build_log_archive
 from .events import EventBus
 from .execution_ledger import profile_identity
@@ -43,6 +43,8 @@ from .models import (
     ManualQueueRun,
     PostAction,
     Profile,
+    ProfileImportCreate,
+    ProfileImportRequest,
     RedroidStatus,
     ReviewRequest,
     RunnerConfig,
@@ -55,6 +57,8 @@ from .models import (
 )
 from .notifications import NotificationService
 from .options import build_ui_options
+from .profile_import import ImportChanged, check_new_target, check_unbound, stage_import
+from .profile_portable import PortableError, export_template
 from .recruit_calc import calculate_recruit
 from .resource_paths import resolve_maa_root
 from .runner import MaaRunnerService
@@ -76,6 +80,8 @@ class PrivateValidationRoute(APIRoute):
             try:
                 return await handler(request)
             except RequestValidationError as exc:
+                if self.path.startswith("/api/profile-import/"):
+                    raise HTTPException(status_code=400, detail="请检查导入字段、文件大小和预览版本。") from exc
                 if self.path in {"/api/queue/preview", "/api/queue/manual/preview", "/api/queue/manual/run"}:
                     raise HTTPException(status_code=400, detail="队列校验请求无效，请检查配置字段。") from exc
                 if self.path not in {"/api/notifications", "/api/notifications/test", "/api/remote"}:
@@ -119,8 +125,77 @@ def create_api_router(
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @router.get("/profiles")
-    async def list_profiles():
-        return {"profiles": store.list_names()}
+    async def list_profiles(response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        return await asyncio.to_thread(store.catalog)
+
+    @router.post("/profiles/{name}/template")
+    async def profile_template(name: str, response: Response, if_match: str | None = Header(default=None)):
+        response.headers["Cache-Control"] = "no-store"
+        try:
+            if not if_match:
+                raise ProfileConflict()
+            profile = store.load(name, expected=if_match)
+            if profile.name != name:
+                raise ProfileConflict()
+            return export_template(profile.model_dump(mode="json"))
+        except ProfileConflict as exc:
+            raise HTTPException(status_code=412, detail=str(exc)) from exc
+        except PortableError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except (ValueError, TypeError, OSError, RecursionError) as exc:
+            raise HTTPException(status_code=400, detail="无法从此配置生成可共享的任务模板。") from exc
+
+    def check_profile_binding(name: str, *, creating: bool = True):
+        references = []
+        if scheduler is not None:
+            scheduler.check_readable()
+            references = [slot.profile_name for slot in scheduler.config.slots]
+        remote_name = remote.config.profile_name if remote is not None else ""
+        if creating:
+            check_new_target(name, existing=store.list_names(), scheduled=references, remote=remote_name)
+        else:
+            check_unbound(name, scheduled=references, remote=remote_name)
+
+    def import_profile(request: ProfileImportRequest, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        try:
+            # No await between the final schedule check and create-only write.
+            check_profile_binding(request.name)
+            plan = stage_import(request.document, request.name, request.display_name, builtins=BUILTIN_TASK_ORDER)
+            saved = complete_profile_tasks(Profile.model_validate(plan.profile))
+            if (len(saved.tasks) != len(plan.summary["rows"]) or any(task.enabled for task in saved.tasks)
+                    or saved.name != request.name or saved.display_name != plan.summary["display_name"]):
+                raise ValueError("invalid template result")
+            if not isinstance(request, ProfileImportCreate):
+                return plan.summary
+            plan.verify(request.plan_id)
+            if runner.is_running():
+                raise ImportChanged("任务运行中，请稍后再导入。")
+            response.headers["ETag"] = store.save_versioned(saved, expected=None)
+            return {"name": saved.name, "display_name": saved.display_name}
+        except ProfileConflict as exc:
+            raise HTTPException(status_code=412, detail=str(exc)) from exc
+        except (SchedulerConflict, ImportChanged) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except PortableError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except OSError as exc:
+            raise HTTPException(status_code=503, detail="配置存储不可用，请先核对配置列表。") from exc
+        except (ValueError, TypeError, KeyError, RecursionError, OverflowError) as exc:
+            raise HTTPException(status_code=400, detail="请检查配置 ID、显示名和文件格式。") from exc
+
+    @router.post("/profile-import/preview")
+    async def preview_profile_import(request: ProfileImportRequest, response: Response):
+        return import_profile(request, response)
+
+    @router.post("/profile-import/create")
+    async def create_profile_import(request: ProfileImportCreate, response: Response,
+                                    if_none_match: str | None = Header(default=None),
+                                    if_match: str | None = Header(default=None)):
+        if if_none_match != "*" or if_match is not None:
+            raise HTTPException(status_code=412, detail="仅允许使用 If-None-Match: * 创建新配置。")
+        return import_profile(request, response)
 
     @router.get("/inference")
     async def get_inference():
@@ -271,22 +346,31 @@ def create_api_router(
         if if_none_match is not None and (if_none_match != "*" or if_match is not None):
             raise HTTPException(status_code=400, detail="请只指定一种配置版本条件。")
         try:
+            if if_match is None:
+                check_profile_binding(name)
             saved = complete_profile_tasks(profile.model_copy(update={"name": name}))
             response.headers["ETag"] = store.save_versioned(saved, expected=if_match)
             response.headers["Cache-Control"] = "no-store"
             return saved
         except ProfileConflict as exc:
             raise HTTPException(status_code=412, detail=str(exc)) from exc
+        except (SchedulerConflict, ImportChanged) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @router.delete("/profiles/{name}")
     async def delete_profile(name: str, if_match: str | None = Header(default=None)):
         try:
+            if not if_match:
+                raise ProfileConflict()
+            check_profile_binding(name, creating=False)
             store.delete_versioned(name, expected=if_match)
             return {"ok": True}
         except ProfileConflict as exc:
             raise HTTPException(status_code=412, detail=str(exc)) from exc
+        except (SchedulerConflict, ImportChanged) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail="配置不存在。") from exc
         except ValueError as exc:

@@ -3,18 +3,16 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 import tempfile
 import time
 from pathlib import Path
 from threading import Lock
 from typing import TYPE_CHECKING
 
+from .profile_metadata import display_label, profile_key
+
 if TYPE_CHECKING:
     from .models import Profile
-
-
-PROFILE_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
 class ProfileConflict(ValueError):
@@ -45,6 +43,24 @@ class ProfileStore:
     def list_names(self) -> list[str]:
         return sorted(path.stem for path in self.root.glob("*.json"))
 
+    def catalog(self) -> dict:
+        names = self.list_names()
+        labels = {}
+        for key in names:
+            try:
+                path = self._path_for(key)
+                if path.is_symlink() or not path.is_file() or path.stat().st_size > 1024 * 1024:
+                    continue
+                doc = json.loads(path.read_bytes())
+                if isinstance(doc, dict) and doc.get("name") == key:
+                    label = display_label(doc.get("display_name", ""))
+                    if label:
+                        labels[key] = label
+            except (ValueError, RecursionError, OSError):
+                # A damaged or concurrently removed file must not hide others.
+                continue
+        return {"profiles": names, "display_names": labels}
+
     def load(self, name: str, *, expected: str | None = None) -> Profile:
         return self.load_versioned(name, expected=expected)[0]
 
@@ -73,11 +89,15 @@ class ProfileStore:
         return self._write(profile, check=True, expected=expected)
 
     def _write(self, profile: Profile, *, check: bool, expected: str | None = None) -> str:
+        if expected is None:
+            profile_key(profile.name)
         path = self._path_for(profile.name)
         payload = profile.model_dump(mode="json", exclude_none=True)
         content = (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
         with self._write_lock:
             if check:
+                if expected is None and any(profile.name.casefold() == key.casefold() for key in self.list_names()):
+                    raise ProfileConflict()
                 _require_version(path, expected)
             tmp = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
             try:
@@ -98,9 +118,14 @@ class ProfileStore:
             _require_version(path, expected)
             path.unlink()
 
-    def ensure_defaults(self, profiles: list[Profile]) -> list[str]:
+    def ensure_defaults(self, profiles: list[Profile], *, reserved: tuple[str, ...] = ()) -> list[str]:
+        # A missing source may be intentional. Do not turn a stale binding
+        # into a runnable default after a restart.
+        existing_bindings = {name.casefold() for name in reserved}
         created: list[str] = []
         for profile in profiles:
+            if profile.name.casefold() in existing_bindings:
+                continue
             try:
                 self.save_versioned(profile, expected=None)
             except ProfileConflict:
@@ -109,9 +134,7 @@ class ProfileStore:
         return created
 
     def _path_for(self, name: str) -> Path:
-        if not PROFILE_NAME_PATTERN.fullmatch(name):
-            raise ValueError("Profile name can only contain letters, numbers, dot, dash, and underscore.")
-        return self.root / f"{name}.json"
+        return self.root / f"{profile_key(name, legacy_posix=os.name == 'posix')}.json"
 
 
 def _replace_with_retry(src: Path, dst: Path, *, retries: int = 5, delay: float = 0.05) -> None:

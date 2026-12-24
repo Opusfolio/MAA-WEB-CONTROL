@@ -51,6 +51,15 @@ function onSettingsClick(event) {
   if (isSettingsEditingLocked() && (event.target.closest("[data-settings-add-config]") || event.target.closest("[data-settings-delete-config]"))) {
     return;
   }
+  const transfer = event.target.closest("[data-profile-transfer]");
+  if (transfer) {
+    openProfileTransfer(transfer.dataset.profileTransfer);
+    return;
+  }
+  if (event.target.closest("[data-save-profile-label]")) {
+    saveProfileLabel().catch(showError);
+    return;
+  }
   if (event.target.closest("[data-settings-copy-config]")) {
     if (isSettingsEditingLocked()) return;
     copyCurrentProfile(SETTINGS_STATE.newConfigName).then(() => {
@@ -162,6 +171,10 @@ function onSettingsChange(event) {
 function onSettingsInput(event) {
   if (isSettingsEditingLocked() && isSettingsWriteTarget(event.target)) {
     syncSettingsEditingLock();
+    return;
+  }
+  if (event.target.matches("[data-profile-label]")) {
+    if (profileSession) profileSession.labelDraft = event.target.value;
     return;
   }
   if (event.target.matches("[data-settings-new-config]")) {

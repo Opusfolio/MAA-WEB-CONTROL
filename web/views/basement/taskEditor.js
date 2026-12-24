@@ -20,6 +20,9 @@ function preferredTaskIndex(tasks, index = state.selectedTask) {
 }
 
 function collectTaskForm() {
+  // The hidden basement DOM may still belong to the previous profile. Its
+  // change handler already collected edits before navigating to Settings.
+  if (state.currentView && state.currentView !== "basement") return;
   const task = selectedTask();
   if (isProfileEditingLocked() || !task || !$("taskIdInput")) return;
   collectTaskEditor(task);

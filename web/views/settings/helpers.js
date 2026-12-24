@@ -13,7 +13,7 @@ function timerRow(timer, index) {
   const checked = timer.enabled ? " checked" : "";
   const configSelect = SETTINGS_STATE.customConfig ? timerConfigSelect(timer, index)
     : `<button type="button" class="timerConfigSelect" data-timer-show-config="${index}" title="显示配置选择">
-        ${escapeHtml(timer.config || "选择配置")}
+        ${escapeHtml(timer.config ? configCaption(timer.config) : "选择配置")}
       </button>`;
   const binding = schedulerBindings[index];
   const review = !schedulerLegacy && binding?.id !== undefined;
@@ -42,6 +42,14 @@ function timerRow(timer, index) {
   </div>`;
 }
 
+function configCaption(name) {
+  return typeof profileLabel === "function" ? profileLabel(name) : name;
+}
+
+function profileOption(name, current) {
+  return `<option value="${escapeHtml(name)}"${name === current ? " selected" : ""}>${escapeHtml(configCaption(name))}</option>`;
+}
+
 function timerConfigSelect(timer, index) {
   const current = timer.config || "";
   const names = SETTINGS_STATE.configs;
@@ -49,7 +57,7 @@ function timerConfigSelect(timer, index) {
   return `<select class="timerConfigSelect" data-timer-config="${index}" aria-label="定时 ${index + 1} 配置"${schedulerBindings[index]?.id ? " disabled" : ""}>
     <option value=""${current ? "" : " selected"}>未配置</option>
     ${missing ? `<option value="${escapeHtml(current)}" selected>${escapeHtml(current)}（缺失）</option>` : ""}
-    ${names.map((name) => `<option value="${escapeHtml(name)}"${name === current ? " selected" : ""}>${escapeHtml(name)}</option>`).join("")}
+    ${names.map((name) => profileOption(name, current)).join("")}
   </select>`;
 }
 
@@ -129,12 +137,13 @@ function badgeRow(label, value) {
 }
 
 function configOptions(selectedValue) {
+  if (!state.profile) {
+    return '<option value="" selected disabled>选择配置</option>' + state.profiles.map(name => profileOption(name, "")).join("");
+  }
   const names = SETTINGS_STATE.configs.length ? SETTINGS_STATE.configs : ["Default"];
   const current = selectedValue || state.profile?.name || names[0];
-  return names.map((name) => {
-    const selected = name === current ? " selected" : "";
-    return `<option value="${escapeHtml(name)}"${selected}>${escapeHtml(name)}</option>`;
-  }).join("");
+  const missing = names.includes(current) ? "" : `<option value="${escapeHtml(current)}" selected>${escapeHtml(current)}（缺失）</option>`;
+  return missing + names.map((name) => profileOption(name, current)).join("");
 }
 
 function defaultNotificationState() {
