@@ -18,6 +18,7 @@ const $=id=>elements[id]??={hidden:true,disabled:false,dataset:{},classList:{tog
   focus(){},scrollIntoView(){},showModal(){this.open=true},close(){this.open=false},replaceChildren(){this.innerHTML=''}};
 const context=vm.createContext({assert,$,state,requests,prompts,notices,errors,sockets,timers,events,frame,AbortController,
   cloneObject:v=>JSON.parse(JSON.stringify(v)),escapeHtml:String,clearTimeout(){},
+  appUrl:require('./tests/app_url.cjs')(),
   document:{querySelector:selector=>selector.includes('runOnce')?$('once'):null,querySelectorAll:()=>[],
     addEventListener:(type,fn)=>{events[type]=fn}},
   setText:(id,text)=>$(id).textContent=text, renderSettingModeButtons(){},addLocalLog(){},collectTaskForm(){},

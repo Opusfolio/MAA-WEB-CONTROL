@@ -16,6 +16,7 @@ class FrontendGuardTest(unittest.TestCase):
         const context = vm.createContext({
           window:{confirm:message=>{ assert.match(message, /碎石/); prompts++; return accept; }},
           promptForAccess:()=>logins++,
+          appUrl:require('./tests/app_url.cjs')('/proxy/maa/'),
           fetch:async (url, init)=>{
             sent.push({url, ...init, headers:{...init.headers}});
             const status = responses.shift();
@@ -40,7 +41,7 @@ class FrontendGuardTest(unittest.TestCase):
           assert.equal(sent[2].headers['X-Example'],'test');
           assert.equal(options.headers['X-MAA-Confirmation'],undefined);
           assert.equal(sent[3].headers['X-MAA-Confirmation'],undefined);
-          assert.ok(sent.every(r=>r.url==='/api/run' && r.body===options.body));
+          assert.ok(sent.every(r=>r.url==='/proxy/maa/api/run' && r.body===options.body));
           responses.push(428,428);
           await assert.rejects(run(),/失效/);
           assert.equal(prompts,3);

@@ -103,6 +103,7 @@ class BrowserVersionTest(unittest.TestCase):
               json:async()=>result,text:async()=>JSON.stringify(result)})));
           },
           window:{confirm:()=>true}, clearTimeout, setTimeout, structuredClone,
+          appUrl:require('./tests/app_url.cjs')(),
           document:{querySelector:()=>$('label'),querySelectorAll:()=>[]},
           isSettingsEditingLocked:()=>false, renderWindowTitle(){}, setText(){}, showToast(){},
           profileLabel:()=>state.profile.display_name,

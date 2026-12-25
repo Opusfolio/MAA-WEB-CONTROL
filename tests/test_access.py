@@ -161,6 +161,7 @@ class AccessFrontendTest(unittest.TestCase):
         const context = vm.createContext({
           $, TextEncoder, setText: (id, value) => $(id).textContent = value, showError: assert.fail,
           location: { reload() { reloads++; } },
+          appUrl: require('./tests/app_url.cjs')('/maa/'),
           fetch: async (url, options) => {
             requests.push({url, ...options});
             const status = replies.shift();
@@ -187,7 +188,7 @@ class AccessFrontendTest(unittest.TestCase):
           assert.equal(reloads, 1);
           assert.deepEqual(requests.map(r => r.method), ['GET','POST','POST','GET','POST','GET']);
           for (const r of requests) {
-            assert.equal(r.url, '/api/access');
+            assert.equal(r.url, '/maa/api/access');
             assert.equal(r.mode, 'same-origin');
             assert.equal(r.redirect, 'error');
             assert.equal(r.headers.Authorization, r.method === 'POST' ? 'Bearer test-token' : undefined);
