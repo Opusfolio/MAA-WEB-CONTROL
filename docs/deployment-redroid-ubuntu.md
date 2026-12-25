@@ -74,7 +74,7 @@ pip install -e .
 | `tools_state.json` | 分身份仓库快照、干员/公招识别结果及旧版独立记录 |
 | `copilot_upload/` `copilot_cache/` | 上传的作业、神秘代码下载的作业 |
 
-先停服，再用 [离线备份工具](../README.md) 备份配置、调度、账本和通知。若还需工具历史、作业等，请另存完整数据目录。备份中可能有敏感明文，限制访问并加密。
+先停服，再用 [离线备份工具](user-guide.md#备份恢复与核心回滚) 备份配置、调度、账本和通知。若还需工具历史、作业等，请另存完整数据目录。备份中可能有敏感明文，限制访问并加密。
 
 如果要使用 official MaaCore（非 dry-run），需要把 MaaCore 的 Linux 编译
 产物（含 `libMaaCore.so`、`resource/`、`Python/`）放到独立目录，例如
