@@ -93,7 +93,7 @@ async function ensureMaaLogView() {
   if (!maaLogViewLoadPromise) {
     maaLogViewLoadPromise = new Promise((resolve) => {
       const script = document.createElement("script");
-      script.src = `/shared/logCards.js?v=${Date.now()}`;
+      script.src = appUrl(`/shared/logCards.js?v=${Date.now()}`);
       script.onload = () => resolve();
       script.onerror = () => resolve();
       document.body.appendChild(script);

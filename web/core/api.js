@@ -31,7 +31,7 @@ async function api(path, options = {}, onResponse = null) {
   const { beforeStart, ...transport } = options;
   const send = () => {
     if (start) beforeStart?.(); // Also recheck a manual plan before a 428 retry.
-    return fetch(path, { ...transport, headers, ...(start ? { redirect: "error" } : {}) }).catch(lostResponse);
+    return fetch(appUrl(path), { ...transport, headers, ...(start ? { redirect: "error" } : {}) }).catch(lostResponse);
   };
   let response = await send();
   // Challenges are bound to this exact request and are never saved with profiles.

@@ -91,9 +91,9 @@ class QueuePreviewUiTest(unittest.TestCase):
         self.assertNotIn("runButton", dialog)
         for text in ("不执行", "不保存", "不预授权", "不代替", "自动保存"):
             self.assertIn(text, dialog)
-        self.assertLess(html.index("/views/basement/queuePreview.js"), html.index("/core/boot.js"))
+        self.assertLess(html.index("views/basement/queuePreview.js"), html.index("core/boot.js"))
         self.assertIn("wireQueuePreview()", (WEB / "core/boot.js").read_text(encoding="utf-8"))
-        self.assertLess(html.index("/styles/queuePreview.css"), html.index("/styles/mobile.css"))
+        self.assertLess(html.index("styles/queuePreview.css"), html.index("styles/mobile.css"))
         css = (WEB / "styles/queuePreview.css").read_text(encoding="utf-8")
         self.assertRegex(css, r"#queuePreviewBody\s*\{[^}]*overflow:\s*auto")
         self.assertIn("100dvh", css)

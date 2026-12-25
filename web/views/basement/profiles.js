@@ -31,7 +31,8 @@ function cancelProfileTimers() {
 }
 
 function responseRevision(response) {
-  const tag = response.headers.get("ETag");
+  const raw = response.headers.get("X-Profile-ETag") || response.headers.get("ETag") || "";
+  const tag = raw.replace(/^W\//i, "");
   if (!tag || !/^"[0-9a-f]{64}"$/.test(tag)) throw new Error("未取得配置版本，请刷新后重试。未尝试无条件写入。");
   return tag;
 }

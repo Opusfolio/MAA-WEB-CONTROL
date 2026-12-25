@@ -7,7 +7,7 @@ function applyAppearance() {
   const shell = document.querySelector(".windowShell");
   if (!shell) return;
   shell.classList.toggle("customBackground",Boolean(SETTINGS_STATE.backgroundEnabled));
-  shell.style.setProperty("--custom-background",`url("/api/ui/background?v=${Number(SETTINGS_STATE.backgroundVersion || 0)}")`);
+  shell.style.setProperty("--custom-background",`url("${appUrl(`/api/ui/background?v=${Number(SETTINGS_STATE.backgroundVersion || 0)}`)}")`);
   shell.style.setProperty("--background-opacity",String(Number(SETTINGS_STATE.backgroundOpacity ?? 50)/100));
   shell.style.setProperty("--background-blur",`${Number(SETTINGS_STATE.backgroundBlur || 0)}px`);
   shell.style.setProperty("--background-size", {cover:"cover",contain:"contain",stretch:"100% 100%",tile:"auto"}[SETTINGS_STATE.backgroundFit] || "cover");

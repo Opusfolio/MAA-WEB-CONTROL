@@ -1,7 +1,7 @@
 // Only the login request carries the token. The browser supplies the HttpOnly session
 // cookie to same-origin API requests, images, downloads and WebSocket handshakes.
 function accessRequest(method, headers = {}) {
-  return fetch("/api/access", {
+  return fetch(appUrl("/api/access"), {
     method, headers, mode: "same-origin", credentials: "same-origin", cache: "no-store", redirect: "error"
   });
 }

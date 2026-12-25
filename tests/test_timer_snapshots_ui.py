@@ -87,8 +87,8 @@ class TimerSnapshotsUITest(unittest.TestCase):
         dialog = html.split('<dialog id="timerSnapshotDialog"')[1].split('</dialog>')[0]
         for text in ('只读校验', '不执行任务', '任务参数和连接', '日期、库存、班次', '全局设置', '暂停派发', '手动重新启用'):
             self.assertIn(text, dialog)
-        self.assertLess(html.index('/views/settings/timerSnapshot.js'), html.index('/views/settings/index.js'))
-        self.assertLess(html.index('/styles/timerSnapshot.css'), html.index('/styles/mobile.css'))
+        self.assertLess(html.index('views/settings/timerSnapshot.js'), html.index('views/settings/index.js'))
+        self.assertLess(html.index('styles/timerSnapshot.css'), html.index('styles/mobile.css'))
         css = (WEB / 'styles/timerSnapshot.css').read_text(encoding='utf-8')
         self.assertRegex(css, r'#timerSnapshotBody\s*\{[^}]*overflow:\s*auto')
         for text in ('100dvh', 'overflow-wrap: anywhere', 'minmax(0, 1fr)', 'flex-wrap: wrap'):

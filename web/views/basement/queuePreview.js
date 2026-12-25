@@ -25,7 +25,7 @@ function queuePreviewProfile() {
 
 async function requestQueuePreview(profile, signal) {
   // 通用 api() 会对 428 弹出执行确认并重发；只读校验不接受挑战或重定向。
-  const response = await fetch("/api/queue/preview", {
+  const response = await fetch(appUrl("/api/queue/preview"), {
     method: "POST", mode: "same-origin", redirect: "error", cache: "no-store", signal,
     headers: { "Content-Type": "application/json" }, body: JSON.stringify({ profile })
   });

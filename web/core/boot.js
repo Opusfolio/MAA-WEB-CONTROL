@@ -222,7 +222,7 @@ let eventSocket = null;
 
 function connectEvents() {
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  const socket = new WebSocket(`${protocol}//${location.host}/api/events`);
+  const socket = new WebSocket(`${protocol}//${location.host}${appUrl("/api/events")}`);
   eventSocket = socket;
   socket.onopen = () => {
     if (eventSocket !== socket || !state.eventsDisconnected) return;

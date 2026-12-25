@@ -183,7 +183,10 @@ def create_api_router(
             plan.verify(request.plan_id)
             if runner.is_running():
                 raise ImportChanged("任务运行中，请稍后再导入。")
-            response.headers["ETag"] = store.save_versioned(saved, expected=None)
+            revision = store.save_versioned(saved, expected=None)
+            response.headers["ETag"] = revision
+            response.headers["X-Profile-ETag"] = revision
+            response.headers["X-Profile-ETag"] = revision
             return {"name": saved.name, "display_name": saved.display_name}
         except ProfileConflict as exc:
             raise HTTPException(status_code=412, detail=str(exc)) from exc
@@ -440,7 +443,9 @@ def create_api_router(
             if if_match is None:
                 check_profile_binding(name)
             saved = complete_profile_tasks(profile.model_copy(update={"name": name}))
-            response.headers["ETag"] = store.save_versioned(saved, expected=if_match)
+            revision = store.save_versioned(saved, expected=if_match)
+            response.headers["ETag"] = revision
+            response.headers["X-Profile-ETag"] = revision
             response.headers["Cache-Control"] = "no-store"
             return saved
         except ProfileConflict as exc:

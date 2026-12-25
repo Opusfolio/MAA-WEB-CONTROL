@@ -1,3 +1,11 @@
+const APP_BASE = typeof location === "object" && location.pathname
+  ? (location.pathname.endsWith("/") ? location.pathname.slice(0, -1) : location.pathname.replace(/\/[^/]*$/, ""))
+  : "";
+function appUrl(path) {
+  if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//")) return path;
+  if (APP_BASE && (path === APP_BASE || path.startsWith(APP_BASE + "/"))) return path;
+  return `${APP_BASE}${path}`;
+}
 const CURRENT_VIEW_KEY = "maa-web.currentView";
 const SELECTED_TASK_KEY = "maa-web.selectedTaskByProfile";
 const SETTING_MODE_KEY = "maa-web.settingMode";

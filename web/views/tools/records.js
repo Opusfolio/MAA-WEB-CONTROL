@@ -53,7 +53,7 @@ function renderExecutionRecords() {
   }
   const progress = Object.values(data?.progress || {});
   return `<section class="toolsScroll">
-    <div class="buttonRow"><button type="button" data-record-refresh>刷新记录</button><a href="/api/logs/archive" download>下载日志包</a></div>
+    <div class="buttonRow"><button type="button" data-record-refresh>刷新记录</button><a href="${appUrl("/api/logs/archive")}" download>下载日志包</a></div>
     <p class="formNote">当前配置：${escapeHtml(state.profile?.name || "未选择")}。按游戏区服凌晨 04:00 换日；只统计已识别结算的普通作战和复刻连战，不估算未知理智。升级前没有采集的历史不会补算。</p>
     ${data ? "" : "<p>点击刷新读取后端保存的记录。</p>"}
     <h3>作战日报</h3>
