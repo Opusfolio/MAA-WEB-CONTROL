@@ -4,6 +4,14 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>MAA Web Control</title>
+    <script>
+      (function () {
+        var t = "system";
+        try { var s = JSON.parse(localStorage.getItem("maa-web.settingsState") || "{}"); if (s && s.uiTheme) t = s.uiTheme; } catch (e) {}
+        var light = t === "light" || (t === "system" && window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches);
+        document.documentElement.dataset.theme = light ? "light" : "dark";
+      })();
+    </script>
     <link rel="icon" href="newlogo.ico" />
     <link rel="stylesheet" href="styles/base.css" />
     <link rel="stylesheet" href="styles/layout.css" />

@@ -62,6 +62,7 @@
 .toolsScroll {
   min-height: 0;
   overflow: auto;
+  overscroll-behavior: contain;
   padding-top: 8px;
 }
 
@@ -291,7 +292,7 @@
   place-items: center;
   border: 1px solid var(--line);
   border-radius: 4px;
-  background: #101114;
+  background: var(--panel-2);
 }
 
 .deviceFrame {
@@ -375,8 +376,9 @@
   display: grid;
   width: 100%;
   padding: 6px 0;
+  border: 1px solid var(--line);
   border-radius: 4px;
-  background: #171717;
+  background: var(--card-bg);
   box-shadow: 0 12px 18px rgba(0, 0, 0, 0.26);
 }
 
@@ -392,8 +394,14 @@
   text-align: left;
 }
 
+.miniComboOption:hover:not(:disabled) {
+  background: var(--hover-bg);
+  color: var(--blue-fg);
+}
+
 .miniComboOption.selected {
-  background: #202024;
+  background: var(--active-bg);
+  color: var(--blue-fg);
 }
 
 .secretFront {
@@ -680,16 +688,25 @@
   font-size: var(--fs-xs);
 }
 
+#view-tools.view.active {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
 .toolsLayout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(280px, 340px);
   gap: 16px;
   height: 100%;
   min-height: 0;
+  overflow: hidden;
 }
 
 .toolsLogColumn {
+  height: 100%;
   min-height: 0;
+  overflow: hidden;
   padding: 20px 20px 20px 0;
   grid-template-rows: minmax(0, 1fr);
 }
