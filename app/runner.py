@@ -994,9 +994,10 @@ class MaaRunnerService:
             raise RuntimeError(f"MaaCore append failed: {target.type}")
         if target.type != "StartUp" and target.params.get("enable", True) is not False:
             self._appended_work = True
+        planned_rooms = None
         if self.ledger and self._profile is not None:
-            self.ledger.bind(core_id, target)
-        self.reports.bound(core_id, target)
+            planned_rooms = self.ledger.bind(core_id, target)
+        self.reports.bound(core_id, target, planned_rooms=planned_rooms)
         return core_id
 
     async def _start_and_finish(self) -> None:

@@ -318,7 +318,8 @@ function mockApi(url, request) {
     assert.equal(Object.entries(request.headers).find(([key])=>key.toLowerCase()==='if-match')?.[1],profileTag());
     const stamp='2026-12-24T00:11:00+00:00', run_id='a'.repeat(32);
     const base = {order:2,kind:'Infrast',attempt:1,status:'completed',reason:'',started_at:'2026-12-24T00:01:20Z',ended_at:stamp,
-      infrast:{plan_index:5,rooms:[{facility:'Reception',index:0,visits:2,elapsed_ms:34111,operators:1,confirms:2,issues:['staff']}],
+      infrast:{plan_index:5,planned:{Reception:['roster'],Dorm:['auto','skip']},
+        rooms:[{facility:'Reception',index:0,visits:2,elapsed_ms:34111,operators:1,confirms:2,issues:['staff'],swipes:4}],
         process:[{facility:'Reception',errors:5,recovered:5}],truncated:false}};
     const fight = {order:3,kind:'Fight',attempt:1,status:'completed',reason:'',started_at:stamp,ended_at:'2026-12-24T00:15:25Z',
       fight:{first:15,last:3,from:10,to:2,short:3,exhausted:true}};
@@ -476,6 +477,7 @@ async function exercise() {
   click('#runMonitorButton');
   await until(()=>monitor.querySelector('.monitorEvidence'));
   for(const label of ['定时 #6','已用 16 分 0 秒','派发班次 #6','保留标签 1','未见确认信号','9 分 40 秒','10 → 2 倍',
+      '计划换人 2 间，其中已进房 1 间、见确认信号 1 间','宿舍 01（自动补位）','干员列表滑动回执 4 次',
       '3 次单倍尝试未开战','1 批 · 2 场','理智 12','源石 0','固源岩 × 3','龙门币 × 144']) {
     if(!monitor.textContent.includes(label)) throw Error('Missing run evidence: '+label);
   }

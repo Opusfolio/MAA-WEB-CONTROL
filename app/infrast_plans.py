@@ -13,7 +13,7 @@ from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
 from typing import Any, Iterator
 
-from .infrast_rooms import sanitize_schedule
+from .infrast_rooms import room_intents, sanitize_schedule
 
 
 IMPORT_LIMIT = 128 * 1024
@@ -33,6 +33,7 @@ class InfrastPlan:
     drones: bool = False
     recovery: bool = False
     incomplete_day: bool = False
+    intents: tuple[tuple[str, tuple[str, ...]], ...] = field(default=(), repr=False, compare=False)
 
     @property
     def review(self) -> str:
@@ -249,7 +250,8 @@ def choose(schedule: Schedule, params: dict, now: datetime, cursors: dict) -> In
     drone, recovery = shift.get("drones", {}), shift.get("Fiammetta", {})
     return InfrastPlan(filename, index, next_index, len(plans), key, legacy, schedule.payload,
                        bool(drone.get("room") and drone.get("enable", True)),
-                       bool(recovery.get("target") and recovery.get("enable", True)), incomplete)
+                       bool(recovery.get("target") and recovery.get("enable", True)), incomplete,
+                       room_intents(shift.get('rooms', {})))
 
 
 def select_infrast_plan(source_dir: Path, params: dict[str, Any], now: datetime, cursors: dict) -> InfrastPlan:

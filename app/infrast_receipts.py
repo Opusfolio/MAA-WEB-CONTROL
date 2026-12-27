@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable
 
 from .infrast_policy import INFRAST_FACILITY_VALUES
+from .infrast_rooms import valid_intents
 
 
 _FACILITIES = frozenset(INFRAST_FACILITY_VALUES.values())
@@ -10,7 +11,9 @@ _SUBTASKS = {f'Infrast{name}Task': name for name in _FACILITIES}
 _ISSUES = {'NotEnoughStaff': 'staff', 'ProductIncorrect': 'product', 'ProductUnknown': 'product',
            'ProductChangeFail': 'product', 'CustomInfrastRoomGroupsMatchFailed': 'group'}
 _SIGNALS = {'CustomInfrastRoomOperators': 'operators', 'InfrastConfirmButton': 'confirms'}
-# Worst-case compact JSON including all process rows stays under 7 KiB per step.
+_KEPT = ('facility_empty', 'room_no_intent', 'candidates_working', 'candidates_low_mood', 'candidates_unavailable')
+_SWIPES = ('InfrastOperListSlowlySwipeToTheRight', 'InfrastOperListSwipeToTheLeft')
+# Limit both signal counts and room cardinality; a full run must still fit the archive.
 _LIMIT, _COUNT, _DAY_MS = 32, 9999, 86400000
 
 
@@ -26,15 +29,19 @@ def _room_key(d):
 
 
 def valid_infrast(data) -> bool:
-    if not (type(data) is dict and data.keys() == {'plan_index', 'rooms', 'process', 'truncated'}
+    if not (type(data) is dict and data.keys() - {'planned'} == {'plan_index', 'rooms', 'process', 'truncated'}
             and (data['plan_index'] is None or _number(data['plan_index'], 0, 2147483647))
+            and ('planned' not in data or _number(data['plan_index'], 0, 31) and valid_intents(data['planned']))
             and type(data['truncated']) is bool and type(data['rooms']) is list and len(data['rooms']) <= _LIMIT
             and type(data['process']) is list and len(data['process']) <= len(_FACILITIES) + 1
-            and (data['rooms'] or data['process'])):
+            and (data['rooms'] or data['process'] or data.get('planned'))):
         return False
     seen = set()
     for room in data['rooms']:
-        if not (type(room) is dict and room.keys() == {'facility', 'index', 'visits', 'elapsed_ms', 'operators', 'confirms', 'issues'}
+        if not (type(room) is dict and room.keys() - {'swipes', 'kept'} == {
+                    'facility', 'index', 'visits', 'elapsed_ms', 'operators', 'confirms', 'issues'}
+                and ('swipes' not in room or _number(room['swipes'], 1))
+                and ('kept' not in room or room['kept'] in _KEPT)
                 and _room_key(room) and _room_key(room) not in seen and _number(room['visits'], 1)
                 and (room['elapsed_ms'] is None or _number(room['elapsed_ms'], 1, _DAY_MS))
                 and _number(room['operators']) and _number(room['confirms']) and type(room['issues']) is list
@@ -57,13 +64,16 @@ def valid_infrast(data) -> bool:
 class InfrastReceipts:
     """One native invocation; callers gate every event through BatchReceipts."""
 
-    def __init__(self, params: dict):
+    def __init__(self, params: dict, planned: dict | None = None):
         mode = params.get('mode')
         plan = params.get('plan_index') if type(mode) is int and mode == 10000 else None
         self.data = dict(plan_index=plan if _number(plan, 0, 2147483647) else None,
                          rooms=[], process=[], truncated=False)
+        if _number(plan, 0, 31) and valid_intents(planned):
+            self.data['planned'] = {k: list(v) for k, v in planned.items()}
         self._rooms, self._process = {}, {}
         self._room = self._entered = self._previous = None
+        self._in_room = False
         self._facility = None
         self._pending_errors = 0
 
@@ -82,6 +92,7 @@ class InfrastReceipts:
         self._room = None
 
     def _enter(self, key, now):
+        self._in_room = False
         if key is None:
             self._room = None  # An invalid boundary cannot time the preceding visit.
             self._scope(None)
@@ -101,6 +112,7 @@ class InfrastReceipts:
         room['elapsed_ms'] = None
         if self._increment(room, 'visits'):
             self._room, self._entered = room, now
+            self._in_room = True
 
     def _increment(self, item, field):
         if item[field] == _COUNT:
@@ -117,7 +129,15 @@ class InfrastReceipts:
     def observe(self, msg: int, outer: dict, now: Callable[[], datetime]) -> None:
         sub = outer.get('subtask')
         facility = _SUBTASKS.get(sub) if type(sub) is str else None
-        if msg == 20000 and sub == 'ProcessTask':
+        if msg == 20002 and sub == 'ProcessTask' and self._in_room and self._room:
+            # Only completed list operations inside this visit, never generic swipes,
+            # retry limits, UI transitions or OCR results.
+            detail = outer.get('details')
+            task = detail.get('task') if type(detail) is dict else None
+            if type(task) is str and task.removeprefix('Infrast@') in _SWIPES:
+                self._room.setdefault('swipes', 0)
+                self._increment(self._room, 'swipes')
+        elif msg == 20000 and sub == 'ProcessTask':
             name = self._facility or 'unknown'
             if name not in self._process:
                 self._process[name] = dict(facility=name, errors=0, recovered=0)
@@ -125,9 +145,11 @@ class InfrastReceipts:
             if self._increment(self._process[name], 'errors'):
                 self._pending_errors += 1
         elif msg == 20001 and facility:
+            self._in_room = False
             self._scope(facility)
             self._pending_errors = 0
         elif msg in (20000, 20002) and facility and self._facility == facility:
+            self._in_room = False
             if msg == 20002 and self._pending_errors:
                 self._process[facility]['recovered'] += self._pending_errors
             self._scope(None)
@@ -140,8 +162,10 @@ class InfrastReceipts:
                 return
             if what == 'EnterFacility':
                 self._enter(key, now().astimezone(timezone.utc))
-            elif self._room and key and self._facility == key[0] and self._rooms.get(key) is self._room:
+            elif self._in_room and self._room and key and self._facility == key[0] and self._rooms.get(key) is self._room:
                 if what in _SIGNALS:
                     self._increment(self._room, _SIGNALS[what])
                 elif what in _ISSUES and _ISSUES[what] not in self._room['issues']:
                     self._room['issues'].append(_ISSUES[what])
+                elif what == 'CustomInfrastRoomKeptUnchanged' and details.get('reason') in _KEPT:
+                    self._room['kept'] = details['reason']

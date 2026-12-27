@@ -143,7 +143,8 @@ class ExecutionLedger:
         self._rotations.clear()
         self._completed_shifts.clear()
 
-    def bind(self, core_id: int, call: AppendCall) -> None:
+    def bind(self, core_id: int, call: AppendCall) -> dict[str, list[str]] | None:
+        """Bind the native task and return only the matched shift's anonymous room intents."""
         if call.type == "StartUp" and self._switch_task is not None:
             self.account_verified = False
             # No delayed receipt or pre-bound work may cross attempt boundaries.
@@ -180,9 +181,14 @@ class ExecutionLedger:
             prepared = self._prepared_plans.pop(call.task_id, None)
             if prepared:
                 filename, plan = prepared
-                if (plan.next_index is not None and call.params.get("mode") == 10000
+                if (call.params.get("mode") == 10000
                         and call.params.get("filename") == filename and call.params.get("plan_index") == plan.index):
-                    self._rotations[core_id] = plan
+                    if plan.next_index is not None:
+                        self._rotations[core_id] = plan
+                    facilities = call.params.get('facility')
+                    if isinstance(facilities, list) and call.params.get('enable', True) is not False:
+                        return {k: list(entries) for k, entries in plan.intents if k in facilities} or None
+        return None
 
     def dispatch_batch(self, *, tags: set[str] | None = None) -> None:
         """Release only the newly bound queue immediately before native start."""

@@ -295,7 +295,7 @@ class RunReports:
                               target=step.get('target'))
         self._appending = step
 
-    def bound(self, key: int, call) -> None:
+    def bound(self, key: int, call, *, planned_rooms: dict | None = None) -> None:
         if self._active:
             enabled = call.params.get('enable') is not False
             self._queue.bind(key, enabled)
@@ -308,7 +308,7 @@ class RunReports:
                     else:
                         self._pending[key] = self._appending
                         if self._appending['kind'] == call.type == 'Infrast':
-                            self._infrast[key] = InfrastReceipts(call.params)
+                            self._infrast[key] = InfrastReceipts(call.params, planned_rooms)
                         elif self._appending['kind'] == call.type == 'Fight':
                             self._fights[key] = FightAttempts(call.params)
                 else:
@@ -392,6 +392,8 @@ class RunReports:
             return  # Only persist at the usual chain boundaries.
         if msg == 10001:
             step.update(status='running', started_at=self._stamp(), reason='')
+            if key in self._infrast and 'planned' in self._infrast[key].data:
+                step['infrast'] = self._infrast[key].data
         else:
             status, reason = {10000: ('failed', 'task_error'), 10002: ('completed', ''), 10004: ('stopped', 'stopped')}[msg]
             if msg == 10002 and (step['kind'] in ('Depot', 'OperBox', 'OperProgress') or

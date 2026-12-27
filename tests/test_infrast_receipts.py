@@ -142,6 +142,35 @@ class InfrastTests(unittest.TestCase):
         self.history.finish('Failed', None)
         self.assertEqual([r['elapsed_ms'] for r in self.step()['infrast']['rooms']], [None, None])
 
+    def test_observed_list_swipes_and_last_unchanged_reason_only_in_this_visit(self):
+        self.start()
+        self.emit(10001)
+        def swipe(task='InfrastOperListSwipeToTheLeft', msg=20002):
+            self.emit(msg, subtask='ProcessTask', details={'task':task, 'result':'private'})
+        def kept(reason, index=0):
+            self.emit(20003, what='CustomInfrastRoomKeptUnchanged',
+                      details=dict(facility='Dorm', index=index, reason=reason))
+        swipe()
+        self.extra(facility='Dorm')
+        swipe(msg=20001)
+        swipe()
+        swipe('Infrast@InfrastOperListSlowlySwipeToTheRight')
+        swipe('Other@InfrastOperListSlowlySwipeToTheRight')
+        swipe('SwipeToTheRight')
+        kept('room_no_intent')
+        kept('candidates_low_mood')
+        kept('private')
+        kept('candidates_working', index=1)
+        self.emit(20002, subtask='InfrastDormTask')
+        self.emit(20001, subtask='InfrastDormTask')
+        swipe()
+        kept('facility_empty')
+        self.emit(10002)
+        raw = self.path.read_bytes()
+        self.assertNotIn(b'private', raw)
+        room, = read_run_history(raw)[0]['steps'][0]['infrast']['rooms']
+        self.assertEqual((room['swipes'], room['kept']), (2, 'candidates_low_mood'))
+
     def test_repeated_subchains_and_stopping_are_separate_boundaries(self):
         self.start()
         self.emit(10001)
@@ -175,9 +204,10 @@ class InfrastTests(unittest.TestCase):
         data = step['infrast']
         self.assertTrue(data['truncated'])
         self.assertEqual(len(data['rooms']), 32)
+        data['planned'] = {name: ['roster'] * 9 for name in INFRAST_FACILITY_VALUES.values() if name != 'AssistantChange'}
         for room in data['rooms']:
             room.update(facility='AssistantChange', visits=9999, operators=9999, confirms=9999,
-                        elapsed_ms=86400000, issues=['staff', 'product', 'group'])
+                        elapsed_ms=86400000, issues=['staff', 'product', 'group'], swipes=9999, kept='candidates_unavailable')
         data['process'] = [dict(facility=name, errors=9999, recovered=9999) for name in INFRAST_FACILITY_VALUES.values()]
         data['process'].append(dict(facility='unknown', errors=9999, recovered=0))
         doc['runs'][0]['steps'] = [step] * MAX_STEPS
@@ -186,6 +216,9 @@ class InfrastTests(unittest.TestCase):
         self.assertEqual(len(read_run_history(raw)[0]['steps']), MAX_STEPS)
         doc['runs'][0]['steps'] = [step]
         for target, field, bad in [(step, 'kind', 'Fight'), (data, 'plan_index', True), (data, 'rooms', data['rooms'] * 2),
+                                   (data, 'planned', {'Dorm': ['private']}), (data, 'planned', {'Dorm': ['auto'] * 10}),
+                                   (data, 'planned', {'AssistantChange': ['auto']}), (data, 'plan_index', None),
+                                   (room, 'kept', 'private'), (room, 'swipes', 0),
                                    (room, 'issues', ['staff', 'staff']), (room, 'operators', 10000),
                                    (data['process'][0], 'recovered', -1), (room, 'names', ['private'])]:
             with patch.dict(target, {field: bad}), self.assertRaises(ValueError):

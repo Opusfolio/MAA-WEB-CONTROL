@@ -79,6 +79,45 @@ class ShiftTests(unittest.TestCase):
         return preview_shifts(self.profile, {'task_id':self.task.id, **kwargs}, self.root,
                               self.ledger.planning_state(self.profile), self.clock, available=available)
 
+    def test_only_bound_room_intents_leave_the_selected_shift(self):
+        from app.run_reports import RunReports, read_run_history
+        rooms = {'manufacture': [{'skip': True, 'operators': ['private']}, {'autofill': True},
+                                 {'operators': ['private-group'], 'use_operator_groups': True}, {},
+                                 {'candidates': ['private']}],
+                 'training': [{'operatorsB': ['private']}], 'meeting': [{'operators': ['excluded']}]}
+        document = {'plans': [PLANS[0], {'rooms': rooms}]}
+        self.resource.write_text(json.dumps(document), encoding='utf-8')
+        call = self.arm(self.call(plan_mode='fixed', plan_index=1, facilities=['制造站', '训练室']))
+        path = self.root / 'history.json'
+        reports = RunReports(path, self.bus, now=lambda: self.clock)
+        reports.begin('1' * 32, '2' * 64, '2026-12-21', [call], source='queue', simulated=False)
+        reports.appending(call)
+        with self.ledger.infrast_dispatch(call, self.root) as target:
+            self.assertNotIn('planned', target.params)
+            self.assertEqual(json.loads(Path(target.params['filename']).read_bytes()), document)
+        self.resource.write_text(self.doc, encoding='utf-8')  # Never read the new file during review.
+        planned = self.ledger.bind(7, target)
+        reports.bound(7, target, planned_rooms=planned)
+        planned.clear()
+        self.ledger.dispatch_batch()
+        reports.dispatch()
+        self.assertNotIn('infrast', reports.latest('2' * 64)['steps'][0])
+        self.send(10001)
+        self.send(10002)
+        reports.finish('Completed', None)
+        data = read_run_history(path.read_bytes())[0]['steps'][0]['infrast']
+        self.assertEqual(data['planned'], {'Mfg':['skip', 'auto', 'group', 'keep', 'roster'], 'Training':['roster']})
+        self.assertEqual((data['plan_index'], data['rooms']), (1, []))
+        self.assertNotIn(b'private', path.read_bytes())
+        self.assertNotIn('infrast', self.ledger.snapshot(self.profile))
+
+    def test_mismatched_bind_drops_room_intents_and_rotation(self):
+        for key, changes in enumerate([{'plan_index':1}, {'filename':'other.json'}, {'mode':0}], 7):
+            with self.ledger.infrast_dispatch(self.arm(self.call()), self.root) as target:
+                target.params.update(changes)
+            self.assertIsNone(self.ledger.bind(key, target))
+            self.assertNotIn(key, self.ledger._rotations)
+
     def test_full_day_coalesces_one_shift_and_exposes_distinct_conflicts(self):
         self.assertEqual(coverage(PLANS), [
             dict(start=0, end=360, choices=[0]), dict(start=360, end=480, choices=[]),

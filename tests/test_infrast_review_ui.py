@@ -34,12 +34,34 @@ for (const term of ['累计耗时最长：制造站 01','3.4 秒','宿舍 01 · 
 assert(infrastBrief({...p, truncated:true}).includes('部分回执未计入'));
 ''')
 
+    def test_dispatch_plan_vs_distinct_rooms_not_visits_or_confirm_clicks(self):
+        self.check('''
+data.planned = {Mfg:['group', 'auto', 'skip'], Dorm:['roster','keep']};
+Object.assign(room, {swipes:4, kept:'candidates_working'});
+data.rooms[1].confirms = 0;
+const p = projectInfrast(data);
+data.planned.Mfg.length = 0;
+const html = renderInfrastReview(p);
+for (const term of ['计划换人 3 间，其中已进房 2 间、见确认信号 1 间', '计划：干员编组', '制造站 02（自动补位）',
+                    '制造站 03（跳过）', '宿舍 02（未指定换人）', '干员列表滑动回执 4 次', '曾保持原样：候选均在岗']) {
+  assert(html.includes(term), html);
+}
+assert(infrastBrief({...p,rooms:[],process:[]}).includes('计划换人 3 间，其中已进房 0 间、见确认信号 0 间'));
+assert(!renderInfrastReview({...p,rooms:[]}).includes('耗时最长'));
+for (const planned of [null, {}, [], {Dorm:[]}, {Mfg:['roster', '<img>']}, {Dorm:Array(10).fill('roster')},
+                       {constructor:['keep']}, {AssistantChange:['group']}, {Mfg:['constructor']}]) {
+  assert.equal(projectInfrast({...p,planned}), null);
+}
+assert.equal(projectInfrast({...p, plan_index:null}), null);
+''')
+
     def test_reject_unknown_values_extra_fields_duplicates_and_malformed_types(self):
         self.check('''
 const bad = [null, [], {}, {...data,raw:'private'}, {...data,plan_index:-1}, {...data,truncated:1},
   {...data,rooms:[room,room]}, {...data,process:[signal,signal]}, {...data,process:[{...signal,recovered:4}]},
   {...data,process:[{...signal,facility:'unknown'}]}, {...data,rooms:[],process:[]}];
 for (const patch of [{facility:'constructor'},{facility:'<img>'},{index:false},{visits:0},{confirms:10000},
+                     {kept:'constructor'},{kept:'<img>'},{swipes:'4'},{swipes:0},
                      {elapsed_ms:-1},{operators:1.5},{issues:['group','group']},{issues:['<script>']},{names:[]}]) {
   bad.push({...data,rooms:[{...room,...patch}]});
 }

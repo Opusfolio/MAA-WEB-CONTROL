@@ -5,8 +5,9 @@ import unicodedata
 
 
 _FACILITIES = {
-    "manufacture", "trading", "power", "control", "meeting", "hire", "dormitory",
-    "processing", "training", "recycle",
+    "manufacture": "Mfg", "trading": "Trade", "power": "Power", "control": "Control",
+    "meeting": "Reception", "hire": "Office", "dormitory": "Dorm", "processing": "Processing",
+    "training": "Training", "recycle": "Recycle",
 }
 _PRODUCTS = {
     "manufacture": {"Battle Record", "Pure Gold", "Dualchip", "Originium Shard"},
@@ -16,6 +17,29 @@ _MAX_ROOMS = 9
 _TIME = re.compile(r"(?:[01]?[0-9]|2[0-3]):[0-5][0-9]")
 _TIME_SHAPE = re.compile(r"[0-9]{1,2}:[0-9]{2}")
 _LINK_OR_PATH = re.compile(r"[/\\]|[a-zA-Z]:|\.\.|\w\.[^\W\d_]{2}|[0-9]+(?:\.[0-9]+){3}")
+
+
+def _intent(room: dict) -> str:
+    if room.get('skip'):
+        return 'skip'
+    if room.get('use_operator_groups') and room.get('operators'):
+        return 'group'
+    if any(room.get(key) for key in ('operators', 'candidates', 'operatorsA', 'operatorsB')):
+        return 'roster'
+    return 'auto' if room.get('autofill') else 'keep'
+
+
+def room_intents(rooms: dict) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """Project only staffing intent from the sanitized shift, not names or products."""
+    return tuple((_FACILITIES[k], tuple(map(_intent, entries))) for k, entries in rooms.items()
+                 if k in _FACILITIES and entries)
+
+
+def valid_intents(value) -> bool:
+    return (type(value) is dict and 1 <= len(value) <= len(_FACILITIES)
+            and all(k in _FACILITIES.values() and type(entries) is list and 1 <= len(entries) <= _MAX_ROOMS
+                    and all(v in ('skip', 'keep', 'group', 'roster', 'auto') for v in entries)
+                    for k, entries in value.items()))
 
 
 def _object(value, field: str) -> dict:
