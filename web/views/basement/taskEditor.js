@@ -80,7 +80,7 @@ function onTaskEditorChange(event) {
     files.value = Array.from(files.options).some(row => row.value === event.target.value) ? event.target.value : "";
   }
   if (event.target.hasAttribute?.("data-stock-total")) return;
-  const rerenderFields = new Set(["paramRoguelikeTheme", "paramRoguelikeStrategy", "paramReclamationTheme", "paramReclamationStrategy"]);
+  const rerenderFields = new Set(["paramReclamationTheme", "paramReclamationStrategy"]);
   if (rerenderFields.has(event.target.id)) {
     collectTaskForm();
     renderTasks();
@@ -104,7 +104,7 @@ function onTaskEditorChange(event) {
     } catch (error) {
       // 严格校验失败时撤销本次输入，不能把无效/重复目标写入自动保存队列。
       if (fight && event.target.closest('[data-drop-row], #paramSeries, #paramTimes, [name="paramStagePlan"], [data-fight-stages]')) renderEditor();
-      if (["Recruit", "Infrast", "Mall", "Award"].includes(selectedTask()?.type)) renderEditor();
+      if (["Recruit", "Infrast", "Mall", "Award", "Roguelike"].includes(selectedTask()?.type)) renderEditor();
       showError(error);
       return;
     }
@@ -118,6 +118,10 @@ function onTaskEditorChange(event) {
     }
     if (selectedTask()?.type === "Award") {
       syncAwardForm(selectedTask().params);
+      lastTaskForm = taskFormValues();
+    }
+    if (selectedTask()?.type === "Roguelike") {
+      syncRoguelikeForm(selectedTask().params, event.target);
       lastTaskForm = taskFormValues();
     }
     if (selectedTask()?.type === "Infrast") {
@@ -171,6 +175,8 @@ function onTaskEditorClick(event) {
   if (mall && selectedTask()?.type === "Mall") return editMall(mall);
   const award = event.target.closest("[data-award-action]");
   if (award && selectedTask()?.type === "Award") return editAward(award);
+  const rogue = event.target.closest("[data-rogue-action]");
+  if (rogue && selectedTask()?.type === "Roguelike") return editRoguelike(rogue);
   if (selectedTask()?.type === "Infrast") {
     const shift = event.target.closest("[data-shift-action]");
     if (shift) return editInfrastSchedule(shift);

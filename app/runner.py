@@ -471,6 +471,8 @@ class MaaRunnerService:
             validate_switch_context(None, context)
         if call.type == "StartUp":
             raise ValueError("开始唤醒必须通过配置队列执行。")
+        if call.type == "Roguelike":
+            raise ValueError("自动肉鸽须经配置队列核对主题、区服与探索次数。")
         if call.type == "Mall":
             raise ValueError("信用收支须通过配置队列校验关卡和每日限次。")
         self._approvals.check(profile, [call], confirmation or "", interactive=confirmation is not None)
@@ -590,7 +592,7 @@ class MaaRunnerService:
             if self.ledger:
                 self.ledger.begin(self._profile or profile)
             if (not any(c.params.get("enable") is not False for c in calls)
-                    and any(task.enabled and task.type in ("Fight", "Infrast", "Mall", "Award") for task in profile.tasks)):
+                    and any(task.enabled and task.type in ("Fight", "Infrast", "Mall", "Award", "Roguelike") for task in profile.tasks)):
                 run_post_action = False
                 self._stop("今日没有已启用且可执行的任务。")
                 await self._fire_run_event("stopped", "今日没有已启用且可执行的任务。")

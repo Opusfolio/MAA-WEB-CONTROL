@@ -1,0 +1,63 @@
+.wideForm.rogueForm,
+.rogueForm .rogueBody,
+.rogueForm .rogueField,
+.rogueForm .rogueOperator {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rogueForm :is(details, label) { min-width: 0; }
+.rogueForm .rogueField { gap: 4px; }
+.wideForm.rogueForm :is(input:not([type="checkbox"]), select, textarea) {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.rogueForm textarea { resize: vertical; line-height: 1.6; }
+.rogueForm details { border-top: 1px solid var(--line); }
+.rogueForm summary {
+  padding: 12px 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+.rogueForm .rogueActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.rogueForm [data-rogue-action] {
+  flex: 1;
+  min-height: 44px;
+  min-width: 44px;
+  max-width: 100%;
+  touch-action: manipulation;
+  white-space: normal;
+}
+.rogueForm .rogueOperator {
+  border-inline-start: 2px solid var(--line);
+  padding-inline-start: 10px;
+}
+.rogueForm .rogueOperator .rogueActions { justify-content: space-between; }
+.rogueForm .rogueOperator button { flex: 0 1 auto; }
+.rogueForm .rogueChecks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(122px, 100%), 1fr));
+  gap: 6px;
+}
+.rogueForm .toggleRow { min-height: 32px; white-space: normal; }
+.rogueForm .toggleRow:has(:disabled), .rogueForm .rogueNote { color: var(--muted); }
+.rogueForm :is(.rogueNote, .rogueAlert, #rogueWarning) { margin: 0; line-height: 1.55; }
+.rogueForm :is(.rogueHeading, .rogueAlert, #rogueWarning) {
+  background: var(--panel-2);
+  padding: 8px 10px;
+  border-radius: var(--radius);
+}
+.rogueForm :is(#rogueWarning, .rogueAlert) {
+  border-inline-start: 3px solid var(--warning);
+  color: var(--warning-fg);
+}
+.rogueForm #rogueWarning:empty { display: none; }

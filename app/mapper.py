@@ -16,10 +16,11 @@ from .infrast_policy import infrast_params, infrast_weekdays
 from .mall_policy import compile_mall, guard_credit_fights
 from .models import AppendCall, Profile, TaskDefinition
 from .options import (EXCLUDED_DROP_IDS, activity_medicine_days,
-                      fight_series_max, stage_availability)
+                      fight_series_max, operator_options, stage_availability)
 from .queue_rules import UNLIMITED_TASK_TIMES, game_day
 from .recruit_policy import recruit_params
 from .resource_paths import normalize_client_type, resolve_maa_root
+from .roguelike_policy import compile_roguelike
 from .inventory import CORE_UNLIMITED_TIMES
 
 
@@ -97,67 +98,6 @@ STAGE_VALUE_ALIASES = {
 }
 
 MALL_DROP_FALLBACK = "不选择"
-ROGUELIKE_THEME_VALUES = {
-    "傀影": "Phantom",
-    "水月": "Mizuki",
-    "萨米": "Sami",
-    "萨卡兹": "Sarkaz",
-    "界园": "JieGarden",
-    "黑流树海": "BlackFlow",
-}
-# MaaCore RoguelikeMode (Task/Roguelike/RoguelikeConfig.h)：2 已移除、3(Ending) 未开放，
-# is_valid_mode 只接受 0/1/4/6/7 以及主题专属的 5(萨米) / 10001(萨卡兹) / 20001(界园)。
-ROGUELIKE_STRATEGY_MODE_VALUES = {
-    "刷等级": 0,
-    "刷源石锭": 1,
-    "刷开局": 4,
-    "刷坍缩范式": 5,
-    "刷月度小队": 6,
-    "刷深入调查": 7,
-    "刷常乐节点": 20001,
-    "黑流树海刷开局": 30003,
-}
-ROGUELIKE_COLLECTIBLE_MODE = 4
-ROGUELIKE_CLP_PDS_MODE = 5
-ROGUELIKE_FAST_PASS_MODE = 10001
-ROGUELIKE_FIND_PLAYTIME_MODE = 20001
-ROGUELIKE_COMMON_MODES = {0, 1, 4, 6, 7}
-ROGUELIKE_THEME_ONLY_MODES = {
-    ROGUELIKE_CLP_PDS_MODE: "Sami",
-    ROGUELIKE_FAST_PASS_MODE: "Sarkaz",
-    ROGUELIKE_FIND_PLAYTIME_MODE: "JieGarden",
-    30001: "BlackFlow",
-    30003: "BlackFlow",
-}
-BLACKFLOW_ANIMALS = {"swaddled_cat", "swaddled_dog", "swaddled_cerberus", "swaddled_feathered_serpent"}
-BLACKFLOW_REWARDS = {
-    "unnumbered_item", "survey_advance", "space_lease", "regression_compensation",
-    "forest_ride", "nest_parasitism", "pegasus", "hippogriff", "dragon", "hydra", "bai_ze", "golden_crow",
-}
-# MaaCore RoguelikeCustomStartTaskPlugin::load_params 只认这些固定英文键。
-ROGUELIKE_COLLECTIBLE_AWARD_KEYS = {
-    "热水壶": "hot_water",
-    "热水": "hot_water",
-    "hot_water": "hot_water",
-    "护盾": "shield",
-    "盾": "shield",
-    "shield": "shield",
-    "源石锭": "ingot",
-    "ingot": "ingot",
-    "希望": "hope",
-    "hope": "hope",
-    "随机": "random",
-    "random": "random",
-    "钥匙": "key",
-    "key": "key",
-    "骰子": "dice",
-    "dice": "dice",
-    "思绪": "ideas",
-    "构想": "ideas",
-    "ideas": "ideas",
-    "入场券": "ticket",
-    "ticket": "ticket",
-}
 RECLAMATION_THEME_VALUES = {
     "沙洲遗闻": "Tales",
     "沙中之火": "Fire",
@@ -305,7 +245,16 @@ def _single_append_call(
         flags = {key: params.get(key) is True for key in ("sort_by_progress", "only_first", "count_dual_chips", "use_auto_series", "use_medicine", "use_stone", "use_expiring_medicine", "skip_during_activity", "skip_during_resource_collection")}
         params = {"targets": targets, "max_times": max_times, "update_depot": params.get("update_depot", True) is True, **flags}
     elif task.type == "Roguelike":
-        _map_roguelike(params)
+        client = normalize_client_type(client_type)
+        try:
+            params = compile_roguelike(
+                params, client=client, warn=report_stage,
+                operators=lambda: operator_options(source_dir or resolve_maa_root(), client, strict=True),
+            )
+        except ValueError as exc:
+            raise TaskMappingError(str(exc)) from exc
+        if params.get("enable") is False or params["starts_count"] == 0:
+            return None
     elif task.type == "Reclamation":
         _map_reclamation(params)
     elif task.type == "Custom":
@@ -353,8 +302,6 @@ def profile_to_append_calls(
             task.params["client_type"] = profile.adb.client_type
         if task.enabled and task.type == "Reclamation" and task.params.get("theme") in {"重启锚点", "RelaunchAnchor"} and profile.adb.client_type == "txwy":
             raise TaskMappingError("重启锚点尚未适配繁中服。")
-        if task.enabled and task.type == "Roguelike" and task.params.get("theme") in {"黑流树海", "BlackFlow"} and profile.adb.client_type not in {"Official", "Bilibili"}:
-            raise TaskMappingError("黑流树海目前仅适配官服和 B 服。")
         if task.enabled and task.type == "Infrast":
             try:
                 days = infrast_weekdays(task.params)
@@ -373,8 +320,8 @@ def profile_to_append_calls(
                 continue
             task = task.model_copy(deep=True)
             task.params = selected
-        if task.enabled and task.type == "Fight":
-            call = _single_append_call(task, availability=calendar(), report_stage=report_stage,
+        if task.enabled and task.type in ("Fight", "Roguelike"):
+            call = _single_append_call(task, availability=calendar() if task.type == "Fight" else None, report_stage=report_stage,
                                        source_dir=source_dir, client_type=client, now=now)
             if call is not None:
                 calls.append(call)
@@ -549,289 +496,6 @@ def _map_oper_progress(params: dict[str, Any]) -> None:
     enabled = params.get("enable", True)
     params.clear()
     params.update(plans=normalized, enable=enabled)
-
-
-def _map_roguelike(params: dict[str, Any]) -> None:
-    if "theme" in params:
-        theme = str(params.get("theme", ""))
-        params["theme"] = ROGUELIKE_THEME_VALUES.get(theme, theme)
-    if "difficulty" in params:
-        difficulty = params.get("difficulty")
-        params["difficulty"] = 2147483647 if str(difficulty).startswith("MAX") else _normalize_int_choice(difficulty)
-    if "mode" in params:
-        params["mode"] = _normalize_int_choice(params.get("mode"))
-    elif "strategy" in params:
-        mode = _mode_from_prefix(params.get("strategy"), ROGUELIKE_STRATEGY_MODE_VALUES)
-        if mode is not None:
-            params["mode"] = mode
-    _validate_roguelike_mode(params)
-    if params.get("theme") == "BlackFlow":
-        _map_blackflow(params)
-
-    # Squad and roles
-    if "squad" in params:
-        params["squad"] = str(params.get("squad", ""))
-    if "roles" in params:
-        params["roles"] = _normalize_roguelike_roles(params.get("roles"))
-    if "core_char" in params or "operator" in params:
-        params["core_char"] = str(params.get("core_char", params.get("operator", "")))
-    for key in ("core_char_list", "collectible_mode_core_char_list"):
-        if key in params:
-            value = params[key]
-            if value is None and key == "collectible_mode_core_char_list":
-                params.pop(key)
-                continue
-            if not isinstance(value, list) or len(value) > 3:
-                raise TaskMappingError("开局干员最多三位，必须是列表。")
-            if any(not isinstance(item, dict) or not isinstance(item.get("name"), str) for item in value):
-                raise TaskMappingError("开局干员需要中文姓名。")
-            params[key] = [{"name": item["name"].strip(), "use_support": bool(item.get("use_support", False))}
-                           for item in value if item["name"].strip()]
-            names = [item["name"] for item in params[key]]
-            if len(names) != len(set(names)):
-                raise TaskMappingError("开局干员不能重复。")
-            path = resolve_maa_root() / "resource" / "battle_data.json"
-            if path.is_file():
-                try:
-                    battle_data = json.loads(path.read_text(encoding="utf-8"))
-                except (OSError, ValueError) as exc:
-                    raise TaskMappingError("无法读取干员职业数据。") from exc
-                roles = {oper.get("name"): oper.get("profession") for oper in battle_data.get("chars", {}).values() if isinstance(oper, dict)}
-                selected_roles = [roles[name] for name in names if roles.get(name)]
-                if len(selected_roles) != len(set(selected_roles)):
-                    raise TaskMappingError("开局干员职业不能重复。")
-    if not params.get("collectible_mode_roles"):
-        params.pop("collectible_mode_roles", None)
-
-    # Run count
-    if "starts_count" in params:
-        params["starts_count"] = _int_or_default(params.get("starts_count"), 999999)
-
-    # Investment
-    if "investment_enabled" in params:
-        params["investment_enabled"] = bool(params.get("investment_enabled", True))
-    if "investments_count" in params or "invest_count" in params:
-        # MaaCore RoguelikeInvestTaskPlugin 默认 INT_MAX，0 表示「一次都不投」而不是「不限制」。
-        count = _int_or_default(params.get("investments_count", params.get("invest_count")), 0)
-        params.pop("invest_count", None)
-        if count > 0:
-            params["investments_count"] = count
-        else:
-            params.pop("investments_count", None)
-    if "investment_with_more_score" in params or "invest_with_more_score" in params:
-        params["investment_with_more_score"] = bool(
-            params.get("investment_with_more_score", params.get("invest_with_more_score", False))
-        )
-        params.pop("invest_with_more_score", None)
-    if "stop_when_investment_full" in params or "stop_when_deposit_full" in params:
-        params["stop_when_investment_full"] = bool(
-            params.get("stop_when_investment_full", params.get("stop_when_deposit_full", False))
-        )
-
-    # Stop conditions
-    if "stop_at_final_boss" in params:
-        params["stop_at_final_boss"] = bool(params.get("stop_at_final_boss", False))
-    if "stop_at_max_level" in params or "stop_when_level_max" in params:
-        params["stop_at_max_level"] = bool(
-            params.get("stop_at_max_level", params.get("stop_when_level_max", False))
-        )
-
-    # Support
-    if "use_support" in params or "use_support_unit" in params:
-        params["use_support"] = bool(params.get("use_support", params.get("use_support_unit", False)))
-    if "use_nonfriend_support" in params:
-        params["use_nonfriend_support"] = bool(params.get("use_nonfriend_support", False))
-
-    # Seed：MaaCore RoguelikeInputSeedTaskPlugin 直接把 start_with_seed 当种子字符串读，
-    # 留空即不启用；不存在 seed 这个键。
-    _map_roguelike_seed(params)
-
-    # Monthly squad
-    if "monthly_squad_auto_iterate" in params:
-        params["monthly_squad_auto_iterate"] = bool(params.get("monthly_squad_auto_iterate", True))
-    if "monthly_squad_check_comms" in params:
-        params["monthly_squad_check_comms"] = bool(params.get("monthly_squad_check_comms", True))
-
-    # Deep exploration
-    if "deep_exploration_auto_iterate" in params:
-        params["deep_exploration_auto_iterate"] = bool(params.get("deep_exploration_auto_iterate", True))
-
-    # Sami foldartal：first_floor_foldartal 是「期望的密文板名」字符串，
-    # 生活队开局密文板列表的官方键是 start_foldartal_list。
-    _map_roguelike_foldartal(params)
-
-    # Collectible mode
-    _map_roguelike_elite_two(params)
-    if params.get("start_with_elite_two") and params.get("core_char_list") and params["core_char_list"][0].get("use_support"):
-        raise TaskMappingError("第一顺位借助战不能与凹精二直升同时启用。")
-    if "collectible_mode_shopping" in params:
-        params["collectible_mode_shopping"] = bool(params.get("collectible_mode_shopping", False))
-    if "collectible_mode_squad" in params:
-        params["collectible_mode_squad"] = str(params.get("collectible_mode_squad", ""))
-        if not params["collectible_mode_squad"].strip():
-            params.pop("collectible_mode_squad")
-    if "collectible_mode_start_list" in params:
-        params["collectible_mode_start_list"] = _normalize_collectible_awards(
-            params.get("collectible_mode_start_list")
-        )
-
-    # CLP_PDS paradigms
-    if "expected_collapsal_paradigms" in params:
-        val = params.get("expected_collapsal_paradigms", "")
-        params["expected_collapsal_paradigms"] = (
-            _split_tags(val) if isinstance(val, str) else _normalize_string_list(val)
-        )
-    if "check_collapsal_paradigms" in params:
-        params["check_collapsal_paradigms"] = bool(params.get("check_collapsal_paradigms", False))
-    if "double_check_collapsal_paradigms" in params:
-        params["double_check_collapsal_paradigms"] = bool(
-            params.get("double_check_collapsal_paradigms", False)
-        )
-
-    # Foldartal toggle (independent of first_floor_foldartal)
-    if "use_foldartal" in params:
-        params["use_foldartal"] = bool(params.get("use_foldartal", False))
-
-    # JieGarden 常乐节点 target：MaaCore 只在 mode=20001 时读取，且必须是 1~3 的整数，
-    # 缺失或越界会让 verify_and_load_params 直接拒掉整个任务。
-    if params.get("mode") == ROGUELIKE_FIND_PLAYTIME_MODE:
-        target = params.get("find_playTime_target")
-        value = 1 if target in (True, None) else _int_or_default(target, 1)
-        params["find_playTime_target"] = min(3, max(1, value))
-    else:
-        params.pop("find_playTime_target", None)
-
-    # Refresh shop with dice
-    if "refresh_trader_with_dice" in params:
-        params["refresh_trader_with_dice"] = bool(params.get("refresh_trader_with_dice", False))
-
-
-def _validate_roguelike_mode(params: dict[str, Any]) -> None:
-    mode = params.get("mode")
-    if not isinstance(mode, int):
-        return
-    theme = str(params.get("theme", "Sami"))
-    if theme == "BlackFlow" and mode not in {0, 1, 30001, 30003}:
-        raise TaskMappingError("黑流树海仅支持刷等级、刷源石锭或黑流树海刷开局。")
-    if mode in ROGUELIKE_COMMON_MODES:
-        return
-    required_theme = ROGUELIKE_THEME_ONLY_MODES.get(mode)
-    if required_theme is None:
-        raise TaskMappingError(f"自动肉鸽策略 mode={mode} 不被 MaaCore 支持，请重新选择策略。")
-    if theme != required_theme:
-        raise TaskMappingError(
-            f"自动肉鸽策略 mode={mode} 仅支持 {required_theme} 主题，当前主题为 {theme or '未设置'}。"
-        )
-
-
-def _map_blackflow(params: dict[str, Any]) -> None:
-    mode = params.get("mode", 0)
-    if mode == 30001:
-        params.setdefault("blackflow_strategy", "baby_animal")
-    elif mode == 0:
-        params.setdefault("blackflow_strategy", "ending1")
-    elif mode == 1:
-        params["blackflow_strategy"] = "investment"
-    if params.get("blackflow_fast_pass") and mode in {0, 30003}:
-        prefix = "collectible_mode_" if mode == 30003 else ""
-        params[f"{prefix}squad"] = "特勤分队"
-        params[f"{prefix}roles"] = "稳扎稳打"
-        params[f"{prefix}core_char_list"] = [{"name": "机械师", "use_support": False}]
-        params.pop("blackflow_strategy", None)
-    elif mode == 0 and params.get("blackflow_strategy") not in {"ending1", "ending2", "ending3", "burn", "burn_with_investment"}:
-        raise TaskMappingError("黑流树海刷等级策略无效。")
-    if mode == 30003:
-        animals = params.get("blackflow_start_animals", [])
-        if not isinstance(animals, list) or len(animals) > 2:
-            raise TaskMappingError("开局最多携带两只动物。")
-        if any(not isinstance(value, str) or value not in BLACKFLOW_ANIMALS for value in animals):
-            raise TaskMappingError("开局动物必须是猫、犬、三头犬或羽蛇。")
-        if animals.count("swaddled_feathered_serpent") > 1:
-            raise TaskMappingError("开局最多携带一只羽蛇。")
-        params["blackflow_start_animals"] = animals
-        params["blackflow_start_rewards"] = _require_int(params.get("blackflow_start_rewards", 0), 0, 4095, "开局奖励")
-        if params.get("blackflow_start_utopia"):
-            if params.get("difficulty", -1) < 6:
-                raise TaskMappingError("凹实托邦的目标难度必须至少为 6。")
-            rewards = params.get("blackflow_start_reward_priority", [])
-            if (not isinstance(rewards, list) or not rewards
-                    or any(not isinstance(value, str) or value not in BLACKFLOW_REWARDS for value in rewards)
-                    or len(set(rewards)) != len(rewards)):
-                raise TaskMappingError("凹实托邦需要非空的奖励优先级。")
-
-
-def _normalize_roguelike_roles(value: Any) -> str:
-    """UI 展示「稳扎稳打（重装、术师、狙击）」，MaaCore OCR 只认短名「稳扎稳打」。"""
-    text = str(value or "").strip()
-    for separator in ("（", "("):
-        index = text.find(separator)
-        if index > 0:
-            return text[:index].strip()
-    return text
-
-
-def _map_roguelike_seed(params: dict[str, Any]) -> None:
-    raw = params.pop("start_with_seed", None)
-    seed = str(params.pop("seed", "") or "").strip()
-    if isinstance(raw, str) and raw.strip():
-        seed = raw.strip()
-        enabled = True
-    else:
-        enabled = bool(raw)
-    if enabled and seed:
-        params["start_with_seed"] = seed
-
-
-def _map_roguelike_foldartal(params: dict[str, Any]) -> None:
-    raw = params.pop("first_floor_foldartal", params.pop("sami_first_floor_foldartal", None))
-    name = str(params.pop("first_floor_foldartal_name", "") or "").strip()
-    if isinstance(raw, str) and raw.strip():
-        name = raw.strip()
-        enabled = True
-    else:
-        enabled = bool(raw)
-    if enabled and name and params.get("mode") == ROGUELIKE_COLLECTIBLE_MODE:
-        params["first_floor_foldartal"] = name
-
-    if "start_foldartal_list" in params or "first_floor_foldartals" in params or "sami_first_floor_foldartals" in params:
-        value = params.pop("first_floor_foldartals", None)
-        if value is None:
-            value = params.pop("sami_first_floor_foldartals", None)
-        if value is None:
-            value = params.get("start_foldartal_list")
-        items = _split_tags(value) if isinstance(value, str) else _normalize_string_list(value)
-        params.pop("start_foldartal_list", None)
-        if items:
-            params["start_foldartal_list"] = items
-
-
-def _map_roguelike_elite_two(params: dict[str, Any]) -> None:
-    """MaaCore 在 mode != 4 时收到 start_with_elite_two=true 会直接拒绝整个任务。"""
-    if "start_with_elite_two" not in params and "only_start_with_elite_two" not in params:
-        return
-    start = bool(params.pop("start_with_elite_two", False))
-    only = bool(params.pop("only_start_with_elite_two", False))
-    if params.get("mode") != ROGUELIKE_COLLECTIBLE_MODE:
-        return
-    params["start_with_elite_two"] = start
-    params["only_start_with_elite_two"] = only and start
-
-
-def _normalize_collectible_awards(value: Any) -> dict[str, bool]:
-    if isinstance(value, dict):
-        pairs = [(key, bool(flag)) for key, flag in value.items()]
-    elif isinstance(value, str):
-        pairs = [(item, True) for item in _split_tags(value)]
-    elif isinstance(value, list):
-        pairs = [(str(item), True) for item in value if str(item)]
-    else:
-        return {}
-    awards: dict[str, bool] = {}
-    for name, flag in pairs:
-        key = ROGUELIKE_COLLECTIBLE_AWARD_KEYS.get(str(name).strip())
-        if key:
-            awards[key] = flag
-    return awards
 
 
 def _map_reclamation(params: dict[str, Any]) -> None:

@@ -5,12 +5,14 @@ const MANUAL_NUMBERS = new Map([
     ["times", "作战次数", 1, 9999], ["series", "代理倍率", 0, 10],
     ["medicine", "普通药", 0, 999], ["expire_days", "临期药天数", 0, 999], ["stone", "源石", 0, 999]
   ]],
-  ["Recruit", [["expedite_times", "自动加急", 0, 999]]]
+  ["Recruit", [["expedite_times", "自动加急", 0, 999]]],
+  ["Roguelike", [["starts_count", "探索上限", 1, 9999], ["investments_count", "投资上限", 1, 9999]]]
 ]);
 const MANUAL_RESOURCES = new Set(["medicine", "expire_days", "stone"]);
 const MANUAL_SKIPS = new Map([
   ["Mall", [["skip_shopping", "自动购物"], ["skip_credit_fight", "信用作战"], ["skip_visits", "访问好友"]]],
-  ["Award", [["skip_free_gacha", "免费单抽"], ["skip_mail", "全部邮件"]]]
+  ["Award", [["skip_free_gacha", "免费单抽"], ["skip_mail", "全部邮件"]]],
+  ["Roguelike", [["skip_investment", "源石锭投资"]]]
 ]);
 const MANUAL_SCOPES = new Map([
   ["all", "全部任务按本次选择执行。"],
@@ -124,23 +126,26 @@ function manualParamsMarkup(type, override, params) {
   if (natural) fields.add("natural");
   if (type === "Fight") { fields.add("target_stock"); fields.add("drop_targets"); }
   if (Object.keys(override).some(key => !fields.has(key))) throw new Error("该任务不支持指定的临时参数。");
-  if (skips.length) {
+  const checkboxes = skips.map(([key, label]) => `<label class="manualNatural"><input type="checkbox" data-manual-field="${key}"${override[key] ? " checked" : ""}>本次跳过${label}</label>`).join("");
+  if (skips.length && !numbers.length) {
     const note = type === "Mall" ? "关闭购物仍会进入交易所。要完全跳过，请跳过整项。" : "须保留至少一项奖励，否则请跳过整项。";
     return `<details${skips.some(([key]) => override[key]) ? " open" : ""}>
       <summary>临时跳过 · <span data-manual-summary>跟随配置</span></summary>
-      ${skips.map(([key, label]) => `<label class="manualNatural"><input type="checkbox" data-manual-field="${key}"${override[key] ? " checked" : ""}>本次跳过${label}</label>`).join("")}
+      ${checkboxes}
       <p class="manualHint">未勾选的分项沿用配置。${note}</p></details>`;
   }
   if (!natural && !numbers.length) return "";
-  const open = override.natural || override.target_stock || override.drop_targets || numbers.some(([key]) => Object.hasOwn(override, key));
+  const open = override.natural || override.target_stock || override.drop_targets || override.skip_investment || numbers.some(([key]) => Object.hasOwn(override, key));
   const controls = numbers.map(([key, label, min, max]) => key === "expedite_times" ? `
     <label>${label}<select data-manual-field="expedite_times">${manualOptions([
       ["", "跟随配置"], ["0", "仅本次关闭"], [String(Number(override.expedite_times) || 1), "仅本次开启"]
     ], String(override.expedite_times ?? ""))}</select></label>` : `
     <label>${label}<input type="text" inputmode="numeric" autocomplete="off" data-manual-field="${key}"
+      ${key === "investments_count" && params?.investment_enabled !== true ? 'data-invest-off' : ''}
       placeholder="${min}–${max}" value="${escapeHtml(override[key] ?? "")}" /></label>`).join("");
   return `<details${open ? " open" : ""}>
     <summary>临时参数 · <span data-manual-summary>跟随配置</span></summary>
+    ${checkboxes}
     ${natural ? `<label class="manualNatural"><input type="checkbox" data-manual-field="natural"${override.natural ? " checked" : ""} />
       仅用自然理智</label><p class="manualHint">勾选后不使用普通药、临期药或源石，仍会消耗已有理智。</p>` : ""}
     ${controls ? `<div class="manualNumbers">${controls}</div>` : ""}
@@ -149,6 +154,7 @@ function manualParamsMarkup(type, override, params) {
       <p class="manualHint">次数、倍率和药石留空沿用配置。倍率填 0 为 AUTO（自动），1–10 为固定倍率，受区服资源限制。药剂、临期天数和源石填 0 禁用。</p>
       <p class="manualRisk">使用源石会消耗付费资源；复刻连战不受普通次数上限约束。</p>` : ""}
     ${type === "Recruit" ? `<p class="manualHint">开启需手动确认。核心不限制加急许可用量，可能超过招募次数。</p>` : ""}
+    ${type === "Roguelike" ? `<p class="manualHint">留空沿用配置。投资使用局内源石锭，非至纯源石。${params?.investment_enabled === true ? "只能收紧投资上限；跳过投资仍可能在局内购物。" : "当前未开启投资。"}</p>` : ""}
   </details>`;
 }
 
@@ -257,11 +263,12 @@ function syncManualForm(root, profile) {
     const summary = natural ? ["仅用自然理智"] : [];
     for (const [key, label] of MANUAL_SKIPS.get(row.dataset.manualType) || []) {
       field(key).disabled = !active;
-      if (field(key).checked) summary.push(label);
+      if (field(key).checked) summary.push(`跳过${label}`);
     }
     for (const [key, label, min, max] of numbers) {
       const input = field(key);
-      const ignored = natural && MANUAL_RESOURCES.has(key);
+      const ignored = (natural && MANUAL_RESOURCES.has(key)) ||
+        (key === "investments_count" && (field("skip_investment").checked || input.hasAttribute("data-invest-off")));
       input.disabled = !active || ignored;
       if (ignored || input.value === "") continue;
       const text = key === "expedite_times" ? (input.value === "0" ? "关闭" : "开启") :
@@ -295,7 +302,7 @@ function readManualForm(root) {
     if (natural) change.natural = true;
     for (const [key, label, min, max] of numbers) {
       const value = field(key).value;
-      if (value === "" || (natural && MANUAL_RESOURCES.has(key))) continue;
+      if (value === "" || (natural && MANUAL_RESOURCES.has(key)) || (key === "investments_count" && change.skip_investment)) continue;
       if (!manualInteger(value, min, max)) {
         throw new Error(`第 ${index + 1} 项的${label}须为 ${min}–${max} 的整数，留空沿用配置。`);
       }

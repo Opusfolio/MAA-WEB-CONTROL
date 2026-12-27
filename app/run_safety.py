@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING
 
 from .award_policy import award_params
 from .queue_rules import inventory_allowance
+from .resource_paths import normalize_client_type
+from .roguelike_policy import compile_roguelike
 
 if TYPE_CHECKING:
     from .models import AppendCall, Profile
@@ -34,6 +36,10 @@ def check_scheduled_profile(profile: Profile) -> None:
         # even if a conflicting core key would currently shadow the UI key.
         if task.type == "Award" and (task.params.get("free_gacha") or task.params.get("recruit")):
             raise ValueError("定时配置不能包含每日免费单抽。")
+        if task.type == "Roguelike":
+            p = compile_roguelike(task.params, client=normalize_client_type(profile.adb.client_type))
+            if p.get("enable", True) and p["starts_count"] >= 99999:
+                raise ValueError("定时肉鸽的探索次数须小于 99999，请改用有限次数。")
         if (task.type == "Recruit" and task.params.get("enable", True) is not False
                 and task.params.get("expedite", task.params.get("auto_expedited", False))):
             raise ValueError("定时配置不能包含自动加急公招，核心不限制加急许可用量。")
@@ -62,6 +68,8 @@ def risk_reasons(calls: list[AppendCall]) -> list[str]:
             award = award_params(p)
             if award.get("enable", True) and award["recruit"]:
                 draws += 1
+        elif call.type == "Roguelike" and p.get("enable", True) and p.get("starts_count", 1) >= 99999:
+            reasons.append(f"肉鸽最多开始探索 {p['starts_count']} 次，可能长时间占用设备。建议在手动队列临时限次。")
         elif call.type == "DepotMaintain" and p.get("use_stone"):
             total = inventory_allowance(p, "stone")
             if total:

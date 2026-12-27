@@ -137,7 +137,8 @@ function mockApi(url, request) {
       assert.equal(body.anchor, 'fight');
       assert.equal(body.post_action, 'none');
       assert.deepEqual(body.overrides,[{id:'fight',enabled:true,natural:true,times:7,series:3,target_stock:{30011:50}},
-        {id:'mall',enabled:true,skip_shopping:true,skip_credit_fight:true},{id:'award',enabled:true,skip_free_gacha:true}]);
+        {id:'mall',enabled:true,skip_shopping:true,skip_credit_fight:true},{id:'award',enabled:true,skip_free_gacha:true},
+        {id:'roguelike',enabled:true,starts_count:3,skip_investment:true}]);
       assert.equal(body.profile.tasks[3].enabled,false);
       assert.notEqual(body.profile.tasks[3].params.times,7);
       if (query.endsWith('/run')) {
@@ -418,6 +419,12 @@ async function exercise() {
     for (const key of i===4?['skip_shopping','skip_credit_fight']:['skip_free_gacha']) click(prefix+`[data-manual-field="${key}"]`);
   }
   if (!manual.querySelector('[data-manual-row="4"] summary').textContent.includes('自动购物')) throw Error('Manual mall summary');
+  const runRogue = '[data-manual-row="6"] ';
+  manualField(runRogue+'[data-manual-field="enabled"]','run');
+  click(runRogue+'summary');
+  manualField(runRogue+'[data-manual-field="starts_count"]','3');
+  click(runRogue+'[data-manual-field="skip_investment"]');
+  if (!manual.querySelector(runRogue+'[data-manual-field="investments_count"]').disabled) throw Error('Manual investment not suppressed');
   if (manual.querySelector('#manualBody').scrollWidth>manual.querySelector('#manualBody').clientWidth+1) issues.push('Manual skips overflow');
   await inspect('manual queue form');
   click('#manualClose');
@@ -938,6 +945,31 @@ async function exercise() {
     await inspect('award empty');
     click('#awardDailyOnly');
   } finally { window.prompt=originalPrompt; }
+  click('[data-task-select="6"]');
+  click('[data-setting-mode="general"]');
+  const rg = () => state.profile.tasks[6].params;
+  if (document.querySelector('#investment_enabled').checked || document.querySelector('#paramRoguelikeStarts').value!=='1') throw Error('Legacy roguelike defaults');
+  click('[data-rogue-action="starts-5"]');
+  click('#investment_enabled');
+  setValue(document.querySelector('#paramRoguelikeInvestCount'),'6');
+  setValue(document.querySelector('#paramRoguelikeTheme'),'黑流树海');
+  setValue(document.querySelector('#paramRoguelikeStrategy'),'黑流树海刷开局，准备奖励后停在目标局');
+  setValue(document.querySelector('#paramRoguelikeDifficulty'),'6');
+  await inspect('rogue general');
+  click('[data-setting-mode="advanced"]');
+  if (rg().mode!==30003 || rg().starts_count!==5 || !rg().investment_enabled || rg().investments_count!==6) throw Error('Roguelike settings lost');
+  if (!document.querySelector('#blackflowReward6').disabled) throw Error('Serpent requirement missing');
+  setValue(document.querySelector('#blackflowAnimal0'),'swaddled_feathered_serpent');
+  click('#blackflowReward6');
+  click('#blackflow_start_utopia');
+  if (!rg().blackflow_start_utopia || rg().blackflow_start_rewards!==64 || rg().blackflow_start_reward_priority.length!==12) throw Error('Utopia setup');
+  await inspect('rogue blackflow utopia');
+  click('#blackflow_fast_pass');
+  click('[data-rogue-action="priority"]');
+  click('[data-setting-mode="general"]');
+  setValue(document.querySelector('#paramRoguelikeTheme'),'萨米');
+  if (rg().mode!==0 || !rg().blackflow_fast_pass || rg().blackflow_start_rewards!==64) throw Error('Lost dormant blackflow settings');
+  await inspect('rogue reset strategy');
   cancelProfileTimers();
   if (profileSession.pending) await profileSession.pending;
   state.profile=JSON.parse(beforeSwitch);

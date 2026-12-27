@@ -724,12 +724,12 @@ class TaskMapperTest(unittest.TestCase):
         enabled = TaskDefinition(
             id="rg",
             type="Roguelike",
-            params={"theme": "萨卡兹", "start_with_seed": True, "seed": "abc123"},
+            params={"theme": "萨卡兹", "mode": 1, "squad": "后勤分队", "start_with_seed": True, "seed": "abc123"},
         )
         disabled = TaskDefinition(
             id="rg",
             type="Roguelike",
-            params={"theme": "萨卡兹", "start_with_seed": False, "seed": "abc123"},
+            params={"theme": "萨卡兹", "mode": 1, "squad": "后勤分队", "start_with_seed": False, "seed": "abc123"},
         )
 
         call_enabled = task_to_append_call(enabled)

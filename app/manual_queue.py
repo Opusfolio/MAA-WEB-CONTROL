@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 
 from .fight_targets import valid_targets
+from .roguelike_policy import investment_limit
 from .schedule_snapshots import snapshot_identity_changed, validate_candidate
 from .startup_policy import validate_switch
 
@@ -24,17 +25,20 @@ _SKIPS = {
     "Mall": {"skip_shopping": ("自动购物", ("shopping",)), "skip_credit_fight": ("信用作战", ("credit_fight",)),
              "skip_visits": ("访问好友", ("visit_friends",))},
     "Award": {"skip_free_gacha": ("免费单抽", ("recruit", "free_gacha")), "skip_mail": ("全部邮件", ("mail",))},
+    "Roguelike": {"skip_investment": ("源石锭投资", ("investment_enabled",))},
 }
 _FIELDS = {
     **{kind: set(options) for kind, options in _SKIPS.items()},
     "Fight": {"times", "series", "medicine", "stone", "expire_days", "natural", "drop_targets", "target_stock"},
     "DepotMaintain": {"natural"},
     "Recruit": {"expedite_times"},
+    "Roguelike": {"starts_count", "investments_count", *_SKIPS["Roguelike"]},
 }
 _LIMITS = {
     "times": (1, 9999, "作战次数"), "series": (0, 10, "代理倍率"),
     "medicine": (0, 999, "理智药数量"), "stone": (0, 999, "源石数量"),
     "expire_days": (0, 999, "临期药天数"), "expedite_times": (0, 999, "加急次数"),
+    "starts_count": (1, 9999, "探索次数"), "investments_count": (1, 9999, "源石锭投资次数"),
 }
 
 
@@ -52,7 +56,7 @@ def _validated_edits(overrides: list[dict], tasks: dict[str, dict]) -> dict[str,
             raise ManualQueueError("任务含有不支持的本次调整字段。")
         for flag in _SKIPS.get(tasks[key]["type"], {}):
             if flag in edit and edit[flag] is not True:
-                raise ManualQueueError("信用及奖励分项只能临时跳过，未勾选请沿用配置。")
+                raise ManualQueueError("分项只能临时跳过，未勾选请沿用配置。")
         for flag in ("enabled", "natural"):
             if flag in edit and type(edit[flag]) is not bool:
                 raise ManualQueueError("临时勾选和仅用自然理智必须为布尔值。")
@@ -61,6 +65,8 @@ def _validated_edits(overrides: list[dict], tasks: dict[str, dict]) -> dict[str,
                 raise ManualQueueError(f"{label}须为 {low}–{high} 的整数。")
         if edit.get("natural") and {"medicine", "stone", "expire_days"}.intersection(edit):
             raise ManualQueueError("仅用自然理智不能同时设置理智药、临期药或源石。")
+        if edit.get("skip_investment") and "investments_count" in edit:
+            raise ManualQueueError("跳过投资时不能同时设置投资次数。")
         if "drop_targets" in edit and "target_stock" in edit:
             raise ManualQueueError("本次掉落与目标库存不能同时设置。")
         for field in ("drop_targets", "target_stock"):
@@ -113,6 +119,21 @@ def _parameters(task: dict, edit: dict, notes: list[str]) -> None:
         if edit.get(field):
             params.update(dict.fromkeys(keys, False))
             notes.append(f"本次跳过{label}")
+    if "starts_count" in edit:
+        params["starts_count"] = edit["starts_count"]
+        notes.append(f"探索上限 {edit['starts_count']} 次")
+    if edit.get("skip_investment") and params.get("blackflow_strategy") == "burn_with_investment":
+        params["blackflow_strategy"] = "burn"
+        notes.append("刷分路线改为不投资")
+    if "investments_count" in edit:
+        try:
+            maximum = investment_limit(params)
+        except ValueError as exc:
+            raise ManualQueueError(str(exc)) from exc
+        if params.get("investment_enabled") is not True or maximum and edit["investments_count"] > maximum:
+            raise ManualQueueError("投资次数只能收紧已开启的源石锭投资上限。")
+        params["investments_count"] = edit["investments_count"]
+        notes.append(f"源石锭投资上限 {edit['investments_count']} 次")
     if "times" in edit:
         params.update(has_times_limited=True, times=edit["times"])
         notes.append(f"指定作战 {edit['times']} 次")

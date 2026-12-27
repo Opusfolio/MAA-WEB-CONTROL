@@ -396,7 +396,7 @@ function collectParams(type, previous) {
   if (type === "Infrast") return collectInfrastParams(previous);
   if (type === "Mall") return collectMallParams(previous);
   if (type === "Award") return collectAwardParams(previous);
-  if (type === "Roguelike") return collectRoguelikeParams();
+  if (type === "Roguelike") return collectRoguelikeParams(previous);
   if (type === "Reclamation") return collectReclamationParams();
   if (type === "SwitchTheme") return { themes: valueOf("paramSwitchThemeNames", "").split(/\r?\n/).map((name) => name.trim()).filter(Boolean) };
   if (type === "OperProgress") return collectOperProgressParams();

@@ -128,21 +128,27 @@ def _build_client_options(source: Path, client_type: str, *, now_utc: datetime |
         "roguelike": {"operators": _load_roguelike_operators(source)},
         "infrast": {"custom_files": _load_custom_infrast_files(source)},
         "mall": {"operators": list(MALL_OPERATORS.get(client_type, ()))},
-        "operators": _load_operator_options(source, resource_client),
+        "operators": operator_options(source, resource_client),
         "recruit": {"tags": recruit_tags(source, resource_client)},
         "fight": {"series_max": fight_series_max(source, resource_client)},
         "tools": {"mini_games": _load_mini_games(source, resource_client, now_utc)},
     }
 
 
-def _load_operator_options(source: Path, client_type: str) -> list[dict[str, Any]]:
-    data = _read_json(source / "resource" / "battle_data.json") or {}
+def operator_options(source: Path, client_type: str, *, strict: bool = False) -> list[dict[str, Any]]:
+    path = source / "resource" / "battle_data.json"
+    data = _read_json(path)
+    if not isinstance(data, dict) or not isinstance(data.get("chars"), dict):
+        if strict and path.exists():
+            raise ValueError("无法读取干员职业数据，请检查当前核心的资源目录。")
+        return []
     suffix = {"YoStarEN": "en", "YoStarJP": "jp", "YoStarKR": "kr", "txwy": "tw"}.get(client_type)
     roles = {"CASTER": "Caster", "MEDIC": "Medic", "PIONEER": "Pioneer", "SNIPER": "Sniper",
              "SPECIAL": "Special", "SUPPORT": "Support", "TANK": "Tank", "WARRIOR": "Warrior"}
     result = []
     for item in data.get("chars", {}).values():
-        if not isinstance(item, dict) or not item.get("name") or (suffix and item.get(f"name_{suffix}_unavailable")):
+        if (not isinstance(item, dict) or not isinstance(item.get("name"), str) or not item["name"]
+                or not isinstance(item.get("profession"), str) or (suffix and item.get(f"name_{suffix}_unavailable"))):
             continue
         role = roles.get(item.get("profession"))
         if role:

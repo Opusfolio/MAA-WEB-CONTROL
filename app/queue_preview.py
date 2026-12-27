@@ -15,6 +15,7 @@ from .queue_rules import (
     UNLIMITED_TASK_TIMES, checked_count, game_day, inventory_allowance, mall_params, selected_plan, userdata_due,
 )
 from .resource_paths import normalize_client_type
+from .roguelike_policy import describe_roguelike
 from .run_safety import check_scheduled_profile, risk_reasons
 from .startup_policy import allow_post_action, switching
 
@@ -226,7 +227,10 @@ def _describe(call: AppendCall, state: dict, day: str, root: Path, now: datetime
         if p.get("startup_retry_command_a") or p.get("startup_retry_command_b"):
             parts.append("重试时可能执行宿主机命令")
         return "ready", " · ".join(parts)
-    if kind in {"Custom", "Copilot", "SSSCopilot", "Roguelike", "Reclamation"}:
+    if kind == "Roguelike":
+        budget["unknown"] = True
+        return "conditional", describe_roguelike(p, warnings)
+    if kind in {"Custom", "Copilot", "SSSCopilot", "Reclamation"}:
         budget["unknown"] = True
         return "conditional", "消耗由任务脚本或局内情况决定，未计入固定预算"
     return "ready", {"Depot": "识别仓库", "OperBox": "识别干员", "CloseDown": "关闭游戏"}.get(kind, "按所选参数执行")
@@ -265,6 +269,8 @@ def queue_preview(profile: Profile, calls: list[AppendCall], *, state: dict, sou
         if not matching:
             if goal:
                 why = goal.describe()
+            elif task.type == "Roguelike":
+                why = "任务内开关关闭" if task.params.get("enable") is False else "指定探索次数为 0"
             elif task.type == "Fight" and task.params.get("times") in (0, "0") and fight_limit(task.params, UNLIMITED_TASK_TIMES) == 0:
                 why = "指定作战次数为 0"
             rows.append(dict(id=task.id, name=task.name or task.type, type=task.type, status="skipped", detail=why))
@@ -284,6 +290,8 @@ def queue_preview(profile: Profile, calls: list[AppendCall], *, state: dict, sou
     if len(shops) > 1:
         warnings.append("多项信用任务共用同一身份的当日回执；只有设为每日一次的动作会跳过，购物不受日限保护。")
     action = post_action.type
+    if not any(row["status"] != "skipped" for row in rows) and any(row["type"] == "Roguelike" for row in rows):
+        action = "none"
     if switching(calls):
         warnings.append("只检查本次换号唤醒链的回执，不验证游戏内实际账号。请确认登录名片段唯一。")
         if (not any(row["type"] != "StartUp" and row["status"] != "skipped" for row in rows)

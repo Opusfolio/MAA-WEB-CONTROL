@@ -90,6 +90,53 @@ def _extract_card_text(card) -> str:
 
 
 class RunnerStateTest(unittest.IsolatedAsyncioTestCase):
+    async def test_rogue_zero_skips_and_large_counts_require_direct_approval(self):
+        from app.run_safety import ConfirmationRequired, check_scheduled_profile
+        adapter, commands = FakeRunnerAdapter(), AsyncMock()
+        runner = MaaRunnerService(adapter, EventBus(), command_runner=commands)
+        profile = Profile(name="daily", tasks=[TaskDefinition(id="r", type="Roguelike", params={"starts_count": 0})])
+        runner.set_post_action(PostAction(type="run_command", command="must-not-run"))
+        preview = runner.preview(profile)
+        self.assertEqual(preview["rows"][0]["status"], "skipped")
+        self.assertEqual(preview["post_action"], "无")
+        await runner.run(profile)
+        self.assertEqual((await runner.wait_for_completion()).state, "Stopped")
+        commands.assert_not_awaited()
+        profile.tasks[0].params = {"starts_count": "99999", "investment_enabled": True, "invest_count": 5}
+        with self.assertRaisesRegex(ValueError, "定时"):
+            check_scheduled_profile(profile)
+        with self.assertRaisesRegex(ValueError, "手动"):
+            await runner.run(profile)
+        with self.assertRaises(ConfirmationRequired) as approval:
+            await runner.run(profile, confirmation="")
+        self.assertIn("投资上限 5 次", runner.preview(profile)["rows"][0]["detail"])
+        profile.tasks[0].params["starts_count"] = 100000
+        with self.assertRaises(ConfirmationRequired):
+            await runner.run(profile, confirmation=approval.exception.token)
+        self.assertEqual((adapter.connect_calls, adapter.start_calls, adapter.appended), (0, 0, []))
+
+    async def test_rogue_roles_come_from_current_adapter_and_not_profile_params(self):
+        adapter = FakeRunnerAdapter()
+        runner = MaaRunnerService(adapter, EventBus())
+        profile = Profile(name='daily', tasks=[TaskDefinition(id='r', type='Roguelike', params={
+            'core_char_list':[{'name':'A'}, {'name':'B'}], 'source_dir':'unused', 'private':'unused'})])
+        with tempfile.TemporaryDirectory() as folder:
+            adapter._core_dir = folder
+            resource = Path(folder) / 'resource'
+            resource.mkdir()
+            path = resource / 'battle_data.json'
+            path.write_text('{"chars":{"x":{"name":"A","profession":"MEDIC"},"y":{"name":"B","profession":"MEDIC"}}}')
+            with self.assertRaisesRegex(ValueError, '职业'):
+                runner.preview(profile)
+            path.write_text('broken')
+            with self.assertRaisesRegex(ValueError, '职业'):
+                await runner.run(profile)
+            self.assertEqual(adapter.connect_calls, 0)
+            path.write_text('{"chars":{"x":{"name":"A","profession":"MEDIC"},"y":{"name":"B","profession":"TANK"}}}')
+            await runner.run(profile)
+            self.assertEqual((await runner.wait_for_completion()).state, 'Completed')
+            self.assertNotIn('unused', str(adapter.appended))
+
     async def test_stop_interrupts_recovery_delay_without_another_command_or_connect(self):
         adapter = SequenceStatusAdapter(["Failed", "Completed"])
         commands = AsyncMock()
