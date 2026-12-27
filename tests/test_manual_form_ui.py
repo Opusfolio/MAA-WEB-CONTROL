@@ -57,7 +57,7 @@ function build(draft=initial, source=profile) {
   const rows = Array.from(markup.matchAll(/<section\b([^>]*)>([\s\S]*?)<\/section>/g), ([,attrs,text], index) => {
     assert.equal(attr(attrs,'data-manual-row'),String(index));
     const fields = controls(text);
-    for (const key of ['data-manual-status','data-manual-summary','data-manual-series-advice'])
+    for (const key of ['data-manual-status','data-manual-summary','data-manual-series-advice','data-budget-apply','data-budget-hint'])
       if (text.includes(key)) fields.set(`[${key}]`,{});
     return { dataset:{manualRow:String(index),manualId:attr(attrs,'data-manual-id'),manualType:attr(attrs,'data-manual-type'),
                        manualSaved:attr(attrs,'data-manual-saved')},
@@ -79,6 +79,48 @@ class ManualFormUiTest(unittest.TestCase):
         result = subprocess.run(["node", "-e", HARNESS, *scripts], cwd=ROOT, input=FORM + source,
                                 encoding="utf-8", capture_output=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_manual_budget_is_local_explicit_and_never_increases_an_existing_cap(self):
+        self.check_js(r"""
+            const source = {tasks:[{id:'a',type:'Fight',params:{stage:'1-7',series:0,medicine:4}}]};
+            const originalSource = JSON.stringify(source), form = build(initial, source);
+            const row = manualSelection(form).rows[0];
+            const field = row.field, button = row.row.querySelector('[data-budget-apply]');
+            field('available').value='15'; field('cost').value='6';
+            syncManualForm(form,source);
+            assert.match(button.textContent,/仅用自然理智，设为 2 次/);
+            assert.deepEqual(readManualForm(form),initial);
+            field('stone').value='2';
+            assert.ok(applyManualBudget(row,source));
+            assert.equal(JSON.stringify(source),originalSource);
+            assert.deepEqual(readManualForm(form).overrides,[{id:'a',natural:true,times:2}]);
+            field('available').value='90';
+            assert.equal(manualBudget(row,source).count,2);
+            field('times').value=''; Object.assign(source.tasks[0].params,{times:7,series:3});
+            assert.equal(manualBudget(row,source).count,6);
+            field('available').value='15'; assert.match(manualBudget(row,source).hint,/AUTO/);
+            assert.ok(!applyManualBudget(row,source));
+            field('available').value='3'; assert.match(manualBudget(row,source).hint,/跳过/);
+            assert.equal(field('times').value,'');
+        """)
+
+    def test_manual_budget_rejects_uncertain_stages_bad_numbers_and_unselected_tasks(self):
+        self.check_js(r"""
+            const params={stage:'1-7'}, source={tasks:[{id:'a',type:'Fight',params}]};
+            const form=build(initial,source), row=manualSelection(form).rows[0];
+            row.field('available').value='60'; row.field('cost').value='6';
+            for(const change of [{weekly_schedule:true},{stage:''},{stage:'SSReopen-XX'},{series:-1},
+              {stage_plan:['1-7','2-1']},{custom_annihilation:true},{times:0},{times:true}]) {
+              source.tasks[0].params={...params,...change}; assert.ok(!applyManualBudget(row,source));
+            }
+            source.tasks[0].params=params;
+            for(const bad of ['-1','1e3','4.3','0',' 1','10000']) {
+              row.field('cost').value=bad; assert.ok(!applyManualBudget(row,source));
+            }
+            row.field('cost').value='6'; row.field('enabled').value='skip'; syncManualForm(form,source);
+            assert.ok(!applyManualBudget(manualSelection(form).rows[0],source));
+            assert.deepEqual(readManualForm(form).overrides,[{id:'a',enabled:false}]);
+        """)
 
     def test_default_form_in_profile_order_and_independent_roots(self):
         self.check_js(r"""

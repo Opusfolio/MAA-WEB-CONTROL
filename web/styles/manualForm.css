@@ -49,6 +49,8 @@
   margin: 8px 0;
 }
 #manualForm .manualRisk { color: var(--warning-fg); font-size: var(--fs); }
+#manualForm .manualBudget { border-block: 1px solid var(--card-line); padding: 4px 0; }
+#manualForm .manualBudget button { max-width: 100%; white-space: normal; margin-bottom: 6px; }
 #manualForm .manualDrops { margin-top: 10px; }
 #manualForm .manualDrops label:not([hidden]) { display: grid; gap: 4px; margin-top: 6px; }
 #manualForm .manualDrops [hidden] { display: none; }

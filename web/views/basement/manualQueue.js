@@ -288,12 +288,16 @@ function wireManualQueue() {
   };
   for (const type of ["input", "change"]) form.addEventListener(type, changed);
   form.addEventListener("click", event => {
-    const button = event.target.closest("[data-manual-series]");
-    if (!button || !manualPanel || manualPanel.saving || typeof editFightSeries !== "function") return;
+    const button = event.target.closest("[data-manual-series], [data-budget-apply]");
+    if (!button || button.disabled || !manualPanel || manualPanel.saving) return;
     const row = button.closest("[data-manual-row]");
     const item = manualSelection(form).rows.find(entry => entry.row === row);
+    if (Object.hasOwn(button.dataset, "budgetApply")) {
+      if (item && applyManualBudget(item, manualPanel.profile)) changed();
+      return;
+    }
     const context = manualSeriesContext(item, manualPanel.profile);
-    if (context && editFightSeries(button, context)) changed();
+    if (context && typeof editFightSeries === "function" && editFightSeries(button, context)) changed();
   });
   $("manualPreview").addEventListener("click", previewManual);
   $("manualStart").addEventListener("click", startManual);

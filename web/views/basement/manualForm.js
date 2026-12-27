@@ -150,6 +150,15 @@ function manualParamsMarkup(type, override, params) {
       仅用自然理智</label><p class="manualHint">勾选后不使用普通药、临期药或源石，仍会消耗已有理智。</p>` : ""}
     ${controls ? `<div class="manualNumbers">${controls}</div>` : ""}
     ${type === "Fight" ? `<div data-manual-series-advice></div>
+      <details class="manualBudget"><summary>按可用理智收紧次数</summary>
+        <p class="manualHint">仅估算这一项。请扣除前序任务消耗，按实际关卡填写；不读取游戏，不计恢复。应用后仅用自然理智，仍需校验本次。</p>
+        <div class="manualNumbers">
+          <label>可用理智<input type="text" inputmode="numeric" autocomplete="off" data-manual-field="available" placeholder="如 15"></label>
+          <label>单场理智<input type="text" inputmode="numeric" autocomplete="off" data-manual-field="cost" placeholder="如 6"></label>
+        </div>
+        <p class="manualHint" data-budget-hint role="status"></p>
+        <button type="button" data-budget-apply disabled>应用到本次</button>
+      </details>
       ${manualDropControls(params, override)}
       <p class="manualHint">次数、倍率和药石留空沿用配置。倍率填 0 为 AUTO（自动），1–10 为固定倍率，受区服资源限制。药剂、临期天数和源石填 0 禁用。</p>
       <p class="manualRisk">使用源石会消耗付费资源；复刻连战不受普通次数上限约束。</p>` : ""}
@@ -249,6 +258,50 @@ function manualSeriesContext(item, profile) {
   return { params, field: item.field };
 }
 
+// The two readings never become overrides. Preserve the user's multiplier and
+// any stricter count, including an already applied temporary cap.
+function manualBudget(item, profile) {
+  const context = manualSeriesContext(item, profile);
+  if (!context) return { hint: item.active ? "请先核对次数和倍率。" : "未选择本项。" };
+  const { params: p, field } = context;
+  const stage = Array.isArray(p.stage_plan) ? p.stage_plan[0] : p.stage;
+  if (p.weekly_schedule || p.custom_annihilation || (Array.isArray(p.stage_plan) && p.stage_plan.length !== 1) ||
+      typeof stage !== "string" || !stage.trim() || /^(SSReopen|CurrentStage|LastStage)/i.test(stage.trim())) {
+    return { hint: "仅适用于指定单一普通关卡，不适用于当前关卡、候选、周计划或复刻连战。" };
+  }
+  const series = p.series ?? 0;
+  if (!Number.isInteger(series) || series < 0 || series > 10) return { hint: "请先指定 AUTO 或固定倍率。" };
+  const available = field("available").value, cost = field("cost").value;
+  if (!manualInteger(available, 0, 9999) || !manualInteger(cost, 1, 9999)) {
+    return { hint: "输入可用理智（0–9999）和单场理智（1–9999）。" };
+  }
+  const limit = p.has_times_limited === false || (!Object.hasOwn(p, "times") && p.has_times_limited === undefined)
+    ? 9999 : p.times;
+  if (!Number.isSafeInteger(limit) || limit < 1) return { hint: "请先核对原次数限制。" };
+  const cap = Math.min(limit, Math.floor(Number(available) / Number(cost)));
+  const count = cap - cap % (series || 1);
+  if (!count) return { hint: !cap ? "不足一场，建议本次跳过作战。" : "不足一个固定倍率整轮，可改用 AUTO 再估算。" };
+  return { count, hint: `${stage} · 按本次上限和倍率估算 ${count} 场，需 ${count * cost} 理智，余 ${available - count * cost}。` };
+}
+
+function syncManualBudget(item, profile) {
+  const button = item.row.querySelector("[data-budget-apply]");
+  if (!button) return;
+  const { count, hint } = manualBudget(item, profile);
+  for (const key of ["available", "cost"]) item.field(key).disabled = !item.active;
+  item.row.querySelector("[data-budget-hint]").textContent = hint;
+  button.disabled = !count;
+  button.textContent = count ? `仅用自然理智，设为 ${count} 次` : "应用到本次";
+}
+
+function applyManualBudget(item, profile) {
+  const { count } = manualBudget(item, profile);
+  if (!count || item.field("times").disabled || item.field("natural").disabled) return false;
+  item.field("times").value = String(count);
+  item.field("natural").checked = true;
+  return true;
+}
+
 function syncManualForm(root, profile) {
   const { rows, scope } = manualSelection(root);
   root.querySelector("#manualAnchor").disabled = scope === "all";
@@ -275,7 +328,10 @@ function syncManualForm(root, profile) {
         key === "series" && input.value === "0" ? "AUTO" : input.value;
       summary.push(`${label} ${manualInteger(input.value, min, max) ? text : "待修正"}`);
     }
-    if (row.dataset.manualType === "Fight") syncManualDrops(item, summary);
+    if (row.dataset.manualType === "Fight") {
+      syncManualDrops(item, summary);
+      syncManualBudget(item, profile);
+    }
     const hint = row.querySelector("[data-manual-summary]");
     if (hint) hint.textContent = summary.join(" · ") || "跟随配置";
     const advice = row.querySelector("[data-manual-series-advice]");
