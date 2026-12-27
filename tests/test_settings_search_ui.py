@@ -1,0 +1,178 @@
+"""Isolated settings search tests: classic scripts, synthetic state and DOM only."""
+import subprocess
+import unittest
+from pathlib import Path
+
+
+SETTINGS = Path(__file__).resolve().parents[1] / 'web' / 'views' / 'settings'
+BOOT = r'''
+const vm = require('node:vm');
+const fs = require('node:fs');
+const context = vm.createContext({assert: require('node:assert/strict')});
+function run(code) { return vm.runInContext(code, context); }
+function load(name) { run(fs.readFileSync(name + '.js', 'utf8')); }
+run(`
+  const window = globalThis;
+  const state = {currentView:'settings', profiles:[]};
+  const MaaStorage = {readObject: () => null};
+  const escapeHtml = String, appUrl = String;
+  const profileSession = {labelDraft:'private-draft', conflict:true};
+  const schedulerBindings = [], schedulerLegacy = true, schedulerValidationMessage = '';
+  const schedulerHistory = [], schedulerHistoryError = '';
+  const schedulerEditingBlocked = () => false, timerWeekdays = t => t.weekdays;
+`);
+load('state'); load('helpers'); load('search');
+'''
+
+DOM = r'''
+class Node {
+  constructor() {
+    this.children = []; this.events = {}; this.parts = {}; this.value = ''; this.isConnected = true;
+  }
+  addEventListener(type, fn) { this.events[type] = fn; }
+  emit(type, props = {}) {
+    this.events[type]({target:this, preventDefault(){}, stopPropagation(){}, ...props});
+  }
+  setAttribute(k,v) { this[k] = v; }
+  removeAttribute(k) { delete this[k]; }
+  querySelector(key) { return this.parts[key]; }
+  append(node) { this.children.push(node); }
+  replaceChildren() { this.children = []; }
+  focus() { document.activeElement = this; }
+  scrollIntoView(opts) { this.scrolled = opts.block; }
+  matches(selector) { assert.equal(selector, ':disabled'); return this.disabled; }
+  getClientRects() { return this.hidden ? [] : [{}]; }
+  showModal() { this.open = true; }
+  close() { this.open = false; }
+  remove() { this.isConnected = false; }
+  set innerHTML(template) {
+    assert.equal(this.id, 'settingsSearchDialog');
+    assert(!template.includes('private'));
+    for (const key of ['input','button','[role=listbox]','[role=status]']) this.parts[key] = new Node();
+  }
+}
+const root = new Node(), opener = new Node(), fold = new Node(), head = new Node(), body = new Node();
+const field = new Node(), icon = new Node();
+root.parts['[data-settings-search]'] = opener;
+root.contains = e => e === opener;
+root.parts['[data-settings-section="connection"]'] = fold;
+fold.parts['.settingsFoldHead'] = head; fold.parts['.settingsFoldBody'] = body;
+head.parts.span = icon;
+body.parts['[data-settings-field="adbPath"]'] = field;
+body.hidden = true; SETTINGS_STATE.expanded.connection = false;
+field.value = 'private-edit';
+let nav = 0, suppress = 0;
+function syncSettingsNavActive() { nav++; }
+function suppressSettingsScroll(ms) { suppress = ms; }
+const $ = id => id === 'settingsViewRoot' ? root : null;
+const document = {
+  body:new Node(), activeElement:opener, createElement:() => new Node(),
+  querySelector:selector => document.body.children.find(d => d.open)
+};
+function openSearch() {
+  openSettingsSearch();
+  const dialog = document.body.children.at(-1);
+  const input = dialog.parts.input;
+  assert.equal(document.activeElement, input);
+  return {
+    dialog, input, list:dialog.parts['[role=listbox]'], status:dialog.parts['[role=status]'],
+    type(value) { input.value = value; input.emit('input'); },
+    key(key, props) { dialog.emit('keydown', {key, target:input, ...props}); }
+  };
+}
+'''
+
+
+class SettingsSearchTests(unittest.TestCase):
+    def node(self, code):
+        result = subprocess.run(['node', '-'], cwd=SETTINGS, input=BOOT + code,
+                                encoding='utf-8', capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def dom(self, case):
+        self.node('run(`' + DOM + case + '`);')
+
+    def test_targets_exist_in_rendered_sections(self):
+        self.node(r'''
+for (const {key} of run('SETTINGS_SECTIONS')) load('sections/' + key);
+run(`
+  Object.assign(SETTINGS_STATE, {maaAdapterType:'official', ldManualIndex:true,
+    proxyType:'http', emulatorLaunchEnabled:true});
+  const sections = settingsSearchResults('  ');
+  assert.equal(sections.length, SETTINGS_SECTIONS.length);
+  for (const {key, render} of SETTINGS_SECTIONS) {
+    assert(sections.some(r => r.key === key && !r.selector));
+    let html = render();
+    if (key === 'update') {
+      SETTINGS_STATE.updateSource = 'MirrorChyan';
+      html += render();
+    }
+    const rows = settingsSearchResults(key).filter(r => r.key === key);
+    assert.equal(rows.length, SETTINGS_SEARCH_GROUPS[key].length);
+    for (const {selector} of rows) {
+      if (!selector) continue;
+      const attr = selector.slice(1, -1);
+      const tags = html.match(/<(input|textarea|select) [^>]+>/g) || [];
+      assert(tags.some(tag => tag.split(/[\\s>]+/).some(token => token === attr || token.startsWith(attr + '='))), key + ': ' + selector);
+    }
+  }
+`);
+''')
+
+    def test_static_names_only(self):
+        self.node(r'''
+run(`
+  for (const key of Object.keys(SETTINGS_STATE)) {
+    Object.defineProperty(SETTINGS_STATE, key, {get(){ throw Error('read ' + key); }});
+  }
+  assert.equal(settingsSearchResults(' ＡＤＢ  路径 ')[0].selector, '[data-settings-field="adbPath"]');
+  assert.equal(settingsSearchResults('wEbHook header')[0].key, 'notification');
+  assert.equal(settingsSearchResults('深色')[0].label, '界面主题');
+  assert.equal(settingsSearchResults('snapshot')[0].key, 'timer');
+  assert.equal(settingsSearchResults('private-draft').length, 0);
+  assert.equal(settingsSearchResults('[.*<img>]').length, 0);
+`);
+''')
+
+    def test_keyboard_composition_empty_and_cancel(self):
+        self.dom(r'''
+const s = openSearch(); openSettingsSearch();
+assert.equal(document.body.children.length, 1);
+assert.equal(s.list.children.length, SETTINGS_SECTIONS.length);
+s.key('ArrowUp'); assert.equal(s.list.children.at(-1)['aria-selected'], 'true');
+s.key('ArrowDown'); assert.equal(s.input['aria-activedescendant'], s.list.children[0].id);
+s.input.emit('compositionstart'); s.type('nothing-matches');
+s.key('Enter'); s.key('Escape'); s.dialog.emit('cancel');
+assert(s.dialog.open); assert(s.list.children.length);
+s.input.emit('compositionend'); assert.equal(s.list.children.length, 0);
+assert.match(s.status.textContent, /未找到/);
+assert(!s.input['aria-activedescendant']); s.key('Enter'); assert(s.dialog.open);
+s.type('adb path'); s.key('Enter', {isComposing:true}); s.key('Enter', {keyCode:229});
+s.key('Enter', {repeat:true}); assert(s.dialog.open);
+s.key('Escape'); assert(!s.dialog.open); assert.equal(document.activeElement, opener);
+assert.equal(nav, 0); assert(body.hidden);
+''')
+
+    def test_focus_without_write_or_rebuild(self):
+        self.dom(r'''
+const s = openSearch(); s.type('ADB'); s.key('ArrowDown'); s.key('Enter');
+assert(!s.dialog.open); assert.equal(document.activeElement, field);
+assert.equal(field.scrolled, 'center'); assert(!body.hidden); assert.equal(icon.textContent, '⌃');
+assert.equal(SETTINGS_SECTIONS[SETTINGS_STATE.selected].key, 'connection');
+assert(SETTINGS_STATE.expanded.connection); assert.equal(nav, 1); assert(suppress > 0);
+assert.equal(field.value, 'private-edit'); assert.equal(profileSession.labelDraft, 'private-draft');
+assert(profileSession.conflict);
+''')
+
+    def test_locked_hidden_missing_and_view_change(self):
+        self.dom(r'''
+for (const reason of ['disabled','hidden','absent']) {
+  field.disabled = reason === 'disabled'; field.hidden = reason === 'hidden';
+  if (reason === 'absent') body.parts = {};
+  const s = openSearch(); s.type('adb path'); s.list.children[0].emit('click');
+  assert.equal(document.activeElement, head); assert.equal(head.scrolled, 'center');
+  assert.equal(field.disabled, reason === 'disabled'); assert.equal(field.value, 'private-edit');
+}
+const s = openSearch(); s.type('连接设置'); state.currentView = 'other'; s.key('Enter');
+assert.equal(nav, 3); openSettingsSearch(); assert.equal(document.body.children.length, 4);
+''')

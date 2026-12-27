@@ -1,5 +1,13 @@
 // Don't round-trip UI defaults into older files just by selecting or copying.
 let lastTaskForm = null;
+let taskFormRejected = false;
+
+function canLeaveTaskEditor() {
+  // A failed change deliberately leaves some free-form inputs in place. Do not
+  // let a view change silently discard that correction or schedule a save.
+  if (!taskFormRejected || taskFormValues() === lastTaskForm) return true;
+  return window.confirm("当前任务有未通过校验的输入。切换页面将丢弃这部分输入，不会保存。仍要离开吗？");
+}
 function taskFormValues() {
   const controls = $("taskEditor")?.querySelectorAll?.("input,select,textarea");
   return controls ? JSON.stringify(Array.from(controls).filter(c => c.id !== "fightStageDraft" && !c.hasAttribute?.("data-stock-total")
@@ -16,6 +24,7 @@ function renderEditor() {
   $("taskEditor").className = task ? "taskEditor" : "taskEditor empty";
   $("taskEditor").innerHTML = renderTaskEditor(task, escapeHtml, state.settingMode);
   lastTaskForm = taskFormValues();
+  taskFormRejected = false;
   renderSettingModeButtons();
   syncProfileEditingControls();
 }
@@ -39,6 +48,7 @@ function collectTaskForm() {
   if (values !== null && values === lastTaskForm) return;
   collectTaskEditor(task);
   lastTaskForm = values;
+  return true;
 }
 
 function switchSettingMode(event) {
@@ -50,11 +60,11 @@ function switchSettingMode(event) {
 function setSettingMode(mode) {
   if (mode !== "general" && mode !== "advanced") return;
   if (isProfileEditingLocked()) return;
-  collectTaskForm();
+  const changed = collectTaskForm();
   state.settingMode = mode;
   persistSettingMode();
   renderEditor();
-  scheduleSave();
+  if (changed) scheduleSave();
 }
 
 function renderSettingModeButtons() {
@@ -107,7 +117,9 @@ function onTaskEditorChange(event) {
     }
     try {
       collectTaskForm();
+      taskFormRejected = false;
     } catch (error) {
+      taskFormRejected = true;
       // 严格校验失败时撤销本次输入，不能把无效/重复目标写入自动保存队列。
       if (fight && event.target.closest('[data-drop-row], #paramSeries, #paramTimes, [name="paramStagePlan"], [data-fight-stages]')) renderEditor();
       if (["Recruit", "Infrast", "Mall", "Award", "Roguelike", "OperProgress", "DepotMaintain"].includes(selectedTask()?.type)) renderEditor();

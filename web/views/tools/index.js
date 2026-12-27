@@ -491,6 +491,7 @@ function updateToolsField(field, target) {
 
 function setToolsTab(tab) {
   if (!Number.isInteger(tab) || tab < 0 || tab >= TOOL_TABS.length) return;
+  if (tab !== TOOLS_STATE.tab) stopPeepStream();
   if (tab !== 6 && typeof resetRecognitionReview === "function") resetRecognitionReview();
   TOOLS_STATE.tab = tab;
   TOOLS_STATE.miniDropdownOpen = false;
@@ -863,9 +864,11 @@ function startPeepSocket() {
   peepMeasuredFps = 0;
   peepLastFrameAt = 0;
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  peepSocket = new WebSocket(`${protocol}//${location.host}${appUrl("/api/peep")}`);
-  peepSocket.onopen = () => sendPeepRequest();
-  peepSocket.onmessage = (event) => {
+  const socket = new WebSocket(`${protocol}//${location.host}${appUrl("/api/peep")}`);
+  peepSocket = socket;
+  socket.onopen = () => { if (peepSocket === socket && TOOLS_STATE.peeping) sendPeepRequest(); };
+  socket.onmessage = (event) => {
+    if (peepSocket !== socket || !TOOLS_STATE.peeping) return;
     let data = null;
     try {
       data = JSON.parse(event.data);
@@ -887,7 +890,8 @@ function startPeepSocket() {
       sendPeepRequest();
     }
   };
-  peepSocket.onclose = () => {
+  socket.onclose = () => {
+    if (peepSocket !== socket) return;
     peepSocket = null;
     if (TOOLS_STATE.peeping) {
       TOOLS_STATE.peeping = false;
@@ -895,7 +899,8 @@ function startPeepSocket() {
       renderToolsView();
     }
   };
-  peepSocket.onerror = () => {
+  socket.onerror = () => {
+    if (peepSocket !== socket) return;
     closePeepSocket();
     TOOLS_STATE.peeping = false;
     showNotice("牛牛监控连接失败", "error");
@@ -931,8 +936,9 @@ function stopPeepStream() {
 
 function closePeepSocket() {
   if (peepSocket) {
-    peepSocket.close();
+    const socket = peepSocket;
     peepSocket = null;
+    socket.close();
   }
 }
 

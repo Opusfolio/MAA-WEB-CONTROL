@@ -84,7 +84,8 @@ function renderMainNav() {
   if (!nav) return;
   nav.innerHTML = window.MaaFeatures?.list().map((feature) => {
     const active = feature.id === state.currentView;
-    return `<button class="navButton${active ? " active" : ""}" type="button" role="tab" aria-selected="${active}" data-view="${escapeHtml(feature.id)}">${escapeHtml(feature.title)}</button>`;
+    const id = escapeHtml(feature.id);
+    return `<button id="nav-${id}" class="navButton${active ? " active" : ""}" type="button" role="tab" aria-selected="${active}" tabindex="${active ? 0 : -1}" aria-controls="view-${id}" data-view="${id}">${escapeHtml(feature.title)}</button>`;
   }).join("") || "";
 }
 
@@ -109,11 +110,13 @@ function renderView() {
   document.querySelectorAll(".navButton").forEach((button) => {
     button.classList.remove("active");
     button.setAttribute("aria-selected", "false");
+    button.tabIndex = -1;
   });
   $(`view-${state.currentView}`).classList.add("active");
   const activeNav = document.querySelector(`[data-view="${state.currentView}"]`);
   activeNav?.classList.add("active");
   activeNav?.setAttribute("aria-selected", "true");
+  if (activeNav) activeNav.tabIndex = 0;
   setText("viewTitle", window.MaaFeatures?.title(state.currentView) || state.currentView);
   setText("viewSubtitle", profileLabel(state.profile?.name || ""));
   window.MaaFeatures?.render(state.currentView, FEATURE_CONTEXT);
@@ -122,16 +125,31 @@ function renderView() {
 
 function switchView(event) {
   const button = event.target.closest("[data-view]");
-  if (!button) return;
+  if (button && !button.disabled) navigateToView(button.dataset.view);
+}
+
+const viewScroll = new WeakMap();
+function navigateToView(id) {
+  if (!window.MaaFeatures?.has(id) || !window.MaaFeatures.isEnabled(id) || !$(`view-${id}`)) return false;
   closeTaskMenus();
+  if (id === state.currentView) return true; // Do not destroy the current editor just to focus a section.
+  if (state.currentView === "basement" && typeof canLeaveTaskEditor === "function" && !canLeaveTaskEditor()) return false;
+  const scroller = document.querySelector(".content");
+  const positions = viewScroll.get(state.profile) || new Map();
+  if (scroller && state.profile) {
+    positions.set(state.currentView, scroller.scrollTop);
+    viewScroll.set(state.profile, positions);
+  }
   // 离开小工具页要停掉截图流，否则后端会一直抓屏。
-  if (state.currentView === "tools" && button.dataset.view !== "tools") {
+  if (state.currentView === "tools") {
     if (typeof stopPeepStream === "function") stopPeepStream();
     if (typeof resetRecognitionReview === "function") resetRecognitionReview();
   }
-  state.currentView = button.dataset.view;
+  state.currentView = id;
   persistCurrentView();
   renderView();
+  if (scroller) scroller.scrollTop = positions.get(id) || 0;
+  return state.currentView === id;
 }
 
 function wireLayoutToggle() {
@@ -142,6 +160,7 @@ function wireLayoutToggle() {
     shell.classList.toggle("pageFit", fit);
     button.title = fit ? "恢复居中" : "铺满页面";
     button.setAttribute("aria-label", button.title);
+    button.setAttribute("aria-pressed", String(fit));
   }
   apply(MaaStorage.get(key) === "true");
   button.addEventListener("click", () => {
@@ -216,6 +235,8 @@ function onDocumentClick(event) {
 }
 
 function onDocumentKeyDown(event) {
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+  if (typeof handleQuickKey === "function" && handleQuickKey(event)) return;
   if (event.key !== "Escape") return;
   closeLogThumbnail();
   closeLogTooltipPopup();
@@ -289,6 +310,7 @@ async function startConsole() {
   wireEvents();
   connectEvents();
   await boot();
+  if (typeof wireQuickActions === "function") wireQuickActions();
 }
 
 startConsole().catch(showError);

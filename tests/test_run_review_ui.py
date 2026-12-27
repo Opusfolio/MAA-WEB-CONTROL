@@ -28,7 +28,7 @@ const context=vm.createContext({assert,$,state,requests,prompts,notices,errors,s
   location:{host:'fixture.invalid',protocol:'https:'},WebSocket:class {constructor(url){this.url=url;sockets.push(this);}},
   setTimeout:(fn,delay)=>{timers.push({fn,delay});return timers.length;},
   fetch:(path,options)=>new Promise((resolve,reject)=>requests.push({path,...options,reject,
-    reply:(value,status=200)=>resolve({status,ok:status===200,json:async()=>value,text:async()=>String(status)})}))
+    reply:(value,status=200,tag='')=>resolve({status,ok:status===200,headers:{get:()=>tag},json:async()=>value,text:async()=>String(status)})}))
 });
 let done=false;
 process.on('beforeExit',()=>assert.ok(done,'unresolved UI operation'));
@@ -97,6 +97,31 @@ class RunReviewFrontendTest(unittest.TestCase):
           await reviewNow();const denied=startManual();last().reply({},400);await denied;
           assert.ok($('manualStart').disabled);assert.equal(form.overrides.length,2);
           assert.ok(requests.every(r=>r.method==='POST'));
+        """)
+
+    def test_manual_review_waits_for_existing_debounce_without_writing_or_flushing_itself(self):
+        self.run_js(MANUAL + r"""
+          closeManual();scheduleSave();openManualQueue();
+          const op=previewManual();await frame();assert.equal(requests.length,0);
+          assert.ok($('manualStart').disabled);assert.match($('manualStatus').textContent,/自动保存/);
+          const timer=timers.find(t=>t.delay===500);timer.fn();await frame();assert.equal(requests.length,1);
+          assert.equal(last().method,'PUT');const tag='"'+'6'.repeat(64)+'"';
+          last().reply(cloneObject(state.profile),200,tag);await frame();
+          assert.equal(requests.length,2);assert.equal(last().path,'/api/queue/manual/preview');
+          assert.equal(last().headers['If-Match'],tag);last().reply(plan);await op;
+          assert.ok(!$('manualStart').disabled);accept=false;await startManual();assert.equal(requests.length,2);
+          assert.ok(!$('manualStart').disabled);assert.equal(profileSession.deferred,null);
+        """)
+
+    def test_debounce_replacement_or_cancel_invalidates_wait_without_replaying(self):
+        self.run_js(MANUAL + r"""
+          closeManual();scheduleSave();openManualQueue();
+          const op=previewManual();scheduleSave();await op;
+          assert.equal(requests.length,0);assert.ok($('manualStart').disabled);
+          assert.match($('manualStatus').textContent,/取消/);
+          closeManual();openManualQueue();const wait=previewManual();closeManual();cancelProfileTimers();
+          await wait;timers.filter(t=>t.delay===500).forEach(t=>t.fn());await frame();
+          assert.equal(requests.length,0);assert.equal(manualPanel,null);assert.equal(prompts.length,0);
         """)
 
     def test_manual_drop_warning_uses_only_reviewed_non_skipped_rows(self):

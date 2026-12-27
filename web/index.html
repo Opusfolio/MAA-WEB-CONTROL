@@ -39,6 +39,8 @@
     <link rel="stylesheet" href="styles/settings.css" />
     <link rel="stylesheet" href="styles/profileTransfer.css" />
     <link rel="stylesheet" href="styles/support.css" />
+    <link rel="stylesheet" href="styles/settingsSearch.css" />
+    <link rel="stylesheet" href="styles/quickActions.css" />
     <link rel="stylesheet" href="styles/timerSnapshot.css" />
     <link rel="stylesheet" href="styles/appearance.css" />
     <link rel="stylesheet" href="styles/mobile.css" />
@@ -63,7 +65,14 @@
         <div class="windowTools">
           <span id="accessWarning" role="status" title="未配置 MAA_WEB_ACCESS_TOKEN，任何能连接到服务的人都可以操作控制台。" hidden>未启用鉴权 · 仅限可信网络</span>
           <button id="accessLogout" type="button" hidden>退出登录</button>
-          <button id="refreshButton" type="button" title="刷新全部数据">⟳</button>
+          <button id="quickButton" type="button" aria-haspopup="dialog" aria-controls="quickDialog" aria-keyshortcuts="Control+/ Meta+/" title="快捷操作（Ctrl + / 或 ⌘ + /）" disabled>
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+              <rect x="1.5" y="1.5" width="5" height="5" rx="1"/><rect x="9.5" y="1.5" width="5" height="5" rx="1"/>
+              <rect x="1.5" y="9.5" width="5" height="5" rx="1"/><path d="M12 9v6m-3-3h6"/>
+            </svg>
+            快捷<span id="quickBadge" hidden></span>
+          </button>
+          <button id="refreshButton" type="button" title="刷新全部数据" aria-label="刷新全部数据">⟳</button>
           <span class="windowDecor" aria-hidden="true">─</span>
           <button id="layoutToggle" type="button" title="铺满页面" aria-label="铺满页面">
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true">
@@ -78,7 +87,7 @@
       <nav class="mainNav" role="tablist" aria-label="主导航"></nav>
 
       <main class="content">
-        <section id="view-basement" class="view active">
+        <section id="view-basement" class="view active" role="tabpanel" aria-labelledby="nav-basement">
           <div id="eventConnectionWarning" class="runnerNotice" hidden>
             <span role="status" id="runnerConnectionHint"></span>
             <button type="button" id="runnerConnectionRefresh">刷新状态</button>
@@ -157,7 +166,7 @@
           </div>
         </section>
 
-        <section id="view-copilot" class="view">
+        <section id="view-copilot" class="view" role="tabpanel" aria-labelledby="nav-copilot">
           <div id="copilotLayout" class="copilotLayout">
             <div id="copilotViewRoot" class="copilotViewRoot"></div>
             <aside class="eventColumn copilotLogColumn" aria-label="自动战斗日志">
@@ -179,7 +188,7 @@
           </div>
         </section>
 
-        <section id="view-tools" class="view">
+        <section id="view-tools" class="view" role="tabpanel" aria-labelledby="nav-tools">
           <div class="toolsLayout">
             <div id="toolsViewRoot" class="toolsViewRoot"></div>
             <aside class="eventColumn toolsLogColumn" aria-label="小工具日志">
@@ -194,7 +203,7 @@
           </div>
         </section>
 
-        <section id="view-settings" class="view">
+        <section id="view-settings" class="view" role="tabpanel" aria-labelledby="nav-settings">
           <div id="settingsViewRoot" class="settingsViewRoot"></div>
         </section>
       </main>
@@ -272,6 +281,18 @@
 
     <dialog id="infrastDialog" aria-labelledby="infrastTitle"></dialog>
     <dialog id="profileTransferDialog" aria-labelledby="profileTransferTitle"></dialog>
+
+    <dialog id="quickDialog" aria-labelledby="quickTitle" aria-describedby="quickHelp">
+      <header>
+        <strong id="quickTitle">快捷操作</strong>
+        <button type="button" id="quickClose">关闭</button>
+      </header>
+      <div id="quickBody">
+        <div id="quickStatus" role="status"></div>
+        <div id="quickChoices"></div>
+        <p id="quickHelp">仅导航、查看或校验，不会启动任务。方向键选择，Enter 打开，Esc 关闭。可用 Ctrl + / 或 ⌘ + / 唤出。</p>
+      </div>
+    </dialog>
 
     <dialog id="supportDialog" aria-labelledby="supportTitle" aria-describedby="supportHint">
       <header><strong id="supportTitle">诊断与离线备份</strong><button type="button" id="supportClose" autofocus>关闭</button></header>
@@ -408,9 +429,11 @@
     <script src="views/settings/sections/update.js"></script>
     <script src="views/settings/sections/issue.js"></script>
     <script src="views/settings/sections/about.js"></script>
+    <script src="views/settings/search.js"></script>
     <script src="views/settings/index.js"></script>
 
     <!-- Boot last: wires everything and calls boot() -->
+    <script src="shared/quickActions.js"></script>
     <script src="core/boot.js"></script>
   </body>
 </html>

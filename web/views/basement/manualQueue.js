@@ -183,6 +183,12 @@ async function previewManual() {
   manualMessage("正在校验手动队列…");
   syncManualQueue();
   try {
+    if (panel.session.deferred) {
+      manualMessage("正在等待已有配置自动保存…");
+      const sent = await panel.session.deferred.done;
+      if (panel.request !== request) return;
+      if (!sent) throw new Error("配置保存已取消或未完成，请核对配置后重试。");
+    }
     if (panel.session.pending) await panel.session.pending;
     if (panel.request !== request) return;
     const body = manualBody(panel);
@@ -227,7 +233,7 @@ async function startManual() {
   const verify = () => {
     checkRunnerStart(review.generation);
     if (panel.review !== review || manualBody(panel) !== review.body || panel.session.tag !== review.tag
-        || panel.session.pending || isRunnerBusy()) throw new Error("配置或状态已变化，请重新校验。");
+         || panel.session.pending || panel.session.deferred || isRunnerBusy()) throw new Error("配置或状态已变化，请重新校验。");
   };
   try {
     verify();

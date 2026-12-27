@@ -1,4 +1,5 @@
 function onSettingsClick(event) {
+  if (event.target.closest("[data-settings-search]")) return openSettingsSearch();
   const snapshot = event.target.closest("[data-timer-snapshot]");
   if (snapshot) return openTimerSnapshot(Number(snapshot.dataset.timerSnapshot));
   const source = event.target.closest("[data-timer-show-config]");
@@ -199,16 +200,21 @@ function runSettingsAction(action, payload = {}) {
 function selectSettingsSection(index) {
   if (!Number.isInteger(index) || !SETTINGS_SECTIONS[index]) return;
   SETTINGS_STATE.selected = index;
+  const key = SETTINGS_SECTIONS[index].key;
+  const fold = setSettingsFoldExpanded(key, true);
   persistSettingsState();
   syncSettingsNavActive();
-  requestAnimationFrame(() => scrollSettingsSection(SETTINGS_STATE.selected));
+  fold?.head.focus({preventScroll:true});
+  requestAnimationFrame(() => {
+    if (state.currentView === "settings" && fold?.head.isConnected && !document.querySelector("dialog[open]") &&
+        SETTINGS_STATE.selected === index) scrollSettingsSection(index);
+  });
 }
 
 function toggleSettingsSection(key) {
   if (!Object.hasOwn(SETTINGS_STATE.expanded, key)) return;
-  SETTINGS_STATE.expanded[key] = !SETTINGS_STATE.expanded[key];
+  setSettingsFoldExpanded(key, !SETTINGS_STATE.expanded[key]);
   persistSettingsState();
-  renderSettingsView();
 }
 
 function updateTimerField(target) {

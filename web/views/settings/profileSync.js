@@ -115,12 +115,13 @@ function saveSettingsProfile({ immediate = false } = {}) {
   const flush = () => {
     if (session !== profileSession || version !== profileEditVersion || isSettingsEditingLocked()) return;
     persistProfile(false, version).catch(showError);
+    return true;
   };
   if (immediate) {
     flush();
     return;
   }
-  settingsSaveTimer = setTimeout(flush, 400);
+  settingsSaveTimer = deferProfileSave(session, 400, flush);
 }
 
 async function addLocalConfig() {

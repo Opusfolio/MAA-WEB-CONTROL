@@ -380,6 +380,36 @@ async function exercise() {
   const start = document.querySelector('#runButton');
   if (guard.hidden || !start.disabled) throw Error('Missing protection or enabled start during review');
   await inspect('review');
+  const quick = document.querySelector('#quickDialog');
+  const shortcut = (el,key,opts={}) => el.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...opts}));
+  const navStart = document.querySelector('#nav-basement');
+  navStart.focus();
+  shortcut(navStart,'End');
+  if (document.activeElement.id!=='nav-settings' || state.currentView!=='basement') throw Error('Main tab navigation activated a page');
+  shortcut(document.activeElement,'ArrowRight');
+  if(document.activeElement!==navStart || document.querySelectorAll('.mainNav [tabindex="0"]').length!==1) throw Error('Main tab focus');
+  shortcut(navStart,'/',{ctrlKey:true,isComposing:true});
+  if(quick.open) throw Error('Shortcut interrupted composition');
+  const warn = document.querySelector('#accessWarning'), logout=document.querySelector('#accessLogout');
+  const beforeAuth=[warn.hidden,logout.hidden];
+  warn.hidden=true;logout.hidden=false;
+  await inspect('compact signed-in titlebar');
+  if(document.querySelector('.titlebar').scrollWidth>innerWidth+1 || document.querySelector('#quickBadge').textContent!=='需复核') throw Error('Missing visible protection');
+  [warn.hidden,logout.hidden]=beforeAuth;
+  shortcut(navStart,'/',{ctrlKey:true});
+  if(!quick.open || !quick.querySelector('#quickStatus').textContent.includes('需复核') || !quick.contains(document.activeElement)) throw Error('Quick protection status');
+  shortcut(document.activeElement,'End');
+  if(!document.activeElement.matches('[data-quick-action="support"]')) throw Error('Quick keyboard end');
+  shortcut(document.activeElement,'Home');
+  const themeBefore = document.documentElement.dataset.theme;
+  for (const theme of ['light','dark']) {
+    document.documentElement.dataset.theme=theme;
+    await inspect('quick '+theme);
+    for (const el of [quick,document.querySelector('#quickBody')]) if(el.scrollWidth>el.clientWidth+1 || el.getBoundingClientRect().bottom>innerHeight+1) issues.push('Quick overflow '+el.id);
+  }
+  document.documentElement.dataset.theme=themeBefore;
+  click('[data-quick-action="status"]');
+  if (document.activeElement!==guard || !start.disabled || quick.open) throw Error('Status jump acknowledged the hold or lost focus');
   click('#runReviewRefresh');
   await until(()=>!document.querySelector('#runReviewAcknowledge').disabled);
   const originalConfirm = window.confirm;
@@ -412,6 +442,16 @@ async function exercise() {
   if (Math.abs(panel.scrollHeight-panel.clientHeight-panel.scrollTop)>2) issues.push('Preview end unreachable');
   click('#queuePreviewClose');
   if (dialog.open || document.activeElement!==previewButton) issues.push('Preview focus not restored');
+  const taskAnchor=document.querySelector('#taskEditor > :first-child');
+  click('#quickButton');click('[data-quick-action="preview"]');
+  await until(()=>dialog.open && dialog.querySelector('ol li:last-child'));
+  shortcut(dialog,'/',{ctrlKey:true});
+  if(quick.open || !taskAnchor.isConnected || previous!==JSON.stringify(state.profile)) throw Error('Quick changed current editor');
+  click('#queuePreviewClose');
+  for (const [action,selector] of [['logs','#view-basement .eventColumn'],['editor','#taskEditor']]) {
+    click('#quickButton');click(`[data-quick-action="${action}"]`);
+    if(!document.activeElement.matches(selector) || !taskAnchor.isConnected) throw Error('Quick focus '+action);
+  }
   click('#manualQueueButton');
   const manual = document.querySelector('#manualQueueDialog');
   const manualField = (selector,value) => {
@@ -493,8 +533,11 @@ async function exercise() {
   click('#profileConflictKeep');
   if (conflict.open || previous!==JSON.stringify(state.profile)) issues.push('Conflict draft lost');
   document.querySelector('#profileConflictButton').hidden=true;
+  const shell=document.querySelector('.windowShell');
+  if (innerWidth>1120 && (shell.offsetWidth!==1120 || Math.abs(shell.getBoundingClientRect().left-(innerWidth-1120)/2)>1 || shell.offsetHeight!==Math.min(innerHeight,800))) issues.push('Centered window dimensions');
   click('#layoutToggle');
-  if (!document.querySelector('.windowShell.pageFit')) throw Error('Fit toggle failed');
+  if (!document.querySelector('.windowShell.pageFit') || shell.offsetWidth!==innerWidth || shell.offsetHeight!==innerHeight ||
+      document.querySelector('#layoutToggle').getAttribute('aria-pressed')!=='true') throw Error('Fit toggle failed');
   await inspect('fit');
   click('#layoutToggle');
   for (let i=1; i<state.profile.tasks.length; i++) {
@@ -510,7 +553,8 @@ async function exercise() {
     }
   }
   if (profileSession.pending || profileSession.savedVersion!==profileEditVersion) await flushProfileSave();
-  click('[data-view="copilot"]');
+  click('#quickButton');click('[data-quick-action="copilot"]');
+  if(state.currentView!=='copilot' || !document.activeElement.matches('#copilotViewRoot')) throw Error('Copilot navigation');
   await inspect('copilot');
   click('[data-view="tools"]');
   for (let i=0;i<10;i++) {
@@ -608,7 +652,39 @@ async function exercise() {
       await until(()=>!RECRUIT_CALC.loading);
     }
   }
-  click('[data-view="settings"]');
+  click('#quickButton');click('[data-quick-action="records"]');
+  await until(()=>TOOLS_STATE.tab===6 && document.querySelector('[data-run-action="json"]'));
+  await inspect('quick history');
+  click('#quickButton');click('[data-quick-action="search"]');
+  const searchInput=document.querySelector('#settingsSearchDialog input');
+  if (!searchInput || document.activeElement!==searchInput || state.currentView!=='settings') throw Error('Quick settings search');
+  await inspect('search open');
+  searchInput.value='ＡＤＢ 路径';searchInput.dispatchEvent(new Event('input',{bubbles:true}));
+  if(document.querySelectorAll('#settingsSearchList [role="option"]').length!==1) throw Error('Search alias');
+  shortcut(searchInput,'Enter');
+  const adbPath=document.querySelector('[data-settings-field="adbPath"]');
+  if(document.activeElement!==adbPath || adbPath.closest('.settingsFoldBody').hidden) throw Error('Search missed path');
+  shortcut(adbPath,'/',{ctrlKey:true});
+  if(quick.open) throw Error('Input shortcut stole focus');
+  const adbBefore=adbPath.value;
+  adbPath.value='unsent-private-draft';
+  click('[data-settings-toggle="connection"]');
+  if(adbPath.closest('.settingsFoldBody').hidden!==true || !adbPath.isConnected) throw Error('Fold redrew settings');
+  click('[data-settings-search]');
+  const search = document.querySelector('#settingsSearchDialog input');
+  search.value='unsent-private-draft';search.dispatchEvent(new Event('input',{bubbles:true}));
+  if(document.querySelector('#settingsSearchList').children.length) throw Error('Search indexed live values');
+  search.value='adbPath';search.dispatchEvent(new Event('input',{bubbles:true}));
+  click('#settingsSearchOption0');
+  if(document.activeElement!==adbPath || adbPath.value!=='unsent-private-draft') throw Error('Search lost edit');
+  adbPath.value=adbBefore;
+  for (const key of ['timer','connection']) {
+    click('#quickButton');click(`[data-quick-action="${key}"]`);
+    if(!document.activeElement.matches(`[data-settings-toggle="${key}"][aria-expanded="true"]`)) throw Error('Quick section '+key);
+  }
+  click('#quickButton');click('[data-quick-action="support"]');
+  if(!document.querySelector('#supportDialog').open) throw Error('Quick support');
+  click('#supportClose');await until(()=>!supportPanel);
   for (const section of SETTINGS_SECTIONS) {
     const selector = `[data-settings-toggle="${section.key}"]`;
     if (SETTINGS_STATE.expanded[section.key]) click(selector);
@@ -1163,14 +1239,15 @@ async function run() {
     window.addEventListener('unhandledrejection', e=>console.error(String(e.reason)));
     window.open = ()=>{throw Error('Unexpected pop-up')};
   `});
-  for (const [width,height] of [[1280,800],[800,600],[640,800],[390,844],[320,640]]) {
+  const screens=[[1280,800],[1440,960],[960,540],[800,600],[844,390],[640,800],[390,844],[320,640]];
+  for (const [width,height] of screens) {
     await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<=640});
     if (width===1280) {
       await send('Page.navigate',{url:origin + '/'});
       await evaluate(`new Promise((resolve,reject)=>{
         const end = performance.now()+7000;
         function ready(){
-          if (document.querySelector('[data-task-select]') && typeof toolsIdentity !== 'undefined' && toolsIdentity && SETTINGS_STATE.webVersion === 'test') resolve(true);
+          if (document.querySelector('[data-task-select]') && !document.querySelector('#quickButton')?.disabled && typeof toolsIdentity !== 'undefined' && toolsIdentity && SETTINGS_STATE.webVersion === 'test') resolve(true);
           else if (performance.now()>end) reject(Error('Console did not boot'));
           else requestAnimationFrame(ready);
         } ready();
@@ -1182,16 +1259,16 @@ async function run() {
     console.log(JSON.stringify(result));
     if (result.issues.length) process.exitCode=1;
   }
-  assert.equal(previewPosts,5);
-  assert.equal(acknowledged,5);
-  assert.equal(snapshotWrites,5);
-  assert.equal(manualPreviews,5);
-  assert.equal(manualStarts,5);
-  assert.equal(exportsRead,5);
-  assert.equal(importPreviews,10);
-  assert.equal(imported.size,5);
-  assert.equal(taskCopyPreviews,10);
-  assert.equal(taskCopyWrites,5);
+  assert.equal(previewPosts,2*screens.length);
+  assert.equal(acknowledged,screens.length);
+  assert.equal(snapshotWrites,screens.length);
+  assert.equal(manualPreviews,screens.length);
+  assert.equal(manualStarts,screens.length);
+  assert.equal(exportsRead,screens.length);
+  assert.equal(importPreviews,2*screens.length);
+  assert.equal(imported.size,screens.length);
+  assert.equal(taskCopyPreviews,2*screens.length);
+  assert.equal(taskCopyWrites,screens.length);
   console.log(`${requests.size} local fixture paths; ${errors.length} console/resource errors`);
   if (errors.length) process.exitCode=1;
 }

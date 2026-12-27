@@ -6,7 +6,10 @@ function renderSettingsView() {
   // 整页 innerHTML 重建会丢焦点并把滚动条弹回折叠块顶部，重建前后要还原。
   const restore = captureSettingsFocus();
   root.innerHTML = `
-    <aside class="settingsSideNav">${SETTINGS_SECTIONS.map(settingsNavButton).join("")}</aside>
+    <aside class="settingsSideNav" aria-label="设置分区">
+      <button type="button" data-settings-search aria-haspopup="dialog"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="6.5" cy="6.5" r="4.7"/><path d="m10 10 4.5 4.5"/></svg>搜索设置</button>
+      ${SETTINGS_SECTIONS.map(settingsNavButton).join("")}
+    </aside>
     <section class="settingsContent">
       ${SETTINGS_SECTIONS.map((section) => settingsSection(section, section.render())).join("")}
     </section>
@@ -14,10 +17,15 @@ function renderSettingsView() {
   const settingsContent = root.querySelector(".settingsContent");
   if (settingsContent) settingsContent.addEventListener("scroll", onSettingsScroll, { passive: true });
   syncSettingsEditingLock();
-  if ($("timerSnapshotDialog")?.open || $("profileTransferDialog")?.open) return; // 弹窗关闭时聚焦新渲染的原控件。
+  if ($("timerSnapshotDialog")?.open || $("profileTransferDialog")?.open || $("settingsSearchDialog")?.open ||
+      $("quickDialog")?.open || $("supportDialog")?.open) return; // 弹窗关闭时聚焦新渲染的原控件。
   const restored = restoreSettingsFocus(restore);
   if (!restored && typeof state !== "undefined" && state.currentView === "settings") {
-    requestAnimationFrame(() => scrollSettingsSection(SETTINGS_STATE.selected, "auto"));
+    requestAnimationFrame(() => {
+      if (state.currentView === "settings" && settingsContent?.isConnected && settingsScrollContainer() === settingsContent &&
+          !document.querySelector("dialog[open]") &&
+          !settingsContent.contains(document.activeElement)) scrollSettingsSection(SETTINGS_STATE.selected, "auto");
+    });
   }
 }
 
@@ -64,7 +72,7 @@ function wireSettingsView() {
 
 function settingsNavButton(section, index) {
   const active = SETTINGS_STATE.selected === index ? " active" : "";
-  return `<button class="settingsNavItem${active}" type="button" data-settings-nav="${index}">${escapeHtml(section.title)}</button>`;
+  return `<button class="settingsNavItem${active}" type="button" data-settings-nav="${index}"${active ? ' aria-current="location"' : ''}>${escapeHtml(section.title)}</button>`;
 }
 
 function settingsSection(section, body) {
@@ -72,10 +80,10 @@ function settingsSection(section, body) {
   const icon = expanded ? "⌃" : "⌄";
   const hidden = expanded ? "" : " hidden";
   return `<section class="settingsFold" data-settings-section="${section.key}">
-    <button class="settingsFoldHead" type="button" data-settings-toggle="${section.key}">
+    <button class="settingsFoldHead" type="button" data-settings-toggle="${section.key}" aria-expanded="${!!expanded}" aria-controls="settingsFold-${section.key}">
       <strong>${escapeHtml(section.title)}</strong><span>${icon}</span>
     </button>
-    <div class="settingsFoldBody"${hidden}>${body}</div>
+    <div id="settingsFold-${section.key}" class="settingsFoldBody"${hidden}>${body}</div>
   </section>`;
 }
 

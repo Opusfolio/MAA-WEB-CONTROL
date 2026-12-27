@@ -61,13 +61,17 @@ function setSettingsSelected(index) {
 
 function syncSettingsNavActive() {
   document.querySelectorAll("[data-settings-nav]").forEach((button) => {
-    button.classList.toggle("active", Number(button.dataset.settingsNav) === SETTINGS_STATE.selected);
+    const active = Number(button.dataset.settingsNav) === SETTINGS_STATE.selected;
+    button.classList.toggle("active", active);
+    if (active) button.setAttribute("aria-current", "location");
+    else button.removeAttribute("aria-current");
   });
 }
 
 function patchSettingsInternalScroll() {
   if (typeof scrollSettingsSection !== "function") return;
   scrollSettingsSection = (index, behavior = "smooth") => {
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) behavior = "auto";
     const target = document.querySelectorAll(".settingsFold")[index];
     const scroller = settingsScrollContainer();
     if (!target || !scroller) return;

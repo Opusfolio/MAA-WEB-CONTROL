@@ -1,0 +1,87 @@
+/* Keep the shell's native title / tabs and the independent scroll areas. */
+#quickButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: auto;
+  padding: 0 8px;
+  color: var(--text);
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+#quickButton svg { color: var(--blue-fg); }
+#quickButton[data-tone="warn"] { border-color: var(--warning); }
+#quickButton[data-tone="warn"] #quickBadge, #quickStatus[data-tone="warn"] { color: var(--warning-fg); }
+#quickButton[data-tone="busy"] #quickBadge, #quickStatus[data-tone="busy"] { color: var(--blue-fg); }
+#quickBadge { font-weight: 600; }
+.mainNav button:focus-visible, .windowTools button:focus-visible,
+#quickDialog button:focus-visible, .view [tabindex="-1"]:focus-visible {
+  outline: 2px solid var(--blue-fg);
+  outline-offset: -2px;
+}
+#quickDialog {
+  width: min(560px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  max-height: calc(100dvh - 16px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  color: var(--text);
+  background: var(--panel);
+  padding: 0;
+  font-size: var(--fs-md);
+  overflow-wrap: anywhere;
+}
+#quickDialog::backdrop { background: rgba(0, 0, 0, .56); }
+#quickDialog[open] { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
+#quickDialog header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--bar);
+  font-size: var(--fs-lg);
+}
+#quickClose { padding-inline: 14px; }
+#quickBody { padding: 12px; overflow: auto; overscroll-behavior: contain; }
+#quickStatus { margin-bottom: 10px; }
+#quickChoices { display: grid; gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#quickChoices button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+  text-align: left;
+  gap: 3px;
+  padding: 10px 12px;
+  touch-action: manipulation;
+  min-height: 60px;
+  white-space: normal;
+}
+#quickChoices button:focus-visible { background: var(--blue-soft); }
+#quickChoices strong { font-size: var(--fs-lg); }
+#quickHelp, #quickChoices span { color: var(--muted); font-size: var(--fs); line-height: 1.5; }
+#quickHelp { margin: 12px 0 0; }
+@media (max-width: 640px) {
+  #quickButton, #quickClose { min-height: 44px; min-width: 44px; }
+  #quickButton { gap: 4px; }
+  #quickBody { padding: 8px; }
+  #quickChoices { gap: 6px; }
+  #quickChoices button { padding: 8px; }
+  #quickChoices span { font-size: var(--fs-xs); }
+}
+@media (max-width: 480px) {
+  #quickButton svg { display: none; }
+  #quickButton { padding-inline: 6px; }
+  #quickBadge { font-size: var(--fs-xs); }
+}
+@media (max-width: 360px) {
+  #quickButton { flex-direction: column; gap: 0; }
+  #quickBadge { max-width: 5em; }
+}
+@media (forced-colors: active) {
+  .mainNav [aria-selected="true"], .settingsSideNav [aria-current="location"], #settingsSearchList [aria-selected="true"] {
+    border: 2px solid Highlight;
+  }
+}

@@ -10,6 +10,7 @@ const RUN_REVIEW_REASONS = {
 };
 
 function renderRunnerConnection() {
+  if (typeof syncQuickStatus === "function") syncQuickStatus();
   const hints = [];
   if (state.eventsDisconnected) hints.push("网页事件连接中断，正在重连。服务器上的任务可能仍在运行，不会自动重发启动请求。");
   if (state.runnerStatusUnavailable) hints.push("暂时无法读取运行状态，显示的是上次已知状态。请刷新后再启动。");

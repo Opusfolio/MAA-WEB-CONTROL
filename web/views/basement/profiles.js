@@ -26,6 +26,7 @@ function checkedDisplayName(value) {
 }
 
 function cancelProfileTimers() {
+  profileSession?.deferred?.cancel();
   clearTimeout(state.saveTimer);
   if (typeof settingsSaveTimer !== "undefined") clearTimeout(settingsSaveTimer);
 }
@@ -288,13 +289,36 @@ async function persistProfile(withFeedback, editVersion = profileEditVersion) {
   return savedProfile;
 }
 
+// A read-only review must not create a write, or race a write which is already
+// scheduled but has not yet reached persistProfile(). Superseded waits fail closed.
+function deferProfileSave(session, delay, flush) {
+  if (!session) return setTimeout(flush, delay);
+  session.deferred?.cancel();
+  let settle;
+  const done = new Promise(resolve => { settle = resolve; });
+  const token = { done, cancel() {
+    clearTimeout(timer);
+    if (session.deferred === token) session.deferred = null;
+    settle(false);
+  } };
+  session.deferred = token;
+  const timer = setTimeout(() => {
+    if (session.deferred !== token) return;
+    session.deferred = null;
+    // A successful flush queues session.pending synchronously.
+    try { settle(flush() === true); }
+    catch (error) { settle(false); showError(error); }
+  }, delay);
+  return timer;
+}
+
 function scheduleSave() {
   if (isProfileEditingLocked()) return;
   const editVersion = bumpProfileEditVersion();
   clearTimeout(state.saveTimer);
   const session = profileSession;
   if (session?.conflict) return;
-  state.saveTimer = setTimeout(() => {
+  state.saveTimer = deferProfileSave(session, 500, () => {
     if (isProfileEditingLocked() || session !== profileSession || editVersion !== profileEditVersion) return;
     try {
       collectTaskForm();
@@ -303,10 +327,12 @@ function scheduleSave() {
       return;
     }
     persistProfile(false, editVersion).catch(showError);
-  }, 500);
+    return true;
+  });
 }
 
 function bumpProfileEditVersion() {
+  profileSession?.deferred?.cancel();
   profileEditVersion += 1;
   return profileEditVersion;
 }
