@@ -96,6 +96,41 @@ class AttemptTests(unittest.TestCase):
             self.assertFalse(confirmed(events, times=3))
             self.assertFalse(confirmed([*events[:-1], batch(1), events[-1]], times=2))
 
+    def test_native_plugin_envelopes_and_unprefixed_tasks(self):
+        def wrapper(name, msg):
+            return msg, {'subtask':name, 'details':{}}
+        events = []
+        for msg, payload in REPLAY:
+            task = payload['details'].get('task', '').removeprefix('Fight@')
+            if task:
+                payload = dict(payload, details={**payload['details'], 'task':task})
+            if payload.get('what') == 'SanityBeforeStage':
+                events.append(wrapper('FightTimesTask', 20001))
+            if task == 'UseMedicine' and msg == 20001:
+                events.extend(wrapper('MedicineCounterTask', m) for m in (20001, 20002))
+            events.append((msg, payload))
+            if payload.get('what') == 'FightTimes':
+                events.append(wrapper('FightTimesTask', 20002))
+            if msg == 20001 and task in ('CloseStonePage', 'CloseStonePageExceeded', 'Stop'):
+                events.append((20002, payload))
+        self.assertTrue(confirmed(events))
+
+    def test_missing_counters_intervening_events_and_delayed_charges_fail_closed(self):
+        no_count = [reading(15), extra('FightTimes', series=10, sanity_cost=60), *OPEN, CLOSE,
+                    reading(15), extra('FightTimes', series=2, sanity_cost=12), drops()]
+        self.assertFalse(confirmed(no_count))
+        for evidence in [(20001, {'subtask':'UnexpectedTask'}), (20002, {'subtask':'ProcessTask'}),
+                         (20002, {'subtask':'UnexpectedTask'}), process('Stop', 20002)]:
+            for pos in (1, 4, 7, 8):
+                with self.subTest(evidence=evidence, pos=pos):
+                    self.assertFalse(confirmed([*RETRY[:pos], evidence, *RETRY[pos:], drops()]))
+        for charge in [extra('UseMedicine', count=1), process('StoneConfirm'), process('ExpiringMedicineConfirm')]:
+            for events in ([*RETRY, charge, drops()], [*RETRY, drops(), charge]):
+                self.assertFalse(confirmed(events))
+        (row,), stock = self.run_ledger([*RETRY, drops(), extra('UseMedicine', count=1, is_expiring=True)])
+        self.assertEqual((row['expiring_medicine'], stock, row['uncertain_rounds']), (1, None, True))
+        self.assertFalse(confirmed([*INTENT, *OPEN, CLOSE, (20001, {'subtask':'StageDropsTask'}), drops()]))
+
     def test_false_positives_do_not_suppress_unresolved_boundaries(self):
         for signal in [process('StartButton2'), process('StartButton2', 20002), process('EndOfAction'),
                        process('StoneConfirm'), process('MedicineConfirm'), process('Unknown'),

@@ -208,6 +208,8 @@ class FightReceipts:
         elif not progress.started:
             self._failed = True
         evidence = progress.attempts.observe(message, outer, detail)
+        if evidence == 'conflict':
+            mismatch = True
         if evidence == 'retire' and progress.rounds == progress.settlements + 1 and not progress.missions:
             # Never remove a settled boundary or clear an earlier mismatch.
             progress.rounds -= 1
@@ -216,7 +218,7 @@ class FightReceipts:
             if what == "StageDrops":
                 stage = detail.get("stage")
                 code = stage.get("stageCode") if isinstance(stage, dict) else stage
-                mismatch = not progress.record(mission=False, stage=code) or evidence == 'conflict'
+                mismatch = not progress.record(mission=False, stage=code) or mismatch
                 if not _confirmed_delta(detail):
                     self._failed = True
             elif what == "FightTimes" and evidence != 'limit':
