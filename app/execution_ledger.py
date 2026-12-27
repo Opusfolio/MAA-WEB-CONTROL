@@ -79,7 +79,8 @@ class ExecutionLedger:
         self._started: set[int] = set()
         self._succeeded: dict[str, bool] = {}
         self._growth: dict[str, set[tuple[str, str, str]]] = {}
-        self._complete_depots: set[int] = set()
+        self._publication_errors: set[str] = set()
+        self._roster_payloads: set[str] = set()
         self._stock_steps: set[int] = set()
         self._stock_bound = False
         self._depot_pending: dict[int, dict[str, int]] = {}
@@ -107,7 +108,8 @@ class ExecutionLedger:
         self._started.clear()
         self._succeeded.clear()
         self._growth.clear()
-        self._complete_depots.clear()
+        self._publication_errors.clear()
+        self._roster_payloads.clear()
         self._stock_steps.clear()
         self._stock_bound = False
         self._depot_pending.clear()
@@ -164,7 +166,10 @@ class ExecutionLedger:
         if call.type == "Fight" and call.params.get("enable", True) is not False:
             self._fight_receipts.expect(core_id)
         self._started.discard(core_id)
-        self._complete_depots.discard(core_id)
+        if call.type in ("Depot", "OperBox"):
+            self._publication_errors.discard(call.task_id)
+            self._roster_payloads.discard(call.task_id)
+            self._succeeded.pop(call.task_id, None)
         self._depot_pending.pop(core_id, None)
         self._pending_fights.pop(core_id, None)
         self._sessions.pop(core_id, None)
@@ -241,8 +246,9 @@ class ExecutionLedger:
                 # Never advance a stored scan until the roster is durable.
                 if recognition.key == "operbox":
                     self._succeeded.update(dict.fromkeys(pending, True))
-            except (OSError, ValueError, TypeError, RecursionError):
+            except (OSError, ValueError, TypeError, RecursionError, OverflowError):
                 info["write_failed"] = True
+                self._publication_errors.update(pending)
         return info
 
     def snapshot(self, profile: Profile) -> dict[str, Any]:
@@ -253,6 +259,10 @@ class ExecutionLedger:
 
     def missing_evidence(self, call: AppendCall) -> str:
         """Do not mistake the end of a recognition chain for its payload."""
+        if call.task_id in self._publication_errors:
+            return "storage_error"
+        if call.type == "OperBox" and call.task_id not in self._roster_payloads:
+            return "missing_receipt"
         if call.type in ("Depot", "OperBox") and not self.task_succeeded(call.task_id):
             return "missing_receipt"
         if call.type == "OperProgress":
@@ -529,6 +539,7 @@ class ExecutionLedger:
                 self.account_verified = (call.params.get("account_name", "") == configured_account(self._profile)
                                          and (self._switch_task is None or call.params.get("client_type")
                                               == normalize_client_type(self._profile.adb.client_type)))
+        depot_complete = False
         if call.type == "Depot":
             saved = False
             if message == 10001:
@@ -545,7 +556,6 @@ class ExecutionLedger:
                 self._depot_pending[core_id] = dict(items)
             elif message == 10002 and core_id in self._depot_pending and not self._error:
                 items = self._depot_pending.pop(core_id)
-                self._complete_depots.add(core_id)
                 self._fight_receipts.rescan(self._stock_steps)
                 state["inventory"] = {"trusted": True, "items": items, "updated_at": self._now().isoformat(),
                                       "pending_batch": True}
@@ -555,8 +565,14 @@ class ExecutionLedger:
                         saved = record_depot(self._tools_root, identity, f"{self._run}:{core_id}", items,
                                              state["inventory"]["updated_at"],
                                              item_names=self._item_names() if self._item_names else None)
-                    except (OSError, ValueError, KeyError, TypeError):
-                        self._events.emit("ledger.error", "仓库历史写入失败，已保留原文件。", level="error")
+                    except (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError):
+                        saved = False
+                    if saved is not True:
+                        saved = False
+                        self._publication_errors.add(call.task_id)
+                        self._events.emit("ledger.error", "仓库历史未保存，识别周期未更新，请检查工具存储。", level="error")
+                # Publication failure does not invalidate a complete inventory reading.
+                depot_complete = self.available and (self._tools_root is None or saved)
                 changed = True
             elif message in (10000, 10004):
                 self._depot_pending.pop(core_id, None)
@@ -614,12 +630,16 @@ class ExecutionLedger:
             plan = self._rotations.pop(core_id, None)
             if plan and message == 10002 and self.account_verified and call.params.get("enable", True):
                 self._completed_shifts[call.task_id] = plan
-            self._succeeded[call.task_id] = message == 10002 and (call.type != "Depot" or core_id in self._complete_depots)
+            self._succeeded[call.task_id] = message == 10002 and call.type != "Depot"
             if call.type == "OperBox":
                 self._succeeded[call.task_id] = False
-                if (admitted and message == 10002 and self._recognition
-                        and (self._tools_root is None or self._recognition.finish(True))):
-                    self._pending_rosters.add(call.task_id)
+                if admitted and message == 10002 and self._recognition:
+                    if self._recognition.finish(True):
+                        self._roster_payloads.add(call.task_id)
+                    # Ledger-only interval accounting historically accepts a native
+                    # receipt, but the report still needs an actual roster.
+                    if self._tools_root is None or call.task_id in self._roster_payloads:
+                        self._pending_rosters.add(call.task_id)
             if call.task_id == self._switch_task:
                 self._succeeded[call.task_id] = self.account_verified
             # Terminal events close this binding: no late subtask or duplicate
@@ -628,6 +648,8 @@ class ExecutionLedger:
             self._bindings.pop(core_id, None)
         if changed:
             self._save()
+            if depot_complete:
+                self._succeeded[call.task_id] = True
 
     def _consume_fight(self, core_id: int, message: int, outer: dict[str, Any], detail: dict[str, Any]) -> bool:
         pending = self._pending_fights.setdefault(core_id, {"medicine": 0, "expiring_medicine": 0, "stone": 0})

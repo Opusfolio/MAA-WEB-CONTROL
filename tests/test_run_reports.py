@@ -47,6 +47,40 @@ class RunReportTests(unittest.TestCase):
     def latest(self):
         return self.history.snapshot(self.identity)['runs'][0]
 
+    def test_terminal_scans_wait_for_evidence_but_daily_recruit_does_not(self):
+        for kind, source in [('Depot', 'queue'), ('OperBox', 'queue'), ('OperProgress', 'manual'),
+                             ('Recruit', 'tool'), ('Recruit', 'remote'), ('Recruit', 'queue')]:
+            with self.subTest(kind=kind, source=source):
+                item = call(kind)
+                self.begin(item, source=source)
+                self.append(task=item)
+                self.history.dispatch()
+                self.emit(10001, chain=kind)
+                self.emit(10002, chain=kind)
+                expected = 'completed' if kind == 'Recruit' and source == 'queue' else 'unconfirmed'
+                self.assertEqual(read_run_history(self.path.read_bytes())[0]['steps'][0]['status'], expected)
+                self.history.drained()
+                self.history.evidence(item.task_id, '')
+                self.assertEqual(read_run_history(self.path.read_bytes())[0]['steps'][0]['status'], 'completed')
+                self.history.finish('Completed', None)
+
+    def test_positive_evidence_cannot_replace_missing_terminal_or_storage_error(self):
+        for last, expected in [(None, 'unconfirmed'), (10004, 'stopped'), (10000, 'failed'), (10002, 'failed')]:
+            with self.subTest(last=last):
+                item = call('OperBox')
+                self.begin(item)
+                self.append(task=item)
+                self.history.dispatch()
+                self.emit(10001, chain=item.type)
+                if last:
+                    self.emit(last, chain=item.type)
+                self.history.drained()
+                if last == 10002:
+                    self.history.evidence(item.task_id, 'storage_error')
+                self.history.evidence(item.task_id, '')
+                self.history.finish('Completed', None)
+                self.assertEqual(self.latest()['steps'][0]['status'], expected)
+
     def test_read_only_no_files_until_claim_and_no_raw_parameters_in_active_or_closed_history(self):
         self.assertEqual(self.history.snapshot(self.identity), {'runs':[], 'history_available':True})
         self.assertFalse(self.path.exists())

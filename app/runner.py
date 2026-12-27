@@ -559,11 +559,13 @@ class MaaRunnerService:
                 raise ReviewRequired("执行超时，结果待复核。") from exc
             if not started.done():
                 raise RunStopped("任务已停止。")
-            if ledger_active and call.type in ("Recruit", "OperBox"):
-                if not self._finish_recognition(status):
-                    self.reports.evidence(call.task_id, "missing_receipt")
-            if ledger_active and (reason := self.ledger.missing_evidence(call)):
+            if ledger_active:
+                publication = self._finish_recognition(status) if call.type in ("Recruit", "OperBox") else ""
+                reason = publication or self.ledger.missing_evidence(call)
                 self.reports.evidence(call.task_id, reason)
+                if reason == "storage_error":
+                    self._status.last_error = "识别历史未保存，请检查工具存储。"
+                    status = "Failed"
             self._status.state = status
             self._status.current_task = None
             self._events.publish(EventRecord.now("tool.finished", status))
@@ -677,18 +679,21 @@ class MaaRunnerService:
         finally:
             self.reports.drained(returned=status is not None)
 
-    def _finish_recognition(self, status: str) -> bool:
+    def _finish_recognition(self, status: str) -> str:
+        """Return the publication failure reason, including for single-tool recruitment."""
         assert self.ledger is not None
         info = self.ledger.finish_recognition(status)
         if not info:
-            return False
+            return "missing_receipt"
         message = "未收到完整的识别回执，未覆盖上次记录。"
         if info["saved"]:
             message = "识别结果已保存。"
         elif info.get("write_failed"):
             message = "写入失败，保留上次识别结果。"
         self._events.emit("maa.tools.recognition", message, level="info" if info["saved"] else "warning", detail=info)
-        return info["saved"]
+        if info.get("write_failed"):
+            return "storage_error"
+        return "" if info["saved"] else "missing_receipt"
 
     async def _run_calls_and_finish(self, profile: Profile, plan: CompiledQueue) -> None:
         calls = plan.calls
@@ -830,8 +835,12 @@ class MaaRunnerService:
             self._finish_recognition(status)
         if self.ledger:
             for call in calls:
-                if reason := self.ledger.missing_evidence(call):
-                    self.reports.evidence(call.task_id, reason)
+                reason = self.ledger.missing_evidence(call)
+                self.reports.evidence(call.task_id, reason)
+                if reason == "storage_error":
+                    self._run_had_errors = True
+                    self._logs.append("识别历史未保存，更新周期未推进，下次执行可能再次识别，请检查工具存储。",
+                                      color_key="WarningLogBrush")
         return status
 
     async def _maintain_inventory(self, call: AppendCall) -> None:

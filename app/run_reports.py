@@ -149,6 +149,7 @@ class RunReports:
         self._pending: dict[int, dict] = {}
         self._queue = BatchReceipts()
         self._dispatching = False
+        self._external = False
         self._appending = None
         self._stage = 'connect'
 
@@ -191,6 +192,8 @@ class RunReports:
         if not self.available or not identity:
             return
         self._reset()
+        # Remote profile queues also contain ordinary daily recruitment.
+        self._external = source == 'tool' or (source == 'remote' and not tasks)
         seen = 1
         prior = []
         for row in self._rows:
@@ -302,10 +305,17 @@ class RunReports:
         _close_steps(self._active, 'simulated' if self._active['simulated'] else 'missing_receipt', final=False)
 
     def evidence(self, task_id: str, reason: str) -> None:
-        """A terminal chain alone may not prove a scan or requested target."""
+        """Only an admitted terminal can be upgraded by verified evidence."""
         step = self._by_key.get(task_id)
-        if step and step['status'] == 'completed':
+        if not step or not step['ended_at'] or not step['started_at']:
+            return
+        if reason and step['status'] in ('completed', 'unconfirmed'):
             step.update(status='unconfirmed' if reason == 'missing_receipt' else 'failed', reason=reason)
+        elif not reason and step['status'] == 'unconfirmed' and step['reason'] == 'missing_receipt':
+            step.update(status='completed', reason='')
+        else:
+            return
+        self._save()
 
     def _observe(self, event) -> None:
         if not self._active:
@@ -339,6 +349,9 @@ class RunReports:
             step.update(status='running', started_at=self._stamp(), reason='')
         else:
             status, reason = {10000: ('failed', 'task_error'), 10002: ('completed', ''), 10004: ('stopped', 'stopped')}[msg]
+            if msg == 10002 and (step['kind'] in ('Depot', 'OperBox', 'OperProgress') or
+                                 step['kind'] == 'Recruit' and self._external):
+                status, reason = 'unconfirmed', 'missing_receipt'
             step.update(status=status, ended_at=self._stamp(), reason=reason)
             self._pending.pop(key)
         self._save()
