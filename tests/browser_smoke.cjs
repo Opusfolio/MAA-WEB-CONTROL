@@ -57,9 +57,14 @@ const imported = new Map();
 let lastImport, importPreviews = 0, exportsRead = 0;
 let taskCopyPreviews = 0, taskCopyWrites = 0;
 const copyTag = '"'+'b'.repeat(64)+'"';
-const schedule = {revision:4,enabled:true,slots:[
+let forecastReads = 0, forecastDetails = 0;
+const schedule = {revision:4,enabled:true,emulator_launch:{enabled:true,command:'docker start simulated-only',wait_seconds:60},slots:[
   {enabled:true,once:true,profile_name:'offline',time:'07:00',once_at:'2026-12-25 07:00',snapshot_id:null},
-  {enabled:false,once:false,profile_name:'offline',time:'18:00',once_at:null,snapshot_id:'a'.repeat(32)}
+  {enabled:false,once:false,profile_name:'offline',time:'18:00',once_at:null,snapshot_id:'a'.repeat(32)},
+  {enabled:true,profile_name:'offline',time:'03:59',snapshot_id:'b'.repeat(32)},
+  {enabled:true,profile_name:'offline',time:'03:59',weekdays:[4],force_start:true,snapshot_id:null},
+  {enabled:true,profile_name:'offline',time:'09:00',weekdays:[],snapshot_id:null},
+  {enabled:true,profile_name:'offline',time:'14:00',weekdays:[3],snapshot_id:null}
 ]};
 const timerView = {client_type:'Official',game_day:'2026-12-24',post_action:'无',
   rows:tasks.map((task,i)=>({type:task.type,status:['ready','skipped','conditional'][i%3],detail:'模拟候选 · '+task.type})),
@@ -118,6 +123,28 @@ function mockApi(url, request) {
       errors:{...groups,ledger:1},advice:['check_queue','check_ledger']}};
   }
   if (query==='backup/scope' && request.method==='GET') return {profiles:2,files:6,execution_ledger:true,scheduler:false,run_history:true,notifications:true,tools_state:true};
+  if (query.startsWith('scheduler/forecast')) {
+    assert.equal(request.method,'GET');
+    assert.ok(!request.postData && !Object.keys(request.headers).some(key=>/^x-maa-/i.test(key)));
+    const {revision}=schedule, offset='+08:00';
+    assert.equal(url.searchParams.get('revision'),String(revision));
+    if (query==='scheduler/forecast') {
+      forecastReads++;
+      const row = (day,time,slot_index,status='candidate',winner=null) => ({scheduled_at:`2026-12-${day} ${time}`,slot_index,status,winner,offset});
+      return {revision,offset,enabled:true,blocked:false,start:'2026-12-24 07:30',until:'2026-12-31 07:30',
+        slots:[0,2,3,4,5].map(slot_index=>({slot_index,profile_name:'offline',mode:slot_index===2?'snapshot':'follow',
+          once:slot_index===0,force_start:slot_index===3,launch:true})),
+        rows:[row(24,'14:00',5,'occupied'), row(25,'03:59',2),row(25,'03:59',3,'conflict',2),row(25,'07:00',0),
+          ...[26,27,28,29,30,31].map(day=>row(day,'03:59',2))],notices:[{slot_index:4,status:'no_days'}]};
+    }
+    assert.equal(query,'scheduler/forecast/2');
+    const at='2026-12-25 03:59+08:00';
+    assert.equal(url.searchParams.get('at'),at);
+    forecastDetails++;
+    return {revision,slot_index:2,mode:'snapshot',profile_name:'offline',at,blocked:false,status:'eligible',summary:timerView,
+      after_wait:{at:'2026-12-25 04:00:00+08:00',seconds:60,status:'risk',summary:{...timerView,game_day:'2026-12-25',
+        risks:['模拟复刻连战 <img src="unexpected">','x'.repeat(120)]}}};
+  }
   if (query === 'scheduler/slots/1/snapshot') {
     const slot = schedule.slots[1];
     if (request.method === 'GET') {
@@ -896,6 +923,38 @@ async function exercise() {
   if (!document.querySelector('.timerReplica')?.textContent.includes('2026-12-25 07:00') ||
       !document.querySelector('[data-dispatch-status="conflict"]') ||
       !document.querySelector('[data-dispatch-status="expired"]')) throw Error('Missing fixed date or dispatch statuses');
+  const forecast = document.querySelector('#timerForecastDialog'), weekBody=document.querySelector('#timerForecastBody');
+  const checkWeek = async name => {
+    await inspect(name);
+    if (forecast.querySelector('img') || forecast.textContent.includes('simulated-only')) throw Error('Unsafe scheduler forecast');
+    for (const el of [forecast,weekBody]) {
+      const box=el.getBoundingClientRect();
+      if (el.scrollWidth>el.clientWidth+1 || box.bottom>innerHeight+1 || box.top<0) issues.push(name+' overflow '+el.id);
+    }
+  };
+  const candidates=()=>forecast.querySelectorAll('[data-forecast-check]').length;
+  click('[data-timer-forecast]');
+  await until(()=>forecast.open && candidates()===8);
+  if (!['主机时间','同分钟冲突 · 定时 3 优先','已有记录','未选择执行日','固定快照','强启'].every(s=>forecast.textContent.includes(s))) throw Error('Missing forecast decisions');
+  await checkWeek('timer week');
+  click('#timerForecastFilter');
+  if (candidates()!==1 || forecast.querySelectorAll('.forecastDay').length!==2) throw Error('Lost same-minute group');
+  const firstCheck='[data-forecast-check="1"]';
+  click(firstCheck);
+  await until(()=>forecast.querySelectorAll('.snapshotComparison section').length===2);
+  if (!['游戏日 2026-12-24','游戏日 2026-12-25','跨区服换日','等待 60 秒','需要手动确认','模拟复刻连战'].every(s=>forecast.textContent.includes(s))) throw Error('Missing reset comparison');
+  await checkWeek('timer game day');
+  weekBody.scrollTop=weekBody.scrollHeight;
+  click('#timerForecastBack');
+  if (candidates()!==1 || !document.activeElement.matches(firstCheck)) throw Error('Lost forecast filter or focus');
+  addLogItem({type:'scheduler.fire',message:'模拟定时到期'});
+  if (candidates() || !forecast.textContent.includes('状态已变化') || document.activeElement.id!=='timerForecastRefresh') throw Error('Forecast ignored a scheduler event');
+  click('#timerForecastRefresh');
+  await until(()=>candidates()===8);
+  renderSettingsView();
+  await checkWeek('timer reloaded');
+  click('#timerForecastClose');
+  if (forecast.open || !document.activeElement.matches('[data-timer-forecast]') || candidates() || forecast.textContent.includes('offline')) throw Error('Stale timer forecast');
   const openTimer = '[data-timer-snapshot="1"]';
   click(openTimer);
   const sheet = document.querySelector('#timerSnapshotDialog');
@@ -1361,6 +1420,8 @@ async function run() {
   }
   assert.equal(previewPosts,2*screens.length);
   assert.equal(acknowledged,screens.length);
+  assert.equal(forecastReads,2*screens.length);
+  assert.equal(forecastDetails,screens.length);
   assert.equal(snapshotWrites,screens.length);
   assert.equal(manualPreviews,screens.length);
   assert.equal(manualStarts,screens.length);

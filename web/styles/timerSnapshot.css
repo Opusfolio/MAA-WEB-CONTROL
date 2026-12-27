@@ -6,7 +6,7 @@
   color: var(--info-fg);
 }
 
-#timerSnapshotDialog {
+#timerForecastDialog, #timerSnapshotDialog {
   width: min(760px, calc(100vw - 16px));
   max-width: calc(100vw - 16px);
   max-height: calc(100vh - 16px);
@@ -20,14 +20,14 @@
   overflow-wrap: anywhere;
 }
 
-#timerSnapshotDialog[open] {
+#timerForecastDialog[open], #timerSnapshotDialog[open] {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
 }
 
-#timerSnapshotDialog::backdrop { background: rgba(0, 0, 0, 0.56); }
-#timerSnapshotDialog header {
+#timerForecastDialog::backdrop, #timerSnapshotDialog::backdrop { background: rgba(0, 0, 0, 0.56); }
+#timerForecastDialog header, #timerSnapshotDialog header {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -37,10 +37,10 @@
   background: var(--bar);
 }
 
-#timerSnapshotTitle { font-size: var(--fs-lg); }
+#timerForecastTitle, #timerSnapshotTitle { font-size: var(--fs-lg); }
 #timerSnapshotDialog button { padding-inline: 14px; touch-action: manipulation; }
 #timerSnapshotClose { flex-shrink: 0; }
-#timerSnapshotBody {
+#timerForecastBody, #timerSnapshotBody {
   min-height: 0;
   padding: 12px 14px;
   overflow: auto;
@@ -48,8 +48,8 @@
   outline-offset: -2px;
 }
 
-#timerSnapshotStatus { margin: 12px 0 4px; font-weight: 600; }
-#timerSnapshotHint, .snapshotNote { color: var(--muted); }
+#timerForecastStatus, #timerSnapshotStatus { margin: 12px 0 4px; font-weight: 600; }
+#timerForecastHint, #timerSnapshotHint, .snapshotNote { color: var(--muted); }
 .snapshotNote { margin-block: 10px; }
 .snapshotComparison {
   display: grid;
@@ -65,11 +65,11 @@
   background: var(--card-bg);
 }
 
-#timerSnapshotResult :is(h3, h4) { margin: 10px 0 4px; font-size: inherit; }
-#timerSnapshotResult section h3 { margin-top: 0; color: var(--info-fg); }
-#timerSnapshotResult :is(ol, ul) { margin: 4px 0 0; padding-left: 1.5em; }
-#timerSnapshotResult li + li { margin-top: 4px; }
-#timerSnapshotResult .timerWarning { font-size: inherit; }
+:is(#timerForecastResult, #timerSnapshotResult) :is(h3, h4) { margin: 10px 0 4px; font-size: inherit; }
+:is(#timerForecastResult, #timerSnapshotResult) section h3 { margin-top: 0; color: var(--info-fg); }
+:is(#timerForecastResult .snapshotComparison, #timerSnapshotResult) :is(ol, ul) { margin: 4px 0 0; padding-left: 1.5em; }
+:is(#timerForecastResult .snapshotComparison, #timerSnapshotResult) li + li { margin-top: 4px; }
+:is(#timerForecastDialog, #timerSnapshotResult) .timerWarning { font-size: inherit; }
 .snapshotRisk { color: var(--danger-fg); }
 #timerSnapshotActions:not([hidden]) {
   display: flex;

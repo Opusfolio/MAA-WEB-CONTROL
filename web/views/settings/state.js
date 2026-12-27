@@ -306,6 +306,7 @@ function syncSettingsEditingLock() {
   const locked = isSettingsEditingLocked();
   const schedulerLocked = typeof schedulerEditingBlocked === "function" && schedulerEditingBlocked();
   if (typeof syncTimerSnapshotLock === "function") syncTimerSnapshotLock();
+  if (typeof syncTimerForecast === "function") syncTimerForecast();
   if (typeof syncProfileTransferLock === "function") syncProfileTransferLock();
   root.classList.toggle("settingsLocked", locked);
   root.querySelectorAll(SETTINGS_WRITE_SELECTOR).forEach((control) => {

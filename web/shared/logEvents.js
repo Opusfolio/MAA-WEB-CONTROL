@@ -13,6 +13,9 @@ function addLogItem(item) {
   state.logs.push(event);
   state.logs = state.logs.slice(-1000);
   if (rawLogExpanded) renderRawLogs();
+  if (typeof invalidateTimerForecast === "function" && /^(scheduler\.(config|binding|fire|error)|runner\.review)(\.|$)/.test(event.type)) {
+    invalidateTimerForecast("定时或执行保护状态已变化，请刷新列表核对。");
+  }
   if (event.type?.startsWith("maa.task_chain.")) notifyTaskChainEvent(event);
   if (event.type?.startsWith("maa.log.")) {
     handleMaaLogEvent(event);

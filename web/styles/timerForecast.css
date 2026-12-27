@@ -1,0 +1,52 @@
+.timerForecastEntry {
+  display: flex;
+  align-items: center;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+}
+
+.timerForecastEntry button, #timerForecastDialog button {
+  min-height: 44px;
+  min-width: 44px;
+  padding-inline: 12px;
+  touch-action: manipulation;
+}
+
+.timerForecastEntry button, [data-forecast-check] { color: var(--info-fg); }
+#timerForecastDialog header { flex-wrap: wrap; }
+#timerForecastTitle { margin-right: auto; }
+#timerForecastFilter { margin-top: 4px; }
+#timerForecastFilter[aria-pressed="true"] { background: var(--blue-soft); border-color: var(--blue); }
+#timerForecastWarning:not(:empty) { margin-top: 8px; }
+#timerForecastResult { font-variant-numeric: tabular-nums; }
+.forecastDay {
+  padding: 6px 10px;
+  border-radius: var(--radius);
+  background: var(--bar);
+  color: var(--info-fg);
+}
+
+.forecastRows { padding: 0; margin: 0; list-style: none; }
+.forecastRows li {
+  display: grid;
+  grid-template-columns: 5em minmax(0, 1fr) minmax(0, auto);
+  align-items: center;
+  gap: 4px 10px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.forecastRows time { font-weight: 600; }
+.forecastRows small, .forecastSlot small { display: block; font-size: var(--fs); color: var(--muted); }
+.forecastRows strong { max-width: 16em; }
+.forecastNotes { padding-left: 1.4em; margin: 4px 0; }
+.forecastNotes li + li { margin-top: 8px; }
+.forecastCheck { margin: 8px 0; font-weight: 600; }
+
+@media (max-width: 540px) {
+  #timerForecastDialog header { gap: 4px; padding: 6px 8px; }
+  #timerForecastDialog header button { padding-inline: 8px; }
+  #timerForecastBody { padding: 10px; }
+  .forecastRows li { grid-template-columns: 4.5em minmax(0, 1fr); padding-inline: 4px; }
+  .forecastRows :is(button, strong) { grid-column: 2; max-width: none; }
+}

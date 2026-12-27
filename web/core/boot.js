@@ -271,6 +271,7 @@ function connectEvents() {
     eventSocket = null;
     state.eventsDisconnected = true;
     renderRunnerConnection();
+    if (typeof invalidateTimerForecast === "function") invalidateTimerForecast("事件连接已断开，原预览已清除。请刷新列表核对。");
     if (typeof syncCopilotReview === "function") syncCopilotReview();
     setTimeout(reconnectEvents, 2000);
   };

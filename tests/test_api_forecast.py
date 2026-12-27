@@ -157,6 +157,30 @@ class ForecastAPI(unittest.TestCase):
         self.assertEqual(result["summary"]["game_day"], "2026-01-04")
         self.assert_read_only()
 
+    def test_daily_limit_uses_the_projected_day_without_consuming_tomorrows_visit(self):
+        self.profile.tasks.append(TaskDefinition(id="hidden-shop", type="Mall", params={
+            "visit_friends": True, "visit_once": True, "shopping": False}))
+        self.before_reset()
+        self.runner.ledger._data["profiles"][profile_identity(self.profile)] = {
+            "daily": {"2026-01-04": {"visit_friends": True}}}
+        self.before = self.snapshot()
+        result = self.detail()
+        self.assertIn("访问好友今日已完成", result["summary"]["rows"][1]["detail"])
+        self.assertIn("访问好友 · 每日一次", result["after_wait"]["summary"]["rows"][1]["detail"])
+        self.assertEqual(result, self.detail())
+        self.assert_read_only()
+
+    def test_host_shift_period_is_not_the_browser_or_game_clock(self):
+        plans = [{"rooms": {}, "period": [["19:00", "09:00"]]}, {"rooms": {}, "period": [["09:00", "19:00"]]}]
+        self.profile.tasks = [TaskDefinition(id="hidden-base", type="Infrast", params={
+            "mode": 10000, "facilities": ["制造站"], "plan_mode": "period", "inline_plan": {"plans": plans}})]
+        self.store.save(self.profile)
+        self.open(slot(time="8:59"))
+        result = self.detail()
+        self.assertIn("第 1 班", result["summary"]["rows"][0]["detail"])
+        self.assertIn("第 2 班", result["after_wait"]["summary"]["rows"][0]["detail"])
+        self.assert_read_only()
+
     def test_only_after_wait_plan_needs_approval(self):
         self.before_reset(monday="SSReopen-LM")
         result = self.detail()
@@ -246,6 +270,19 @@ class ForecastAPI(unittest.TestCase):
         self.clock.now.side_effect = None
         with patch("app.schedule_forecast._host_offset", return_value=None):
             self.detail(at=at, expect=409)
+        self.assert_read_only()
+
+    def test_minute_claimed_during_read_does_not_need_a_revision_bump(self):
+        self.open(slot(start_emulator=False))
+        original = self.runner.preview
+
+        def claim(*args, **kwargs):
+            self.scheduler._runtime.fired["2026-01-05 08:30"] = {0}
+            return original(*args, **kwargs)
+
+        with patch.object(self.runner, "preview", side_effect=claim):
+            self.assertNotIn("summary", self.detail(expect=409))
+        self.assertEqual(self.scheduler.config.revision, 12)
         self.assert_read_only()
 
     def test_preview_clock_cannot_be_injected_into_manual_or_draft_review(self):

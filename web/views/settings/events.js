@@ -1,5 +1,6 @@
 function onSettingsClick(event) {
   if (event.target.closest("[data-settings-search]")) return openSettingsSearch();
+  if (event.target.closest("[data-timer-forecast]")) return openTimerForecast();
   const snapshot = event.target.closest("[data-timer-snapshot]");
   if (snapshot) return openTimerSnapshot(Number(snapshot.dataset.timerSnapshot));
   const source = event.target.closest("[data-timer-show-config]");

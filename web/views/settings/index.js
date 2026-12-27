@@ -17,7 +17,7 @@ function renderSettingsView() {
   const settingsContent = root.querySelector(".settingsContent");
   if (settingsContent) settingsContent.addEventListener("scroll", onSettingsScroll, { passive: true });
   syncSettingsEditingLock();
-  if ($("timerSnapshotDialog")?.open || $("profileTransferDialog")?.open || $("settingsSearchDialog")?.open ||
+  if ($("timerSnapshotDialog")?.open || $("timerForecastDialog")?.open || $("profileTransferDialog")?.open || $("settingsSearchDialog")?.open ||
       $("quickDialog")?.open || $("supportDialog")?.open) return; // 弹窗关闭时聚焦新渲染的原控件。
   const restored = restoreSettingsFocus(restore);
   if (!restored && typeof state !== "undefined" && state.currentView === "settings") {
@@ -66,6 +66,7 @@ function wireSettingsView() {
   root.addEventListener("change", onSettingsChange);
   root.addEventListener("input", onSettingsInput);
   wireTimerSnapshot();
+  wireTimerForecast();
   window.addEventListener("scroll", onSettingsScroll, { passive: true });
   settingsWired = true;
 }

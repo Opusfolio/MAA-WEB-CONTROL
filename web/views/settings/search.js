@@ -8,7 +8,7 @@ const SETTINGS_SEARCH_GROUPS = {
     ["[data-settings-new-config]", "新配置 ID", "新建 另存 复制 copy"]
   ],
   timer: [
-    ["", "定时任务 计划 调度 快照 绑定 派发历史 schedule snapshot history"],
+    ["", "定时任务 计划 调度 快照 绑定 派发历史 预览未来七天 冲突 核对队列 消耗 schedule snapshot history forecast"],
     ['[data-settings-flag="forceStart"]', "强制定时启动", "force start"],
     ['[data-settings-flag="customConfig"]', "显示配置选择", "profile config"],
     ["[data-timer-hour]", "定时时间 · 小时", "hour"],

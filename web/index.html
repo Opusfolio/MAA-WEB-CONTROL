@@ -43,6 +43,7 @@
     <link rel="stylesheet" href="styles/settingsSearch.css" />
     <link rel="stylesheet" href="styles/quickActions.css" />
     <link rel="stylesheet" href="styles/timerSnapshot.css" />
+    <link rel="stylesheet" href="styles/timerForecast.css" />
     <link rel="stylesheet" href="styles/appearance.css" />
     <link rel="stylesheet" href="styles/mobile.css" />
   </head>
@@ -324,6 +325,22 @@
       </div>
     </dialog>
 
+    <dialog id="timerForecastDialog" aria-labelledby="timerForecastTitle" aria-describedby="timerForecastHint">
+      <header>
+        <button type="button" id="timerForecastBack" hidden>返回</button>
+        <h2 id="timerForecastTitle">未来七天</h2>
+        <button type="button" id="timerForecastRefresh" aria-label="刷新七天列表">刷新</button>
+        <button type="button" id="timerForecastClose" autofocus>关闭</button>
+      </header>
+      <div id="timerForecastBody" tabindex="0">
+        <p id="timerForecastHint">只读预览已保存的定时，不连接设备、不启动容器、不执行任务。</p>
+        <p id="timerForecastWarning" class="timerWarning" role="alert"></p>
+        <p id="timerForecastStatus" role="status"></p>
+        <button type="button" id="timerForecastFilter" aria-pressed="false" hidden>只看冲突和提醒</button>
+        <div id="timerForecastResult"></div>
+      </div>
+    </dialog>
+
     <dialog id="timerSnapshotDialog" aria-labelledby="timerSnapshotTitle" aria-describedby="timerSnapshotHint">
       <header>
         <h2 id="timerSnapshotTitle">核对定时计划</h2>
@@ -418,6 +435,8 @@
     <script src="views/settings/scroll.js"></script>
     <script src="views/settings/scheduler.js"></script>
     <script src="views/settings/timerSnapshot.js"></script>
+    <script src="views/settings/timerForecastView.js"></script>
+    <script src="views/settings/timerForecast.js"></script>
     <script src="views/settings/events.js"></script>
     <script src="views/settings/sections/config.js"></script>
     <script src="views/settings/sections/timer.js"></script>
