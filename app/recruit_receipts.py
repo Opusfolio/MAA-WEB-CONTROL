@@ -103,6 +103,12 @@ class RecruitReceipts:
         self._seen: set[str] = set()
         self._detected: list[str] = []
 
+    def pending_counts_source(self) -> dict | None:
+        if self._current is None:
+            return None
+        return {'events': [{'kind': e['kind']} for e in self._current['events']],
+                'truncated': self._current['truncated']}
+
     def record(self, message: int, outer: dict, detail: dict, now: datetime, state: dict) -> bool:
         if message == 10001:
             self._current = dict(id=uuid4().hex, started_at=now.isoformat(), events=[], truncated=False)

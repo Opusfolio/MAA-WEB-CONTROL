@@ -67,6 +67,10 @@ class InfrastReceipts:
         self._facility = None
         self._pending_errors = 0
 
+    def recent_room(self) -> int | None:
+        # In-memory hint only. First-visit order is not reliable on re-entry.
+        return self.data['rooms'].index(self._room) if self._room is not None else None
+
     def close_visit(self, end: datetime) -> None:
         if self._room is None:
             return

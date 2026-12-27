@@ -22,6 +22,7 @@ from .recruit_receipts import RecruitReceipts, daily_recruit, read_receipts
 from .recruit_recognition import RecognitionResult
 from .resource_paths import normalize_client_type, resolve_maa_root
 from .routine_receipts import RoutineReceipts, read_routines
+from .run_summary import summarize_run
 from .startup_policy import configured_account
 from .storage import _replace_bytes
 from .tools_state import record_depot, record_recognition
@@ -257,6 +258,14 @@ class ExecutionLedger:
         if (self._error or not self.available) and isinstance(result.get("inventory"), dict):
             result["inventory"]["trusted"] = False
         return result
+
+    def run_summary(self, identity: str, run_id: str) -> dict | None:
+        if not self.available or self._error or not identity or not run_id:
+            return None
+        current = (self.account_verified and self._profile is not None and self._run == run_id
+                   and profile_identity(self._profile) == identity)
+        pending = self._recruits.pending_counts_source() if current else None
+        return summarize_run(self._data['profiles'].get(identity, {}), run_id, pending)
 
     def missing_evidence(self, call: AppendCall) -> str:
         """Do not mistake the end of a recognition chain for its payload."""

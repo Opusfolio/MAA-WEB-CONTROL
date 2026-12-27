@@ -376,6 +376,33 @@ def create_api_router(
         return {"item_id": item_id, "count": reading.count if reading else None,
                 "scanned": reading.scanned if reading else None}
 
+    @router.get("/execution/latest")
+    async def latest_execution(profile_name: str, response: Response, identity: str = "",
+                               if_match: str | None = Header(default=None)):
+        """No adapter, roster, inventory, logs or scheduler access, even while busy."""
+        response.headers["Cache-Control"] = "no-store"
+        if not if_match:
+            raise HTTPException(412, "请先载入当前配置版本。")
+        if not runner.reports.available:
+            raise HTTPException(501, "逐轮战报未启用或不可用。")
+        try:
+            profile, _ = store.load_versioned(profile_name, expected=if_match)
+            if profile.name != profile_name or identity != profile_identity(profile):
+                raise HTTPException(409, "配置来源已变化，请重新载入。")
+            # No await between checking ownership and taking both in-memory projections.
+            run = runner.reports.latest(identity)
+            receipts = None
+            if run and not run['simulated'] and runner.ledger:
+                receipts = runner.ledger.run_summary(identity, run['id'])
+            return {'identity': identity, 'as_of': datetime.now(timezone.utc).isoformat(),
+                    'run': run, 'receipts': receipts}
+        except ProfileConflict as exc:
+            raise HTTPException(412, "配置版本已变化，请重新载入。") from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(404, "找不到配置。") from exc
+        except (OSError, ValueError, TypeError, KeyError, RecursionError) as exc:
+            raise HTTPException(400, "无法核对此轮记录。") from exc
+
     @router.get("/execution/state")
     async def get_execution_state(profile_name: str, response: Response, identity: str = "",
                                   if_match: str | None = Header(default=None)):

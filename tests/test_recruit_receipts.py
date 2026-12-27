@@ -48,6 +48,26 @@ class RecruitReceiptsTest(unittest.TestCase):
     def history(self):
         return self.ledger.snapshot(self.profile).get("recruit_receipts", [])
 
+    def test_summary_pending_and_closed_recruit_are_mutually_exclusive_and_identity_bound(self):
+        identity, run = profile_identity(self.profile), self.ledger._run
+        self.start()
+        self.extra('TagsDetected', tags=TAGS, names=[PRIVATE])
+        self.extra('PreservedTag', tag=TAGS[-1])
+        pending = self.ledger.run_summary(identity, run)
+        self.assertEqual((pending['recruit']['detected'], pending['recruit']['preserved'], pending['recruit']['confirm']), (1, 1, 0))
+        self.assertNotIn(PRIVATE, str(pending))
+        self.assertNotIn(TAGS[-1], str(pending))
+        self.assertFalse(self.path.exists())
+        self.assertIsNone(self.ledger.run_summary('b' * 64, run)['recruit'])
+        self.assertIsNone(self.ledger.run_summary(identity, 'c' * 32)['recruit'])
+        self.ledger.account_verified = False
+        self.assertIsNone(self.ledger.run_summary(identity, run)['recruit'])
+        self.ledger.account_verified = True
+        self.send(10002)
+        self.assertEqual(self.ledger.run_summary(identity, run), pending)
+        self.ledger.end()
+        self.assertEqual(ExecutionLedger(self.path, EventBus()).run_summary(identity, run), pending)
+
     def test_real_callback_shapes_project_only_evidence_and_persist_on_terminal(self):
         self.start()
         self.send(20000, what="RecruitError", why="recognition error")

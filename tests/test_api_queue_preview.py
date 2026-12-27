@@ -80,6 +80,52 @@ class PreviewEndpointTest(unittest.TestCase):
         self.assertFalse(self.client.get(url).json()['ledger_available'])
         self.assertEqual(len(self.client.get(url).json()['runs']),1)
 
+    def test_latest_only_binds_current_revision_and_run_without_copying_or_refreshing_tools(self):
+        self.open_app()
+        identity = profile_identity(self.profile)
+        url = '/api/execution/latest?profile_name=daily&identity=' + identity
+        _, tag = self.store.load_versioned('daily')
+        def get():
+            return self.client.get(url, headers={'If-Match': tag})
+        self.assertEqual(self.client.get(url).status_code, 412)
+        self.assertEqual(self.client.get(url, headers={'If-Match': 'bad'}).status_code, 412)
+        self.assertEqual(self.client.get(url + 'x', headers={'If-Match': tag}).status_code, 409)
+        self.assertEqual(self.client.get(url.split('&')[0], headers={'If-Match': tag}).status_code, 409)
+        self.assertIsNone(get().json()['run'])
+        run_id = '2' * 32
+        reports, ledger = self.runner.reports, self.runner.ledger
+        for key, token in ((identity, '1' * 32), (identity, run_id), ('a' * 64, '3' * 32)):
+            reports.begin(token, key, '2026-12-27', [], source='manual', simulated=False)
+            reports.finish('Stopped', None)
+        ledger._data['profiles'][identity] = dict(inventory={'items':{'private':10}}, reports=[
+            dict(run_id='1' * 32, stage='OTHER', battles=7), dict(stage='LEGACY', battles=8),
+            dict(run_id=run_id, stage='1-7', stars=3, battles=2, rounds=1, sanity=12, sanity_known=True,
+                 extra='private', drops={'30012':{'name':'固源岩','quantity':3,'raw':'private'}})])
+        before = self.files()
+        with patch('app.api.read_completed_roster', side_effect=AssertionError), \
+                patch.object(ledger, 'snapshot', side_effect=AssertionError), \
+                patch.object(reports, 'snapshot', side_effect=AssertionError):
+            response = get()
+        self.assertEqual(response.headers['cache-control'], 'no-store')
+        data = response.json()
+        self.assertEqual(data['identity'], identity)
+        self.assertEqual(data['run']['id'], run_id)
+        self.assertNotIn('identity', data['run'])
+        self.assertEqual(data['receipts']['run_id'], run_id)
+        fight, = data['receipts']['fights']
+        self.assertEqual(fight['drops'], [{'name':'固源岩', 'quantity':3}])
+        self.assertEqual((fight['stars'], fight['battles'], fight['sanity']), (3, 2, 12))
+        self.assertNotRegex(response.text, 'OTHER|LEGACY|private|inventory|operbox|raw')
+        self.assertEqual(before, self.files())
+        ledger._error = 'private'
+        self.assertIsNone(get().json()['receipts'])
+        ledger._error = None
+        reports.begin('4' * 32, identity, '2026-12-27', [], source='manual', simulated=True)
+        with patch.object(ledger, 'run_summary', side_effect=AssertionError):
+            self.assertIsNone(get().json()['receipts'])
+        reports.available = False
+        self.assertEqual(get().status_code, 501)
+
     def test_slow_history_read_detects_concurrent_same_identity_target_edit_and_corrupt_tools_are_optional(self):
         self.open_app()
         url='/api/execution/state?profile_name=daily&identity='+profile_identity(self.profile)

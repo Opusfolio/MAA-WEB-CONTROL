@@ -199,6 +199,20 @@ class RunReports:
                 if self.available and row['identity'] == identity]
         return {'history_available': self.available, 'runs': rows}
 
+    def latest(self, identity: str) -> dict | None:
+        row = next((r for r in self._rows if r['identity'] == identity), None)
+        if not self.available or row is None:
+            return None
+        result = {k: deepcopy(v) for k, v in row.items() if k != 'identity'}
+        if row is self._active and self._infrast:
+            hints = {id(self._pending[key]): receipt.recent_room()
+                     for key, receipt in self._infrast.items() if key in self._pending}
+            for step, projected in zip(row['steps'], result['steps']):
+                index = hints.get(id(step))
+                if index is not None and step['status'] == 'running':
+                    projected['recent_room'] = index
+        return result
+
     def begin(self, run_id: str, identity: str, day: str, calls: list, *, source: str, simulated: bool,
               tasks=(), schedule: dict | None = None, post_action: bool = False) -> None:
         if not self.available or not identity:
