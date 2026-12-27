@@ -6,6 +6,8 @@
 
 适用范围：面向 MaaCore v6.23.5 的开发分支。下文是部署建议，不是已在 Linux 实机验证的记录。命令会修改系统、访问网络或控制设备，仅在授权主机操作。先阅读 [README 的权限和执行限制](../README.md)。
 
+先按 [Linux / redroid 长期验收单](linux-redroid-acceptance.md) 区分只读验证、设备执行与外部服务授权。每套核心和数据只允许一个 worker。运行保护必须持久化，不能靠删除文件或回退历史解除。
+
 ## 总体链路
 
 ```
@@ -71,6 +73,8 @@ pip install -e .
 | `notifications.json` | Webhook 通知配置 |
 | `adapter.json` | 适配器类型与 MaaCore 目录 |
 | `execution_ledger.json` | 分身份成功回执、日/周周期、库存和战报；旧 `userdata_state.json` 不能替代成功回执 |
+| `run_guard.json` | 持久化运行保护，不随配置备份恢复；结果不明时必须先核查设备 |
+| `run_history.json` | 逐轮执行摘要和步骤状态；不用于恢复队列或授权 |
 | `tools_state.json` | 分身份仓库快照、干员/公招识别结果及旧版独立记录 |
 | `copilot_upload/` `copilot_cache/` | 上传的作业、神秘代码下载的作业 |
 

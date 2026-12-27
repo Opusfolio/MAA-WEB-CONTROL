@@ -60,6 +60,39 @@ class RecoveryFaults(unittest.IsolatedAsyncioTestCase):
         await asyncio.gather(*service._dispatches)
         run.assert_not_awaited()
 
+    async def test_recover_before_truncating_old_history_and_persist_after_next_edit(self):
+        base = dict(slot_index=0, profile_name='synthetic', status='dispatched')
+        rows = [dict(base, scheduled_at=(NOW + timedelta(minutes=i)).strftime('%Y-%m-%d %H:%M'))
+                for i in range(50, -1, -1)]
+        self.path.write_text(json.dumps(dict(PLAN, _runtime={'history': rows})), encoding='utf-8')
+        run = AsyncMock()
+        service = SchedulerService(EventBus(), self.path, run)
+        self.assertEqual(len(service.history), 50)
+        self.assertNotIn(MINUTE, {row['scheduled_at'] for row in service.history})
+        service.update_config(service.config)
+        restarted = SchedulerService(EventBus(), self.path, run)
+        restarted._tick(NOW)
+        await asyncio.gather(*restarted._dispatches)
+        run.assert_not_awaited()
+        self.assertEqual(restarted._runtime.fired[MINUTE], {0})
+
+    async def test_unarmed_and_expired_diagnostics_do_not_become_claims_on_restart(self):
+        for date, tick, expected in [(None, NOW, 'review'), (MINUTE, NOW + timedelta(minutes=1), 'expired')]:
+            with self.subTest(reason=expected):
+                slot = dict(PLAN['slots'][0], once=True, once_at=date)
+                self.path.write_text(json.dumps(dict(PLAN, slots=[slot])), encoding='utf-8')
+                run = AsyncMock()
+                service = SchedulerService(EventBus(), self.path, run)
+                service._tick(tick)
+                self.assertEqual(service.history[0]['status'], expected)
+                self.assertFalse(service._dispatches)
+                restarted = SchedulerService(EventBus(), self.path, run)
+                self.assertNotIn(MINUTE, restarted._runtime.fired)
+                restarted.update_config(SchedulerConfig(**PLAN, revision=restarted.config.revision))
+                restarted._tick(NOW)
+                await asyncio.gather(*restarted._dispatches)
+                run.assert_awaited_once()
+
     async def test_bad_minute_or_index_pauses_without_overwriting(self):
         for fired in ({'2026-01-05T08:30': [0]}, {MINUTE: [-1]}, {MINUTE: [False]}, {MINUTE: None}):
             with self.subTest(fired=fired):

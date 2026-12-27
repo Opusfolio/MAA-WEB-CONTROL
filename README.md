@@ -116,6 +116,7 @@ $env:MAA_WEB_PORT = '8000'
 | [使用指南](docs/user-guide.md) | 配置、定时、各类任务、接口验证与后台运行 |
 | [备份、恢复与核心回滚](docs/user-guide.md#备份恢复与核心回滚) | 离线备份命令、备份范围和回滚限制 |
 | [Ubuntu + redroid 部署](docs/deployment-redroid-ubuntu.md) | 宿主机、容器、网络与服务权限 |
+| [Linux / redroid 长期验收单](docs/linux-redroid-acceptance.md) | 隔离复跑、故障演练、真实环境授权范围与停止条件 |
 | [本地资源覆盖](docs/resource-overrides.md) | 在核心更新后保留局部任务参数和 OCR 纠错规则 |
 | [功能差异](docs/maa-original-feature-gap.md) · [调用链对照](docs/maa-wpfgui-to-maacore-callchain.md) | 与原版客户端的差异和 MaaCore 参数映射 |
 | [开发记录](docs/development-track.md) · [离线测试报告](docs/overnight-report.md) | 开发进度、历史验证结果及待验收项 |

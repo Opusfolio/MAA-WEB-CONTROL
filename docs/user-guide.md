@@ -267,6 +267,8 @@ python -m app.backup restore /safe/maa.zip --offline
 
 ## 后台启动
 
+部署前先查看 [Linux / redroid 长期验收单](linux-redroid-acceptance.md)。隔离回归不等于真实设备验收；未经确认不要直接启用定时、通知、远控或容器命令。
+
 以下命令在 Linux 的项目根目录执行。启动前请先配置访问令牌，已有服务运行时不要重复启动。
 
 ```bash
