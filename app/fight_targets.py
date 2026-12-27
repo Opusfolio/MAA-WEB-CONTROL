@@ -140,6 +140,38 @@ class _FightProgress:
     rounds: int = 0
     settlements: int = 0
     missions: int = 0
+    unmatched_stage: str = ""
+
+    def start_round(self) -> bool:
+        # A series is one settlement. The previous round must be complete
+        # before opening another; no receipts may precede the first boundary.
+        complete = self.settlements == self.rounds and self.missions in (0, self.rounds)
+        self.rounds += 1
+        return complete
+
+    def record(self, *, mission: bool, stage: object) -> bool:
+        if mission:
+            self.missions += 1
+            count, opposite = self.missions, self.settlements
+        else:
+            self.settlements += 1
+            count, opposite = self.settlements, self.missions
+        if self.rounds and count != self.rounds:
+            return False
+
+        # Queue and drop can arrive in either order. Without FightTimes,
+        # allow repeated drops alone, but never retrospectively pair a backlog.
+        code = stage if isinstance(stage, str) else ""
+        if mission:
+            code = code.strip()
+            if not code:
+                return False
+        if count == opposite:
+            return bool(code) and code == self.unmatched_stage
+        if self.missions and count != opposite + 1:
+            return False
+        self.unmatched_stage = code
+        return True
 
 
 class FightReceipts:
@@ -159,10 +191,12 @@ class FightReceipts:
         self._failed = False
         self._pending = {key: value for key, value in self._pending.items() if key in remaining}
 
-    def observe(self, core_id: int, message: int, outer: dict, detail: dict) -> None:
+    def observe(self, core_id: int, message: int, outer: dict, detail: dict) -> bool:
+        """Return a round mismatch on this chain, not the run-wide stock failure."""
         progress = self._pending.get(core_id)
         if progress is None:
-            return
+            return False
+        mismatch = False
         if outer.get("taskchain") != "Fight":
             self._failed = True
         if message == 10001:
@@ -174,20 +208,27 @@ class FightReceipts:
         if message == 20003:
             what = outer.get("what")
             if what == "StageDrops":
+                stage = detail.get("stage")
+                code = stage.get("stageCode") if isinstance(stage, dict) else stage
+                mismatch = not progress.record(mission=False, stage=code)
                 if not _confirmed_delta(detail):
                     self._failed = True
-                progress.settlements += 1
             elif what == "FightTimes":
-                progress.rounds += 1
+                mismatch = not progress.start_round()
             elif what == "StageQueueMissionCompleted":
-                progress.missions += 1
+                mismatch = not progress.record(mission=True, stage=detail.get("stage_code"))
         if message in (10000, 10002, 10004):
             self._pending.pop(core_id)
-            # Some stages only provide settlements. When there are also round
-            # or queue receipts, a partial set of settlements is insufficient.
-            if (message != 10002 or not progress.settlements or progress.rounds not in (0, progress.settlements)
-                    or progress.missions not in (0, progress.settlements)):
+            # A normal stop can leave an open round without casting doubt on
+            # earlier results. A completed chain must reconcile every boundary.
+            if message == 10002:
+                mismatch = (progress.rounds not in (0, progress.settlements)
+                            or progress.missions not in (0, progress.settlements))
+            if message != 10002 or not progress.settlements:
                 self._failed = True
+        if mismatch:
+            self._failed = True
+        return mismatch
 
     @property
     def failed(self) -> bool:

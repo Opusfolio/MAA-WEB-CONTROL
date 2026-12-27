@@ -14,7 +14,7 @@ const fs = require('node:fs'), vm = require('node:vm');
 const ctx = vm.createContext({assert:require('node:assert/strict'), window:{},
   document:{getElementById:()=>null}, emit:text=>process.stdout.write(text)});
 for (const file of ['core/storage','core/state','tasks/index','views/tools/index',
-                    'views/tools/fightStats','views/tools/runHistory']) {
+                    'views/tools/fightStats','views/tools/runHistory','views/tools/records']) {
   vm.runInContext(fs.readFileSync('web/'+file+'.js','utf8'), ctx, {filename:file});
 }
 vm.runInContext(fs.readFileSync(0,'utf8'), ctx);
@@ -108,6 +108,18 @@ const [run] = exported();
 assert.equal(run.linked.battles,6); assert.equal(run.linked.sanity,18);
 assert.deepEqual(run.linked.unknown,['sanity','stone']); assert.equal(run.steps.length,2);
 assert.doesNotMatch(JSON.stringify(run)+html,/secret|params|drops/);
+""")
+
+    def test_ambiguous_receipts_warn_without_changing_native_completion_or_leaking_data(self):
+        self.check_js(r"""
+snapshot.reports = [{run_id:sample.id, id:'secret', day:sample.day, stage:'1-7', battles:2, rounds:2,
+                     medicine:1, uncertain_rounds:true, drops:{a:{name:'secret',quantity:4}}}];
+assert.match(renderRunHistory(snapshot),/结算待核/);
+assert.match(renderLinkedReceipts(snapshot,sample.id),/结算待核/);
+const [run] = exported();
+assert.equal(run.status,'completed'); assert.equal(run.linked.uncertain_rounds,true);
+assert.equal(run.linked.medicine,1); assert.doesNotMatch(JSON.stringify(run),/secret/);
+click('csv'); assert.match(downloads.pop().text,/uncertain_rounds/);
 """)
 
     def test_inconsistent_completed_status_is_downgraded_and_target_is_numeric_only(self):

@@ -64,6 +64,11 @@ function recordDrops(session) {
     `${escapeHtml(drop.name)} × ${escapeHtml(drop.quantity)}`).join("；") || "无已识别掉落";
 }
 
+function recordFightSummary(session) {
+  const warning = session.uncertain_rounds === true ? " · 结算待核" : "";
+  return `${escapeHtml(session.day)} · ${escapeHtml(session.stage)} · ${escapeHtml(session.battles)} 场${warning}`;
+}
+
 // Join by the server-issued run ID only. Never infer a link by time, plan or game day.
 function renderLinkedReceipts(data, id) {
   const links = rows => Array.isArray(rows) ? rows.filter(row => row?.run_id === id) : [];
@@ -72,7 +77,7 @@ function renderLinkedReceipts(data, id) {
   const result = {Success:"成功", Failed:"失败", Skipped:"跳过"};
   if (!fights.length && !recruit.length && !routine.length && !actions.length) return "<p>没有仍可关联的明细，不代表本轮没有执行或消耗。</p>";
   return `<p>仅显示仍在各类保留范围内的明细，不随逐轮摘要导出。</p>
-    ${fights.map(s => `<p>${escapeHtml(s.day)} · ${escapeHtml(s.stage)} · ${escapeHtml(s.battles)} 场 · ${recordDrops(s)}</p>`).join("")}
+    ${fights.map(s => `<p>${recordFightSummary(s)} · ${recordDrops(s)}</p>`).join("")}
     ${recruit.length ? renderRecruitHistory(recruit) : ""}${routine.length ? renderRoutineHistory(routine) : ""}
     ${actions.map(a => `<p>培养 · ${escapeHtml(a.name)}（${escapeHtml(a.role)}）· ${Object.hasOwn(result, a.result) ? result[a.result] : "未确认"} · ${escapeHtml(a.result_detail || "无详情")}</p>`).join("")}`;
 }
@@ -90,7 +95,7 @@ function renderExecutionRecords() {
     ${typeof renderFightStats === "function" ? renderFightStats(reports) : ""}
     ${typeof renderRecognitionReview === "function" ? renderRecognitionReview(data) : ""}
     <h3>最近关卡与掉落</h3>
-    ${reports.slice(-30).reverse().map((session) => `<details><summary>${escapeHtml(session.day)} · ${escapeHtml(session.stage)} · ${escapeHtml(session.battles)} 场${Number.isInteger(session.stars) ? ` · ${session.stars} ★` : ""}</summary><p>${recordDrops(session)}</p></details>`).join("")}
+    ${reports.slice(-30).reverse().map((session) => `<details><summary>${recordFightSummary(session)}${Number.isInteger(session.stars) ? ` · ${session.stars} ★` : ""}</summary><p>${recordDrops(session)}</p></details>`).join("")}
     <h3>自动公招回执</h3>
     ${data ? renderRecruitHistory(data.recruit_receipts) : ""}
     <h3>信用与奖励回执</h3>

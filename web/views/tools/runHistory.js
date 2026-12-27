@@ -125,9 +125,10 @@ function renderRunRow(run) {
   const why = row => row.reason ? ` · ${runReasons[row.reason]}` : "";
   const steps = run.steps.map(step => `<details class="runStep"><summary>第 ${step.order} 步${step.target ? ` · 库存目标 #${step.target}` : ""} · ${escapeHtml(runKinds[step.kind])} · 第 ${step.attempt} 次 · ${runStepStatuses[step.status]}${why(step)}</summary>
     <p>${runInterval(step)}</p></details>`).join("");
-  return `<details data-run-id="${run.id}"><summary>游戏日 ${run.day} · ${run.started_at ? run.started_at.slice(11, 19) + " UTC" : "时间未知"} · ${runSources[run.source] || "未知来源"} · <strong>${run.simulated ? "模拟 · " : ""}${runStatuses[run.status]}</strong>${why(run)}</summary>
+  const warning = run.linked?.uncertain_rounds ? " · 结算待核" : "";
+  return `<details data-run-id="${run.id}"><summary>游戏日 ${run.day} · ${run.started_at ? run.started_at.slice(11, 19) + " UTC" : "时间未知"} · ${runSources[run.source] || "未知来源"} · <strong>${run.simulated ? "模拟 · " : ""}${runStatuses[run.status]}</strong>${why(run)}${warning}</summary>
     <p>${runInterval(run)} · 轮次 ${run.id}</p>${schedule ? `<p>${schedule}</p>` : ""}
-    <p>结束动作：${runPostActions[run.post_action] || "未知"}</p><p>关联作战：${costs}</p>
+    <p>结束动作：${runPostActions[run.post_action] || "未知"}</p><p>关联作战${warning ? "（仅为回执小计）" : ""}：${costs}</p>
     ${steps || "<p>未记录步骤明细。</p>"}${run.omitted ? `<p>另有 ${run.omitted} 条步骤未列出。</p>` : ""}
     ${run.simulated === false ? '<div class="runActions"><button type="button" data-run-action="receipts" aria-expanded="false">查看本轮回执</button></div><div data-run-receipts hidden></div>' : ""}</details>`;
 }

@@ -40,6 +40,7 @@ function fightSessions(reports) {
 }
 
 function addFightMetrics(total, row) {
+  if (row.uncertain_rounds === true) total.uncertain_rounds = true;
   for (const key of Object.keys(fightMetrics)) {
     const value = row[key];
     const partial = key === "sanity" && row.sanity_known !== true;
@@ -73,6 +74,7 @@ function buildFightStats(sessions) {
       const name = typeof drop.name === "string" && drop.name.trim() ? drop.name : id;
       const item = materials.get(id) || { id, name, quantity: 0 };
       item.quantity += drop.quantity;
+      if (row.uncertain_rounds === true) item.uncertain_rounds = true;
       materials.set(id, item);
     }
   }
@@ -91,11 +93,15 @@ function fightValue(row, key) {
 
 function fightStatsCsv(stats) {
   const rows = [["汇总类型", "分组", ...Object.values(fightMetrics), "材料 ID", "材料名称", "掉落数量"]];
-  const append = (kind, row) => rows.push([kind, row.label, ...Object.keys(fightMetrics).map(k => fightValue(row, k)), "", "", ""]);
+  // Keep the original columns for unaffected exports. Never silently remove
+  // consumables or present a potentially duplicated settlement as exact.
+  if (stats.total.uncertain_rounds) rows[0].push("回执核对");
+  const flag = row => stats.total.uncertain_rounds ? [row.uncertain_rounds ? "结算待核" : ""] : [];
+  const append = (kind, row) => rows.push([kind, row.label, ...Object.keys(fightMetrics).map(k => fightValue(row, k)), "", "", "", ...flag(row)]);
   append("总计", stats.total);
   stats.periods.forEach(row => append(fightPeriods[stats.filter.period], row));
   stats.stages.forEach(row => append("关卡", row));
-  stats.materials.forEach(item => rows.push(["材料", "", ...Object.keys(fightMetrics).map(() => ""), item.id, item.name, item.quantity]));
+  stats.materials.forEach(item => rows.push(["材料", "", ...Object.keys(fightMetrics).map(() => ""), item.id, item.name, item.quantity, ...flag(item)]));
   const cell = value => {
     const text = String(value);
     const guard = /^[\s\p{Cc}\p{Cf}]*[=+@\-＝＋＠－]/u.test(text) ? "'" : "";
@@ -125,15 +131,17 @@ function fightResults(sessions) {
     return `<p role="status">${reason}</p>${actions}`;
   }
   const summary = Object.entries(fightMetrics).map(([key, label]) => `<div><dt>${label}</dt><dd>${fightValue(stats.total, key)}</dd></div>`).join("");
-  const metrics = rows => rows.map(row => [row.label, `${row.battles} / ${row.rounds}`, fightValue(row, "sanity"),
+  const marked = (label, row) => row.uncertain_rounds ? `${label}（结算待核）` : label;
+  const metrics = rows => rows.map(row => [marked(row.label, row), `${row.battles} / ${row.rounds}`, fightValue(row, "sanity"),
     ["medicine", "expiring_medicine", "stone"].map(k => fightValue(row, k)).join(" / ")]);
   const columns = ["场次 / 轮次", "理智", "药剂 / 临期药 / 源石"];
   return `<dl class="fightTotals" aria-label="筛选合计">${summary}</dl>
+    ${stats.total.uncertain_rounds ? '<p class="fightWarning">结算待核：轮次、关卡或掉落回执不一致。标记项和合计仅为回执小计，可能重复或缺失。</p>' : ""}
     ${stats.total.unknown.length ? '<p class="fightWarning">存在未知消耗，仅汇总已知部分，不按零估算。</p>' : ""}
     ${actions}
     ${fightTable("periods", { day: "作战日报", week: "作战周报", month: "作战月报" }[period], [fightPeriods[period], ...columns], metrics(stats.periods))}
     ${fightTable("stages", "关卡汇总", ["关卡", ...columns], metrics(stats.stages))}
-    ${fightTable("materials", "材料汇总", ["材料名称", "材料 ID", "掉落数量"], stats.materials.map(item => [item.name, item.id, item.quantity]))}`;
+    ${fightTable("materials", "材料汇总", ["材料名称", "材料 ID", "掉落数量"], stats.materials.map(item => [marked(item.name, item), item.id, item.quantity]))}`;
 }
 
 function renderFightStats(reports) {

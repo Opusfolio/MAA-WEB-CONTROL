@@ -78,6 +78,25 @@ assert.deepEqual(snapshot().periods.map(r=>r.label),['2025-01','2024-12']);
 assert.equal(JSON.stringify(reports),before);
 """)
 
+    def test_unbalanced_rounds_remain_visible_and_marked_in_filtered_exports(self):
+        text = self.check_js(r"""
+reports[2].uncertain_rounds = true;
+const data = snapshot();
+assert.equal(data.total.uncertain_rounds,true);
+assert.equal(data.total.battles,9); assert.equal(data.total.medicine,3);
+assert.deepEqual(data.periods.filter(r=>r.uncertain_rounds).map(r=>r.label),['2025-01-05']);
+assert.deepEqual(data.stages.filter(r=>r.uncertain_rounds).map(r=>r.label),['1-7']);
+assert.deepEqual(data.materials.filter(r=>r.uncertain_rounds).map(r=>[r.id,r.quantity]),[['a',10]]);
+assert.match(renderFightStats(reports),/结算待核.*回执小计/);
+click('csv'); emit(downloads.pop().text);
+change('stage','CE-6');
+assert.doesNotMatch(results.innerHTML,/结算待核/);
+assert.equal(snapshot().total.uncertain_rounds,undefined);
+""")
+        rows = list(csv.reader(io.StringIO(text.lstrip('\ufeff'))))
+        self.assertTrue(all(len(r) == len(rows[0]) for r in rows))
+        self.assertEqual([r[0] for r in rows if r[-1] == '结算待核'], ['总计', '游戏日', '关卡', '材料'])
+
     def test_filtered_exports_and_reset(self):
         self.check_js(r"""
 change('period','week'); change('from','2025-01-05'); change('to','2025-01-06');

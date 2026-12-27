@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import deque
 from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -615,12 +616,22 @@ class ExecutionLedger:
             item["actions"] = [*item.get("actions", []), detail][-30:]
             changed = True
         if call.type == "Fight":
-            self._fight_receipts.observe(core_id, message, outer, detail)
+            mismatch = self._fight_receipts.observe(core_id, message, outer, detail)
             inventory = state.get("inventory")
             if self._fight_receipts.failed and inventory and not inventory.get("uncertain_drops"):
                 inventory["uncertain_drops"] = True
                 changed = True
             changed = self._consume_fight(core_id, message, outer, detail) or changed
+            pending = self._pending_fights[core_id]
+            if mismatch and not pending.get("uncertain_rounds"):
+                # A later receipt can contradict an earlier stage of this same
+                # task. Keep the observed counts and costs, not a guessed repair.
+                pending["uncertain_rounds"] = True
+                for segment in pending.pop("segments", ()):
+                    segment["uncertain_rounds"] = True
+                    changed = True
+            if message in (10000, 10002, 10004):
+                self._pending_fights.pop(core_id)
         if message in (10000, 10002, 10004):
             if core_id in self._stock_steps:
                 self._stock_steps.remove(core_id)
@@ -750,6 +761,11 @@ class ExecutionLedger:
                 "stone": 0, "drops": {}, "status": "running",
             }
             self._sessions[core_id] = session
+            pending = self._pending_fights[core_id]
+            if pending.get("uncertain_rounds"):
+                session["uncertain_rounds"] = True
+            else:
+                pending.setdefault("segments", deque(maxlen=MAX_REPORT_SESSIONS)).append(session)
             reports.append(session)
             del reports[:-MAX_REPORT_SESSIONS]
         return session
