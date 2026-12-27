@@ -983,6 +983,18 @@ def create_api_router(
 
     source = profile_source(store)
 
+    @router.get("/scheduler/forecast/{index}")
+    async def inspect_scheduler_forecast(index: int, revision: int, at: str, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        if scheduler is None:
+            raise HTTPException(status_code=501, detail="Scheduler not initialized")
+        try:
+            return scheduler.forecast_detail(revision, index, at, source, runner.preview)
+        except SchedulerConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="无法试算该时刻，请核对定时计划。") from exc
+
     def inspect_source(payload: dict) -> tuple[dict, bool]:
         profile = Profile.model_validate(payload)
         preview = runner.preview(profile)

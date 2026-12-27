@@ -19,7 +19,7 @@ Source = Callable[[str], tuple[dict, str]]
 Inspect = Callable[[dict], tuple[dict, bool]]
 
 
-def _summary(preview: dict) -> dict:
+def scheduled_summary(preview: dict) -> dict:
     # Never echo arbitrary metadata, task IDs, retry commands, exception strings,
     # connection settings or mapper warnings (which can contain paths).
     warnings = []
@@ -107,7 +107,7 @@ class SlotBinding:
     def _inspect(profile: dict, inspect: Inspect, label: str, blockers: list[str]) -> tuple[dict | None, bool]:
         try:
             preview, allowed = inspect(deepcopy(profile))
-            result = _summary(preview)
+            result = scheduled_summary(preview)
         except (OSError, RuntimeError, TypeError, KeyError, ValueError, OverflowError, RecursionError):
             blockers.append(f"{label}无法通过队列校验，请检查任务、资源和命令设置。")
             return None, False

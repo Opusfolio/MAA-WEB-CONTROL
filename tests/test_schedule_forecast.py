@@ -3,9 +3,9 @@ import unittest
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from app.schedule_forecast import _host_offset, forecast
+from app.schedule_forecast import _host_offset, forecast, inspect_queue
 from app.schedule_policy import plan_minute, plan_week
 
 
@@ -113,3 +113,42 @@ class CalendarTest(unittest.TestCase):
         config.enabled = False
         result = forecast(config, NOW, {}, blocked=False)
         self.assertEqual((result["slots"], result["rows"], result["notices"]), ([], [], []))
+
+
+class QueueCheckTest(unittest.TestCase):
+    def setUp(self):
+        self.profile = SimpleNamespace(tasks=[])
+        self.launch = SimpleNamespace(enabled=True, command="docker start hidden-target", wait_seconds=90)
+        self.now = NOW.replace(tzinfo=timezone.utc)
+        self.view = dict(rows=[dict(type="Fight", id="hidden-id", status="ready", detail="1-7")],
+                         client_type="Official", game_day="2024-02-28", post_action="无", budget={},
+                         risks=[], warnings=["hidden-log"])
+
+    def test_does_not_start_a_second_check_when_the_first_would_block(self):
+        for status, extra in (("adapter", dict(blocker="hidden-reason")), ("risk", dict(risks=["风险"])),
+                              ("empty", dict(rows=[]))):
+            preview = Mock(return_value={**self.view, **extra})
+            result = inspect_queue(self.profile, self.now, self.launch, preview)
+            preview.assert_called_once_with(self.profile, at=self.now)
+            self.assertEqual(result["status"], status)
+            self.assertNotIn("hidden", str(result))
+        self.profile.tasks.append(SimpleNamespace(enabled=True, type="Award", params=dict(free_gacha=True)))
+        self.assertEqual(inspect_queue(self.profile, self.now, self.launch, Mock(return_value=self.view))["status"],
+                         "policy")
+
+    def test_legacy_wait_outside_editor_range_is_not_silently_clamped(self):
+        for seconds in (-1, 0, 301, 10**40):
+            self.launch.wait_seconds = seconds
+            preview = Mock(return_value=self.view)
+            result = inspect_queue(self.profile, self.now, self.launch, preview)
+            preview.assert_called_once_with(self.profile, at=self.now)
+            self.assertEqual(result["status"], "wait" if seconds else "eligible")
+            self.assertNotIn("after_wait", result)
+
+    def test_second_check_includes_real_elapsed_seconds_and_redacts_parse_errors(self):
+        preview = Mock(side_effect=[self.view, ValueError("hidden-path")])
+        result = inspect_queue(self.profile, self.now, self.launch, preview)
+        self.assertEqual(preview.call_args.kwargs["at"], self.now + timedelta(seconds=90))
+        self.assertEqual(result["after_wait"]["status"], "invalid")
+        self.assertIsNone(result["after_wait"]["summary"])
+        self.assertNotIn("hidden", str(result))

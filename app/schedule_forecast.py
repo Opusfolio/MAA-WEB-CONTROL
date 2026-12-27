@@ -1,13 +1,17 @@
 """Read-only host calendar. No profile loads, live checks or task compilation for the list."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
+from .host_commands import validate_command
+from .queue_preview import require_unattended_queue
 from .schedule_policy import plan_week
+from .slot_binding import SchedulerConflict, scheduled_summary
 
 if TYPE_CHECKING:
-    from .models import SchedulerConfig
+    from .models import EmulatorLaunchConfig, Profile, SchedulerConfig
 
 
 def _host_offset(minute: str) -> str | None:
@@ -45,3 +49,54 @@ def forecast(config: SchedulerConfig, now: datetime, fired: dict[str, set[int]],
                             mode="snapshot" if s.snapshot_id else "follow", force_start=s.force_start,
                             launch=bool(s.start_emulator and launch.enabled and launch.command.strip()))
                        for i, s in enumerate(slots) if s.enabled])
+
+
+def candidate_time(plan: dict, index: int, at: str) -> datetime:
+    """Use the server's own offset. Never parse an arbitrary client clock."""
+    for row in plan["rows"]:
+        if row["slot_index"] == index and row["status"] == "candidate":
+            key = row["scheduled_at"] + row["offset"]
+            if key == at:
+                return datetime.fromisoformat(key).astimezone(timezone.utc)
+    raise SchedulerConflict("该时刻已过期、已占用或不是首个到期项，请重新预览。")
+
+
+def _inspect(profile: Profile, instant: datetime, preview: Callable) -> dict:
+    try:
+        result = preview(profile, at=instant)
+        summary = scheduled_summary(result)
+        try:
+            require_unattended_queue(profile, result)
+        except ValueError:
+            status = "policy"
+            if result.get("blocker"):
+                status = "adapter"
+            elif summary["risks"]:
+                status = "risk"
+            elif not any(row["status"] in ("ready", "conditional") for row in summary["rows"]):
+                status = "empty"
+        else:
+            status = "eligible"
+        return dict(status=status, summary=summary)
+    except (OSError, TypeError, ValueError, LookupError, AttributeError, RuntimeError, OverflowError):
+        # Mapper diagnostics may contain file names, commands or raw profile fields.
+        return dict(status="invalid", summary=None)
+
+
+def inspect_queue(profile: Profile, instant: datetime, launch: EmulatorLaunchConfig | None,
+                  preview: Callable) -> dict:
+    """Mirror the two unattended checks either side of an optional host launch."""
+    result = _inspect(profile, instant, preview)
+    if result["status"] != "eligible" or not launch or not launch.enabled or not launch.command.strip():
+        return result
+    try:
+        validate_command(launch.command)
+    except ValueError:
+        return {**result, "status": "launch"}
+    if not 0 <= launch.wait_seconds <= 300:
+        return {**result, "status": "wait"}  # Legacy setting outside the editor's range.
+    if launch.wait_seconds:
+        later = instant + timedelta(seconds=launch.wait_seconds)
+        result["after_wait"] = dict(at=later.astimezone().isoformat(sep=" ", timespec="seconds"),
+                                    seconds=launch.wait_seconds, **_inspect(profile, later, preview))
+    return result

@@ -15,7 +15,7 @@ from .events import EventBus
 from .host_commands import is_docker_command, spawn_command
 from .models import EmulatorLaunchConfig, EventRecord, Profile, SchedulerConfig, SnapshotChange, TimerSlot
 from .run_guard import ReviewRequired, RunGuard
-from .schedule_forecast import forecast
+from .schedule_forecast import candidate_time, forecast, inspect_queue
 from .schedule_policy import (UNARMED_REVIEW, claims_minute, plan_minute, requires_once_confirmation,
                               resolve_once_at, validate_minute_key)
 from .schedule_snapshots import validate_snapshots, validate_transition
@@ -117,6 +117,32 @@ class SchedulerService:
     def forecast(self, revision: int) -> dict:
         self._check_revision(revision)
         return forecast(self._config, datetime.now(), self._runtime.fired, blocked=self._guard.blocked)
+
+    def forecast_detail(self, revision: int, index: int, at: str, load: Source, preview: Callable) -> dict:
+        instant = candidate_time(self.forecast(revision), index, at)
+        slot = self._config.slots[index]
+        try:
+            if not slot.profile_name.strip():
+                raise FileNotFoundError
+            profile, etag = self.resolve(slot, load)
+        except FileNotFoundError:
+            result = dict(status="missing", summary=None)
+        except SchedulerConflict:
+            result = dict(status="binding", summary=None)
+        except (OSError, TypeError, ValueError, KeyError, RecursionError):
+            result = dict(status="invalid", summary=None)
+        else:
+            launch = self._config.emulator_launch if slot.start_emulator else None
+            result = inspect_queue(profile, instant, launch, preview)
+            try:
+                self.resolve(slot, load, previous_etag=etag)
+            except (OSError, TypeError, ValueError, KeyError, RecursionError) as exc:
+                raise SchedulerConflict("核对期间来源配置已变化，请重新预览。") from exc
+        # A recurring dispatch can claim the minute without changing revision.
+        current = self.forecast(revision)
+        candidate_time(current, index, at)
+        return dict(revision=revision, slot_index=index, at=at, profile_name=slot.profile_name,
+                    mode="snapshot" if slot.snapshot_id else "follow", blocked=current["blocked"], **result)
 
     def binding(self, index: int, revision: int) -> SlotBinding:
         self._check_revision(revision)

@@ -281,10 +281,10 @@ class MaaRunnerService:
         await self._ownership.acquire()
 
     def _compile_queue(self, profile: Profile, manual: ManualReview | None = None,
-                       context: Profile | None = None) -> CompiledQueue:
+                       context: Profile | None = None, *, preview_at: datetime | None = None) -> CompiledQueue:
         validate_queue_source(profile)
         source_dir = resolve_maa_root(adapter=self._adapter)
-        now = datetime.now(timezone.utc)
+        now = preview_at.astimezone(timezone.utc) if preview_at is not None else datetime.now(timezone.utc)
         messages: list[str] = []
         before_dispatch: list[Callable[[], None]] = []
         if any(t.enabled and t.type in ("Mall", "Award") for t in profile.tasks):
@@ -321,9 +321,13 @@ class MaaRunnerService:
         return CompiledQueue(calls, messages, before_dispatch, source_dir, now, goals)
 
     def preview(self, profile: Profile, *, manual: ManualReview | None = None,
-                context_profile: Profile | None = None) -> dict[str, Any]:
+                context_profile: Profile | None = None, at: datetime | None = None) -> dict[str, Any]:
+        # Only a server-resolved calendar occurrence can override the preview
+        # clock; no manual review, approval or actual run accepts that instant.
+        if at is not None and (at.utcoffset() is None or manual is not None or context_profile is not None):
+            raise ValueError("定时试算需要带时区的独立时刻。")
         profile = profile.model_copy(deep=True)
-        plan = self._compile_queue(profile, manual, context_profile)
+        plan = self._compile_queue(profile, manual, context_profile, preview_at=at)
         action = self._manual_action(manual) if manual else self._post_action
         return self._describe_queue(profile, plan, action, manual)
 
