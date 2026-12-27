@@ -1139,10 +1139,12 @@ def create_api_router(
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
         if scheduler is not None:
             config = scheduler.config
-            if x_maa_scheduler_revision is not None and config.revision != x_maa_scheduler_revision:
-                raise HTTPException(status_code=409, detail="定时或后置动作已变更，请重新载入后再修改。")
             try:
-                updated = scheduler.update_config(config.model_copy(update={"post_action": action}, deep=True))
+                # Forward the observed revision, not the server's latest one.
+                # Otherwise a stale unversioned tab can still edit restored plans.
+                updated = scheduler.update_config(config.model_copy(update={
+                    "post_action": action, "revision": x_maa_scheduler_revision,
+                }, deep=True))
             except SchedulerConflict as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
             response.headers["X-MAA-Scheduler-Revision"] = str(updated.revision)

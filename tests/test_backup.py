@@ -93,6 +93,22 @@ class BackupTest(unittest.TestCase):
         self.assertEqual(restored["slots"], [{**slot, "enabled": False} for slot in self.scheduler["slots"]])
         self.assertEqual(restored["_runtime"], self.scheduler["_runtime"])
 
+    def test_restore_keeps_only_minute_blocks_not_local_dispatch_details(self):
+        self.put(self.source, {"scheduler.json": encoded(self.scheduler)})
+        local = {"_runtime": {"fired": {"2026-01-01 08:00": [8], "2026-01-02 08:00": [12]}, "history": [
+            {"scheduled_at": f"2026-01-0{day} 08:00", "slot_index": 7, "profile_name": "private", "status": status}
+            for day, status in ((3, "interrupted"), (4, "expired"), (5, "review"))]}}
+        self.put(self.target, {"scheduler.json": encoded(local)})
+        with patch('app.backup.find_spec', return_value=None):
+            create_backup(self.source, self.archive)
+            restore_backup(self.archive, self.target)
+        data = (self.target / "scheduler.json").read_bytes()
+        self.assertNotIn(b'private', data)
+        runtime = json.loads(data)["_runtime"]
+        self.assertEqual(runtime["history"], self.scheduler["_runtime"]["history"])
+        self.assertEqual(runtime["fired"], {"2026-01-01 08:00": [0], "2026-01-02 08:00": [],
+                                           "2026-01-03 08:00": [], "2026-01-05 08:00": []})
+
     def test_profile_only_backup_disables_existing_schedule_without_removing_missing_data(self):
         self.put(self.source, {"profiles/daily.json": self.files["profiles/daily.json"]})
         self.put(self.target, {"scheduler.json": encoded(self.scheduler), "notifications.json": b"keep"})

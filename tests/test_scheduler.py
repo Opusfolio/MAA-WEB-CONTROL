@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api import create_api_router
+from app.backup import create_backup, restore_backup
 from app.events import EventBus
 from app.models import Profile
 from app.runner import DryRunMaaAdapter, MaaRunnerService
@@ -31,6 +32,36 @@ class SchedulerServiceTest(unittest.IsolatedAsyncioTestCase):
 
 
 class SchedulerApiConfigTest(unittest.TestCase):
+    def test_restore_rejects_stale_or_unversioned_post_action_and_timer_edits(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        data = root / 'data'
+        data.mkdir()
+        path, archive = data / 'scheduler.json', root / 'copy.zip'
+        path.write_bytes(b'{"revision":42,"enabled":false}')
+        create_backup(data, archive)
+        restore_backup(archive, data)
+        original = path.read_bytes()
+        events = EventBus()
+        service = SchedulerService(events, path)
+        runner = MaaRunnerService(DryRunMaaAdapter(), events)
+        app = FastAPI()
+        app.include_router(create_api_router(ProfileStore(data / 'profiles'), runner, events,
+                                             scheduler=service, project_root=root))
+        client = self.enterContext(TestClient(app))
+        for revision in (None, 42):
+            headers = {} if revision is None else {'X-MAA-Scheduler-Revision': str(revision)}
+            stale = client.put('/api/post-action', json={'type':'sleep'}, headers=headers)
+            self.assertEqual(stale.status_code, 409)
+            config = {} if revision is None else {'revision':revision}
+            self.assertEqual(client.put('/api/scheduler', json=config).status_code, 409)
+            self.assertEqual(runner.post_action.type, 'none')
+            self.assertEqual(path.read_bytes(), original)
+        revision = client.get('/api/scheduler').json()['revision']
+        self.assertTrue(2**51 <= revision < 2**53 - 1)
+        ok = client.put('/api/post-action', json={'type':'none'}, headers={'X-MAA-Scheduler-Revision': str(revision)})
+        self.assertEqual(ok.status_code, 200)
+        self.assertEqual(ok.headers['X-MAA-Scheduler-Revision'], str(revision + 1))
+
     def test_history_route_returns_only_dispatch_entries(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

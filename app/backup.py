@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import stat
 import sys
@@ -19,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from .profile_metadata import display_label, profile_key
+from .schedule_policy import claims_minute, validate_minute_key
 from .schedule_snapshots import validate_snapshots
 from .version import WEB_VERSION
 
@@ -170,9 +172,16 @@ def _validate(name: str, raw: bytes) -> dict:
             _check(isinstance(indices, list) and all(type(i) is int and i >= 0 for i in indices))
         for entry in runtime.get("history", []):
             _fields(entry, scheduled_at=str, slot_index=int, profile_name=str, status=str, message=str)
-            _check({"scheduled_at", "slot_index", "profile_name"} <= entry.keys())
+            _check({"scheduled_at", "slot_index", "profile_name"} <= entry.keys() and entry["slot_index"] >= 0)
             key = entry.get("run_id")
             _check(key is None or isinstance(key, str) and re.fullmatch(r"[0-9a-f]{32}", key))
+        try:
+            for minute in runtime.get("fired", {}):
+                validate_minute_key(minute)
+            for entry in runtime.get("history", []):
+                validate_minute_key(entry["scheduled_at"])
+        except ValueError:
+            raise BackupError("定时运行记录时间无效") from None
     elif name == "notifications.json":
         _fields(doc, enabled=bool, webhook=dict, channels=list, blacklist=list, log_pattern=str)
         hook = doc.get("webhook", {})
@@ -433,6 +442,40 @@ def _install(root: Path, files: dict[str, bytes]) -> None:
                 folder.rmdir()
 
 
+def _restore_revision(doc: dict, local: dict) -> int:
+    # Leave room for subsequent JS-safe increments. Randomize across restores
+    # even when the target was deleted or too damaged to recover its revision.
+    excluded = set()
+    for value in (doc.get("revision"), local.get("revision")):
+        try:
+            excluded.add(int(float(value)))  # Also cover legacy numeric strings.
+        except (TypeError, ValueError, OverflowError):
+            pass
+    revision = (1 << 51) + secrets.randbits(51)
+    while revision in excluded:
+        revision += 1
+    return revision
+
+
+def _retain_minute_blocks(doc: dict, local: dict) -> None:
+    # The old schedule can have different slots or identities. Preserve only
+    # occupancy, never attach its slot indexes, run IDs or names to this archive.
+    runtime = local.get("_runtime")
+    if not isinstance(runtime, dict):
+        return
+    fired, history = runtime.get("fired"), runtime.get("history")
+    keys = list(fired) if isinstance(fired, dict) else []
+    if isinstance(history, list):
+        keys.extend(row.get("scheduled_at") for row in history if isinstance(row, dict)
+                    and claims_minute(row.get("status", ""), row.get("message", "")))
+    for minute in keys:
+        try:
+            validate_minute_key(minute)
+        except (TypeError, ValueError):
+            continue  # A complete archive can replace corrupt local metadata.
+        doc.setdefault("_runtime", {}).setdefault("fired", {}).setdefault(minute, [])
+
+
 def restore_backup(archive: Path, data_dir: Path, *, include_tools: bool = False) -> int:
     root, archive = _local(data_dir), _local(archive)
     _check(not archive.is_relative_to(root), "备份文件必须位于 data 目录之外")
@@ -444,9 +487,19 @@ def restore_backup(archive: Path, data_dir: Path, *, include_tools: bool = False
     _stat(root, directory=True)
     # Even a partial backup must not leave a pre-existing schedule active.
     name = "scheduler.json"
-    scheduler = files.get(name) or _read_file(root / name)
+    local = _read_file(root / name)
+    scheduler = files.get(name) or local
     if scheduler is not None:
         doc = _validate(name, scheduler)
+        previous = doc
+        if name in files and local is not None:
+            try:
+                previous = _document(local)
+            except BackupError:
+                previous = {}
+            _retain_minute_blocks(doc, previous)
+        doc["revision"] = _restore_revision(doc, previous)
+        doc["_require_revision"] = True
         doc["enabled"] = False
         for slot in doc.get("slots", []):
             slot["enabled"] = False

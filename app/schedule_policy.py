@@ -23,6 +23,13 @@ class _Slot(Protocol):
 
 
 _Claims = Mapping[str, Set[int]]
+UNARMED_REVIEW = "单次定时缺少有效日期，已停用，请复核后重新启用"
+
+
+def claims_minute(status: str, message: str) -> bool:
+    # An attempted dispatch may itself end in 'review'. Only the non-dispatch
+    # diagnostic for an unarmed legacy slot and expiry leave a minute free.
+    return status != "expired" and not (status == "review" and message == UNARMED_REVIEW)
 
 
 def _local_minute(now: datetime) -> datetime:
@@ -33,6 +40,12 @@ def _local_minute(now: datetime) -> datetime:
 
 def _key(value: datetime) -> str:
     return value.isoformat(sep=" ", timespec="minutes")
+
+
+def validate_minute_key(value: str) -> str:
+    if _key(_local_minute(datetime.fromisoformat(value))) != value:
+        raise ValueError("invalid local minute key")
+    return value
 
 
 def _rule(slot: _Slot) -> tuple[time, frozenset[int]]:
@@ -95,7 +108,7 @@ def resolve_once_at(
     while True:
         if candidate >= now and candidate.weekday() in days:
             key = _key(candidate)
-            if not fired or not fired.get(key):
+            if not fired or key not in fired:
                 return key
         if candidate.date() == date.max:
             raise ValueError("next timer date is out of range")
@@ -147,7 +160,8 @@ def plan_minute(slots: Sequence[_Slot], now: datetime, fired: _Claims | None = N
     """
     now = _local_minute(now)
     minute = _key(now)
-    occupied = fired.get(minute, set()) if fired else set()
+    # Even a surviving minute key with lost indices is evidence of a claim.
+    occupied = fired.get(minute) if fired else None
     dispatch = None
     conflicts, expired, review, disable = [], [], [], []
     for index, slot in enumerate(slots):
@@ -176,9 +190,9 @@ def plan_minute(slots: Sequence[_Slot], now: datetime, fired: _Claims | None = N
                 continue
         elif now.weekday() not in days or now.time() != clock:
             continue
-        if index in occupied:
+        if occupied is not None and index in occupied:
             continue
-        if occupied or dispatch is not None:
+        if occupied is not None or dispatch is not None:
             conflicts.append(index)
         else:
             dispatch = index

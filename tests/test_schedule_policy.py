@@ -49,6 +49,15 @@ class OnceDateTest(unittest.TestCase):
                 self.assertEqual(resolve_once_at(Slot(weekdays=[0]), None, now, fired), "2026-01-19 08:30")
         self.assertEqual(resolve_once_at(Slot(), None, MONDAY, fired), "2026-01-06 08:30")
 
+    def test_empty_indices_do_not_erase_a_claimed_minute(self):
+        occupied = {MINUTE: set()}
+        self.assertEqual(resolve_once_at(Slot(), None, MONDAY, occupied), '2026-01-06 08:30')
+        decision = plan_minute([Slot(once=False), Slot(once_at=MINUTE)], MONDAY, occupied)
+        self.assertIsNone(decision.dispatch)
+        self.assertEqual(decision.conflicts, (0, 1))
+        self.assertEqual(decision.disable, (1,))
+        self.assertEqual(occupied, {MINUTE: set()})
+
     def test_ordinary_save_never_moves_a_deadline_even_if_expired_or_claimed(self):
         original = Slot(weekdays=[0, 6], once_at=MINUTE)
         edited = Slot(weekdays=[6, 0, 6], time="8:30", profile_name="other", force_start=True)

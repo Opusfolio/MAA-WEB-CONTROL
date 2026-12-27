@@ -7,21 +7,24 @@ import re
 import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable
+from typing import Annotated, Any, Callable
 
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
 from .events import EventBus
 from .host_commands import is_docker_command, spawn_command
 from .models import EmulatorLaunchConfig, EventRecord, Profile, SchedulerConfig, SnapshotChange, TimerSlot
 from .run_guard import ReviewRequired, RunGuard
-from .schedule_policy import plan_minute, requires_once_confirmation, resolve_once_at
+from .schedule_policy import (UNARMED_REVIEW, claims_minute, plan_minute, requires_once_confirmation,
+                              resolve_once_at, validate_minute_key)
 from .schedule_snapshots import validate_snapshots, validate_transition
 from .slot_binding import DispatchSource, Inspect, SchedulerConflict, SlotBinding, Source
 from .storage import ProfileStore, _replace_with_retry
 
 
 _HISTORY_LIMIT = 50
+_Minute = Annotated[str, AfterValidator(validate_minute_key)]
+_Index = Annotated[int, Field(strict=True, ge=0)]
 
 
 def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -49,8 +52,8 @@ def profile_source(store: ProfileStore) -> Source:
 
 
 class _Dispatch(BaseModel):
-    scheduled_at: str
-    slot_index: int
+    scheduled_at: _Minute
+    slot_index: _Index
     profile_name: str
     status: str = "pending"
     message: str = "等待派发"
@@ -59,7 +62,7 @@ class _Dispatch(BaseModel):
 
 class _Runtime(BaseModel):
     # A full history must not evict a claim for the current minute.
-    fired: dict[str, set[int]] = Field(default_factory=dict)
+    fired: dict[_Minute, set[_Index]] = Field(default_factory=dict)
     history: list[_Dispatch] = Field(default_factory=list)
 
 
@@ -86,6 +89,7 @@ class SchedulerService:
         self._snapshots: dict[str, dict] = {}
         self._edit_generation = 0
         self._read_failed = False
+        self._require_revision = False
         self._config = SchedulerConfig(revision=0)
         self._runtime = _Runtime()
         self._task: asyncio.Task[None] | None = None
@@ -127,7 +131,7 @@ class SchedulerService:
     def check_update(self, config: SchedulerConfig) -> None:
         self.check_readable()
         revision = self._config.revision or 0
-        if (config.revision is not None or self._snapshots) and config.revision != revision:
+        if (config.revision is not None or self._snapshots or self._require_revision) and config.revision != revision:
             raise SchedulerConflict("定时配置已变更，请刷新后重试")
         try:
             validate_transition(_slots(self._config), _slots(config))
@@ -194,11 +198,17 @@ class SchedulerService:
             return
         if config.revision is None:
             config.revision = 0
-        runtime.history = runtime.history[:_HISTORY_LIMIT]
+        # Recover missing claims before truncation. Only expiry and unarmed
+        # one-shot diagnostics are not claims; dispatch can also return review.
         for entry in runtime.history:
+            if not claims_minute(entry.status, entry.message):
+                continue
+            runtime.fired.setdefault(entry.scheduled_at, set()).add(entry.slot_index)
             if entry.status == "pending":
                 entry.status, entry.message = "interrupted", "服务重启，派发结果未知，不再补跑"
+        runtime.history = runtime.history[:_HISTORY_LIMIT]
         self._config, self._runtime, self._snapshots = config, runtime, records
+        self._require_revision = "_require_revision" in data
         self._read_failed = False
         self._edit_generation += 1
 
@@ -208,6 +218,8 @@ class SchedulerService:
         path = self._config_path
         path.parent.mkdir(parents=True, exist_ok=True)
         payload = config.model_dump(mode="json")
+        if self._require_revision:
+            payload["_require_revision"] = True
         payload["_runtime"] = runtime.model_dump(mode="json", exclude_none=True)
         snapshots = self._snapshots if records is None else records
         if snapshots:
@@ -254,7 +266,7 @@ class SchedulerService:
         for indices, status, message in (
             (plan.conflicts, "conflict", "同一分钟仅执行首个到期项，已跳过"),
             (plan.expired, "expired", "已错过单次定时，已停用，不再补跑"),
-            (plan.review, "review", "单次定时缺少有效日期，已停用，请复核后重新启用"),
+            (plan.review, "review", UNARMED_REVIEW),
         ):
             for index in indices:
                 slot = snapshot.slots[index]
