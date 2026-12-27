@@ -78,6 +78,7 @@ class ExecutionLedger:
         self._bindings: dict[int, AppendCall] = {}
         self._started: set[int] = set()
         self._succeeded: dict[str, bool] = {}
+        self._growth: dict[str, set[tuple[str, str, str]]] = {}
         self._complete_depots: set[int] = set()
         self._stock_steps: set[int] = set()
         self._stock_bound = False
@@ -99,12 +100,13 @@ class ExecutionLedger:
         self.account_verified = False
         events.add_listener(self._on_event)
 
-    def begin(self, profile: Profile) -> None:
+    def begin(self, profile: Profile, *, run_id: str | None = None) -> None:
         self._profile = profile.model_copy(deep=True)
-        self._run = uuid4().hex
+        self._run = run_id or uuid4().hex
         self._bindings.clear()
         self._started.clear()
         self._succeeded.clear()
+        self._growth.clear()
         self._complete_depots.clear()
         self._stock_steps.clear()
         self._stock_bound = False
@@ -244,7 +246,27 @@ class ExecutionLedger:
         return info
 
     def snapshot(self, profile: Profile) -> dict[str, Any]:
-        return deepcopy(self._data["profiles"].get(profile_identity(profile), {}))
+        result = deepcopy(self._data["profiles"].get(profile_identity(profile), {}))
+        if (self._error or not self.available) and isinstance(result.get("inventory"), dict):
+            result["inventory"]["trusted"] = False
+        return result
+
+    def missing_evidence(self, call: AppendCall) -> str:
+        """Do not mistake the end of a recognition chain for its payload."""
+        if call.type in ("Depot", "OperBox") and not self.task_succeeded(call.task_id):
+            return "missing_receipt"
+        if call.type == "OperProgress":
+            actions = self._growth.get(call.task_id, set())
+            results = {result for _, _, result in actions}
+            if "Failed" in results:
+                return "task_error"
+            if not results or "Skipped" in results:
+                return "missing_receipt"
+            observed = {(name, role) for name, role, _ in actions}
+            for plan in call.params.get("plans", []):
+                if not any(plan['name'] == name and plan.get('role', role) == role for name, role in observed):
+                    return "missing_receipt"
+        return ""
 
     def planning_state(self, profile: Profile) -> dict[str, Any]:
         """Do not begin a run, create an account entry or copy private reports."""
@@ -433,8 +455,8 @@ class ExecutionLedger:
             return
         try:
             self._consume(event.detail)
-        except (OSError, ValueError, TypeError, KeyError) as exc:
-            self._error = f"执行记录更新失败：{exc}"
+        except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
+            self._error = "执行记录更新失败，请核对本轮结果与库存。"
             self._state().setdefault("inventory", {})["trusted"] = False
             self._events.emit("ledger.error", self._error, level="error")
 
@@ -498,6 +520,8 @@ class ExecutionLedger:
         changed = False
         if recruit:
             changed = self._recruits.record(message, outer, detail, self._now(), state)
+            if changed:
+                state['recruit_receipts'][0]['run_id'] = self._run
         if call.type == "StartUp" and call.params.get("enable", True) is True:
             if message == 10001:
                 self.account_verified = False
@@ -550,6 +574,7 @@ class ExecutionLedger:
             day = game_day(self._profile.adb.client_type, now).isoformat()
             update = self._routines.observe(call.type, call.params, message, outer, detail, now, day, state)
             if update:
+                update['routine_receipts'][-1]['run_id'] = self._run
                 self._save_routine(state, update)
         if _may_consume_stock(call) and message == 10001 and state.get("inventory"):
             # Even a failed promotion can consume EXP, LMD or crafting materials.
@@ -559,6 +584,8 @@ class ExecutionLedger:
             detail = progress_action(detail, call.params.get("plans", []))
             if not detail:
                 return
+            self._growth.setdefault(call.task_id, set()).add((detail['name'], detail['role'], detail['result']))
+            detail['run_id'] = self._run
             progress = state.setdefault("progress", {})
             name = str(detail.get("name", ""))
             key = f"{detail.get('role', '')}:{name}"
@@ -695,7 +722,7 @@ class ExecutionLedger:
                 session["status"] = "continued"
             reports = self._state().setdefault("reports", [])
             session = {
-                "id": uuid4().hex, "day": self._day(),
+                "id": uuid4().hex, "run_id": self._run, "day": self._day(),
                 "stage": stage, "started_at": self._now().isoformat(), "battles": 0, "rounds": 0,
                 "sanity": 0, "sanity_known": True, "medicine": 0, "expiring_medicine": 0,
                 "stone": 0, "drops": {}, "status": "running",

@@ -14,6 +14,7 @@ from app.fight_targets import StockReading
 from app.models import PostAction, Profile, TaskDefinition
 from app.runner import DryRunMaaAdapter, MaaRunnerService
 from app.storage import ProfileStore
+from app.tools_state import record_recognition, write_tools_state
 
 
 class PreviewEndpointTest(unittest.TestCase):
@@ -39,11 +40,59 @@ class PreviewEndpointTest(unittest.TestCase):
         self.runner._approvals.check = Mock(side_effect=AssertionError)
         events.publish = Mock(side_effect=AssertionError)
         app = FastAPI()
-        app.include_router(create_api_router(self.store, self.runner, events))
+        app.include_router(create_api_router(self.store, self.runner, events, project_root=self.root))
         self.client = self.enterContext(TestClient(app))
 
     def files(self):
         return {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+
+    def test_history_is_scoped_read_only_and_legacy_put_never_proves_ownership(self):
+        self.open_app()
+        identity = profile_identity(self.profile)
+        _, revision = self.store.load_versioned('daily')
+        url = '/api/execution/state?profile_name=daily&identity=' + identity
+        before = self.files()
+        response = self.client.get(url,headers={'If-Match':revision})
+        self.assertEqual(response.headers['cache-control'],'no-store')
+        self.assertEqual(response.json(),dict(history_available=True, runs=[], identity=identity,
+                                              ledger_available=True,operbox=None))
+        self.assertEqual(before,self.files())
+        self.assertEqual(self.client.get(url + 'z').status_code,409)
+        self.assertEqual(self.client.get(url,headers={'If-Match':'stale'}).status_code,412)
+        stamp='2026-12-27T00:00:00+00:00'
+        roster=dict(own=[dict(id='char_001',name='甲',own=True,level=12,raw='secret')],not_own=[])
+        write_tools_state(self.root, {'operbox':dict(**roster,synced_at=stamp),'_completed_operbox':True},identity=identity)
+        self.assertIsNone(self.client.get(url).json()['operbox'])
+        record_recognition(self.root,identity,'operbox',roster,stamp)
+        for i, key in enumerate((identity,'a'*64),1):
+            self.runner.reports.begin(str(i)*32,key,'2026-12-27',[],source='tool',simulated=True)
+            self.runner.reports.finish('Stopped',None)
+        self.runner.ledger._data['profiles'][identity] = {'inventory':{'trusted': True,'items':{'1':2}}}
+        self.runner.ledger._error = 'secret'
+        before=self.files()
+        data=self.client.get(url).json()
+        self.assertFalse(data['inventory']['trusted'])
+        self.assertEqual([row['id'] for row in data['runs']],['1'*32])
+        self.assertEqual(data['operbox']['own'][0]['level'],12)
+        self.assertNotIn('secret',str(data))
+        self.assertEqual(before,self.files())
+        self.runner.ledger=None
+        self.assertFalse(self.client.get(url).json()['ledger_available'])
+        self.assertEqual(len(self.client.get(url).json()['runs']),1)
+
+    def test_slow_history_read_detects_concurrent_same_identity_target_edit_and_corrupt_tools_are_optional(self):
+        self.open_app()
+        url='/api/execution/state?profile_name=daily&identity='+profile_identity(self.profile)
+        with patch('app.api.read_completed_roster',side_effect=ValueError('private')):
+            self.assertIsNone(self.client.get(url).json()['operbox'])
+        def edited(*args):
+            self.profile.tasks[2].params['stone'] = 3
+            self.store.save(self.profile)
+            return {'untrusted':'private'}
+        with patch('app.api.read_completed_roster',side_effect=edited):
+            response=self.client.get(url)
+        self.assertEqual(response.status_code,412)
+        self.assertNotIn('private',response.text)
 
     def test_inventory_preview_saved_targets_only_public_read_only_and_version_bound(self):
         targets = [dict(item_id=item, quantity=10, stage="1-7") for item in ("30011", "30012", "30013")]

@@ -268,7 +268,7 @@ class RemoteControlService:
             return ""
         if kind in {"Toolbox-GachaOnce", "Toolbox-GachaTenTimes"}:
             task = kind.removeprefix("Toolbox-")
-            await self.runner.run_external(profile, AppendCall(task_id=f"remote-{task}", type="Custom", params={"task_names": [task]}))
+            await self.runner.run_external(profile, AppendCall(task_id=f"remote-{task}", type="Custom", params={"task_names": [task]}), remote=True)
         else:
             if kind == "LinkStart":
                 pass
@@ -285,7 +285,7 @@ class RemoteControlService:
             else:
                 raise ValueError("不支持的远控命令")
             # 不从远端接收配置/系统命令，只选择本机已经保存的任务配置。
-            await self.runner.run(profile, context_profile=context_profile)
+            await self.runner.run(profile, context_profile=context_profile, remote=True)
         status = await self.runner.wait_for_completion()
         if status.review or status.state != "Completed":
             raise RuntimeError(status.last_error or f"任务未完成：{status.state}")

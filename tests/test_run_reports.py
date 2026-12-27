@@ -1,0 +1,192 @@
+"""Evidence projection only: no core, server, device, credentials or external services."""
+import json
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace as Row
+from unittest.mock import patch
+
+from app.events import EventBus
+from app.run_reports import RunReports, read_run_history
+
+
+class Events(EventBus):
+    def emit(self, kind, text, **kwargs):
+        self.publish(Row(type=kind, message=text, detail=kwargs.get('detail')))
+
+
+def call(kind='Fight', key='private-task', **params):
+    return Row(type=kind, task_id=key, params=params)
+
+
+class RunReportTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / 'history.json'
+        self.events = Events()
+        self.history = RunReports(self.path, self.events, now=lambda: datetime(2026, 12, 25, tzinfo=timezone.utc))
+        self.identity = 'a' * 64
+        self.task = call(stage='private-stage', name='private-name', account='private-account')
+        self.index = 0
+
+    def begin(self, *calls, identity=None, **kwargs):
+        self.index += 1
+        self.history.begin(f'{self.index:032x}', identity or self.identity, '2026-12-25', list(calls or (self.task,)),
+                           source=kwargs.pop('source', 'queue'), simulated=kwargs.pop('simulated', False), **kwargs)
+
+    def append(self, key=1, task=None):
+        self.history.appending(task or self.task)
+        self.history.bound(key, task or self.task)
+
+    def emit(self, msg, key=1, chain='Fight', **data):
+        self.events.emit('maa.callback', 'private text', detail={'message':msg, 'details':dict(
+            taskid=key, taskchain=chain, raw='private callback payload', **data)})
+
+    def latest(self):
+        return self.history.snapshot(self.identity)['runs'][0]
+
+    def test_read_only_no_files_until_claim_and_no_raw_parameters_in_active_or_closed_history(self):
+        self.assertEqual(self.history.snapshot(self.identity), {'runs':[], 'history_available':True})
+        self.assertFalse(self.path.exists())
+        self.begin(source='scheduled', schedule={'slot':3,'mode':'snapshot','time':'23:59','once':True,'force':False})
+        self.append()
+        self.history.dispatch()
+        self.assertEqual(read_run_history(self.path.read_bytes())[0]['steps'][0]['status'], 'queued')
+        self.emit(10001)
+        self.assertEqual(self.latest()['steps'][0]['status'], 'running')
+        self.emit(10002)
+        self.emit(10000)
+        self.history.drained()
+        self.history.finish('Completed', None)
+        self.emit(10000)
+        stored = self.path.read_text(encoding='utf-8')
+        self.assertNotIn('private', stored)
+        run = self.latest()
+        self.assertEqual((run['status'],run['schedule']['mode']),('completed','snapshot'))
+        self.assertNotIn('identity', run)
+        self.assertIsNotNone(run['steps'][0]['started_at'])
+        run['steps'].clear()
+        self.assertEqual(len(self.latest()['steps']), 1)
+        self.assertEqual(RunReports(self.path, Events()).snapshot(self.identity),self.history.snapshot(self.identity))
+        self.assertEqual(self.history.snapshot('b'*64)['runs'], [])
+
+    def test_no_receipt_no_invented_success_when_adapter_claims_completed(self):
+        for case in ('undispatched', 'wrong_id', 'wrong_chain', 'terminal_only', 'drained', 'duplicate', 'disconnect', 'stop', 'simulated'):
+            with self.subTest(case=case):
+                self.begin(simulated=case=='simulated')
+                self.append()
+                if case == 'duplicate':
+                    self.append()
+                if case == 'undispatched':
+                    self.emit(10001); self.emit(10002)
+                self.history.dispatch()
+                if case not in ('terminal_only','undispatched'):
+                    self.emit(10001, True if case=='wrong_id' else 1, 'Depot' if case=='wrong_chain' else 'Fight')
+                if case == 'drained':
+                    self.emit(3)
+                elif case == 'disconnect':
+                    self.emit(2, what='Disconnect')
+                elif case == 'stop':
+                    self.events.emit('runner.stopping','private')
+                self.emit(10002)
+                self.history.drained()
+                self.emit(10001); self.emit(10002)
+                self.history.finish('Completed', None)
+                self.assertEqual(self.latest()['status'], 'unconfirmed')
+                self.assertEqual(self.latest()['steps'][0]['status'], 'unconfirmed')
+
+    def test_restart_closes_only_inflight_without_fabricating_end_or_rewriting_closed_rows(self):
+        self.begin(); self.history.finish('Failed', None)
+        prior = self.latest()
+        self.begin(self.task, call('Award', 'b')); self.append(); self.append(2,call('Award','b'))
+        self.history.dispatch(); self.emit(10001); self.emit(10002)
+        reopened = RunReports(self.path, Events())
+        row, old = reopened.snapshot(self.identity)['runs']
+        self.assertEqual(row['status'], 'interrupted')
+        self.assertIsNone(row['ended_at'])
+        self.assertEqual([s['status'] for s in row['steps']], ['completed','unconfirmed'])
+        self.assertEqual(row['steps'][1]['reason'],'interrupted')
+        self.assertEqual(old,prior)
+        with patch('app.run_reports._replace_bytes', side_effect=AssertionError):
+            self.assertEqual(RunReports(self.path,Events()).snapshot(self.identity)['runs'], [row, old])
+
+    def test_order_and_duplicate_binding_apply_to_the_whole_batch_across_steps(self):
+        other = call('Award', 'other')
+        for second in (1,2):
+            self.begin(self.task, other)
+            self.append(1); self.append(second, other); self.history.dispatch()
+            self.emit(10001,second,'Award'); self.emit(10002,second,'Award')
+            self.emit(10001); self.emit(10002)
+            self.history.drained(); self.history.finish('Completed', None)
+            self.assertEqual([s['status'] for s in self.latest()['steps']],
+                             ['unconfirmed' if second==1 else 'completed', 'unconfirmed'])
+            self.assertEqual(self.latest()['status'],'unconfirmed')
+
+    def test_retries_stops_and_late_guard_override_final_state_without_changing_chain_evidence(self):
+        login = call('StartUp', 'private-login')
+        self.begin(login, post_action=True)
+        for n, terminal in enumerate((10000,10002), 1):
+            self.append(n,login); self.history.dispatch()
+            self.emit(10001,n,'StartUp'); self.emit(terminal,n,'StartUp'); self.history.drained()
+        self.events.emit('runner.post_action','private')
+        self.events.emit('runner.post_action.error','private')
+        self.history.finish('Completed', {'reason':'stop_failed','id':'private'})
+        row = self.latest()
+        self.assertEqual([(s['order'],s['attempt'],s['status']) for s in row['steps']],[(1,1,'failed'),(1,2,'completed')])
+        self.assertEqual((row['post_action'],row['status'],row['reason']), ('error','review','stop_failed'))
+        self.assertNotIn('private',str(row))
+        self.begin(); self.append(); self.history.dispatch(); self.emit(10001); self.emit(10004)
+        self.history.drained(); self.history.finish('Stopped',None)
+        self.assertEqual(self.latest()['steps'][0]['status'],'stopped')
+
+    def test_skip_disabled_filtered_expanded_targets_and_record_partial_result(self):
+        params = dict(update_depot=True,targets=[{},{}])
+        tasks = [Row(id='x',enabled=False,type='Private',params={}),Row(id='y',enabled=True,type='Fight',params={}),
+                 Row(id='z',enabled=True,type='DepotMaintain',params=params)]
+        self.begin(call('DepotMaintain','z',**params),tasks=tasks)
+        self.append(1,call('Depot','z:depot')); self.history.dispatch()
+        self.emit(10001,1,'Depot'); self.emit(10002,1,'Depot'); self.history.drained()
+        self.history.skip('z:fight-0','stock_met'); self.history.skip_inventory('z','paused')
+        self.history.evidence('z:depot','missing_receipt')
+        self.history.finish('Completed',None)
+        self.assertEqual([s['reason'] for s in self.latest()['steps']],['disabled','conditions','missing_receipt','stock_met','paused'])
+        self.assertEqual([s.get('target') for s in self.latest()['steps']],[None,None,None,1,2])
+        self.assertEqual(self.latest()['status'], 'unconfirmed')
+        self.assertEqual(self.latest()['steps'][0]['kind'],'unknown')
+        self.begin(); self.history.appending(self.task); self.history.finish('Failed',None)
+        self.assertEqual(self.latest()['steps'][0]['reason'],'append')
+
+    def test_file_limits_cap_each_identity_rows_and_steps_and_persist_oldest_eviction(self):
+        with patch('app.run_reports.MAX_PER_IDENTITY',2), patch('app.run_reports.MAX_RUNS',3), patch('app.run_reports.MAX_STEPS',2):
+            for identity in ('b'*64,self.identity,self.identity,self.identity):
+                self.begin(*(call('Fight',str(i)) for i in range(3)), identity=identity)
+                self.history.finish('Stopped',None)
+            self.assertEqual(self.latest()['omitted'],1)
+            self.assertEqual([r['id'] for r in read_run_history(self.path.read_bytes())],[f'{i:032x}' for i in (4,3,1)])
+        with patch('app.run_reports.MAX_BYTES',1000):
+            self.begin(); self.history.finish('Failed',None)
+            self.assertEqual(len(read_run_history(self.path.read_bytes())), 1)
+
+    def test_corrupt_duplicate_unknown_or_unsafe_records_are_preserved_and_writes_never_leak(self):
+        self.begin(); self.history.finish('Failed',None)
+        doc = json.loads(self.path.read_bytes())
+        row = doc['runs'][0]
+        raw = self.path.read_bytes()
+        faults = [b'{bad', raw.replace(b'"version":1',b'"version":1,"version":1'), b'null']
+        for fields in ({'secret':'private'}, {'status':'completed'}, {'id':'private'}, {'day':'2026-11-31'},
+                       {'steps':[dict(row['steps'][0],id='private')]}, {'schedule':{'foo':1}}, {'reason':[]}, {'simulated':1}):
+            faults.append(json.dumps({'version':1,'runs':[dict(row,**fields)]}).encode())
+        for bad in faults:
+            self.path.write_bytes(bad)
+            broken = RunReports(self.path, self.events)
+            self.assertFalse(broken.available)
+            broken.begin('a'*32,self.identity,'2026-12-25',[],source='queue',simulated=False)
+            self.assertEqual(self.path.read_bytes(),bad)
+        self.path.write_bytes(raw)
+        with patch('app.run_reports._replace_bytes',side_effect=PermissionError('private')):
+            self.begin()
+        self.assertEqual(self.path.read_bytes(),raw)
+        self.assertFalse(self.history.available)
+        self.assertNotIn('private',str(self.events.recent()))

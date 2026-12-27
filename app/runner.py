@@ -25,6 +25,7 @@ from .queue_preview import queue_preview
 from .queue_rules import bind_shift_reviews, game_day, validate_compiled_calls, validate_queue_source
 from .recruit_calc import recruit_tags
 from .run_guard import ReviewRequired, RunGuard
+from .run_reports import RunReports
 from .run_safety import RunApprovals
 from .startup_policy import (RunStopped, StartupRetryConfig, allow_post_action, configured_account,
                              run_startup_attempts, switching, validate_switch_context)
@@ -142,6 +143,8 @@ class MaaRunnerService:
         self._sleep = sleep
         self._stop_wakeup = asyncio.Event()
         self.ledger = ledger if ledger is not None and ledger.available else None
+        self.reports = RunReports(ledger.path.with_name("run_history.json") if ledger else None, events)
+        self._run_had_errors = False
         self._appended_work = False
         self._ownership = asyncio.Lock()
         self._switching = False
@@ -190,6 +193,7 @@ class MaaRunnerService:
         if self._ownership.locked() or self._stop_tasks:
             return
         self.guard.finish()
+        self.reports.finish(self._status.state, self.guard.review(idle=True), partial=self._run_had_errors)
         if self.guard.blocked:
             self._announce_review()
 
@@ -348,7 +352,8 @@ class MaaRunnerService:
 
     async def run(self, profile: Profile, *, context_profile: Profile | None = None,
                   confirmation: str | None = None, force_start: bool = False,
-                  before_claim: Callable[[], None] | None = None, manual: ManualReview | None = None) -> RunnerStatus:
+                  before_claim: Callable[[], None] | None = None, manual: ManualReview | None = None,
+                  schedule: dict | None = None, remote: bool = False) -> RunnerStatus:
         self.guard.check()
         if self._maintenance or self._switching or (self.is_running() and not force_start):
             raise RuntimeError("Runner is busy.")
@@ -406,6 +411,12 @@ class MaaRunnerService:
             for warning in plan.messages:
                 self._logs.append(warning, color_key="WarningLogBrush")
             self._status = RunnerStatus(state="Connecting", current_profile=profile.name, run_id=run_id)
+            source = ("scheduled" if schedule is not None else "remote" if remote else "manual" if manual
+                      else "single" if context_profile is not None else "queue")
+            self.reports.begin(run_id, profile_identity(context), game_day(context.adb.client_type, datetime.now(timezone.utc)).isoformat(),
+                               calls, tasks=profile.tasks, source=source, schedule=schedule,
+                               post_action=(reviewed_action or self._post_action).type != "none",
+                               simulated=isinstance(self._adapter, DryRunMaaAdapter))
             self._task = asyncio.create_task(self._run_profile(profile, plan, reviewed_action))
         except BaseException:
             self._ownership.release()
@@ -459,7 +470,7 @@ class MaaRunnerService:
             self._ownership.release()
 
     async def run_external(self, profile: Profile | None, call: AppendCall, *,
-                           confirmation: str | None = None) -> dict[str, Any]:
+                           confirmation: str | None = None, remote: bool = False) -> dict[str, Any]:
         # 在首次 await 之前占用，同样保护连接/追加期间，不能只检查 Core.running。
         self.guard.check()
         if self.is_running():
@@ -484,6 +495,11 @@ class MaaRunnerService:
         await self._claim()
         try:
             status.run_id = self.guard.begin()
+            self._run_had_errors = False
+            if target is not None:
+                source = "remote" if remote else "copilot" if call.type in ("Copilot", "SSSCopilot", "ParadoxCopilot") else "tool"
+                self.reports.begin(status.run_id, profile_identity(target), game_day(target.adb.client_type, datetime.now(timezone.utc)).isoformat(),
+                                   [call], source=source, simulated=isinstance(self._adapter, DryRunMaaAdapter))
             self._external_task = asyncio.create_task(self._run_external(target, call, started))
         except BaseException:
             self._ownership.release()
@@ -512,7 +528,7 @@ class MaaRunnerService:
         ledger_active = self.ledger is not None and profile is not None
         try:
             if ledger_active:
-                self.ledger.begin(profile)
+                self.ledger.begin(profile, run_id=self._status.run_id)
             if profile is not None:
                 await self._connect(profile)
             if self._stop_requested:
@@ -539,7 +555,10 @@ class MaaRunnerService:
             if not started.done():
                 raise RunStopped("任务已停止。")
             if ledger_active and call.type in ("Recruit", "OperBox"):
-                self._finish_recognition(status)
+                if not self._finish_recognition(status):
+                    self.reports.evidence(call.task_id, "missing_receipt")
+            if ledger_active and (reason := self.ledger.missing_evidence(call)):
+                self.reports.evidence(call.task_id, reason)
             self._status.state = status
             self._status.current_task = None
             self._events.publish(EventRecord.now("tool.finished", status))
@@ -594,7 +613,7 @@ class MaaRunnerService:
         run_post_action = True
         try:
             if self.ledger:
-                self.ledger.begin(self._profile or profile)
+                self.ledger.begin(self._profile or profile, run_id=self._status.run_id)
             if (not any(c.params.get("enable") is not False for c in calls)
                     and any(task.enabled and task.type in ("Fight", "Infrast", "Mall", "Award", "Roguelike",
                                                            "OperProgress", "DepotMaintain") for task in profile.tasks)):
@@ -644,20 +663,27 @@ class MaaRunnerService:
     async def _execute_native(self, *, started: Callable[[], None] | None = None,
                               require_task: int | None = None) -> str:
         verify = self.ledger.check if self.ledger and self._profile is not None else None
-        return await self.guard.execute(self._adapter, started=started, stopped=lambda: self._stop_requested,
-                                        require_task=require_task, verify=verify)
+        self.reports.dispatch()
+        status = None
+        try:
+            status = await self.guard.execute(self._adapter, started=started, stopped=lambda: self._stop_requested,
+                                              require_task=require_task, verify=verify)
+            return status
+        finally:
+            self.reports.drained(returned=status is not None)
 
-    def _finish_recognition(self, status: str) -> None:
+    def _finish_recognition(self, status: str) -> bool:
         assert self.ledger is not None
         info = self.ledger.finish_recognition(status)
         if not info:
-            return
+            return False
         message = "未收到完整的识别回执，未覆盖上次记录。"
         if info["saved"]:
             message = "识别结果已保存。"
         elif info.get("write_failed"):
             message = "写入失败，保留上次识别结果。"
         self._events.emit("maa.tools.recognition", message, level="info" if info["saved"] else "warning", detail=info)
+        return info["saved"]
 
     async def _run_calls_and_finish(self, profile: Profile, plan: CompiledQueue) -> None:
         calls = plan.calls
@@ -734,6 +760,7 @@ class MaaRunnerService:
             if source:
                 interval = str(userdata[source].params.get("trigger_interval", "EveryTime"))
                 if not self.ledger.userdata_due(source, interval):
+                    self.reports.skip(call.task_id, "not_due")
                     continue
             if call.type == "DepotMaintain":
                 await flush()
@@ -742,10 +769,13 @@ class MaaRunnerService:
             if call.type == "Fight" and call.task_id in goals:
                 await flush()
                 goal = goals[call.task_id]
-                drops, note = goal.dispatch(self.ledger.dispatched_stock(goal.item),
-                                            confirmed=self.ledger.earlier_fights_confirmed)
+                current = self.ledger.dispatched_stock(goal.item)
+                confirmed = self.ledger.earlier_fights_confirmed
+                drops, note = goal.dispatch(current, confirmed=confirmed)
                 self._logs.append(note)
                 if not drops:
+                    met = confirmed and goal.initial and current and current.scanned == goal.initial.scanned and current.count >= goal.total
+                    self.reports.skip(call.task_id, "stock_met" if met else "stock_unknown")
                     continue
                 call = call.model_copy(deep=True)
                 call.params["drops"] = drops
@@ -793,6 +823,10 @@ class MaaRunnerService:
             self.guard.check_receipts(self.ledger.check)
         if self.ledger and any(c.type == "OperBox" for c in calls):
             self._finish_recognition(status)
+        if self.ledger:
+            for call in calls:
+                if reason := self.ledger.missing_evidence(call):
+                    self.reports.evidence(call.task_id, reason)
         return status
 
     async def _maintain_inventory(self, call: AppendCall) -> None:
@@ -802,6 +836,7 @@ class MaaRunnerService:
         root, client = resolve_maa_root(adapter=self._adapter), self._profile.adb.client_type
         context = await asyncio.to_thread(inventory_context, root, client)
         if inventory_paused(params, context):
+            self.reports.skip_inventory(call.task_id, "paused")
             self._logs.append("当前活动满足跳过条件，跳过库存保持。")
             return
         if params["update_depot"]:
@@ -811,6 +846,9 @@ class MaaRunnerService:
                 raise RuntimeError("本次仓库识别缺少完整成功回执，未执行库存保持。")
         rows = inventory_plan(params, self.ledger.inventory(), context)
         for row in rows:
+            reason = {"unknown": "stock_unknown", "closed": "closed", "met": "stock_met", "deferred": "deferred"}.get(row["status"])
+            if reason:
+                self.reports.skip(f"{call.task_id}:fight-{row['index']}", reason)
             if row["status"] == "unknown":
                 self._logs.append(f"库存或折算读数未知，跳过材料 {row['item_id']}。", color_key="WarningLogBrush")
             elif row["status"] == "closed":
@@ -818,25 +856,29 @@ class MaaRunnerService:
             elif row["status"] == "met":
                 self._logs.append(f"库存已达标：{row['item_id']} ({row['current']}/{row['quantity']})")
         for row in sorted((r for r in rows if r["priority"]), key=lambda r: r["priority"]):
+            key = f"{call.task_id}:fight-{row['index']}"
             if self._stop_requested:
                 raise RunStopped("Run stopped.")
             context = await asyncio.to_thread(inventory_context, root, client)
             if inventory_paused(params, context):
+                self.reports.skip_inventory(call.task_id, "paused")
                 self._logs.append("活动已变化，暂停剩余库存目标。")
                 return
             if row["stage"] in context["known_stages"] and row["stage"] not in context["open_stages"]:
+                self.reports.skip(key, "closed")
                 self._logs.append(f"关卡已关闭，跳过库存目标：{row['stage']}", color_key="WarningLogBrush")
                 continue
             current = stock_with_dual_chips(row["item_id"], self.ledger.inventory(), context["items"], params["count_dual_chips"])
             deficit = row["quantity"] - current
             if deficit <= 0:
+                self.reports.skip(key, "stock_met")
                 self._logs.append(f"库存已达标：{row['item_id']} ({current}/{row['quantity']})")
                 continue
             if deficit > row["deficit"] or not self.ledger.earlier_fights_confirmed:
                 raise RuntimeError("库存缺口扩大或前序掉落未确认，已停止后续目标。")
             self._logs.append(f"库存保持：{row['item_id']} 还需 {deficit}，关卡 {row['stage']}")
             status = await self._run_segment(AppendCall(
-                task_id=f"{call.task_id}:fight-{row['index']}", type="Fight",
+                task_id=key, type="Fight",
                 params={"stage": row["stage"], "drops": {row["item_id"]: deficit},
                         "times": params["max_times"],
                         "medicine": row["medicine"], "stone": row["stone"],
@@ -846,9 +888,11 @@ class MaaRunnerService:
             if status != "Completed":
                 raise RuntimeError("库存保持作战失败，已停止后续目标。")
             if not self.ledger.earlier_fights_confirmed:
+                self.reports.evidence(key, "missing_receipt")
                 raise RuntimeError("未收到完整的作战与掉落回执，已停止后续库存目标，请重新识别。")
             after = stock_with_dual_chips(row["item_id"], self.ledger.inventory(), context["items"], params["count_dual_chips"])
             if after < row["quantity"]:
+                self.reports.evidence(key, "insufficient")
                 self._logs.append(f"库存尚未达标：{row['item_id']} ({after}/{row['quantity']})；理智/场次不足或未识别掉落。", color_key="WarningLogBrush")
             if params["only_first"]:
                 return
@@ -902,6 +946,7 @@ class MaaRunnerService:
 
     async def _append_call(self, call: AppendCall) -> int:
         self.guard.check_adapter(self._adapter)
+        self.reports.appending(call)
         target = call
         if call.type == "StartUp":
             target = call.model_copy(deep=True)
@@ -933,6 +978,7 @@ class MaaRunnerService:
             self._appended_work = True
         if self.ledger and self._profile is not None:
             self.ledger.bind(core_id, target)
+        self.reports.bound(core_id, target)
         return core_id
 
     async def _start_and_finish(self) -> None:

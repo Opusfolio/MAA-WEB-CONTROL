@@ -77,13 +77,14 @@ def _scheduler_preflight(profile: Profile) -> None:
 
 
 async def _scheduler_run_callback(profile: Profile, *, force_start: bool = False,
-                                  before_claim: Callable[[], None] | None = None) -> None:
+                                  before_claim: Callable[[], None] | None = None, schedule: dict | None = None):
     check_scheduled_profile(profile)
-    await runner.run(profile, force_start=force_start, before_claim=before_claim)
+    return await runner.run(profile, force_start=force_start, before_claim=before_claim, schedule=schedule)
 
 
 scheduler = SchedulerService(event_bus, SCHEDULER_CONFIG, run_callback=_scheduler_run_callback,
-                             preflight=_scheduler_preflight, guard=runner.guard, profile_store=profile_store)
+                             preflight=_scheduler_preflight, guard=runner.guard, profile_store=profile_store,
+                             include_run_origin=True)
 remote_service = RemoteControlService(PROJECT_ROOT / "data" / "remote_control.json", profile_store, runner, event_bus)
 try:
     scheduler.check_readable()

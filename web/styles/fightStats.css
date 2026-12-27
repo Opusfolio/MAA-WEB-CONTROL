@@ -1,0 +1,48 @@
+.fightStats {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.fightFilters, .fightActions {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.fightFilters label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 145px;
+}
+.fightFilters :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  background-color: var(--control-bg);
+  color: var(--text);
+}
+.fightTotals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 96px), 1fr));
+  gap: 6px;
+}
+.fightTotals > div {
+  padding: 8px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-line);
+  border-radius: var(--radius);
+}
+.fightTotals dt { color: var(--text-secondary); }
+.fightTotals dd { margin: 4px 0 0; font-size: var(--fs-lg); font-weight: 600; }
+.fightWarning { color: var(--warning-fg); }
+.fightStats h4 { margin: 14px 0 4px; }
+.fightTableScroll { overflow: auto; max-height: 20rem; }
+.fightTableScroll .recordsTable { table-layout: fixed; min-width: 32rem; margin: 0; }
+.fightTableScroll th { position: sticky; top: 0; background: var(--panel-2); }
+.fightTableScroll tbody tr:hover { background: var(--hover-bg); }
+[data-fight-summary="materials"] .recordsTable { min-width: 0; }
+@media (max-width: 640px) {
+  .fightStats :is(button, input, select) { min-height: 44px; }
+  .fightFilters label { flex-basis: 100%; }
+  .fightActions button { flex: 1 1 auto; }
+}

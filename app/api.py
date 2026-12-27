@@ -76,7 +76,7 @@ from .scheduler import SchedulerConflict, SchedulerService, profile_source
 from .startup_policy import validate_switch_context
 from .storage import CopyTargetChanged, ProfileConflict, ProfileStore, _replace_with_retry
 from .task_copy import CopyError
-from .tools_state import read_tools_state, write_tools_state
+from .tools_state import read_completed_roster, read_tools_state, write_tools_state
 from .update_service import UpdateService
 from .maa_versions import get_maa_version_info
 
@@ -369,19 +369,30 @@ def create_api_router(
                 "scanned": reading.scanned if reading else None}
 
     @router.get("/execution/state")
-    async def get_execution_state(profile_name: str, response: Response, identity: str = ""):
+    async def get_execution_state(profile_name: str, response: Response, identity: str = "",
+                                  if_match: str | None = Header(default=None)):
         response.headers["Cache-Control"] = "no-store"
-        if runner.ledger is None:
+        if runner.ledger is None and not runner.reports.available:
             raise HTTPException(status_code=501, detail="执行记录未启用")
         try:
-            profile = store.load(profile_name)
-            if identity and identity != profile_identity(profile):
+            profile, revision = store.load_versioned(profile_name, expected=if_match)
+            current = profile_identity(profile)
+            if profile.name != profile_name or (identity and identity != current):
                 raise HTTPException(status_code=409, detail="配置已变化，重新载入后再读取执行记录。")
-            return runner.ledger.snapshot(profile)
+            try:
+                roster = await asyncio.to_thread(read_completed_roster, project_root, current)
+            except (OSError, ValueError, TypeError, RecursionError, OverflowError):
+                roster = None  # A damaged tool file must not hide the execution history.
+            store.load(profile_name, expected=revision)
+            result = runner.ledger.snapshot(profile) if runner.ledger else {}
+            return {**result, "identity": current, "operbox": roster, "ledger_available": bool(runner.ledger and runner.ledger.available),
+                    **runner.reports.snapshot(current)}
+        except ProfileConflict as exc:
+            raise HTTPException(412, "配置版本已变化，请重新载入并核对记录。") from exc
         except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=404, detail="找不到配置。") from exc
+        except (OSError, ValueError, TypeError, RecursionError) as exc:
+            raise HTTPException(status_code=400, detail="执行记录来源无效，请先核对配置。") from exc
 
     @router.get("/logs/archive")
     async def get_log_archive():

@@ -1,0 +1,154 @@
+"""Native history view, with synthetic snapshots and no browser or service."""
+
+import csv
+import io
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import unittest
+
+
+BOOT = r"""
+const fs = require('node:fs'), vm = require('node:vm');
+const ctx = vm.createContext({assert:require('node:assert/strict'), window:{},
+  document:{getElementById:()=>null}, emit:text=>process.stdout.write(text)});
+for (const file of ['core/storage','core/state','tasks/index','views/tools/index',
+                    'views/tools/fightStats','views/tools/runHistory']) {
+  vm.runInContext(fs.readFileSync('web/'+file+'.js','utf8'), ctx, {filename:file});
+}
+vm.runInContext(fs.readFileSync(0,'utf8'), ctx);
+"""
+
+FIXTURE = r"""
+const start = '2026-01-03T02:01:00.123456+00:00', end = '2026-01-03T02:02:00Z';
+const step = {kind:'Fight', order:1, attempt:1, started_at:start, ended_at:end,
+  status:'completed',reason:'',params:{stage:'secret'}};
+const sample = {day:'2026-01-02', id:'a'.repeat(32), source:'scheduled', started_at:start,
+  ended_at:end, simulated:false, status:'completed', reason:'', omitted:0, post_action:'requested',
+  schedule:{slot:2,time:'09:00',mode:'snapshot',once:true,force:false,name:'secret'},
+  steps:[step], profile_name:'secret'};
+const snapshot = {history_available:true, runs:[sample], reports:[]};
+const downloads = [], results = {}, controls = [{value:'scheduled'}];
+const root = {querySelectorAll:()=>controls, querySelector:sel=>sel==='[data-run-results]' ? results : null};
+function downloadTextFile(text, name) { downloads.push({text,name}); }
+function change(runFilter,value) {
+  return onRunHistoryChange({target:{dataset:{runFilter},value,closest:()=>root}},snapshot);
+}
+function click(runAction,source=snapshot) {
+  const button = {dataset:{runAction},closest:()=>root};
+  return onRunHistoryClick({target:{closest:()=>button}},source);
+}
+function exported() {
+  click('json'); const file = downloads.pop(); assert.equal(file.name,'run-history.json');
+  return JSON.parse(file.text).runs;
+}
+"""
+
+
+@unittest.skipUnless(shutil.which('node'), 'node is not available')
+class RunHistoryUiTest(unittest.TestCase):
+    def check_js(self, script):
+        result = subprocess.run(
+            ['node', '-e', BOOT], cwd=Path(__file__).resolve().parents[1],
+            input=FIXTURE + script, capture_output=True, encoding='utf-8', timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def test_old_snapshot_empty_unavailable_and_unrelated_events(self):
+        self.check_js(r"""
+assert.match(renderRunHistory(null),/尚未读取/);
+assert.match(renderRunHistory({}),/未记录逐轮/);
+assert.match(renderRunHistory({...snapshot, runs:[]}),/暂无执行轮次/);
+const unavailable = {...snapshot,history_available:false};
+assert.doesNotMatch(renderRunHistory(unavailable),/data-run-id/);
+for(const data of [null,{},unavailable]) click('json',data);
+assert.equal(downloads.length,0);
+assert.equal(onRunHistoryClick({target:{closest:()=>null}},snapshot),false);
+assert.equal(change('stage','Fight'),false);
+assert.equal(change('from','2026-02-31'),false);
+assert.equal(change('kind','constructor'),false);
+""")
+
+    def test_filter_inclusive_game_day_paging_and_scope_reset(self):
+        self.check_js(r"""
+snapshot.runs = Array.from({length:13},(_,i)=>({...sample,id:i.toString(16).padStart(32,'0')}));
+snapshot.runs.push({...sample,source:'tool'}, {...sample,id:'b'.repeat(32),day:'2026-01-03'},
+  {...sample,id:'c'.repeat(32),steps:[{...step,kind:'Mall'}]}, {...sample,id:'d'.repeat(32),status:'failed'});
+const before = JSON.stringify(snapshot);
+for(const [key,value] of Object.entries({from:sample.day,to:sample.day,kind:'Fight',source:'scheduled',status:'completed'})) assert.ok(change(key,value));
+assert.match(results.innerHTML,/共 13 轮/);
+assert.equal(results.innerHTML.match(/data-run-id=/g).length,10);
+click('next'); assert.match(results.innerHTML,/第 2 \/ 2 页/);
+assert.equal(results.innerHTML.match(/data-run-id=/g).length,3);
+assert.deepEqual(exported().map(r=>r.id),snapshot.runs.slice(0,13).map(r=>r.id));
+click('csv'); assert.equal(downloads.pop().text.split('\r\n').length,14);
+click('prev'); assert.match(results.innerHTML,/第 1 \/ 2 页/);
+change('to','2026-01-01'); assert.match(results.innerHTML,/开始日不能晚/);
+click('csv'); assert.equal(downloads.length,0);
+click('reset'); assert.equal(controls[0].value,''); assert.equal(exported().length,17);
+change('source','tool'); assert.equal(exported().length,1);
+resetRunHistory(); assert.equal(exported().length,17);
+assert.equal(JSON.stringify(snapshot),before);
+""")
+
+    def test_linked_partial_costs_retries_and_omissions(self):
+        self.check_js(r"""
+assert.match(renderRunHistory(snapshot),/消耗未知/);
+sample.steps = [{...step,status:'failed',reason:'task_error'},{...step,attempt:2}];
+sample.omitted = 3;
+const report = {run_id:sample.id,id:'secret',battles:3,rounds:1,sanity:18,sanity_known:true,
+  stone:1,medicine:1,expiring_medicine:0,drops:{a:{name:'secret'}}};
+snapshot.reports = [report,report,{...report,id:'b',sanity:0,sanity_known:false,stone:null},
+  {...report,id:'c',run_id:null},{...report,id:'d',run_id:'f'.repeat(32)},null];
+const html = renderRunHistory(snapshot);
+for(const text of ['定时 #2','快照','第 2 次','任务错误','3 条步骤未列出','18（部分未知）','场次 6','已请求','UTC']) assert.ok(html.includes(text),text);
+const [run] = exported();
+assert.equal(run.linked.battles,6); assert.equal(run.linked.sanity,18);
+assert.deepEqual(run.linked.unknown,['sanity','stone']); assert.equal(run.steps.length,2);
+assert.doesNotMatch(JSON.stringify(run)+html,/secret|params|drops/);
+""")
+
+    def test_inconsistent_completed_status_is_downgraded_and_target_is_numeric_only(self):
+        self.check_js(r"""
+snapshot.runs = [{...sample,steps:[{...step,target:2,ended_at:'bad'}]}, {...sample,omitted:1},
+  {...sample,steps:[step,{...step,target:'unsafe',status:'failed'}]}].map((row,i)=>({...row,id:String(i).repeat(32)}));
+assert.ok(exported().every(r=>r.status==='unconfirmed'));
+assert.match(renderRunHistory(snapshot),/库存目标 #2/);
+assert.doesNotMatch(JSON.stringify(exported()),/unsafe/);
+""")
+
+    def test_simulated_or_missing_receipts_never_count_as_completed(self):
+        self.check_js(r"""
+snapshot.runs = [{...sample,simulated:true},{...sample,reason:'missing_receipt'},
+  {...sample,steps:[{...step,reason:'missing_receipt'}]}, {...sample,status:'adapter_ended',steps:[]},
+  {...sample,status:'review',reason:'interrupted',steps:[]}, {...sample,steps:[]}]
+  .map((row,i)=>({...row,id:String(i).repeat(32)}));
+assert.ok(exported().every(r=>r.status!=='completed'));
+change('status','completed'); click('json'); assert.equal(downloads.length,0);
+change('status','simulated'); assert.equal(exported().length,1);
+assert.doesNotMatch(results.innerHTML,/已完成/);
+change('status','unconfirmed'); assert.equal(exported().length,4);
+assert.match(results.innerHTML,/缺少核心回执/);
+change('status','review'); assert.match(results.innerHTML,/执行中断/);
+""")
+
+    def test_bad_input_and_csv_projection(self):
+        text = self.check_js(r"""
+const bad = '\u200b =secret,"<img onerror=1>\n';
+snapshot.runs = [null, {...sample,id:bad}, {...sample,day:bad}, {...sample,source:bad,status:'constructor',
+  started_at:bad,ended_at:{},reason:bad,post_action:bad,simulated:bad,schedule:{...sample.schedule,time:bad},
+  steps:[null,{...step,kind:bad,reason:bad,status:'__proto__',started_at:bad,ended_at:[bad]}]}];
+const [run] = exported();
+assert.equal(run.schedule,null); assert.equal(run.started_at,null); assert.equal(run.steps[0].kind,'unknown');
+assert.doesNotMatch(JSON.stringify(run)+renderRunHistory(snapshot),/secret|<img|constructor|__proto__/);
+click('csv'); const file = downloads.pop(); assert.equal(file.name,'run-history.csv');
+assert.ok(file.text.startsWith('\ufeff')); emit(file.text.slice(1));
+""")
+        rows = list(csv.DictReader(io.StringIO(text)))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(json.loads(rows[0]['steps'])[0]['status'], 'unconfirmed')
+        self.assertNotIn('secret', text)
+        for value in rows[0].values():
+            self.assertNotRegex(value, r'^\s*[=+@\-＝＋＠－]')

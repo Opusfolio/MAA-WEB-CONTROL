@@ -89,6 +89,8 @@ def read_receipts(value: Any) -> list[dict]:
         events = [event for d in row["events"] if isinstance(d, dict) and (event := _event(d.get("kind"), d))]
         result.append(dict(id=row["id"], status=row["status"], started_at=row["started_at"], ended_at=row["ended_at"],
                            truncated=row["truncated"], events=events))
+        if isinstance(row.get('run_id'), str) and re.fullmatch(r'[0-9a-f]{32}', row['run_id']):
+            result[-1]['run_id'] = row['run_id']
     return result
 
 

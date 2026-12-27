@@ -1,0 +1,49 @@
+.runHistory {
+  min-width: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.runFilters, .runActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: end;
+  margin-block: 8px;
+}
+.runActions { align-items: center; }
+.runFilters label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 135px;
+}
+.runFilters :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  background-color: var(--control-bg);
+  color: var(--text);
+}
+.runHistory [data-run-id] {
+  background: var(--card-bg);
+  border: 1px solid var(--card-line);
+  border-radius: var(--radius);
+  padding-inline: 10px;
+  margin-block: 6px;
+}
+.runHistory summary {
+  cursor: pointer;
+  padding-block: 9px;
+  line-height: 1.6;
+  white-space: normal;
+}
+.runHistory summary:hover { background: var(--hover-bg); }
+.runHistory summary:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.runHistory details p { color: var(--text-secondary); margin: 0 0 8px; }
+.runHistory .runStep { border-top: 1px solid var(--card-line); padding-inline-start: 8px; }
+@media (max-width: 640px) {
+  .runHistory :is(button, input, select, summary) { min-height: 44px; }
+  .runFilters label { flex-basis: 100%; }
+  .runHistory button { flex: 1 1 auto; white-space: normal; }
+}

@@ -125,8 +125,9 @@ function switchView(event) {
   if (!button) return;
   closeTaskMenus();
   // 离开小工具页要停掉截图流，否则后端会一直抓屏。
-  if (state.currentView === "tools" && button.dataset.view !== "tools" && typeof stopPeepStream === "function") {
-    stopPeepStream();
+  if (state.currentView === "tools" && button.dataset.view !== "tools") {
+    if (typeof stopPeepStream === "function") stopPeepStream();
+    if (typeof resetRecognitionReview === "function") resetRecognitionReview();
   }
   state.currentView = button.dataset.view;
   persistCurrentView();

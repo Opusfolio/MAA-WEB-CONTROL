@@ -232,11 +232,23 @@ function mockApi(url, request) {
   if (query==='execution/state') {
     assert.equal(url.searchParams.get('identity'), 'simulation');
     assert.equal(url.searchParams.get('profile_name'), 'offline');
-    return {routine_receipts:[
-      {kind:'Mall',day:'2026-12-24',steps:['visit_friends','credit_fight','mall','shopping','only_buy_discount'],
+    assert.equal(Object.entries(request.headers).find(([key])=>key.toLowerCase()==='if-match')?.[1],profileTag());
+    const stamp='2026-12-24T00:11:00+00:00', run_id='a'.repeat(32);
+    return {identity:'simulation', history_available:true, ledger_available:true,
+      inventory:{trusted:true,updated_at:stamp,items:{30011:4,30012:1},unscanned_items:['30012']},
+      operbox:{synced_at:stamp, own:[{name:'模拟干员',id:'tester',own:true,elite:1}],not_own:[]},
+      runs:[{id:run_id,day:'2026-12-24',started_at:stamp,ended_at:stamp,simulated:false,source:'scheduled',
+        schedule:{slot:2,time:'08:00',once:false,mode:'snapshot',force:false},status:'review',reason:'disconnected',
+        steps:[{order:1,kind:'Fight',attempt:1,status:'unconfirmed',reason:'missing_receipt',started_at:stamp,ended_at:null}],
+        post_action:'none',omitted:0,secret:'never export'}],
+      reports:[{id:'s',run_id,day:'2026-12-24',stage:'1-7',battles:2,rounds:2,sanity:6,sanity_known:false,
+        medicine:1,expiring_medicine:0,stone:0,drops:{30011:{quantity:2,name:'源岩'}}}],routine_receipts:[
+      {kind:'Mall',run_id,day:'2026-12-24',steps:['visit_friends','credit_fight','mall','shopping','only_buy_discount'],
         seen:['credit_fight','mall'],confirmed_days:{credit_fight:'2026-12-25'},credit_full:true,status:'failed'},
       {kind:'Award',day:'2026-12-24',steps:['mail','mining','<img src="unexpected">'],seen:['mail','signinevent'],status:'completed'}
-    ],recruit_receipts:[{status:'completed',ended_at:'2026-12-24T12:00:00+08:00',events:[
+    ],progress:{sample:{name:'模拟干员',actions:[{run_id,name:'模拟干员',role:'Caster',result:'Success'},
+        {run_id:'b'.repeat(32),name:'other-run',role:'Caster',result:'Failed'}]}},
+    recruit_receipts:[{run_id,status:'completed',ended_at:'2026-12-24T12:00:00+08:00',events:[
       {kind:'detected',tags:['治疗']},{kind:'result',level:4,combinations:[{level:4,tags:['治疗']}]},
       {kind:'selected',tags:['治疗']},{kind:'confirm'}]}]};
   }
@@ -486,6 +498,7 @@ async function exercise() {
       await inspect(task + '-advanced');
     }
   }
+  if (profileSession.pending || profileSession.savedVersion!==profileEditVersion) await flushProfileSave();
   click('[data-view="copilot"]');
   await inspect('copilot');
   click('[data-view="tools"]');
@@ -507,6 +520,51 @@ async function exercise() {
     if (i===2 && !document.querySelector('.toolsContent').textContent.includes('+4')) throw Error('Missing saved depot diff');
     if (i===6) {
       await until(()=>document.querySelector('.recruitHistory summary'));
+      const filter = (selector, value) => {
+        const input=document.querySelector(selector); input.value=value;
+        input.dispatchEvent(new Event('change',{bubbles:true}));
+      };
+      const panel=()=>document.querySelector('.runHistory');
+      click('[data-run-id] > summary');click('.runStep > summary');
+      for(const label of ['定时 #2','快照','连接断开','缺少核心回执','部分未知']) {
+        if(!panel().textContent.includes(label)) throw Error('Missing history detail: '+label);
+      }
+      click('[data-run-action="receipts"]');
+      const linked = panel().querySelector('[data-run-receipts]');
+      for(const text of ['源岩 × 2','尝试点选','信用收支','模拟干员']) if(!linked.textContent.includes(text)) throw Error('Missing linked receipt: '+text);
+      if(linked.textContent.includes('other-run') || linked.querySelector('[data-routine="Award"]')) throw Error('Unrelated receipt rendered');
+      await inspect('scheduled run receipts');
+      click('[data-run-action="receipts"]');
+      filter('[data-run-filter="source"]','tool');
+      if(panel().querySelector('[data-run-id]') || !panel().querySelector('[data-run-action="csv"]').disabled) throw Error('History scope');
+      click('[data-run-action="reset"]');
+      filter('[data-run-filter="status"]','review');
+      for(const [period,label] of [['week','2026-12-21'],['month','2026-12']]) {
+        filter('[data-fight-filter="period"]',period);
+        if(!document.querySelector('[data-fight-summary="periods"]').textContent.includes(label)) throw Error('Wrong stats '+period);
+      }
+      await inspect('monthly stats and drops');
+      const exported=[], oldDownload=window.downloadTextFile;
+      try {
+        window.downloadTextFile=(text,name)=>exported.push({text,name});
+        click('[data-run-action="json"]');click('[data-fight-action="csv"]');
+      } finally {window.downloadTextFile=oldDownload;}
+      if(JSON.parse(exported[0].text).runs[0].linked.battles!==2 || exported[0].text.includes('never export') ||
+         !exported[1].text.includes('源岩') || !exported[1].name.includes('month')) throw Error('Bad scoped export');
+      click('[data-fight-action="reset"]');click('[data-run-action="reset"]');
+      const reviewFile=document.querySelector('[data-review-file]');
+      if(!reviewFile || document.querySelector('[data-review-action="export"]').disabled) throw Error('Missing review: '+JSON.stringify({
+        ready:toolsReady(),pending:!!profileSession.pending,version:profileEditVersion,saved:profileSession.savedVersion,
+        same:executionRecords?.identity===toolsIdentity,note:document.querySelector('.recognitionReview')?.textContent.slice(0,100)}));
+      const local=new DataTransfer();
+      local.items.add(new File([JSON.stringify({format:'maa-recognition-v1',items:[{id:'30011',count:1}],operators:[]})],'review.json',{type:'application/json'}));
+      reviewFile.files=local.files; reviewFile.dispatchEvent(new Event('change',{bubbles:true}));
+      await until(()=>document.querySelector('[data-review-diff]'));
+      const diff=document.querySelector('[data-review-diff]').textContent;
+      if(!diff.includes('1 → 4') || diff.includes('30012')) throw Error('Review included unbased stock');
+      await inspect('temporary recognition diff');
+      click('[data-review-action="clear"]');
+      if(document.querySelector('[data-review-diff]')) throw Error('Stale recognition diff');
       click('[data-routine="Award"] summary');
       click('[data-routine="Mall"] summary');
       const receipts = document.querySelector('.routineHistory');

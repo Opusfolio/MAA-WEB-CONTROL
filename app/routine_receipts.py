@@ -1,6 +1,7 @@
 """Minimal native evidence, not an estimate of rewards received or credit spent."""
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 
 from .award_policy import AWARD_ENTRIES, AWARD_LABELS
@@ -54,6 +55,8 @@ def _canonical(row: dict) -> dict | None:
             or seen != [key for key in steps if key in seen]):
         return None
     clean = dict(kind=kind, day=row["day"], started_at=start, status=status, steps=steps.copy(), seen=seen.copy())
+    if isinstance(row.get('run_id'), str) and re.fullmatch(r'[0-9a-f]{32}', row['run_id']):
+        clean['run_id'] = row['run_id']
     if kind == "Mall":
         if ("mall" not in steps or ("shopping" not in steps and any(k in steps for k in _MALL_STEPS[4:]))
                 or any(k not in _MALL_STEPS[:3] for k in seen)):

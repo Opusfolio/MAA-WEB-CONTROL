@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -53,6 +54,7 @@ class _Dispatch(BaseModel):
     profile_name: str
     status: str = "pending"
     message: str = "等待派发"
+    run_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
 
 
 class _Runtime(BaseModel):
@@ -72,10 +74,12 @@ class SchedulerService:
         preflight: Callable[..., None] | None = None,
         guard: RunGuard | None = None,
         profile_store: ProfileStore | None = None,
+        include_run_origin: bool = False,
     ) -> None:
         self._events = events
         self._config_path = config_path
         self._run_callback = run_callback
+        self._include_run_origin = include_run_origin
         self._preflight = preflight
         self._guard = guard or RunGuard()
         self._load_source = profile_source(profile_store) if profile_store is not None else None
@@ -94,7 +98,7 @@ class SchedulerService:
 
     @property
     def history(self) -> list[dict[str, Any]]:
-        return [entry.model_dump(mode="json") for entry in self._runtime.history]
+        return [entry.model_dump(mode="json", exclude_none=True) for entry in self._runtime.history]
 
     def check_readable(self) -> None:
         if self._read_failed:
@@ -204,7 +208,7 @@ class SchedulerService:
         path = self._config_path
         path.parent.mkdir(parents=True, exist_ok=True)
         payload = config.model_dump(mode="json")
-        payload["_runtime"] = runtime.model_dump(mode="json")
+        payload["_runtime"] = runtime.model_dump(mode="json", exclude_none=True)
         snapshots = self._snapshots if records is None else records
         if snapshots:
             payload["_snapshots"] = snapshots
@@ -279,7 +283,7 @@ class SchedulerService:
                 continue
             slot = snapshot.slots[entry.slot_index]
             task = asyncio.create_task(self._fire_slot(slot, snapshot.emulator_launch, self._guard.epoch,
-                                                       self._edit_generation))
+                                                       self._edit_generation, entry))
             self._dispatches[task] = entry
             task.add_done_callback(self._finish_dispatch)
             self._events.publish(EventRecord.now(
@@ -311,7 +315,7 @@ class SchedulerService:
         ))
 
     async def _fire_slot(self, slot: TimerSlot, launch: EmulatorLaunchConfig, epoch: int,
-                         generation: int) -> tuple[str, str]:
+                         generation: int, entry: _Dispatch) -> tuple[str, str]:
         if not slot.profile_name.strip():
             return "missing_profile", "未选择配置，已跳过"
         if self._run_callback is None:
@@ -343,6 +347,10 @@ class SchedulerService:
                     if self._preflight is not None:
                         self._preflight(target)
             self._guard.check(epoch)
+            kwargs: dict[str, Any] = {"force_start": slot.force_start}
+            if self._include_run_origin:
+                kwargs["schedule"] = dict(slot=entry.slot_index + 1, time=slot.time, once=slot.once,
+                                          mode="snapshot" if slot.snapshot_id else "follow", force=slot.force_start)
             if slot.force_start and self._load_source:
                 # Stopping the previously running task can take seconds. During
                 # that await, another tab may disable this timer or change devices.
@@ -352,9 +360,11 @@ class SchedulerService:
                     if self._preflight is not None:
                         self._preflight(latest)
 
-                await self._run_callback(target, force_start=True, before_claim=before_claim)
-            else:
-                await self._run_callback(target, force_start=slot.force_start)
+                kwargs["before_claim"] = before_claim
+            status = await self._run_callback(target, **kwargs)
+            run_id = getattr(status, "run_id", None) if self._include_run_origin else None
+            if isinstance(run_id, str) and re.fullmatch(r"[0-9a-f]{32}", run_id):
+                entry.run_id = run_id
         except FileNotFoundError:
             return "missing_profile", "配置不存在，已跳过"
         except SchedulerConflict:

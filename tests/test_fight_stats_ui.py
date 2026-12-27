@@ -1,0 +1,134 @@
+"""Exercise only the native scripts and synthetic execution snapshots."""
+
+import csv
+import io
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import unittest
+
+
+BOOT = r"""
+const fs = require('node:fs'), vm = require('node:vm');
+const ctx = vm.createContext({assert:require('node:assert/strict'), window:{},
+  document:{getElementById:()=>null}, emit:text=>process.stdout.write(text)});
+for (const file of ['core/storage','core/state','views/tools/index','views/tools/fightStats']) {
+  vm.runInContext(fs.readFileSync('web/'+file+'.js','utf8'), ctx, {filename:file});
+}
+vm.runInContext(fs.readFileSync(0,'utf8'), ctx);
+"""
+
+FIXTURE = r"""
+const row = {day:'2024-12-30', started_at:'2024-12-29T01:00:00Z', stage:'1-7',
+  battles:3, rounds:1, sanity:18, sanity_known:true, medicine:1, expiring_medicine:0,
+  stone:0, drops:{a:{name:'源岩',quantity:5}}, stats:[{quantity:999}], private:'never-export'};
+const reports = [{...row,id:'a'}, {...row,id:'a'},
+  {...row,id:'b',day:'2025-01-05',sanity_known:false,sanity:6,expiring_medicine:2},
+  {...row,id:'c',day:'2025-01-06',stage:'CE-6',sanity_known:false,sanity:0,stone:1,
+   drops:{b:{name:'源岩',quantity:7}}}];
+const downloads = [], results = {}, root = {querySelector:()=>results};
+function downloadTextFile(text, name) { downloads.push({text,name}); }
+function change(fightFilter,value) {
+  return onFightStatsChange({target:{dataset:{fightFilter},value,closest:()=>root}},reports);
+}
+function click(fightAction, source=reports) {
+  const button = {dataset:{fightAction},closest:()=>root};
+  return onFightStatsClick({target:{closest:()=>button}},source);
+}
+function snapshot() {
+  click('json');
+  return JSON.parse(downloads.pop().text);
+}
+"""
+
+
+@unittest.skipUnless(shutil.which('node'), 'node is not available')
+class FightStatsTest(unittest.TestCase):
+    def check_js(self, script):
+        result = subprocess.run(
+            ['node', '-e', BOOT], cwd=Path(__file__).resolve().parents[1],
+            input=FIXTURE + script, capture_output=True, encoding='utf-8',
+            env={**os.environ, 'TZ': 'America/Los_Angeles'}, timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def test_server_calendar_dedup_and_known_subtotal(self):
+        self.check_js(r"""
+const before = JSON.stringify(reports);
+assert.match(renderFightStats(reports), /作战日报/);
+assert.equal(snapshot().periods.length,3);
+change('period','week');
+const data = snapshot();
+assert.deepEqual(data.periods.map(r=>r.label),['2025-01-06','2024-12-30']);
+assert.equal(data.periods[1].battles,6);
+assert.equal(data.total.rounds,3);
+assert.equal(data.total.sanity,24);
+assert.deepEqual(data.total.unknown,['sanity']);
+assert.equal(data.periods[0].sanity,null);
+assert.match(results.innerHTML,/24（部分未知）/);
+assert.equal(data.total.medicine,3);
+assert.equal(data.total.expiring_medicine,2);
+assert.equal(data.total.stone,1);
+assert.deepEqual(data.materials.map(m=>[m.id,m.quantity]),[['a',10],['b',7]]);
+assert.equal(data.stages.length,2);
+change('period','month');
+assert.deepEqual(snapshot().periods.map(r=>r.label),['2025-01','2024-12']);
+assert.equal(JSON.stringify(reports),before);
+""")
+
+    def test_filtered_exports_and_reset(self):
+        self.check_js(r"""
+change('period','week'); change('from','2025-01-05'); change('to','2025-01-06');
+change('stage','1-7');
+assert.equal(snapshot().total.battles,3);
+assert.equal(snapshot().materials[0].quantity,5);
+for(const format of ['csv','json']) {
+  click(format);
+  const file = downloads.pop();
+  assert.equal(file.name,'fight-stats-week.'+format);
+  assert.doesNotMatch(file.text,/CE-6|never-export|999/);
+}
+change('to','2024-12-01');
+assert.match(results.innerHTML,/开始日不能晚于结束日/);
+click('csv'); click('json'); assert.equal(downloads.length,0);
+click('reset'); assert.match(root.outerHTML,/作战日报/);
+assert.equal(snapshot().total.battles,9);
+change('stage','CE-6'); resetFightStats();
+assert.equal(snapshot().filter.stage,'');
+click('json',[]); assert.equal(downloads.length,0);
+assert.equal(change('other','foo'),false);
+assert.equal(onFightStatsClick({target:{closest:()=>null}},reports),false);
+""")
+
+    def test_empty_bad_rows_and_consumable_only(self):
+        self.check_js(r"""
+for(const rows of [null,{},[null,{}, {...row,day:'2025-02-29'}, {...row,battles:-1}, {...row,rounds:'3'}]]) {
+  assert.match(renderFightStats(rows),/暂无作战结算记录/);
+}
+reports.splice(0,reports.length,{...row,battles:0,rounds:0,day:'2024-02-29',sanity:0,
+  stage:'未结算',medicine:2,stone:null,drops:null});
+const data = snapshot();
+assert.equal(data.total.medicine,2);
+assert.equal(data.total.battles,0);
+assert.equal(data.total.stone,null);
+assert.deepEqual(data.total.unknown,['stone']);
+assert.equal(data.materials.length,0);
+reports.push({...row,sanity_known:false,sanity:0,drops:{a:null,b:{quantity:-1},c:{quantity:'4'}}});
+assert.equal(snapshot().materials.length,0);
+assert.doesNotMatch(renderFightStats(reports),/NaN|undefined|0（部分未知）/);
+""")
+
+    def test_spreadsheet_and_html_injection(self):
+        text = self.check_js(r"""
+reports.splice(0,reports.length,{...row, stage:' \t=HYPERLINK("<img>")',
+ drops:{'@id':{name:'+x,"a"\n<script>',quantity:2},'\n-1':{name:'\u200b＝1',quantity:1}}});
+assert.doesNotMatch(renderFightStats(reports),/<img>|<script>/);
+click('csv'); emit(downloads.pop().text);
+""")
+        rows = list(csv.reader(io.StringIO(text.lstrip('\ufeff'))))
+        self.assertTrue(all(len(r) == len(rows[0]) for r in rows))
+        self.assertEqual(rows[3][1], "' \t=HYPERLINK(\"<img>\")")
+        self.assertEqual(rows[4][-3:-1], ["'@id", "'+x,\"a\"\n<script>"])
+        self.assertEqual(rows[5][-3:-1], ["'\n-1", "'\u200b＝1"])

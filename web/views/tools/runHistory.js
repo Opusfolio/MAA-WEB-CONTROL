@@ -1,0 +1,201 @@
+// Keep only navigation state. Never retain snapshots across profile changes.
+const runSources = { queue: "任务队列", single: "单项任务", manual: "手动队列", scheduled: "定时", remote: "远程", tool: "工具", copilot: "自动战斗" };
+const runStatuses = {
+  running: "执行中", completed: "已完成", partial: "部分完成", failed: "失败", stopped: "已停止",
+  interrupted: "已中断", review: "待复核", unconfirmed: "未确认", skipped: "已跳过"
+};
+const runStepStatuses = {
+  not_run: "未执行", queued: "已排队", running: "执行中", completed: "已完成",
+  failed: "失败", skipped: "已跳过", stopped: "已停止", unconfirmed: "未确认"
+};
+const runReasons = {
+  interrupted: "执行中断", disconnected: "连接断开", missing_receipt: "缺少核心回执", stop_failed: "停止失败",
+  timeout: "执行超时", storage_error: "存储异常", cancelled: "已取消", unknown: "原因未知",
+  connect: "连接失败", append: "添加任务失败", dispatch: "下发失败", post_action: "结束动作异常",
+  task_error: "任务错误", disabled: "未启用", conditions: "条件不满足", not_due: "未到执行时间",
+  stock_unknown: "库存未知", stock_met: "库存已达标", closed: "未开放", paused: "已暂停", deferred: "已推迟",
+  stopped: "已停止", simulated: "模拟执行", insufficient: "库存目标未达标", not_reached: "未执行到此步"
+};
+const runPostActions = { none: "无", requested: "已请求（未确认完成）", skipped: "已跳过", error: "出错" };
+const runKinds = {
+  ...TASK_NAMES, Copilot: "自动战斗", SSSCopilot: "保全派驻", ParadoxCopilot: "悖论模拟",
+  Depot: "仓库识别", OperBox: "干员识别", StrongholdProtocol: "卫戍协议", unknown: "未知任务"
+};
+const runFilters = { source: runSources, status: { ...runStatuses, simulated: "模拟" }, kind: runKinds };
+const runPageSize = 10;
+let runFilter, runPage;
+function resetRunHistory() {
+  runFilter = { from: "", to: "", source: "", status: "", kind: "" };
+  runPage = 1;
+}
+resetRunHistory();
+
+// Project onto a closed schema before rendering, aggregating or exporting anything.
+function runEnum(value, labels, fallback = "unknown") {
+  return typeof value === "string" && Object.hasOwn(labels, value) ? value : fallback;
+}
+function runTime(value) {
+  return typeof value === "string" && /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|\+00:00)$/.test(value)
+    && validFightDay(value.slice(0, 10)) ? value : null;
+}
+function runSchedule(slot) {
+  if (!slot || !Number.isSafeInteger(slot.slot) || slot.slot < 1 || typeof slot.time !== "string" ||
+      !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(slot.time) || !["snapshot", "follow"].includes(slot.mode) ||
+      typeof slot.once !== "boolean" || typeof slot.force !== "boolean") return null;
+  return { slot: slot.slot, time: slot.time, mode: slot.mode, once: slot.once, force: slot.force };
+}
+function runReason(value) {
+  return value == null || value === "" ? "" : runEnum(value, runReasons);
+}
+function runOutcome(status, reason, simulated) {
+  if (status === "completed" && (simulated !== false || reason)) return "unconfirmed";
+  return status;
+}
+function projectRun(row) {
+  const reason = runReason(row.reason);
+  const simulated = typeof row.simulated === "boolean" ? row.simulated : null;
+  const steps = [];
+  let omitted = fightCount(row.omitted) ? row.omitted : 0;
+  for (const step of Array.isArray(row.steps) ? row.steps : []) {
+    if (!fightCount(step?.order) || !step.order || !fightCount(step.attempt) || !step.attempt) {
+      omitted++;
+      continue;
+    }
+    const why = runReason(step.reason), started = runTime(step.started_at), ended = runTime(step.ended_at);
+    const target = step.kind === "Fight" && fightCount(step.target) && step.target > 0 ? {target:step.target} : {};
+    steps.push({ order: step.order, kind: runEnum(step.kind, runKinds), ...target, attempt: step.attempt,
+      status: runOutcome(runEnum(step.status, runStepStatuses, "unconfirmed"), why || !started || !ended, simulated),
+      reason: why, started_at: started, ended_at: ended });
+  }
+  let status = runOutcome(runEnum(row.status, runStatuses, "unconfirmed"), reason, simulated);
+  if (status === "completed" && (omitted || !runTime(row.ended_at) || !runTime(row.started_at) || !steps.some(s => s.status === "completed")
+      || steps.some(s => !["completed", "skipped"].includes(s.status)))) status = "unconfirmed";
+  return { id: row.id, day: row.day, started_at: runTime(row.started_at), ended_at: runTime(row.ended_at),
+    source: runEnum(row.source, runSources), schedule: runSchedule(row.schedule), status, simulated, reason,
+    post_action: runEnum(row.post_action, runPostActions), steps, omitted, linked: null };
+}
+function runResult(run) {
+  return run.simulated ? "simulated" : run.status;
+}
+function filteredRuns(data) {
+  if (data?.history_available !== true || !Array.isArray(data.runs)) return [];
+  const { from, to, source, status, kind } = runFilter;
+  const runs = new Map();
+  for (const row of data.runs) {
+    if (typeof row?.id !== "string" || !/^[a-f0-9]{32}$/.test(row.id) || runs.has(row.id) || !validFightDay(row.day)) continue;
+    if ((from && row.day < from) || (to && row.day > to) || (source && source !== row.source)) continue;
+    const run = projectRun(row);
+    if ((status && status !== runResult(run)) || (kind && !run.steps.some(s => s.kind === kind))) continue;
+    runs.set(run.id, run);
+  }
+  const reports = new Map();
+  for (const row of Array.isArray(data.reports) ? data.reports : []) {
+    if (runs.has(row?.run_id)) reports.set(typeof row.id === "string" && row.id ? row.id : row, row);
+  }
+  for (const row of reports.values()) {
+    const run = runs.get(row.run_id);
+    if (run.simulated !== false) continue;
+    if (!run.linked) {
+      const { label, ...totals } = fightTotals("");
+      run.linked = totals;
+    }
+    addFightMetrics(run.linked, row);
+  }
+  return [...runs.values()];
+}
+
+function runHistoryCsv(runs) {
+  // One row per run: nested cells preserve retries without duplicating linked costs.
+  const columns = Object.keys(runs[0]);
+  const cell = value => {
+    const text = value == null ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
+    const guard = /^[\s\p{Cc}\p{Cf}]*[=+@\-＝＋＠－]/u.test(text) ? "'" : "";
+    return `"${guard}${text.replaceAll('"', '""')}"`;
+  };
+  return "\ufeff" + [columns, ...runs.map(run => columns.map(key => run[key]))].map(row => row.map(cell).join(",")).join("\r\n");
+}
+function runInterval(row) {
+  const time = value => value ? value.slice(0, 19).replace("T", " ") : "未记录";
+  return `开始 ${time(row.started_at)} · 结束 ${time(row.ended_at)}（UTC）`;
+}
+function renderRunRow(run) {
+  const slot = run.schedule;
+  const schedule = slot ? `定时 #${slot.slot} · ${slot.time} · ${slot.mode === "snapshot" ? "快照" : "跟随配置"} · ${slot.once ? "单次" : "重复"} · ${slot.force ? "强制" : "非强制"}` : "";
+  const costs = run.linked ? Object.entries(fightMetrics).map(([key, label]) => `${label} ${fightValue(run.linked, key)}`).join(" · ") : "无关联记录，场次和消耗未知";
+  const why = row => row.reason ? ` · ${runReasons[row.reason]}` : "";
+  const steps = run.steps.map(step => `<details class="runStep"><summary>第 ${step.order} 步${step.target ? ` · 库存目标 #${step.target}` : ""} · ${escapeHtml(runKinds[step.kind])} · 第 ${step.attempt} 次 · ${runStepStatuses[step.status]}${why(step)}</summary>
+    <p>${runInterval(step)}</p></details>`).join("");
+  return `<details data-run-id="${run.id}"><summary>游戏日 ${run.day} · ${run.started_at ? run.started_at.slice(11, 19) + " UTC" : "时间未知"} · ${runSources[run.source] || "未知来源"} · <strong>${run.simulated ? "模拟 · " : ""}${runStatuses[run.status]}</strong>${why(run)}</summary>
+    <p>${runInterval(run)} · 轮次 ${run.id}</p>${schedule ? `<p>${schedule}</p>` : ""}
+    <p>结束动作：${runPostActions[run.post_action] || "未知"}</p><p>关联作战：${costs}</p>
+    ${steps || "<p>未记录步骤明细。</p>"}${run.omitted ? `<p>另有 ${run.omitted} 条步骤未列出。</p>` : ""}
+    ${run.simulated === false ? '<div class="runActions"><button type="button" data-run-action="receipts" aria-expanded="false">查看本轮回执</button></div><div data-run-receipts hidden></div>' : ""}</details>`;
+}
+function runResults(runs) {
+  const pages = Math.ceil(runs.length / runPageSize);
+  runPage = Math.max(1, Math.min(runPage, pages));
+  const counts = Object.entries(runFilters.status).map(([key, label]) => {
+    const count = runs.filter(run => runResult(run) === key).length;
+    return count ? `${label} ${count}` : "";
+  }).filter(Boolean);
+  const message = runFilter.to && runFilter.from > runFilter.to ? "开始日不能晚于结束日。" : "筛选范围内没有有效执行记录。";
+  const summary = runs.length ? `共 ${runs.length} 轮 · ${counts.join(" · ")}` : message;
+  const disabled = runs.length ? "" : " disabled";
+  const start = (runPage - 1) * runPageSize;
+  return `<p role="status">${summary}</p>
+    <div class="runActions"><button type="button" data-run-action="json"${disabled}>导出 JSON</button>
+    <button type="button" data-run-action="csv"${disabled}>导出 CSV</button></div>
+    ${pages > 1 ? `<div class="runActions"><button type="button" data-run-action="prev"${runPage === 1 ? " disabled" : ""}>上一页</button>
+      <span aria-live="polite">第 ${runPage} / ${pages} 页</span><button type="button" data-run-action="next"${runPage === pages ? " disabled" : ""}>下一页</button></div>` : ""}
+    ${runs.slice(start, start + runPageSize).map(renderRunRow).join("")}`;
+}
+function renderRunHistory(data) {
+  const empty = !data ? "尚未读取逐轮历史。" : data.history_available === false ? "逐轮战报未启用或读写异常，请核对存储和日志。" :
+    data.history_available !== true || !Array.isArray(data.runs) ? "未记录逐轮历史，旧记录不会补算。" : !data.runs.length ? "暂无执行轮次。" : "";
+  const select = (key, title) => `<label>${title}<select data-run-filter="${key}">${option("", "全部", runFilter[key])}${Object.entries(runFilters[key]).map(([value, label]) => option(value, label, runFilter[key])).join("")}</select></label>`;
+  return `<section class="runHistory" aria-label="逐轮执行历史"><h3>逐轮执行历史</h3>${empty ? `<p>${empty}</p>` : `
+    <p class="formNote">按开始游戏日筛选，含起止两日。任务筛选仅匹配已列步骤，导出包含符合条件的所有轮次。步骤完成表示任务链已返回成功，不等于所有游戏内目标达成。关联作战仅含已关联的部分记录，不代表整轮消耗。</p>
+    <div class="runFilters"><label>开始日<input type="date" data-run-filter="from" value="${runFilter.from}"></label>
+      <label>结束日<input type="date" data-run-filter="to" value="${runFilter.to}"></label>
+      ${select("source", "来源")}${select("status", "结果")}${select("kind", "任务种类")}
+      <button type="button" data-run-action="reset">重置筛选</button></div>
+    <div data-run-results>${runResults(filteredRuns(data))}</div>`}</section>`;
+}
+function onRunHistoryChange(event, data) {
+  const { dataset, value } = event.target;
+  const key = dataset.runFilter;
+  if (!Object.hasOwn(runFilter, key) || typeof value !== "string") return false;
+  if (value && !(key === "from" || key === "to" ? validFightDay(value) : Object.hasOwn(runFilters[key], value))) return false;
+  runFilter[key] = value;
+  runPage = 1;
+  event.target.closest(".runHistory").querySelector("[data-run-results]").innerHTML = runResults(filteredRuns(data));
+  return true;
+}
+function onRunHistoryClick(event, data) {
+  const button = event.target.closest("[data-run-action]");
+  if (!button) return false;
+  const action = button.dataset.runAction;
+  const root = button.closest(".runHistory");
+  if (action === "receipts") {
+    const row = button.closest("[data-run-id]"), id = row.dataset.runId;
+    const panel = row.querySelector("[data-run-receipts]");
+    const show = panel.hidden && filteredRuns(data).some(run => run.id === id && run.simulated === false);
+    panel.innerHTML = show ? renderLinkedReceipts(data, id) : "";
+    panel.hidden = !show;
+    button.textContent = show ? "收起本轮回执" : "查看本轮回执";
+    button.setAttribute("aria-expanded", String(show));
+  } else if (action === "reset") {
+    resetRunHistory();
+    for (const control of root.querySelectorAll("[data-run-filter]")) control.value = "";
+    root.querySelector("[data-run-results]").innerHTML = runResults(filteredRuns(data));
+  } else if (action === "prev" || action === "next") {
+    runPage += action === "next" ? 1 : -1;
+    root.querySelector("[data-run-results]").innerHTML = runResults(filteredRuns(data));
+    const next = root.querySelector(`[data-run-action="${action}"]:enabled`) || root.querySelector('[data-run-action="prev"]:enabled, [data-run-action="next"]:enabled');
+    next?.focus();
+  } else if (action === "csv" || action === "json") {
+    const runs = filteredRuns(data);
+    if (runs.length) downloadTextFile(action === "csv" ? runHistoryCsv(runs) : JSON.stringify({ runs }, null, 2), `run-history.${action}`);
+  } else return false;
+  return true;
+}

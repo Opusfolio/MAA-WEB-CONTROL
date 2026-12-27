@@ -1,0 +1,376 @@
+"""Bounded, read-only evidence of execution. Never a queue, guard or accounting input.
+
+Only ordinals and closed enums reach disk. Task keys, commands, OCR, resource
+paths, selected accounts, exception strings and raw callbacks are never copied.
+"""
+from __future__ import annotations
+
+import json
+import re
+from copy import deepcopy
+from datetime import date, datetime, timezone
+from pathlib import Path
+from typing import Callable
+
+from .batch_receipts import BatchReceipts
+from .profile_metadata import task_step_ids
+from .storage import _replace_bytes
+
+MAX_RUNS, MAX_PER_IDENTITY, MAX_STEPS = 1000, 200, 500
+MAX_BYTES = 6 * 1024 * 1024
+_KINDS = set("StartUp Fight Infrast Recruit Mall Award SwitchTheme Roguelike Copilot SSSCopilot ParadoxCopilot CloseDown Depot OperBox OperProgress DepotMaintain Reclamation Custom UserDataUpdate StrongholdProtocol unknown".split())
+_SOURCES = set("queue single manual scheduled remote tool copilot".split())
+_STATUSES = set("running completed partial failed stopped interrupted review unconfirmed skipped".split())
+_STEPS = set("not_run queued running completed failed skipped stopped unconfirmed".split())
+_REASONS = {"", *"interrupted disconnected missing_receipt stop_failed timeout storage_error cancelled unknown connect append dispatch post_action task_error disabled conditions not_due stock_unknown stock_met closed paused deferred stopped simulated insufficient not_reached".split()}
+_KEYS = set("identity id day started_at ended_at source schedule status simulated reason post_action steps omitted".split())
+_STEP_KEYS = set("order kind attempt status reason started_at ended_at".split())
+_IO_ERRORS = (OSError, ValueError, TypeError, OverflowError, RecursionError)
+
+
+def _require(ok: bool) -> None:
+    if not ok:
+        raise ValueError("逐轮战报格式不正确。")
+
+
+def _unique(pairs: list) -> dict:
+    row = dict(pairs)
+    _require(len(row) == len(pairs))
+    return row
+
+
+def _number(value, minimum: int = 1) -> bool:
+    return type(value) is int and minimum <= value <= 2147483647
+
+
+def _time(value) -> bool:
+    return (isinstance(value, str) and len(value) <= 32 and value.endswith('+00:00')
+            and datetime.fromisoformat(value).isoformat() == value)
+
+
+def _valid_schedule(slot) -> bool:
+    return (type(slot) is dict and slot.keys() == {'slot', 'time', 'mode', 'once', 'force'}
+            and _number(slot['slot']) and isinstance(slot['time'], str)
+            and bool(re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]', slot['time']))
+            and slot['mode'] in ('snapshot', 'follow') and type(slot['once']) is type(slot['force']) is bool)
+
+
+def _validate(row: dict) -> None:
+    _require(type(row) is dict and row.keys() == _KEYS and re.fullmatch('[0-9a-f]{64}', row['identity'])
+             and re.fullmatch('[0-9a-f]{32}', row['id']) and date.fromisoformat(row['day']).isoformat() == row['day']
+             and _time(row['started_at']) and (row['ended_at'] is None or _time(row['ended_at']))
+             and row['source'] in _SOURCES and row['status'] in _STATUSES and type(row['simulated']) is bool
+             and row['reason'] in _REASONS and row['post_action'] in ('none', 'requested', 'skipped', 'error')
+             and type(row['steps']) is list and len(row['steps']) <= MAX_STEPS and _number(row['omitted'], 0))
+    _require(_valid_schedule(row['schedule']) if row['source'] == 'scheduled' else row['schedule'] is None)
+    for step in row['steps']:
+        _require(type(step) is dict and step.keys() in (_STEP_KEYS, _STEP_KEYS | {'target'}) and _number(step['order'])
+                 and step['kind'] in _KINDS and _number(step['attempt']) and step['status'] in _STEPS
+                 and step['reason'] in _REASONS and (step['started_at'] is None or _time(step['started_at']))
+                 and (step['ended_at'] is None or _time(step['ended_at'])))
+        if 'target' in step:
+            _require(step['kind'] == 'Fight' and _number(step['target']))
+        if step['status'] == 'completed':
+            _require(not row['simulated'] and step['started_at'] and step['ended_at'] and not step['reason'])
+    if row['status'] == 'completed':
+        _require(not row['simulated'] and not row['reason'] and not row['omitted'] and row['ended_at']
+                 and any(s['status'] == 'completed' for s in row['steps'])
+                 and all(s['status'] in ('completed', 'skipped') for s in row['steps']))
+
+
+def read_run_history(raw: bytes) -> list[dict]:
+    """Shared by the offline backup verifier and the runtime loader."""
+    try:
+        _require(len(raw) <= MAX_BYTES)
+        doc = json.loads(raw.decode('utf-8'), object_pairs_hook=_unique)
+        _require(type(doc) is dict and doc.keys() == {'version', 'runs'} and type(doc['version']) is int
+                 and doc['version'] == 1 and type(doc['runs']) is list and len(doc['runs']) <= MAX_RUNS)
+        seen, counts = set(), {}
+        for position, row in enumerate(doc['runs']):
+            _validate(row)
+            _require(row['id'] not in seen and (position == 0 or row['status'] != 'running'))
+            seen.add(row['id'])
+            key = row['identity']
+            counts[key] = counts.get(key, 0) + 1
+            _require(counts[key] <= MAX_PER_IDENTITY)
+        return doc['runs']
+    except _IO_ERRORS:
+        raise ValueError('逐轮战报格式不正确。') from None
+
+
+def _encoded(row: dict) -> bytes:
+    return json.dumps(row, separators=(',', ':'), allow_nan=False).encode('ascii')
+
+
+def _close_steps(row: dict, reason: str, *, final: bool = True) -> None:
+    for step in row['steps']:
+        if step['status'] in ('queued', 'running'):
+            step.update(status='unconfirmed', reason=reason)
+        elif final and step['status'] == 'not_run' and not step['reason']:
+            step['reason'] = 'not_reached'
+
+
+class RunReports:
+    """One writer on the runner event loop. Persist before native start and on receipts.
+
+    The archive is independent of execution_ledger: a reporting I/O error can
+    never advance a counter, suppress a guard or cause a task to be retried.
+    """
+    def __init__(self, path: Path | None, events, *, now: Callable[[], datetime] | None = None):
+        self.path, self.events, self.available = path, events, path is not None
+        self._now = now or (lambda: datetime.now(timezone.utc))
+        self._rows: list[dict] = []
+        self._active: dict | None = None
+        self._prior = b''
+        self._reset()
+        if path is None:
+            return
+        try:
+            if path.is_symlink():
+                raise ValueError('invalid history path')
+            with path.open('rb') as src:
+                self._rows = read_run_history(src.read(MAX_BYTES + 1))
+        except FileNotFoundError:
+            pass
+        except _IO_ERRORS:
+            self._disable()
+            return
+        if self._rows and self._rows[0]['status'] == 'running':
+            # Do not fabricate an end time or resume the previous process's queue.
+            old = self._rows[0]
+            old.update(status='interrupted', reason='interrupted', ended_at=None)
+            _close_steps(old, 'interrupted')
+            self._cache_prior()
+            self._save()
+        events.add_listener(self._observe)
+
+    def _reset(self) -> None:
+        self._by_key: dict[str, dict] = {}
+        self._pending: dict[int, dict] = {}
+        self._queue = BatchReceipts()
+        self._dispatching = False
+        self._appending = None
+        self._stage = 'connect'
+
+    def _stamp(self) -> str:
+        return self._now().astimezone(timezone.utc).isoformat()
+
+    def _disable(self) -> None:
+        self.available = False
+        self._active = None
+        self._reset()
+        self.events.emit('history.error', '逐轮战报读写异常，已保留原文件并停用本次服务的逐轮记录。', level='error')
+
+    def _cache_prior(self) -> None:
+        # Previously closed rows are immutable; encode them only once per run.
+        parts = [b',' + _encoded(row) for row in self._rows[1:]]
+        self._sizes = [len(part) for part in parts]
+        self._prior = b''.join(parts)
+
+    def _save(self) -> None:
+        try:
+            first = self._rows[0]
+            _validate(first)
+            prefix = b'{"version":1,"runs":[' + _encoded(first)
+            while len(prefix) + len(self._prior) + 3 > MAX_BYTES and len(self._rows) > 1:
+                self._rows.pop()
+                self._prior = self._prior[:-self._sizes.pop()]
+            _require(len(prefix) + len(self._prior) + 3 <= MAX_BYTES)
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            _replace_bytes(self.path, prefix + self._prior + b']}\n')
+        except _IO_ERRORS:
+            self._disable()
+
+    def snapshot(self, identity: str) -> dict:
+        rows = [{k: deepcopy(v) for k, v in row.items() if k != 'identity'} for row in self._rows
+                if self.available and row['identity'] == identity]
+        return {'history_available': self.available, 'runs': rows}
+
+    def begin(self, run_id: str, identity: str, day: str, calls: list, *, source: str, simulated: bool,
+              tasks=(), schedule: dict | None = None, post_action: bool = False) -> None:
+        if not self.available or not identity:
+            return
+        self._reset()
+        seen = 1
+        prior = []
+        for row in self._rows:
+            if row['identity'] == identity:
+                seen += 1
+                if seen > MAX_PER_IDENTITY:
+                    continue
+            prior.append(row)
+        self._active = dict(identity=identity, id=run_id, day=day, started_at=self._stamp(), ended_at=None,
+                            source=source, schedule=deepcopy(schedule), status='running', simulated=simulated,
+                            reason='', post_action='skipped' if post_action else 'none', steps=[], omitted=0)
+        self._rows = [self._active, *prior[:MAX_RUNS-1]]
+        self._cache_prior()
+        # Record what was selected as well as what was expanded by the compiler.
+        by_id = {c.task_id: (i, c) for i, c in enumerate(calls)}
+        for order, task in enumerate(tasks, 1):
+            if not task.enabled:
+                self._step(None, task.type, order, skip='disabled')
+                continue
+            keys = task_step_ids(task.id, task.type, task.params)
+            matches = sorted(by_id.pop(key) for key in keys if key in by_id)
+            if not matches:
+                self._step(None, task.type, order, skip='conditions')
+            for _, call in matches:
+                self._plan(call, order)
+        for order, (_, call) in enumerate(by_id.values(), len(tasks)+1):
+            self._plan(call, order)
+        self._save()
+
+    def _plan(self, call, order: int) -> None:
+        if call.params.get('enable') is False:
+            self._step(None, call.type, order, skip='disabled')
+        elif call.type == 'DepotMaintain':
+            if call.params.get('update_depot'):
+                self._step(call.task_id + ':depot', 'Depot', order)
+            for i, _ in enumerate(call.params.get('targets', [])):
+                self._step(f'{call.task_id}:fight-{i}', 'Fight', order, target=i+1)
+        else:
+            self._step(call.task_id, call.type, order)
+
+    def _step(self, key, kind, order, *, skip='', attempt=1, target=None) -> dict | None:
+        steps = self._active['steps']
+        if len(steps) >= MAX_STEPS:
+            self._active['omitted'] += 1
+            return None
+        step = dict(order=order, kind=kind if kind in _KINDS else 'unknown', attempt=attempt,
+                    status='skipped' if skip else 'not_run', reason=skip, started_at=None, ended_at=None)
+        if target is not None:
+            step['target'] = target
+        steps.append(step)
+        if key is not None:
+            self._by_key[key] = step
+        return step
+
+    def skip(self, key: str, reason: str) -> None:
+        step = self._by_key.get(key)
+        if step and step['status'] == 'not_run':
+            step.update(status='skipped', reason=reason)
+
+    def skip_inventory(self, key: str, reason: str) -> None:
+        self.skip(key + ':depot', reason)
+        for name in self._by_key:
+            if name.startswith(key + ':fight-') and name[len(key)+7:].isdigit():
+                self.skip(name, reason)
+
+    def appending(self, call) -> None:
+        if not self._active:
+            return
+        self._stage = 'append'
+        step = self._by_key.get(call.task_id)
+        if step and step['status'] != 'not_run':
+            step = self._step(call.task_id, call.type, step['order'], attempt=step['attempt'] + 1,
+                              target=step.get('target'))
+        self._appending = step
+
+    def bound(self, key: int, call) -> None:
+        if self._active:
+            enabled = call.params.get('enable') is not False
+            self._queue.bind(key, enabled)
+            if self._appending:
+                if enabled:
+                    # BatchReceipts rejects the entire ambiguous batch. Keep
+                    # both affected entries instead of losing the first one.
+                    if type(key) is not int or key in self._pending:
+                        self._appending.update(status='unconfirmed', reason='missing_receipt')
+                    else:
+                        self._pending[key] = self._appending
+                else:
+                    self.skip(call.task_id, 'conditions')
+            self._appending = None
+            self._stage = 'dispatch'
+
+    def dispatch(self) -> None:
+        if not self._active:
+            return
+        self._dispatching = True
+        self._queue.dispatch()
+        for step in self._pending.values():
+            step.update(status='queued')
+        self._save()
+
+    def drained(self, *, returned: bool = True) -> None:
+        if not self._active:
+            return
+        self._dispatching = False
+        self._stage = 'task_error' if returned else 'dispatch'
+        self._pending.clear()
+        self._queue.reset()
+        _close_steps(self._active, 'simulated' if self._active['simulated'] else 'missing_receipt', final=False)
+
+    def evidence(self, task_id: str, reason: str) -> None:
+        """A terminal chain alone may not prove a scan or requested target."""
+        step = self._by_key.get(task_id)
+        if step and step['status'] == 'completed':
+            step.update(status='unconfirmed' if reason == 'missing_receipt' else 'failed', reason=reason)
+
+    def _observe(self, event) -> None:
+        if not self._active:
+            return
+        post = {'runner.post_action': 'requested', 'runner.post_action.error': 'error', 'runner.post_action.skipped': 'skipped'}
+        if event.type in post:
+            self._active['post_action'] = post[event.type]
+            self._save()
+            return
+        if not self._dispatching or self._active['simulated']:
+            return
+        if event.type == 'runner.stopping':
+            self._queue.stopping = True
+        if event.type != 'maa.callback' or not isinstance(event.detail, dict):
+            return
+        msg, outer = event.detail.get('message'), event.detail.get('details')
+        if type(msg) is not int:
+            return
+        if msg in (0, 1, 3, 5) or (msg == 2 and isinstance(outer, dict) and outer.get('what') in ('Disconnect', 'ResolutionChanged')):
+            self._queue.reset()
+            return
+        if msg not in (10000, 10001, 10002, 10004) or not isinstance(outer, dict):
+            return
+        key = outer.get('taskid')
+        if type(key) is not int or key not in self._pending:
+            return
+        step = self._pending[key]
+        if not self._queue.admit(key, msg, outer.get('taskchain') == step['kind']):
+            return
+        if msg == 10001:
+            step.update(status='running', started_at=self._stamp(), reason='')
+        else:
+            status, reason = {10000: ('failed', 'task_error'), 10002: ('completed', ''), 10004: ('stopped', 'stopped')}[msg]
+            step.update(status=status, ended_at=self._stamp(), reason=reason)
+            self._pending.pop(key)
+        self._save()
+
+    def finish(self, state: str, review: dict | None, *, partial: bool = False) -> None:
+        row = self._active
+        if not row:
+            return
+        if self._appending and state == 'Failed':
+            self._appending.update(status='failed', reason='append', ended_at=self._stamp())
+        _close_steps(row, 'simulated' if row['simulated'] else 'missing_receipt')
+        outcomes = {s['status'] for s in row['steps']}
+        if review:
+            status, reason = 'review', review.get('reason', 'unknown')
+        elif state == 'Failed':
+            status, reason = 'failed', self._stage
+        elif state == 'Stopped' and outcomes != {'skipped'}:
+            status, reason = 'stopped', 'stopped'
+        elif row['simulated']:
+            status, reason = 'unconfirmed', 'simulated'
+        elif row['post_action'] == 'error':
+            status, reason = 'partial', 'post_action'
+        elif partial or outcomes.intersection({'failed', 'stopped'}):
+            status, reason = 'partial', 'task_error'
+        elif not outcomes or outcomes == {'skipped'}:
+            status, reason = 'skipped', 'conditions'
+        elif (state != 'Completed' or row['omitted'] or 'completed' not in outcomes
+              or not outcomes.issubset({'completed', 'skipped'})):
+            status, reason = 'unconfirmed', 'missing_receipt'
+        else:
+            status, reason = 'completed', ''
+        row.update(status=status, reason=reason, ended_at=self._stamp())
+        self._active = None
+        self._reset()
+        self._save()

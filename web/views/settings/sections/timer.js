@@ -61,6 +61,7 @@ function renderTimerHistory() {
     <time>${escapeHtml(item.scheduled_at)}</time>
     <span>定时 ${Number(item.slot_index) + 1} · ${escapeHtml(item.profile_name || "未配置")}</span>
     <strong data-dispatch-status="${escapeHtml(item.status)}">${escapeHtml(labels[item.status] || item.status)}</strong>
+    ${typeof item.run_id === "string" && /^[a-f0-9]{32}$/.test(item.run_id) ? `<small>轮次 ${item.run_id} · 派发不代表执行成功</small>` : ""}
     ${item.message && item.message !== labels[item.status] ? `<small>${escapeHtml(item.message)}</small>` : ""}
   </li>`).join("")}</ol>`;
 }

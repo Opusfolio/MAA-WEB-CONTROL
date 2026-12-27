@@ -88,6 +88,24 @@ def read_tools_state(project_root: Path | None, *, identity: str = "") -> dict[s
         return _public(_scope(_load(path), identity))
 
 
+def read_completed_roster(project_root: Path | None, identity: str) -> dict | None:
+    """Legacy PUT display rows aren't identification evidence. No lock file on read."""
+    if not identity or project_root is None:
+        return None
+    from .recruit_recognition import _roster
+
+    # Writers atomically replace the whole file. Do not create a directory on a GET.
+    scoped = _scope(_load(_path(project_root)), identity)
+    record = scoped.get('operbox')
+    if scoped.get('_completed_operbox') is not True or not isinstance(record, dict):
+        return None
+    own, absent, synced = (record.get(key) for key in ('own', 'not_own', 'synced_at'))
+    if not (isinstance(own, list) and isinstance(absent, list) and isinstance(synced, str)):
+        return None
+    result = _roster(dict(done=True, all_opers=own + absent, own_opers=own))
+    return {**result, 'synced_at': _scan_time(synced).isoformat()} if result else None
+
+
 def write_tools_state(project_root: Path | None, payload: dict[str, Any], *, identity: str = "") -> dict[str, Any]:
     """Merge a legacy PUT. Browser replays cannot create or edit authenticated snapshots."""
     path = _path(project_root)

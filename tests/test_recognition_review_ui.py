@@ -1,0 +1,125 @@
+"""Exercise the records helper with synthetic, isolated Node fixtures only."""
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+
+
+HARNESS = r'''
+const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
+for (const file of ['tasks/index', 'tasks/inventory', 'tasks/progression', 'views/tools/recognitionReview']) {
+  vm.runInThisContext(fs.readFileSync(`web/${file}.js`, 'utf8'), {filename:file});
+}
+const escapeHtml = escapeHtmlFallback;
+const plans = [{name:'<甲>',elite:2,skill_level:7,skill_mastery:[1,2,0]}, {name:'乙',elite:1}, {name:'丙',elite:1}];
+const targets = ['30011','30012','30013','3212'].map(item_id=>({item_id,quantity:5}));
+const state = {currentView:'tools',profile:{name:'test',tasks:[{type:'OperProgress',params:{plans}},
+  {type:'DepotMaintain',params:{targets,count_dual_chips:true}}]}};
+UI_OPTIONS = {by_client:{Official:{drops:[{value:'30011',label:'<chip>'}],
+  operators:plans.map(p=>({name:p.name,role:'Caster'}))}}};
+const TOOLS_STATE = {tab:6,operDone:true,operOwnList:[{name:'丙',own:true,elite:2}]};
+let profileSession = {name:'test',tag:'etag',savedVersion:3}, profileEditVersion = 3;
+let toolsIdentity='secret', ready=true;
+function toolsReady(){return ready;}
+function currentToolsScope(){return state.profile.name;}
+const time = '2026-01-01T00:00:00.123456+00:00';
+const data = {identity:'secret',inventory:{trusted:true,updated_at:time,
+    items:{30011:0,30012:9,30013:6,3212:1,'path/file':33},unscanned_items:['30013']},
+  operbox:{synced_at:time,own:[{id:'char_a',name:'<甲>',own:true,elite:2,level:90,free:'private'}],
+    not_own:[{id:'char_b',name:'乙',own:false}]},
+  progress:{'Caster:<甲>':{name:'<甲>',role:'Caster',result:'Success',skill_level:7,skill_mastery:[0,2,0],updated_at:time}}};
+const original=JSON.stringify([state,TOOLS_STATE,data]);
+let html='', downloads=0, blob;
+const document={querySelector(){return null},createElement(kind){assert.equal(kind,'a');return {click(){downloads++}}}};
+URL.createObjectURL=b=>{blob=b;return 'blob:test'}; URL.revokeObjectURL=()=>{};
+function setTimeout(fn){fn()}
+function renderToolsView(){html=renderRecognitionReview(data)}
+function click(reviewAction){return onRecognitionReviewClick({target:{closest:()=>({isConnected:true,dataset:{reviewAction}})}},data)}
+function pick(text,size=100,name='test.json') {
+  const input={dataset:{reviewFile:''},files:[{name,size,text}],isConnected:true,value:'private'};
+  assert.equal(onRecognitionReviewChange({target:input},data),true);assert.equal(input.value,'');
+}
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+renderToolsView();
+'''
+
+
+@unittest.skipUnless(shutil.which('node'), 'node is unavailable')
+class RecognitionReviewTest(unittest.TestCase):
+    def js(self, body):
+        script = HARNESS + '(async()=>{\n' + body + '\n})().catch(e=>{console.error(e);process.exitCode=1});'
+        run = subprocess.run(['node', '-'], input=script, encoding='utf-8', capture_output=True,
+                             cwd=Path(__file__).resolve().parents[1], timeout=15)
+        self.assertEqual(run.returncode, 0, run.stderr)
+
+    def test_goals_and_evidence(self):
+        self.js(r'''
+        assert.match(html,/&lt;甲&gt;/); assert.doesNotMatch(html,/<甲>|<chip>|secret|private/);
+        assert.match(html,/精英化：识别 2，已达到/);assert.match(html,/技能等级：回执 7，已达到/);
+        assert.match(html,/技能 1 专精：未知，仍需复核/);assert.match(html,/技能 2 专精：回执 2，已达到/);
+        assert.match(html,/乙[^\n]*未拥有/);assert.match(html,/丙[^\n]*归属未知/);
+        assert.match(html,/库存 0，还缺 5/);assert.match(html,/库存 9，已达到/);
+        assert.match(html,/30013 .*库存未知/);assert.match(html,/原库存 1，双芯片折算待核/);
+        assert.equal(original,JSON.stringify([state,TOOLS_STATE,data]));
+        data.operbox=null;data.progress['Caster:<甲>'].result='Failed';renderToolsView();
+        assert.match(html,/干员未识别/);assert.doesNotMatch(html,/回执 7|识别 2/);
+        data.progress['Caster:<甲>'].result='Success';data.progress['Caster:<甲>'].role='Medic';
+        renderToolsView();assert.doesNotMatch(html,/回执 7/);
+        ''')
+
+    def test_fail_closed(self):
+        self.js(r'''
+        for(const bad of [{trusted:false},{pending_batch:true},{uncertain_drops:true},{updated_at:'2026-01-01T10:00:00'},
+            {unscanned_items:null},{unscanned_items:[1]},{items:{30011:false,30012:2147483648}}]){
+          assert.equal(reviewInventory({...data.inventory,...bad}).items.size,0);
+        }
+        const box=structuredClone(data.operbox);box.not_own[0].id='char_a';
+        assert.equal(reviewRoster(box).operators.size,0);
+        box.not_own[0].id='char_b';box.not_own[0].name='<甲>';
+        assert.equal(reviewRoster(box).names.get('<甲>'),null);
+        for(const invalid of [null,{}, {...data,identity:'elsewhere'}])assert.doesNotMatch(renderRecognitionReview(invalid),/data-review-file/);
+        for(const patch of [{pending:true},{conflict:true},{name:'other'},{savedVersion:0},{tag:null}]){
+          const save=profileSession;profileSession={...save,...patch};renderToolsView();
+          assert.doesNotMatch(html,/data-review-file/);profileSession=save;
+        }
+        renderToolsView();toolsIdentity='wrong';click('export');assert.equal(downloads,0);
+        toolsIdentity='secret';ready=false;renderToolsView();assert.doesNotMatch(html,/data-review-file/);
+        ''')
+
+    def test_roundtrip_and_rejections(self):
+        self.js(r'''
+        assert.equal(click('export'),true);assert.equal(downloads,1);
+        const text=await blob.text();assert.doesNotMatch(text,/甲|乙|secret|private|path|30013|2026|Caster|etag/);
+        const f=JSON.parse(text);assert.equal(f.items.length,3);assert.equal(f.operators.length,2);
+        assert.equal(reviewParse(text).items.get('30011'),0);
+        for(const bad of [{identity:'x'},{format:'other'},{items:[],operators:[]},{items:[...f.items,...f.items]},
+            {items:[{id:'1',count:-1}]},{items:[{id:'<img>',count:1}]},{operators:[...f.operators,...f.operators]},
+            ...[{name:'free'},{id:'=formula'},{own:1},{elite:3},{own:false,level:2},{rarity:'5'}].map(p=>({operators:[{...f.operators[0],...p}]}))]){
+          assert.throws(()=>reviewParse(JSON.stringify({...f,...bad})));
+        }
+        assert.throws(()=>reviewParse(text.replace('{','{"__proto__":{},')));
+        assert.throws(()=>reviewParse(text.replace('"count":','"count":15,"co\\u0075nt":')));
+        assert.throws(()=>reviewParse(text.replace('{','{"items":[], ')));
+        f.items.find(i=>i.id==='30011').count=45;pick(async()=>JSON.stringify(f));await tick();
+        assert.match(html,/45 → 0/);assert.match(html,/库存 0，还缺 5/);
+        click('export');assert.equal(await blob.text(),text);assert.equal(original,JSON.stringify([state,TOOLS_STATE,data]));
+        click('clear');assert.doesNotMatch(html,/data-review-diff/);
+        let reads=0;
+        for(const [size,name] of [[1048577,'ok.json'],[1,'no.txt']]){
+          pick(()=>{reads++},size,name);await tick();assert.match(html,/读取失败/);
+        }
+        assert.equal(reads,0);pick(async()=>'{');await tick();assert.match(html,/读取失败/);
+        ''')
+
+    def test_stale_and_clear(self):
+        self.js(r'''
+        click('export');const text=await blob.text();let resolve;
+        const start=()=>pick(()=>new Promise(done=>{resolve=done}));
+        start();click('clear');resolve(text);await tick();assert.doesNotMatch(html,/data-review-diff/);
+        start();pick(async()=>'bad');await tick();resolve(text);await tick();assert.match(html,/读取失败/);
+        start();toolsIdentity='new';resolve(text);await tick();assert.doesNotMatch(html,/data-review-diff/);
+        toolsIdentity='secret';renderToolsView();start();resetRecognitionReview();renderToolsView();
+        resolve(text);await tick();assert.doesNotMatch(html,/data-review-diff/);
+        start();renderRecognitionReview({...data});resolve(text);await tick();assert.doesNotMatch(html,/data-review-diff/);
+        renderToolsView();start();profileEditVersion++;resolve(text);await tick();assert.doesNotMatch(html,/data-review-diff/);
+        ''')

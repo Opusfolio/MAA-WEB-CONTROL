@@ -1,0 +1,181 @@
+// Only filters live beyond a render. Reports always come from the caller's scoped snapshot.
+const fightPeriods = { day: "游戏日", week: "游戏周（周一开始）", month: "游戏月" };
+const fightMetrics = { battles: "场次", rounds: "轮次", sanity: "理智", medicine: "药剂", expiring_medicine: "临期药", stone: "源石" };
+let fightFilter;
+function resetFightStats() {
+  fightFilter = { period: "day", from: "", to: "", stage: "" };
+}
+resetFightStats();
+
+function validFightDay(day) {
+  if (typeof day !== "string" || !/^\d{4}-\d\d-\d\d$/.test(day) || day.startsWith("0000")) return false;
+  const date = new Date(day + "T00:00:00Z");
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === day;
+}
+
+function fightPeriodKey(day, period) {
+  if (period === "month") return day.slice(0, 7);
+  if (period !== "week") return day;
+  // UTC is used only for calendar arithmetic on an already server-adjusted game day.
+  const date = new Date(day + "T00:00:00Z");
+  date.setUTCDate(date.getUTCDate() - (date.getUTCDay() + 6) % 7);
+  return date.toISOString().slice(0, 10);
+}
+
+function fightCount(value) {
+  return Number.isSafeInteger(value) && value >= 0;
+}
+
+function fightSessions(reports) {
+  const sessions = new Map();
+  for (const row of Array.isArray(reports) ? reports : []) {
+    if (!validFightDay(row?.day) || !fightCount(row.battles) || !fightCount(row.rounds)) continue;
+    // A stopped chain may only have consumables, without a single settlement.
+    if (!row.battles && !row.rounds && ![row.medicine, row.expiring_medicine, row.stone].some(n => fightCount(n) && n)) continue;
+    const stage = typeof row.stage === "string" && row.stage.trim() ? row.stage : "未知关卡";
+    const id = typeof row.id === "string" && row.id.trim() ? row.id : row;
+    sessions.set(id, { row, stage });
+  }
+  return [...sessions.values()];
+}
+
+function addFightMetrics(total, row) {
+  for (const key of Object.keys(fightMetrics)) {
+    const value = row[key];
+    const partial = key === "sanity" && row.sanity_known !== true;
+    if (partial || !fightCount(value)) {
+      if (!total.unknown.includes(key)) total.unknown.push(key);
+      // The ledger retains the known subtotal even when some rounds have no cost.
+      if (!fightCount(value) || !value) continue;
+    }
+    total[key] = (total[key] ?? 0) + value;
+  }
+}
+
+function fightTotals(label) {
+  return { label, battles: null, rounds: null, sanity: null, medicine: null, expiring_medicine: null, stone: null, unknown: [] };
+}
+
+function buildFightStats(sessions) {
+  const { period, from, to, stage } = fightFilter;
+  const total = fightTotals("合计");
+  const periods = new Map(), stages = new Map(), materials = new Map();
+  for (const entry of sessions) {
+    const { row } = entry;
+    if ((stage && entry.stage !== stage) || (from && row.day < from) || (to && row.day > to)) continue;
+    const date = fightPeriodKey(row.day, period);
+    if (!periods.has(date)) periods.set(date, fightTotals(date));
+    if (!stages.has(entry.stage)) stages.set(entry.stage, fightTotals(entry.stage));
+    for (const group of [total, periods.get(date), stages.get(entry.stage)]) addFightMetrics(group, row);
+    if (!row.drops || typeof row.drops !== "object" || Array.isArray(row.drops)) continue;
+    for (const [id, drop] of Object.entries(row.drops)) {
+      if (!id.trim() || !fightCount(drop?.quantity) || !drop.quantity) continue;
+      const name = typeof drop.name === "string" && drop.name.trim() ? drop.name : id;
+      const item = materials.get(id) || { id, name, quantity: 0 };
+      item.quantity += drop.quantity;
+      materials.set(id, item);
+    }
+  }
+  return {
+    filter: { ...fightFilter }, total,
+    periods: [...periods.values()].sort((a, b) => b.label.localeCompare(a.label)),
+    stages: [...stages.values()].sort((a, b) => b.battles - a.battles || a.label.localeCompare(b.label)),
+    materials: [...materials.values()].sort((a, b) => b.quantity - a.quantity || a.id.localeCompare(b.id))
+  };
+}
+
+function fightValue(row, key) {
+  if (row[key] === null || (!row[key] && row.unknown.includes(key))) return "未知";
+  return row.unknown.includes(key) ? `${row[key]}（部分未知）` : String(row[key]);
+}
+
+function fightStatsCsv(stats) {
+  const rows = [["汇总类型", "分组", ...Object.values(fightMetrics), "材料 ID", "材料名称", "掉落数量"]];
+  const append = (kind, row) => rows.push([kind, row.label, ...Object.keys(fightMetrics).map(k => fightValue(row, k)), "", "", ""]);
+  append("总计", stats.total);
+  stats.periods.forEach(row => append(fightPeriods[stats.filter.period], row));
+  stats.stages.forEach(row => append("关卡", row));
+  stats.materials.forEach(item => rows.push(["材料", "", ...Object.keys(fightMetrics).map(() => ""), item.id, item.name, item.quantity]));
+  const cell = value => {
+    const text = String(value);
+    const guard = /^[\s\p{Cc}\p{Cf}]*[=+@\-＝＋＠－]/u.test(text) ? "'" : "";
+    return `"${guard}${text.replaceAll('"', '""')}"`;
+  };
+  return "\ufeff" + rows.map(row => row.map(cell).join(",")).join("\r\n");
+}
+
+function fightTable(kind, heading, headers, rows) {
+  const cells = values => values.map(text => `<td>${escapeHtml(text)}</td>`).join("");
+  return `<div data-fight-summary="${kind}"><h4>${heading}</h4>${rows.length ? `
+    <div class="fightTableScroll" tabindex="0" role="region" aria-label="${heading}">
+      <table class="recordsTable" aria-label="${heading}"><thead><tr>${headers.map(title => `<th scope="col">${title}</th>`).join("")}</tr></thead>
+      <tbody>${rows.map(values => `<tr>${cells(values)}</tr>`).join("")}</tbody></table>
+    </div>` : "<p>无已识别掉落</p>"}</div>`;
+}
+
+function fightResults(sessions) {
+  const stats = buildFightStats(sessions);
+  const { from, to, period } = stats.filter;
+  const empty = !stats.periods.length;
+  const disabled = empty ? " disabled" : "";
+  const actions = `<div class="fightActions"><button type="button" data-fight-action="csv"${disabled}>导出 CSV</button>
+    <button type="button" data-fight-action="json"${disabled}>导出 JSON</button></div>`;
+  if (empty) {
+    const reason = to && from > to ? "开始日不能晚于结束日。" : sessions.length ? "筛选范围内没有作战记录。" : "暂无作战结算记录。";
+    return `<p role="status">${reason}</p>${actions}`;
+  }
+  const summary = Object.entries(fightMetrics).map(([key, label]) => `<div><dt>${label}</dt><dd>${fightValue(stats.total, key)}</dd></div>`).join("");
+  const metrics = rows => rows.map(row => [row.label, `${row.battles} / ${row.rounds}`, fightValue(row, "sanity"),
+    ["medicine", "expiring_medicine", "stone"].map(k => fightValue(row, k)).join(" / ")]);
+  const columns = ["场次 / 轮次", "理智", "药剂 / 临期药 / 源石"];
+  return `<dl class="fightTotals" aria-label="筛选合计">${summary}</dl>
+    ${stats.total.unknown.length ? '<p class="fightWarning">存在未知消耗，仅汇总已知部分，不按零估算。</p>' : ""}
+    ${actions}
+    ${fightTable("periods", { day: "作战日报", week: "作战周报", month: "作战月报" }[period], [fightPeriods[period], ...columns], metrics(stats.periods))}
+    ${fightTable("stages", "关卡汇总", ["关卡", ...columns], metrics(stats.stages))}
+    ${fightTable("materials", "材料汇总", ["材料名称", "材料 ID", "掉落数量"], stats.materials.map(item => [item.name, item.id, item.quantity]))}`;
+}
+
+function renderFightStats(reports) {
+  const sessions = fightSessions(reports);
+  const stages = new Set(sessions.map(entry => entry.stage));
+  const { period, from, to, stage } = fightFilter;
+  if (stage) stages.add(stage);
+  return `<section class="fightStats" aria-label="作战结算统计">
+    <h3>作战结算统计</h3>
+    <p class="formNote">按游戏日筛选，含起止两日；留空不限。仅统计和导出当前保存的记录，筛选不影响下方明细。</p>
+    <div class="fightFilters">
+      <label>统计周期<select data-fight-filter="period">${Object.entries(fightPeriods).map(([key, label]) => option(key, label, period)).join("")}</select></label>
+      <label>开始日<input type="date" data-fight-filter="from" value="${from}"></label>
+      <label>结束日<input type="date" data-fight-filter="to" value="${to}"></label>
+      <label>关卡<select data-fight-filter="stage">${option("", "全部关卡", stage)}${[...stages].sort().map(name => option(name, name, stage)).join("")}</select></label>
+      <button type="button" data-fight-action="reset">重置筛选</button>
+    </div>
+    <div data-fight-results>${fightResults(sessions)}</div>
+  </section>`;
+}
+
+function onFightStatsChange(event, reports) {
+  const { dataset, value } = event.target;
+  const key = dataset.fightFilter;
+  if (!Object.hasOwn(fightFilter, key)) return false;
+  if (key === "period" && !Object.hasOwn(fightPeriods, value)) return false;
+  if ((key === "from" || key === "to") && value && !validFightDay(value)) return false;
+  fightFilter[key] = value;
+  event.target.closest(".fightStats").querySelector("[data-fight-results]").innerHTML = fightResults(fightSessions(reports));
+  return true;
+}
+
+function onFightStatsClick(event, reports) {
+  const button = event.target.closest("[data-fight-action]");
+  if (!button) return false;
+  const action = button.dataset.fightAction;
+  if (action === "reset") {
+    resetFightStats();
+    button.closest(".fightStats").outerHTML = renderFightStats(reports);
+  } else if (action === "csv" || action === "json") {
+    const stats = buildFightStats(fightSessions(reports));
+    if (stats.periods.length) downloadTextFile(action === "csv" ? fightStatsCsv(stats) : JSON.stringify(stats, null, 2), `fight-stats-${stats.filter.period}.${action}`);
+  }
+  return true;
+}

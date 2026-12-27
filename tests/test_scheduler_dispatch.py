@@ -56,6 +56,29 @@ class SchedulerDispatchTest(unittest.IsolatedAsyncioTestCase):
             service._tick(when)
             await self.drain(service)
 
+    async def test_origin_is_captured_before_edits_and_history_links_only_launched_run(self):
+        service = self.service(include_run_origin=True)
+        self.run_profile.return_value = Mock(run_id='b' * 32)
+        service.update_config(config(slot('first', time='08:29'),slot('second', once=True),slot('conflict')))
+        service._tick(MONDAY)
+        await self.drain(service)
+        self.run_profile.assert_awaited_once_with('second', force_start=False, schedule={
+            'slot':2,'time':'08:30','mode':'follow','once':True,'force':False})
+        winner, other = self.service().history[:2]
+        self.assertEqual(winner['run_id'],'b' * 32)
+        self.assertEqual(other['status'],'conflict')
+        self.assertNotIn('run_id',other)
+
+    async def test_invalid_optional_callback_id_cannot_corrupt_schedule_file(self):
+        service = self.service(include_run_origin=True)
+        self.run_profile.return_value = Mock(run_id='private')
+        service.update_config(config(slot()))
+        service._tick(MONDAY)
+        await self.drain(service)
+        saved = self.service().history[0]
+        self.assertEqual(saved['status'],'dispatched')
+        self.assertNotIn('run_id',saved)
+
     async def test_claim_survives_settings_updates_restart_and_clock_rollback(self):
         scheduler = self.scheduler
         scheduler.update_config(config(slot(force_start=True)))

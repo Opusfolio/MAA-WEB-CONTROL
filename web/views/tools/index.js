@@ -388,6 +388,7 @@ function renderSecretFrontOptions() {
 }
 
 function onToolsClick(event) {
+  if (typeof handleRecordControl === "function" && handleRecordControl(event, "click")) return;
   const review = event.target.closest("[data-rec-pick], [data-rec-clear], [data-rec-replay]");
   if (review) return editRecruitReview(review);
   const modern = event.target.closest("[data-modern-tool]");
@@ -427,6 +428,7 @@ function onToolsClick(event) {
 }
 
 function onToolsChange(event) {
+  if (typeof handleRecordControl === "function" && handleRecordControl(event, "change")) return;
   if (event.target.dataset.recView !== undefined) return changeRecruitFilter(event.target);
   if (event.target.dataset.toolsTime) {
     updateRecruitTime(event.target.dataset.toolsTime, event.target.value);
@@ -489,6 +491,7 @@ function updateToolsField(field, target) {
 
 function setToolsTab(tab) {
   if (!Number.isInteger(tab) || tab < 0 || tab >= TOOL_TABS.length) return;
+  if (tab !== 6 && typeof resetRecognitionReview === "function") resetRecognitionReview();
   TOOLS_STATE.tab = tab;
   TOOLS_STATE.miniDropdownOpen = false;
   persistToolsState();

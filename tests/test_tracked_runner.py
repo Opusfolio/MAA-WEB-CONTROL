@@ -6,12 +6,12 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from app.events import EventBus
-from app.execution_ledger import ExecutionLedger
+from app.execution_ledger import ExecutionLedger, profile_identity
 from app.manual_queue import prepare_manual
 from app.manual_review import ManualPlanChanged, ManualReview
 from app.models import AppendCall, EventRecord, Profile, TaskDefinition
 from app.run_safety import ConfirmationRequired, check_scheduled_profile
-from app.runner import MaaRunnerService
+from app.runner import DryRunMaaAdapter, MaaRunnerService
 
 
 class CallbackAdapter:
@@ -111,6 +111,62 @@ class TrackedRunnerTest(unittest.IsolatedAsyncioTestCase):
                         {"item_id": "30012", "quantity": 8, "stage": "1-7", "use_medicine": True, "medicine": 2, "use_stone": True, "stone": 3}],
             **params,
         })
+
+    def history(self, name='daily'):
+        return self.runner.reports.snapshot(profile_identity(Profile(name=name)))['runs']
+
+    async def test_history_correlates_schedule_compiled_steps_and_reports_without_account_or_task_parameters(self):
+        profile = Profile(name='daily', tasks=[TaskDefinition(id='private-id',name='private label', type='Fight',
+                                                               params={'stage':'1-7', 'times':3})])
+        slot = {'slot':2, 'time':'12:08', 'mode':'snapshot', 'force':False, 'once':True}
+        self.adapter.fight_drops = 1
+        initial = await self.runner.run(profile, schedule=slot)
+        self.assertEqual(self.history()[0]['status'],'running')
+        slot['mode'] = 'follow'
+        await self.runner.wait_for_completion()
+        row = self.history()[0]
+        self.assertEqual(row['status'],'completed')
+        self.assertEqual(row['source'],'scheduled')
+        self.assertEqual(row['schedule']['mode'],'snapshot')
+        self.assertEqual(row['id'],initial.run_id)
+        self.assertEqual(self.ledger.snapshot(profile)['reports'][0]['run_id'],initial.run_id)
+        self.assertNotIn('private', self.runner.reports.path.read_text())
+        self.assertEqual(self.history('other'), [])
+        for kwargs, expected in (({},'queue'),({'context_profile':profile},'single'),({'remote':True},'remote')):
+            await self.runner.run(profile, **kwargs)
+            await self.runner.wait_for_completion()
+            self.assertEqual(self.history()[0]['source'],expected)
+        for kind, source in [('Award','tool'),('Copilot','copilot'),('Custom','remote')]:
+            await self.runner.run_external(profile, AppendCall(type=kind, task_id='external', params={}),remote=source=='remote')
+            await self.runner.wait_for_completion()
+            self.assertEqual(self.history()[0]['source'],source)
+            self.assertEqual(self.history()[0]['status'],'completed')
+        self.assertEqual(len({r['id'] for r in self.history()}),7)
+
+    async def test_only_active_claims_are_recorded_and_no_scan_or_dry_run_can_invent_evidence(self):
+        task = TaskDefinition(type='UserDataUpdate', id='u',params={'update_oper_box':False})
+        profile = Profile(name='daily', tasks=[task])
+        self.runner.preview(profile)
+        self.assertFalse(self.runner.reports.path.exists())
+        self.adapter.depot_data = False
+        await self.run_profile([task])
+        self.assertEqual(self.history()[0]['status'],'unconfirmed')
+        self.assertEqual(self.history()[0]['steps'][0]['reason'],'missing_receipt')
+        self.adapter.emit = lambda *args,**kwargs:None
+        self.assertEqual((await self.run_profile([TaskDefinition(type='Award',id='a')])).state,'Completed')
+        self.assertEqual(self.history()[0]['status'],'unconfirmed')
+        self.runner.set_adapter(DryRunMaaAdapter())
+        await self.run_profile([TaskDefinition(type='Award',id='a')])
+        self.assertTrue(self.history()[0]['simulated'])
+        self.assertEqual(self.history()[0]['reason'],'simulated')
+
+    async def test_report_write_failure_does_not_modify_guard_or_trigger_replay(self):
+        with patch('app.run_reports._replace_bytes',side_effect=OSError('private path')):
+            self.assertEqual((await self.run_profile([TaskDefinition(type='Award',id='a')])).state,'Completed')
+        self.assertFalse(self.runner.reports.available)
+        self.assertNotIn('private path',str(self.events.recent()))
+        self.assertEqual(self.adapter.starts,1)
+        self.assertFalse(self.runner.guard.blocked)
 
     async def test_ordinary_profile_preserves_one_native_queue(self):
         status = await self.run_profile([TaskDefinition(id="award", type="Award"), TaskDefinition(id="recruit", type="Recruit")])
@@ -231,6 +287,8 @@ class TrackedRunnerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.adapter.batches, [['Fight'],['Fight']])
         self.assertEqual(self.adapter.calls[-1].params['drops'],{'30011':5})
         self.assertEqual(effective.tasks[1].params['drops'],{'30011':1})
+        self.assertEqual(self.history()[0]['source'],'manual')
+        self.assertEqual([s['status'] for s in self.history()[0]['steps']],['completed','completed'])
         with self.assertRaises(ManualPlanChanged):
             await self.runner.run(effective,manual=review,confirmation='')
         self.assertEqual(len(self.adapter.batches),2)
@@ -240,11 +298,14 @@ class TrackedRunnerTest(unittest.IsolatedAsyncioTestCase):
         await self.runner.run(effective,manual=review,confirmation='')
         self.assertEqual((await self.runner.wait_for_completion()).state, 'Completed')
         self.assertEqual(self.adapter.batches, [['Fight']])
+        self.assertEqual(self.history()[0]['steps'][-1]['reason'],'stock_unknown')
 
     async def test_inventory_uses_real_deficits_and_independent_budgets_even_if_first_incomplete(self):
         self.adapter.fight_drops = 1  # complete evidence, but far below either target
         status = await self.run_profile([self.inventory_task(use_medicine=True, use_stone=False, use_auto_series=True, use_expiring_medicine=True)])
         self.assertEqual(status.state, "Completed")
+        self.assertEqual(self.history()[0]['status'],'partial')
+        self.assertEqual([s['reason'] for s in self.history()[0]['steps']],['','insufficient','insufficient'])
         self.assertEqual([call.type for call in self.adapter.calls], ["Depot", "Fight", "Fight"])
         first, second = self.adapter.calls[1:]
         self.assertEqual(first.params["drops"], {"30011": 8})

@@ -268,6 +268,27 @@ class ExecutionLedgerTest(unittest.TestCase):
         self.assertEqual([r["status"] for r in reports], ["continued", "failed"])
         self.assertEqual([r["day"] for r in reports], ["2026-11-10", "2026-11-11"])
 
+    def test_one_success_cannot_supply_another_plans_missing_evidence(self):
+        self.start('OperProgress', plans=[dict(name='甲', role='Warrior', elite=2), dict(name='甲', role='Medic', elite=1)])
+        call = self.ledger._bindings[1]
+        for _ in range(2):
+            self.emit(20003, what='OperProgressDetail', details=dict(name='甲',role='Warrior',elite=1,result='Success'))
+        self.assertEqual(self.ledger.missing_evidence(call), 'missing_receipt')
+        self.emit(20003, what='OperProgressDetail', details=dict(name='甲',role='Medic',elite=1,result='Success'))
+        self.assertEqual(self.ledger.missing_evidence(call), '')
+        self.emit(20003, what='OperProgressDetail', details=dict(name='甲',role='Warrior',result='Failed'))
+        self.assertEqual(self.ledger.missing_evidence(call), 'task_error')
+        self.emit(10002)
+        self.start('Award', 2, award=True)
+        self.emit(10002, 2)
+        self.start('Recruit', 3, times=1)
+        self.emit(10002, 3)
+        data = ExecutionLedger(self.path, EventBus()).snapshot(self.profile)
+        key = self.ledger._run
+        self.assertEqual(data['progress']['Medic:甲']['actions'][0]['run_id'], key)
+        self.assertEqual(data['routine_receipts'][-1]['run_id'], key)
+        self.assertEqual(data['recruit_receipts'][0]['run_id'], key)
+
     def test_progress_aggregates_actions_and_separates_roles(self):
         self.start("OperProgress", plans=[dict(name="阿米娅", role="Caster", elite=2, skill_level=7, skill_mastery=[1, 3, 0]),
                                          dict(name="阿米娅", role="Warrior", elite=1)])
