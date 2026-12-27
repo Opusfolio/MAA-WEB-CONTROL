@@ -179,6 +179,21 @@ class NativeStartSafetyTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(guard.review(idle=True)["reason"], "missing_receipt")
             adapter.start.assert_awaited_once()
 
+    async def test_no_ambiguous_start_even_with_completed_status_and_second_request(self):
+        for receipt in (None, 'false', 2, 0.0, 1.0, [], object()):
+            for started in (None, Mock()):
+                with self.subTest(receipt=receipt, external=started is not None):
+                    adapter = self.adapter('Completed')
+                    adapter.start.return_value = receipt
+                    guard = RunGuard()
+                    for _ in range(2):
+                        with self.assertRaises(ReviewRequired):
+                            await self.execute(guard, adapter, started=started)
+                    self.assertEqual(guard.review(idle=True)['reason'], 'missing_receipt')
+                    adapter.start.assert_awaited_once()
+                    if started is not None:
+                        started.assert_not_called()
+
     async def test_missing_startup_receipt_is_not_an_ordinary_login_failure(self):
         for receipt in (None, 8, 9):
             guard = RunGuard()

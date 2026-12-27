@@ -15,7 +15,7 @@ _ERRORS = {
 }
 
 
-def _native_bool(value: Any) -> bool:
+def require_native_bool(value: Any) -> bool:
     # A missing response is not an idle or successful acknowledgment. Older
     # ctypes wrappers may expose a C boolean as the integer 0 or 1.
     if type(value) not in (bool, int) or value not in (0, 1):
@@ -138,7 +138,7 @@ class CallbackBarrier:
         while True:
             self.check()
             try:
-                busy = _native_bool(await asyncio.to_thread(running))
+                busy = require_native_bool(await asyncio.to_thread(running))
             except Exception as exc:
                 self.invalidate("missing_receipt")
                 raise RuntimeError("无法确认 MaaCore 是否空闲。") from exc
@@ -168,10 +168,10 @@ class CallbackBarrier:
         """A rejected, timed-out or interrupted native stop poisons the handle."""
         try:
             async with asyncio.timeout(timeout):
-                if not _native_bool(await asyncio.to_thread(stop)):
+                if not require_native_bool(await asyncio.to_thread(stop)):
                     raise RuntimeError("MaaCore 拒绝了停止请求。")
                 if started:
-                    while _native_bool(await asyncio.to_thread(running)):
+                    while require_native_bool(await asyncio.to_thread(running)):
                         await asyncio.sleep(max(poll, .01))
                     # stop can clear the queue before the first TaskChainStart.
                     self._stopped = True

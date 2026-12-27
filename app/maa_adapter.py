@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from .callback_privacy import decode_callback_details, login_callback
-from .callback_safety import CallbackBarrier
+from .callback_safety import CallbackBarrier, require_native_bool
 from .events import EventBus
 from .execution_ledger import profile_identity
 from .game_update import load_game_update
@@ -242,7 +242,7 @@ class OfficialMaaAdapter:
             self._has_started = True  # a throwing wrapper may already have started the worker
             operation = asyncio.create_task(asyncio.to_thread(asst.start))
             try:
-                started = bool(await asyncio.shield(operation))
+                started = require_native_bool(await asyncio.shield(operation))
             except asyncio.CancelledError:
                 await operation  # keep the idle-check requirement even on rejection
                 raise

@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Callable
 from uuid import uuid4
 
+from .callback_safety import require_native_bool
 from .storage import _replace_with_retry
 
 
@@ -211,8 +212,14 @@ class RunGuard:
         if stopped():
             return "Stopped"
         try:
-            accepted = await adapter.start() if started is None else await adapter.start(wait=False)
+            receipt = await adapter.start() if started is None else await adapter.start(wait=False)
             self.check_adapter(adapter)
+            # Alternate adapters may return an ambiguous receipt without raising.
+            try:
+                accepted = require_native_bool(receipt)
+            except RuntimeError as exc:
+                self.protect("missing_receipt")
+                raise ReviewRequired(_BLOCKED) from exc
             if accepted and started is not None and not stopped():
                 started()
                 wait_idle = getattr(adapter, "wait_until_idle", None)
