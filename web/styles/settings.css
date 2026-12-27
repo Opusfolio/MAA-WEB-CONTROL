@@ -513,6 +513,39 @@
   max-width: 260px;
 }
 
+.settingsVersionColumn {
+  width: 286px;
+  max-width: 100%;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+
+.settingsVersionColumn .settingsBadgeRow {
+  max-width: 100%;
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.versionReview {
+  width: 100%;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  text-align: left;
+  line-height: 1.5;
+}
+
+.versionReview dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 8px;
+  margin: 6px 0;
+}
+
+.versionReview dd { margin: 0; }
+.versionReview dt, .versionReview p { color: var(--muted); }
+.versionReview p { margin: 4px 0 0; font-size: var(--fs-xs); }
+
 .settingsLink {
   color: var(--blue-fg);
   text-decoration: none;
