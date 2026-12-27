@@ -1,6 +1,7 @@
 """Offline UI contracts: real form collectors with an in-memory DOM and transport."""
 
 import json
+import re
 import shutil
 import subprocess
 import unittest
@@ -95,7 +96,11 @@ class QueuePreviewUiTest(unittest.TestCase):
         self.assertIn("wireQueuePreview()", (WEB / "core/boot.js").read_text(encoding="utf-8"))
         self.assertLess(html.index("styles/queuePreview.css"), html.index("styles/mobile.css"))
         css = (WEB / "styles/queuePreview.css").read_text(encoding="utf-8")
-        self.assertRegex(css, r"#queuePreviewBody\s*\{[^}]*overflow:\s*auto")
+        # These dialogs share styles. The order of comma-separated IDs is immaterial.
+        scrolling = {selector.strip() for group, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css)
+                     if re.search(r"(?:^|;)\s*overflow:\s*auto\s*(?:;|$)", body) for selector in group.split(',')}
+        for selector in ('#queuePreviewBody', '#manualBody', '#runMonitorBody'):
+            self.assertIn(selector, scrolling)
         self.assertIn("100dvh", css)
         self.assertIn("overflow-wrap: anywhere", css)
 

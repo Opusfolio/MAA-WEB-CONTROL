@@ -491,6 +491,10 @@ async function exercise() {
   if(!monitor.textContent.includes('03:59') || !monitor.textContent.includes('执行保护')) throw Error('Unverified forecast: '+monitor.querySelector('#runMonitorForecast').textContent);
   await inspect('monitor terminal with protection');
   for(const el of [monitor,monitor.querySelector('#runMonitorBody')]) if(el.scrollWidth>el.clientWidth+1 || el.getBoundingClientRect().bottom>innerHeight+1) issues.push('Monitor overflow '+el.id);
+  const monitorBody = monitor.querySelector('#runMonitorBody');
+  monitorBody.scrollTop = monitorBody.scrollHeight;
+  await frame();
+  if(getComputedStyle(monitorBody).overflowY!=='auto' || Math.abs(monitorBody.scrollHeight-monitorBody.clientHeight-monitorBody.scrollTop)>2) issues.push('Monitor end unreachable');
   click('#runMonitorClose');
   if(monitor.open || runMonitor || !start.disabled || document.activeElement.id!=='runMonitorButton') throw Error('Monitor changed protection or focus');
   const quick = document.querySelector('#quickDialog');
