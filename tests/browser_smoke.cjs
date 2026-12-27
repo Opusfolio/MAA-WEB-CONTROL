@@ -64,6 +64,13 @@ const timerView = {client_type:'Official',game_day:'2026-12-24',post_action:'无
   budget:{medicine:2,stone:0,recruit:3,expiring:false,expedited:false,shopping:true,unlimited:true,unknown:true}};
 function mockApi(url, request) {
   const query = url.pathname.slice(5);
+  if (query==='logs/support' && request.method==='GET') {
+    const groups={core:0,queue:0,connection:0,runner:0,scheduler:0,ledger:0,notification:0,update:0,remote:0,other:0};
+    return {preview_id:'c'.repeat(32),preview:{schema:1,web_version:'0.3.0',cards:5,events:3,
+      levels:{debug:0,info:1,warning:1,error:1,other:0},categories:{...groups,core:1,queue:1,ledger:1},
+      errors:{...groups,ledger:1},advice:['check_queue','check_ledger']}};
+  }
+  if (query==='backup/scope' && request.method==='GET') return {profiles:2,files:6,execution_ledger:true,scheduler:false,run_history:true,notifications:true,tools_state:true};
   if (query === 'scheduler/slots/1/snapshot') {
     const slot = schedule.slots[1];
     if (request.method === 'GET') {
@@ -281,7 +288,11 @@ async function respond({requestId,request}) {
     assert.equal(url.origin, origin, 'Only the fixture origin may be requested');
     requests.add(url.pathname);
     let body, type;
-    if (url.pathname.startsWith('/api/')) {
+    if (url.pathname==='/api/logs/support' && request.method==='POST') {
+      assert.deepEqual(JSON.parse(request.postData),{preview_id:'c'.repeat(32)});
+      assert.ok(!Object.keys(request.headers).some(key=>/^x-maa-/i.test(key)));
+      type='application/zip';body=Buffer.from('fixture only');
+    } else if (url.pathname.startsWith('/api/')) {
       type = 'application/json';
       body = Buffer.from(JSON.stringify(mockApi(url,request)));
     } else {
@@ -565,6 +576,11 @@ async function exercise() {
       await inspect('temporary recognition diff');
       click('[data-review-action="clear"]');
       if(document.querySelector('[data-review-diff]')) throw Error('Stale recognition diff');
+      click('.toolsContent [data-support-open]');
+      await until(()=>!document.querySelector('#supportDownload').disabled);
+      click('#supportClose');
+      await until(()=>!supportPanel);
+      if(document.querySelector('#supportJson pre').textContent || !document.activeElement.matches('[data-support-open]')) throw Error('Support retained data or lost focus');
       click('[data-routine="Award"] summary');
       click('[data-routine="Mall"] summary');
       const receipts = document.querySelector('.routineHistory');
@@ -601,6 +617,34 @@ async function exercise() {
     await inspect('settings-' + section.key);
   }
   if (!document.querySelector('[data-settings-action="coreRollback"]')?.disabled) throw Error('Missing or active rollback without backup');
+  const support = document.querySelector('#supportDialog');
+  click('#settingsViewRoot [data-support-open]');
+  await until(()=>support.open && !support.querySelector('#supportDownload').disabled);
+  click('#supportRefresh');
+  await until(()=>!support.querySelector('#supportDownload').disabled);
+  if(!support.querySelector('#supportSummary').textContent.includes('检查存储空间') ||
+     JSON.parse(support.querySelector('#supportJson pre').textContent).events!==3) throw Error('Support preview mismatch');
+  click('#supportJson summary');
+  await inspect('support JSON');
+  const downloads=[], originalSave=window.saveSupportBlob;
+  try {
+    window.saveSupportBlob=(blob,name)=>downloads.push({size:blob.size,name});
+    click('#supportDownload');
+    await until(()=>!support.querySelector('#supportRefresh').disabled);
+    if(downloads.length!==1 || downloads[0].name!=='maa-support.zip' || !downloads[0].size) throw Error('Preview not downloaded');
+    click('#supportJson summary');click('#supportBackup summary');click('#supportScopeRead');
+    await until(()=>document.querySelector('#supportScope').textContent.includes('默认候选 5'));
+    click('#supportDetailed summary');
+    if(!support.querySelector('#supportLogs').disabled) throw Error('Detailed logs enabled by default');
+    click('#supportConsent');
+    window.confirm=()=>false;
+    click('#supportLogs');
+    if(downloads.length!==1 || !support.querySelector('#supportLogs').disabled || support.querySelector('#supportConsent').checked) throw Error('Consent carried over');
+    await inspect('support scope and consent');
+    for(const el of [support,support.querySelector('#supportBody')]) if(el.scrollWidth>el.clientWidth+2 || el.getBoundingClientRect().bottom>innerHeight+1) issues.push('Support overflow '+el.id);
+  } finally { window.saveSupportBlob=originalSave;window.confirm=originalConfirm; }
+  click('#supportClose');
+  await until(()=>!supportPanel);
   const field = (selector,text) => {
     const el = document.querySelector(selector);
     el.value = text;

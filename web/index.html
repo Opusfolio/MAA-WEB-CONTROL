@@ -38,6 +38,7 @@
     <link rel="stylesheet" href="styles/copilot.css" />
     <link rel="stylesheet" href="styles/settings.css" />
     <link rel="stylesheet" href="styles/profileTransfer.css" />
+    <link rel="stylesheet" href="styles/support.css" />
     <link rel="stylesheet" href="styles/timerSnapshot.css" />
     <link rel="stylesheet" href="styles/appearance.css" />
     <link rel="stylesheet" href="styles/mobile.css" />
@@ -272,6 +273,35 @@
     <dialog id="infrastDialog" aria-labelledby="infrastTitle"></dialog>
     <dialog id="profileTransferDialog" aria-labelledby="profileTransferTitle"></dialog>
 
+    <dialog id="supportDialog" aria-labelledby="supportTitle" aria-describedby="supportHint">
+      <header><strong id="supportTitle">诊断与离线备份</strong><button type="button" id="supportClose" autofocus>关闭</button></header>
+      <div id="supportBody" tabindex="0">
+        <h3>诊断摘要</h3>
+        <p id="supportHint">汇总本服务最近 300 条事件和当前日志卡片数，可能跨配置。仅含版本、计数和检查建议，不含日志原文、时间、截图、账号或设备信息。下载不会上传或发送给任何人。</p>
+        <div id="supportSummary"></div>
+        <details id="supportJson" hidden><summary>查看压缩包内的全部 JSON</summary><pre></pre></details>
+        <div class="supportActions">
+          <button type="button" id="supportDownload" disabled>下载这份摘要 ZIP</button>
+          <button type="button" id="supportRefresh">重新预览</button>
+        </div>
+        <p role="status" id="supportStatus"></p>
+        <details id="supportBackup">
+          <summary>核对离线备份范围</summary>
+          <p>只查当前文件类型和数量，不读文件内容、不创建归档。工具历史默认不备份。此处不能校验文件或在线恢复。</p>
+          <button type="button" id="supportScopeRead">只读检查范围</button>
+          <p role="status" id="supportScope"></p>
+          <p>请先停服并确认没有其他写入，再在主机按用户指南创建、校验和比对。备份含明文凭据，勿作为诊断包分享。含工具记录的归档需在创建与恢复时都指定 <code>--include-tools</code>，整份覆盖、不合并；恢复会关闭全部定时。</p>
+        </details>
+        <details id="supportDetailed">
+          <summary>高级：详细网页日志（含自由文本）</summary>
+          <p>这不是上面的摘要。将另取最新网页日志和事件，不含核心原始日志或截图。即使已尝试遮盖敏感字段，仍可能包含路径、设备、账号、干员等隐私。请在本地逐项检查，不要直接公开。</p>
+          <label><input type="checkbox" id="supportConsent" autocomplete="off"> 我了解详细日志的隐私风险</label>
+          <button type="button" id="supportLogs" disabled>确认下载详细网页日志</button>
+          <p id="supportLogStatus" role="status"></p>
+        </details>
+      </div>
+    </dialog>
+
     <dialog id="timerSnapshotDialog" aria-labelledby="timerSnapshotTitle" aria-describedby="timerSnapshotHint">
       <header>
         <h2 id="timerSnapshotTitle">核对定时计划</h2>
@@ -303,6 +333,7 @@
     <script src="shared/toast.js"></script>
     <script src="shared/logCards.js"></script>
     <script src="shared/logEvents.js"></script>
+    <script src="shared/support.js"></script>
 
     <!-- Task type forms (index first for shared helpers, then per-type) -->
     <script src="tasks/index.js"></script>

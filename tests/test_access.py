@@ -77,6 +77,7 @@ class AccessTest(unittest.IsolatedAsyncioTestCase):
     async def test_protects_api_prefix_all_methods_and_rejects_query_tokens(self):
         for path, method in (("/api", "GET"), ("/api/", "HEAD"), ("/api/access", "GET"), ("/api/access", "POST"),
                              ("/api/run", "POST"), ("/api/logs/archive", "GET"), ("/api/scheduler", "PUT"),
+                             ("/api/logs/support", "GET"), ("/api/logs/support", "POST"), ("/api/backup/scope", "GET"),
                              ("/api/profiles/daily", "DELETE"), ("/app/api/status", "OPTIONS")):
             with self.subTest(path=path, method=method):
                 status, headers, body = await self.http(path, method=method, root_path="/app", query_string=b"token=" + _TOKEN.encode())

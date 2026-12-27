@@ -12,10 +12,11 @@ from fastapi import APIRouter, Header, HTTPException, Response, WebSocket, WebSo
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 
+from .backup import backup_scope
 from .capabilities import build_capabilities
 from .copilot_resolver import CopilotResolveError, resolve as resolve_copilot
 from .default_profiles import BUILTIN_TASK_ORDER, complete_profile_tasks
-from .diagnostics import build_log_archive
+from .diagnostics import SupportPreviews, build_log_archive
 from .events import EventBus
 from .execution_ledger import profile_identity
 from .fight_targets import valid_item
@@ -89,6 +90,8 @@ class PrivateValidationRoute(APIRoute):
             try:
                 return await handler(request)
             except RequestValidationError as exc:
+                if self.path == "/api/logs/support":
+                    raise HTTPException(400, "诊断预览请求格式无效。") from exc
                 if self.path == "/api/profiles/{name}/infrast-preview":
                     raise HTTPException(status_code=400, detail="基建预览请求格式无效。") from exc
                 if self.path.startswith("/api/profiles/{name}/task-copy/"):
@@ -119,6 +122,7 @@ def create_api_router(
 ) -> APIRouter:
     router = APIRouter(prefix="/api", route_class=PrivateValidationRoute)
     logs = log_service or runner.log_service
+    support = SupportPreviews()
     if scheduler is not None:
         runner.set_post_action(scheduler.config.post_action)
 
@@ -394,6 +398,37 @@ def create_api_router(
         except (OSError, ValueError, TypeError, RecursionError) as exc:
             raise HTTPException(status_code=400, detail="执行记录来源无效，请先核对配置。") from exc
 
+    @router.get("/backup/scope")
+    async def get_backup_scope(response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        if project_root is None:
+            raise HTTPException(501, "服务未提供备份范围。")
+        try:
+            return await asyncio.to_thread(backup_scope, project_root / "data")
+        except (ValueError, OSError, OverflowError):
+            raise HTTPException(409, "无法安全核对备份范围，请停服后检查目录和文件。") from None
+
+    @router.get("/logs/support")
+    async def get_support_preview(response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        # Do not materialize card payloads, raw callbacks, screenshots or paths.
+        return support.issue(logs.card_count, [{"type": e.type, "level": e.level} for e in events.recent(300)])
+
+    def zip_download(data: bytes, filename: str) -> Response:
+        return Response(data, media_type="application/zip", headers={
+            "Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff"})
+
+    @router.post("/logs/support")
+    async def export_support_preview(request: dict):
+        key = request.get("preview_id")
+        if request.keys() != {"preview_id"} or not isinstance(key, str) or len(key) != 32:
+            raise HTTPException(400, "请先核对诊断预览。")
+        payload = support.download(key)
+        if payload is None:
+            raise HTTPException(409, "诊断预览已失效，请重新获取。")
+        return zip_download(payload, "maa-support.zip")
+
     @router.get("/logs/archive")
     async def get_log_archive():
         core_dir = getattr(runner.adapter, "_user_dir", None) or getattr(runner.adapter, "_core_dir", None)
@@ -402,7 +437,7 @@ def create_api_router(
             [event.model_dump(mode="json") for event in events.recent(300)],
             Path(core_dir) if core_dir else None,
         )
-        return Response(payload, media_type="application/zip", headers={"Content-Disposition": 'attachment; filename="maa-logs.zip"'})
+        return zip_download(payload, "maa-logs.zip")
 
     @router.get("/options")
     async def get_options():

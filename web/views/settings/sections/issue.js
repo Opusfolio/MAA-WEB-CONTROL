@@ -8,7 +8,7 @@ function renderIssueSection() {
       </div>
       <div class="settingsColumn">
         <span class="settingsCheckLine"><button class="settingsButtonSmall" type="button" data-settings-action="clearLogCache">清空日志与图片缓存</button>${settingsTip("清空运行日志卡片与截图缩略图缓存。")}</span>
-        <a class="settingsLink" href="${appUrl("/api/logs/archive")}" download>下载日志压缩包（网页日志 + 核心日志）</a>
+        <button type="button" data-support-open aria-haspopup="dialog" aria-controls="supportDialog">诊断预览与离线备份</button>
       </div>
     </div>
   `);

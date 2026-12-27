@@ -90,6 +90,10 @@ class MaaLogService:
         self._run_started_at = datetime.now(timezone.utc)
         self._events.publish(EventRecord.now("maa.log.clear", "Log cards cleared."))
 
+    @property
+    def card_count(self) -> int:
+        return len(self._cards)
+
     def cards(self, run_id: str = "current") -> list[dict[str, Any]]:
         if run_id not in {"", "current", self._run_id}:
             return []

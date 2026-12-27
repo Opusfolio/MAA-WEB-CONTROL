@@ -1,4 +1,4 @@
-"""Offline backup of the console's four data sets. Never imports app.main."""
+"""Offline backup of console data, with optional tools history. Never imports app.main."""
 
 from __future__ import annotations
 
@@ -24,11 +24,15 @@ from .version import WEB_VERSION
 
 
 _DEFAULT_DATA = Path(__file__).absolute().parents[1] / "data"
-_FIXED = ("scheduler.json", "execution_ledger.json", "notifications.json")
+_HISTORY = "run_history.json"
+_FIXED = ("scheduler.json", "execution_ledger.json", "notifications.json", _HISTORY)
 _PROFILE = re.compile(r"profiles/([^/\\]+)\.json")
 _MANIFEST = "manifest.json"
 _FORMAT = "maa-web-control"
 _VERSION = 1
+_TOOLS = "tools_state.json"
+_TOOLS_VERSION = 2
+_HISTORY_VERSION = 3
 _MAX_FILES = 1024
 _MAX_FILE = 32 * 1024 * 1024
 _MAX_TOTAL = 128 * 1024 * 1024
@@ -72,7 +76,7 @@ def _validate_names(names: list[str]) -> None:
     _check(0 < len(names) <= _MAX_FILES, "备份为空或文件过多")
     _check(len({n.casefold() for n in names}) == len(names), "备份成员重名")
     for name in names:
-        if name in _FIXED:
+        if name in _FIXED or name == _TOOLS:
             continue
         match = _PROFILE.fullmatch(name)
         _check(match, "非法的备份成员路径")
@@ -103,7 +107,47 @@ def _fields(obj: Any, **types: type) -> None:
     _check(isinstance(obj, dict) and all(key not in obj or type(obj[key]) is kind for key, kind in types.items()))
 
 
+def _validate_tools(raw: bytes) -> dict:
+    from .tools_state import _depot_items, _scan_time
+
+    # Legacy unscoped records and older PUT values do not follow the snapshot
+    # schema. Keep them opaque; never reassign them to an identity or rewrite them.
+    doc = _document(raw.removeprefix(b"\xef\xbb\xbf"))
+    _fields(doc, _profiles=dict)
+    for identity, state in doc.get("_profiles", {}).items():
+        _check(identity.strip())
+        _fields(state, _recent_depot_ids=list, _completed_recruit=bool, _completed_operbox=bool, depot=dict)
+        recent = state.get("_recent_depot_ids", [])
+        _check(len(recent) <= 32 and all(isinstance(key, str) and key.strip() for key in recent))
+        for kind in ("operbox", "recruit"):
+            if state.get("_completed_" + kind):
+                _check(isinstance(state.get(kind), dict))
+        if "depot" in state:
+            current = state["depot"]
+            snapshots = [current]
+            if "previous" in current:
+                snapshots.append(current["previous"])
+            for snapshot in snapshots:
+                _fields(snapshot, scan_id=str, synced_at=str)
+                _check(snapshot.get("scan_id", "").strip() and _depot_items(snapshot.get("items"), {}))
+                try:
+                    _scan_time(snapshot.get("synced_at", ""))
+                except ValueError:
+                    raise BackupError("工具快照时间无效") from None
+    return doc
+
+
 def _validate(name: str, raw: bytes) -> dict:
+    if name == _TOOLS:
+        return _validate_tools(raw)
+    if name == _HISTORY:
+        # Pure parser only: instantiating the live writer here could close a
+        # running record while the operator is merely verifying an archive.
+        from .run_reports import read_run_history
+        try:
+            return {"version": 1, "runs": read_run_history(raw)}
+        except ValueError:
+            raise BackupError("逐轮战报格式无效") from None
     doc = _document(raw)
     if name == "execution_ledger.json":
         _check(isinstance(doc.get("profiles"), dict))
@@ -127,6 +171,8 @@ def _validate(name: str, raw: bytes) -> dict:
         for entry in runtime.get("history", []):
             _fields(entry, scheduled_at=str, slot_index=int, profile_name=str, status=str, message=str)
             _check({"scheduled_at", "slot_index", "profile_name"} <= entry.keys())
+            key = entry.get("run_id")
+            _check(key is None or isinstance(key, str) and re.fullmatch(r"[0-9a-f]{32}", key))
     elif name == "notifications.json":
         _fields(doc, enabled=bool, webhook=dict, channels=list, blacklist=list, log_pattern=str)
         hook = doc.get("webhook", {})
@@ -182,16 +228,53 @@ def _new_file(path: Path):
     return os.fdopen(os.open(path, flags, 0o600), "wb")
 
 
-def create_backup(data_dir: Path, archive: Path) -> int:
+def _inventory(root: Path, *, include_tools: bool = True) -> dict[str, tuple[int, ...]]:
+    if not _stat(root, directory=True):
+        return {}
+    fixed = (*_FIXED, _TOOLS) if include_tools else _FIXED
+    names = [name for name in fixed if _stat(root / name)]
+    if _stat(root / "profiles", directory=True):
+        for entry in (root / "profiles").iterdir():
+            if entry.name.lower().endswith(".json"):
+                names.append(f"profiles/{entry.name}")
+                _check(len(names) <= _MAX_FILES, "文件过多")
+    if names:
+        _validate_names(names)
+    inventory = {}
+    for name in sorted(names):
+        info = _stat(root / name)
+        _check(info, "核对期间源文件消失")
+        inventory[name] = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    return inventory
+
+
+def _scope(files: dict) -> dict[str, int | bool]:
+    return {
+        "files": len(files), "profiles": sum(name.startswith("profiles/") for name in files),
+        **{Path(name).stem: name in files for name in (*_FIXED, _TOOLS)},
+    }
+
+
+def backup_scope(data_dir: Path) -> dict[str, int | bool]:
+    """Metadata only; includes optional tools if present. Not a validity check."""
+    return _scope(_inventory(_local(data_dir)))
+
+
+def _archive_version(names) -> int:
+    if _HISTORY in names:
+        return _HISTORY_VERSION
+    return _TOOLS_VERSION if _TOOLS in names else _VERSION
+
+
+def create_backup(data_dir: Path, archive: Path, *, include_tools: bool = False) -> int:
     root, archive = _local(data_dir), _local(archive)
     _check(not archive.is_relative_to(root), "备份文件必须位于 data 目录之外")
     _check(_stat(root, directory=True), "数据目录不存在")
-    names = [name for name in _FIXED if _stat(root / name)]
-    if _stat(root / "profiles", directory=True):
-        names.extend(sorted(f"profiles/{p.name}" for p in (root / "profiles").iterdir() if p.name.lower().endswith(".json")))
-    _validate_names(names)
+    names = _inventory(root, include_tools=include_tools)
+    _check(names, "备份为空")
+    _check(not include_tools or _TOOLS in names, "未找到工具记录")
     manifest = {
-        "format": _FORMAT, "version": _VERSION, "web_version": WEB_VERSION,
+        "format": _FORMAT, "version": _archive_version(names), "web_version": WEB_VERSION,
         "created_at": datetime.now(timezone.utc).isoformat(), "sensitive": True, "files": {},
     }
     total = 0
@@ -211,6 +294,7 @@ def create_backup(data_dir: Path, archive: Path) -> int:
                 bundle.writestr(_MANIFEST, json.dumps(manifest, indent=2))
             output.flush()
             os.fsync(output.fileno())
+        _check(names == _inventory(root, include_tools=include_tools), "备份期间文件发生变化，请确认停服")
     except BaseException:
         archive.unlink(missing_ok=True)
         raise
@@ -245,7 +329,8 @@ def _read_archive(archive: Path) -> dict[str, bytes]:
 
             manifest = _document(read(_MANIFEST))
             _check(manifest.get("format") == _FORMAT and type(manifest.get("version")) is int
-                   and manifest["version"] == _VERSION, "备份格式或版本不兼容")
+                   and manifest["version"] == _archive_version(names),
+                   "备份格式或版本不兼容")
             _check(manifest.get("sensitive") is True and isinstance(manifest.get("web_version"), str)
                    and isinstance(manifest.get("created_at"), str), "备份清单不完整")
             hashes = manifest.get("files")
@@ -263,6 +348,27 @@ def _read_archive(archive: Path) -> dict[str, bytes]:
 
 def verify_backup(archive: Path) -> int:
     return len(_read_archive(_local(archive)))
+
+
+def review_backup(archive: Path, data_dir: Path) -> dict[str, Any]:
+    """Offline, byte-for-byte comparison before any restore-time schedule changes."""
+    root, archive = _local(data_dir), _local(archive)
+    _check(not archive.is_relative_to(root), "备份文件必须位于 data 目录之外")
+    files = _read_archive(archive)
+    local = _inventory(root)
+    names = files.keys() | local.keys()
+    _check(len({name.casefold() for name in names}) == len(names), "目标存在大小写不同的同名文件")
+    shared = files.keys() & local.keys()
+    unchanged = 0
+    for name in shared:
+        if local[name][2] == len(files[name]):
+            unchanged += _read_file(root / name) == files[name]
+    _check(local == _inventory(root), "核对期间文件发生变化，请确认停服")
+    return {
+        "archive": _scope(files), "local": _scope(local),
+        "changes": {"added": len(files) - len(shared), "changed": len(shared) - unchanged,
+                    "unchanged": unchanged, "local_only": len(local) - len(shared)},
+    }
 
 
 def _install(root: Path, files: dict[str, bytes]) -> None:
@@ -327,10 +433,14 @@ def _install(root: Path, files: dict[str, bytes]) -> None:
                 folder.rmdir()
 
 
-def restore_backup(archive: Path, data_dir: Path) -> int:
+def restore_backup(archive: Path, data_dir: Path, *, include_tools: bool = False) -> int:
     root, archive = _local(data_dir), _local(archive)
     _check(not archive.is_relative_to(root), "备份文件必须位于 data 目录之外")
     files = _read_archive(archive)
+    if _TOOLS in files:
+        _check(include_tools is True, "备份含工具记录，需指定 --include-tools 确认整份覆盖，不合并")
+    else:
+        _check(not include_tools, "备份不含工具记录，请移除 --include-tools")
     _stat(root, directory=True)
     # Even a partial backup must not leave a pre-existing schedule active.
     name = "scheduler.json"
@@ -351,8 +461,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=_WARNING)
     commands = parser.add_subparsers(dest="command", required=True)
     for action, help_text in (("create", "创建备份，不覆盖已有文件"), ("verify", "校验备份，不写入数据"),
+                              ("review", "校验备份并只读比对本地文件，按原始字节统计，不模拟关闭定时"),
                               ("restore", "覆盖同名文件，保留其他数据并关闭所有定时")):
-        command = commands.add_parser(action, help=help_text, description=f"{help_text}。{_WARNING}")
+        command = commands.add_parser(action, help=help_text, description=f"{help_text}。{_WARNING}", allow_abbrev=False)
+        if action in ("create", "restore"):
+            command.add_argument("--include-tools", action="store_true", help="包含全部工具识别历史（v2/v3）；恢复时整份覆盖，不合并")
         command.add_argument("archive", type=Path, help="data 外的本地 ZIP 路径")
         if action != "verify":
             command.add_argument("--data-dir", type=Path, default=_DEFAULT_DATA, help="数据目录（默认：仓库 data）")
@@ -363,11 +476,16 @@ def main(argv: list[str] | None = None) -> int:
         print("未安装 Pydantic，使用标准库进行完整性和结构检查，建议在目标应用环境再校验。", file=sys.stderr)
     try:
         if args.command == "create":
-            print(f"已备份 {create_backup(args.data_dir, args.archive)} 个文件。")
+            count = create_backup(args.data_dir, args.archive, include_tools=args.include_tools)
+            print(f"已备份 {count} 个文件。")
         elif args.command == "verify":
             print(f"校验通过：{verify_backup(args.archive)} 个文件。")
+        elif args.command == "review":
+            print("只读比对原始文件，不模拟恢复时关闭定时。工具记录仅在归档包含时整份覆盖，不合并。", file=sys.stderr)
+            print(json.dumps(review_backup(args.archive, args.data_dir), indent=2))
         else:
-            print(f"已恢复 {restore_backup(args.archive, args.data_dir)} 个文件；全部定时已关闭，请核对后手动启用。")
+            count = restore_backup(args.archive, args.data_dir, include_tools=args.include_tools)
+            print(f"已恢复 {count} 个文件；全部定时已关闭，请核对后手动启用。")
     except BackupError as exc:
         print(f"操作失败：{exc}", file=sys.stderr)
         return 1

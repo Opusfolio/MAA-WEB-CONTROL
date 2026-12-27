@@ -1,0 +1,45 @@
+#supportDialog {
+  width: min(640px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  max-height: calc(100dvh - 16px);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  color: var(--text);
+  font-size: var(--fs-md);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+#supportDialog::backdrop { background: rgba(0, 0, 0, .56); }
+#supportDialog[open] { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
+#supportDialog header, #supportDialog .supportActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+#supportDialog header {
+  justify-content: space-between;
+  background: var(--bar);
+  border-bottom: 1px solid var(--line-soft);
+  padding: 8px 14px;
+}
+#supportDialog h3, #supportTitle { font-size: var(--fs-lg); margin: 0; }
+#supportBody { overflow: auto; overscroll-behavior: contain; padding: 14px; outline-offset: -2px; }
+#supportDialog p, #supportDialog .supportActions { margin: 8px 0; }
+#supportDialog details { border-top: 1px solid var(--line-soft); padding-block: 4px; }
+#supportDialog summary, #supportDialog label { cursor: pointer; display: list-item; padding-block: 7px; }
+#supportDialog label { display: flex; gap: 8px; align-items: center; }
+#supportDialog ul { padding-left: 1.5em; margin-block: 8px; }
+#supportDialog pre { white-space: pre-wrap; background: var(--control-bg); padding: 10px; }
+#supportDialog button, [data-support-open] { padding-inline: 12px; white-space: normal; touch-action: manipulation; }
+#supportDownload { border-color: var(--blue); }
+#supportDetailed summary { color: var(--warning-fg); }
+#supportDialog :focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+@media (max-width: 640px) {
+  #supportDialog :is(button, label, summary), [data-support-open], [data-record-refresh] { min-height: 44px; }
+  #supportDialog .supportActions button { flex: 1 1 auto; }
+  .toolsScroll > .buttonRow { flex-wrap: wrap; }
+}

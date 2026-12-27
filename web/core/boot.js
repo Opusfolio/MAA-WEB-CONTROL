@@ -153,6 +153,7 @@ function wireLayoutToggle() {
 
 function wireEvents() {
   wireLayoutToggle();
+  if (typeof wireSupport === "function") wireSupport();
   if (typeof wireQueuePreview === "function") wireQueuePreview();
   if (typeof wireProfileConflict === "function") wireProfileConflict();
   wireRunReview();
@@ -171,6 +172,8 @@ function wireSettingsContentScroll() {
 }
 
 function onDocumentClick(event) {
+  const supportButton = event.target.closest("[data-support-open]");
+  if (supportButton) return openSupport(supportButton);
   const thumbnail = event.target.closest("[data-log-thumbnail]");
   if (thumbnail) {
     openLogThumbnail(thumbnail.dataset.logThumbnail);

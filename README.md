@@ -142,6 +142,8 @@ MAA_TEST_CHROME=/path/to/chrome node tests/browser_smoke.cjs
 
 欢迎通过 [Pull Request](https://github.com/Opusfolio/MAA-WEB-CONTROL/pulls) 提交改进。修复问题时请注明系统、浏览器、MaaCore 版本、复现步骤和验证结果。提交前请移除账号、设备地址、令牌和截图中的敏感信息。
 
+反馈时可从「设置 → 问题反馈」[预览诊断摘要](docs/user-guide.md#诊断与隐私)，确认内容后再下载。请勿直接提交详细日志或数据备份。
+
 ## 致谢与许可证
 
 感谢 [上游项目及贡献者](https://github.com/KlN-4096/MAA-WEB-CONTROL) 和 [MaaAssistantArknights 团队](https://github.com/MaaAssistantArknights/MaaAssistantArknights)。本项目使用 [GNU Affero General Public License v3.0 only](LICENSE)（`AGPL-3.0-only`）。
