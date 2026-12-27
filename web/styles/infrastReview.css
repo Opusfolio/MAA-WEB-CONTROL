@@ -1,0 +1,25 @@
+.infrastReview {
+  min-width: 0;
+  margin-block: 8px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.6;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.infrastReview ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 265px), 1fr));
+  gap: 6px;
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+.infrastReview li {
+  min-width: 0;
+  padding: 8px 10px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-line);
+  border-radius: var(--radius);
+}
+.infrastReview small { color: var(--text-secondary); }

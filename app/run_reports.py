@@ -1,6 +1,6 @@
 """Bounded, read-only evidence of execution. Never a queue, guard or accounting input.
 
-Only ordinals and closed enums reach disk. Task keys, commands, OCR, resource
+Only bounded numbers, flags, dates and closed enums reach disk. Task keys, commands, raw OCR, resource
 paths, selected accounts, exception strings and raw callbacks are never copied.
 """
 from __future__ import annotations
@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Callable
 
 from .batch_receipts import BatchReceipts
+from .fight_attempts import FightAttempts, valid_fight
+from .infrast_receipts import InfrastReceipts, valid_infrast
 from .profile_metadata import task_step_ids
 from .storage import _replace_bytes
 
@@ -64,12 +66,20 @@ def _validate(row: dict) -> None:
              and type(row['steps']) is list and len(row['steps']) <= MAX_STEPS and _number(row['omitted'], 0))
     _require(_valid_schedule(row['schedule']) if row['source'] == 'scheduled' else row['schedule'] is None)
     for step in row['steps']:
-        _require(type(step) is dict and step.keys() in (_STEP_KEYS, _STEP_KEYS | {'target'}) and _number(step['order'])
+        _require(type(step) is dict and step.keys() - {'target', 'infrast', 'fight'} == _STEP_KEYS and _number(step['order'])
                  and step['kind'] in _KINDS and _number(step['attempt']) and step['status'] in _STEPS
                  and step['reason'] in _REASONS and (step['started_at'] is None or _time(step['started_at']))
                  and (step['ended_at'] is None or _time(step['ended_at'])))
         if 'target' in step:
             _require(step['kind'] == 'Fight' and _number(step['target']))
+        if 'infrast' in step:
+            _require(step['kind'] == 'Infrast' and not row['simulated'] and step['started_at']
+                     and step['status'] in ('running', 'completed', 'failed', 'stopped', 'unconfirmed')
+                     and valid_infrast(step['infrast']))
+        if 'fight' in step:
+            _require(step['kind'] == 'Fight' and not row['simulated'] and step['started_at']
+                     and step['status'] in ('running', 'completed', 'failed', 'stopped', 'unconfirmed')
+                     and valid_fight(step['fight']) and (not step['fight']['exhausted'] or step['ended_at']))
         if step['status'] == 'completed':
             _require(not row['simulated'] and step['started_at'] and step['ended_at'] and not step['reason'])
     if row['status'] == 'completed':
@@ -147,6 +157,8 @@ class RunReports:
     def _reset(self) -> None:
         self._by_key: dict[str, dict] = {}
         self._pending: dict[int, dict] = {}
+        self._infrast: dict[int, InfrastReceipts] = {}
+        self._fights: dict[int, FightAttempts] = {}
         self._queue = BatchReceipts()
         self._dispatching = False
         self._external = False
@@ -281,6 +293,10 @@ class RunReports:
                         self._appending.update(status='unconfirmed', reason='missing_receipt')
                     else:
                         self._pending[key] = self._appending
+                        if self._appending['kind'] == call.type == 'Infrast':
+                            self._infrast[key] = InfrastReceipts(call.params)
+                        elif self._appending['kind'] == call.type == 'Fight':
+                            self._fights[key] = FightAttempts(call.params)
                 else:
                     self.skip(call.task_id, 'conditions')
             self._appending = None
@@ -301,6 +317,8 @@ class RunReports:
         self._dispatching = False
         self._stage = 'task_error' if returned else 'dispatch'
         self._pending.clear()
+        self._infrast.clear()
+        self._fights.clear()
         self._queue.reset()
         _close_steps(self._active, 'simulated' if self._active['simulated'] else 'missing_receipt', final=False)
 
@@ -337,7 +355,7 @@ class RunReports:
         if msg in (0, 1, 3, 5) or (msg == 2 and isinstance(outer, dict) and outer.get('what') in ('Disconnect', 'ResolutionChanged')):
             self._queue.reset()
             return
-        if msg not in (10000, 10001, 10002, 10004) or not isinstance(outer, dict):
+        if msg not in (10000, 10001, 10002, 10004, 20000, 20001, 20002, 20003) or not isinstance(outer, dict):
             return
         key = outer.get('taskid')
         if type(key) is not int or key not in self._pending:
@@ -345,6 +363,19 @@ class RunReports:
         step = self._pending[key]
         if not self._queue.admit(key, msg, outer.get('taskchain') == step['kind']):
             return
+        if key in self._fights:
+            attempts = self._fights[key]
+            detail = outer.get('details')
+            attempts.observe(msg, outer, detail if isinstance(detail, dict) else {})
+            if attempts.data:
+                step['fight'] = attempts.data
+        if msg >= 20000:
+            if key in self._infrast:
+                receipts = self._infrast[key]
+                receipts.observe(msg, outer, self._now)
+                if receipts.data['rooms'] or receipts.data['process']:
+                    step['infrast'] = receipts.data
+            return  # Only persist at the usual chain boundaries.
         if msg == 10001:
             step.update(status='running', started_at=self._stamp(), reason='')
         else:
@@ -353,6 +384,9 @@ class RunReports:
                                  step['kind'] == 'Recruit' and self._external):
                 status, reason = 'unconfirmed', 'missing_receipt'
             step.update(status=status, ended_at=self._stamp(), reason=reason)
+            if key in self._infrast:
+                self._infrast.pop(key).close_visit(datetime.fromisoformat(step['ended_at']))
+            self._fights.pop(key, None)
             self._pending.pop(key)
         self._save()
 

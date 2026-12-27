@@ -1,0 +1,143 @@
+"""Bounded diagnostics only. No selection, accounting or task outcome decisions."""
+from datetime import datetime, timedelta, timezone
+from typing import Callable
+
+from .infrast_policy import INFRAST_FACILITY_VALUES
+
+
+_FACILITIES = frozenset(INFRAST_FACILITY_VALUES.values())
+_SUBTASKS = {f'Infrast{name}Task': name for name in _FACILITIES}
+_ISSUES = {'NotEnoughStaff': 'staff', 'ProductIncorrect': 'product', 'ProductUnknown': 'product',
+           'ProductChangeFail': 'product', 'CustomInfrastRoomGroupsMatchFailed': 'group'}
+_SIGNALS = {'CustomInfrastRoomOperators': 'operators', 'InfrastConfirmButton': 'confirms'}
+# Worst-case compact JSON including all process rows stays under 7 KiB per step.
+_LIMIT, _COUNT, _DAY_MS = 32, 9999, 86400000
+
+
+def _number(v, low=0, high=_COUNT):
+    return type(v) is int and low <= v <= high
+
+
+def _room_key(d):
+    name, index = d.get('facility'), d.get('index')
+    if type(name) is str and name in _FACILITIES and _number(index, 0, _LIMIT - 1):
+        return name, index
+    return None
+
+
+def valid_infrast(data) -> bool:
+    if not (type(data) is dict and data.keys() == {'plan_index', 'rooms', 'process', 'truncated'}
+            and (data['plan_index'] is None or _number(data['plan_index'], 0, 2147483647))
+            and type(data['truncated']) is bool and type(data['rooms']) is list and len(data['rooms']) <= _LIMIT
+            and type(data['process']) is list and len(data['process']) <= len(_FACILITIES) + 1
+            and (data['rooms'] or data['process'])):
+        return False
+    seen = set()
+    for room in data['rooms']:
+        if not (type(room) is dict and room.keys() == {'facility', 'index', 'visits', 'elapsed_ms', 'operators', 'confirms', 'issues'}
+                and _room_key(room) and _room_key(room) not in seen and _number(room['visits'], 1)
+                and (room['elapsed_ms'] is None or _number(room['elapsed_ms'], 1, _DAY_MS))
+                and _number(room['operators']) and _number(room['confirms']) and type(room['issues']) is list
+                and len(room['issues']) <= 3 and all(i in _ISSUES.values() for i in room['issues'])
+                and len(set(room['issues'])) == len(room['issues'])):
+            return False
+        seen.add(_room_key(room))
+    seen.clear()
+    for item in data['process']:
+        if not (type(item) is dict and item.keys() == {'facility', 'errors', 'recovered'}
+                and type(item['facility']) is str and item['facility'] in _FACILITIES | {'unknown'}
+                and item['facility'] not in seen and _number(item['errors'], 1)
+                and _number(item['recovered'], 0, item['errors'])
+                and (item['facility'] != 'unknown' or not item['recovered'])):
+            return False
+        seen.add(item['facility'])
+    return True
+
+
+class InfrastReceipts:
+    """One native invocation; callers gate every event through BatchReceipts."""
+
+    def __init__(self, params: dict):
+        mode = params.get('mode')
+        plan = params.get('plan_index') if type(mode) is int and mode == 10000 else None
+        self.data = dict(plan_index=plan if _number(plan, 0, 2147483647) else None,
+                         rooms=[], process=[], truncated=False)
+        self._rooms, self._process = {}, {}
+        self._room = self._entered = self._previous = None
+        self._facility = None
+        self._pending_errors = 0
+
+    def close_visit(self, end: datetime) -> None:
+        if self._room is None:
+            return
+        # Never display an earlier subtotal as the total of an incomplete revisit.
+        if self._previous is not None:
+            ms = (end - self._entered) // timedelta(milliseconds=1)
+            if ms > 0 and ms + self._previous <= _DAY_MS:
+                self._room['elapsed_ms'] = self._previous + ms
+        self._room = None
+
+    def _enter(self, key, now):
+        if key is None:
+            self._room = None  # An invalid boundary cannot time the preceding visit.
+            self._scope(None)
+            self.data['truncated'] = True
+            return
+        self.close_visit(now)
+        self._scope(key[0])
+        if key not in self._rooms:
+            if len(self._rooms) >= _LIMIT:
+                self.data['truncated'] = True
+                return
+            room = dict(facility=key[0], index=key[1], visits=0, elapsed_ms=None, operators=0, confirms=0, issues=[])
+            self._rooms[key] = room
+            self.data['rooms'].append(room)
+        room = self._rooms[key]
+        self._previous = room['elapsed_ms'] if room['visits'] else 0
+        room['elapsed_ms'] = None
+        if self._increment(room, 'visits'):
+            self._room, self._entered = room, now
+
+    def _increment(self, item, field):
+        if item[field] == _COUNT:
+            self.data['truncated'] = True
+            return False
+        item[field] += 1
+        return True
+
+    def _scope(self, facility):
+        if self._facility != facility:
+            self._facility = facility
+            self._pending_errors = 0
+
+    def observe(self, msg: int, outer: dict, now: Callable[[], datetime]) -> None:
+        sub = outer.get('subtask')
+        facility = _SUBTASKS.get(sub) if type(sub) is str else None
+        if msg == 20000 and sub == 'ProcessTask':
+            name = self._facility or 'unknown'
+            if name not in self._process:
+                self._process[name] = dict(facility=name, errors=0, recovered=0)
+                self.data['process'].append(self._process[name])
+            if self._increment(self._process[name], 'errors'):
+                self._pending_errors += 1
+        elif msg == 20001 and facility:
+            self._scope(facility)
+            self._pending_errors = 0
+        elif msg in (20000, 20002) and facility and self._facility == facility:
+            if msg == 20002 and self._pending_errors:
+                self._process[facility]['recovered'] += self._pending_errors
+            self._scope(None)
+        elif msg == 20003:
+            what, details = outer.get('what'), outer.get('details')
+            if type(what) is not str or type(details) is not dict:
+                return
+            key = _room_key(details)
+            if facility and key and facility != key[0]:
+                return
+            if what == 'EnterFacility':
+                self._enter(key, now().astimezone(timezone.utc))
+            elif self._room and key and self._facility == key[0] and self._rooms.get(key) is self._room:
+                if what in _SIGNALS:
+                    self._increment(self._room, _SIGNALS[what])
+                elif what in _ISSUES and _ISSUES[what] not in self._room['issues']:
+                    self._room['issues'].append(_ISSUES[what])

@@ -47,6 +47,37 @@ class RunReportTests(unittest.TestCase):
     def latest(self):
         return self.history.snapshot(self.identity)['runs'][0]
 
+    def test_fight_summary_is_read_only_bounded_and_strictly_scoped(self):
+        from test_fight_attempts import REPLAY, reading
+        self.begin()
+        self.append(task=call(series=0))
+        self.history.dispatch()
+        self.emit(20003, **reading(999)[1])
+        self.emit(10001)
+        self.emit(20003, key=2, **reading(999)[1])
+        self.emit(20003, chain='Mall', **reading(999)[1])
+        self.emit(20003, **reading(True)[1])
+        with patch.object(self.history, '_save') as save:
+            for msg, fields in REPLAY:
+                self.emit(msg, **fields)
+            save.assert_not_called()
+        active = self.latest()['steps'][0]['fight']
+        self.assertEqual((active['first'], active['last'], active['short'], active['exhausted']), (15, 3, 2, False))
+        self.emit(10002)
+        self.emit(20003, **reading(777)[1])
+        self.history.finish('Completed', None)
+        raw = self.path.read_bytes()
+        self.assertNotIn(b'private', raw)
+        self.assertNotIn(b'30012', raw)
+        data = read_run_history(raw)[0]['steps'][0]['fight']
+        self.assertEqual(data, {'first':15, 'last':3, 'from':10, 'to':2, 'short':3, 'exhausted':True})
+        for change in [{'short':False}, {'short':0}, {'last':-1}, {'first':10000}, {'to':10}, {'from':0},
+                       {'to':None}, {'raw':'sensitive'}, {'exhausted':1}]:
+            doc = json.loads(raw)
+            doc['runs'][0]['steps'][0]['fight'].update(change)
+            with self.assertRaises(ValueError):
+                read_run_history(json.dumps(doc).encode())
+
     def test_terminal_scans_wait_for_evidence_but_daily_recruit_does_not(self):
         for kind, source in [('Depot', 'queue'), ('OperBox', 'queue'), ('OperProgress', 'manual'),
                              ('Recruit', 'tool'), ('Recruit', 'remote'), ('Recruit', 'queue')]:

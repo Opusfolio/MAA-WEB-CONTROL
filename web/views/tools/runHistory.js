@@ -38,6 +38,39 @@ function runTime(value) {
   return typeof value === "string" && /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|\+00:00)$/.test(value)
     && validFightDay(value.slice(0, 10)) ? value : null;
 }
+function runSeconds(row, asOf = null) {
+  const start = runTime(row.started_at), finish = runTime(row.status === "running" ? asOf : row.ended_at);
+  if (!start || !finish) return null;
+  // Preserve fractional order even for receipts within one millisecond.
+  const fraction = time => Number(time.match(/\.\d+/)?.[0] || 0);
+  const seconds = time => Date.parse(time.slice(0, 19) + "Z") / 1000;
+  const value = seconds(finish) - seconds(start) + (fraction(finish) - fraction(start));
+  return value >= 0 ? value : null;
+}
+function runDuration(row, asOf) {
+  const seconds = runSeconds(row, asOf);
+  if (seconds === null) return "";
+  const whole = Math.round(seconds);
+  return (row.status === "running" ? "已用 " : "耗时 ") + (seconds >= 59.95 ? `${Math.floor(whole / 60)} 分 ${whole % 60} 秒`
+    : seconds > 0 && seconds < 0.1 ? "不足 0.1 秒" : `${Number(seconds.toFixed(1))} 秒`);
+}
+function projectFightReadings(data) {
+  if (!data || typeof data !== "object" || Object.keys(data).length !== 6 ||
+      ![data.first, data.last].every(n => fightCount(n) && n <= 9999) ||
+      ![data.from, data.to].every(n => fightCount(n) && n <= 10) ||
+      !(data.from === 0 && data.to === 0 || data.to > 0 && data.to < data.from) ||
+      !fightCount(data.short) || data.short > 2147483647 || typeof data.exhausted !== "boolean" ||
+      (data.exhausted && !data.short)) return null;
+  const { first, last, from, to, short, exhausted } = data;
+  return { first, last, from, to, short, exhausted };
+}
+function fightReadingsText(data) {
+  if (!data) return "";
+  return [`战前理智读数 ${data.first} → ${data.last}（首次 → 最近）`,
+    data.from && `自动倍率回退 ${data.from} → ${data.to} 倍`,
+    data.short && `理智不足，${data.short} 次单倍尝试未开战`,
+    data.exhausted && "补充页达到重试上限后结束"].filter(Boolean).join(" · ");
+}
 function runSchedule(slot) {
   if (!slot || !Number.isSafeInteger(slot.slot) || slot.slot < 1 || typeof slot.time !== "string" ||
       !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(slot.time) || !["snapshot", "follow"].includes(slot.mode) ||
@@ -63,7 +96,11 @@ function projectRun(row) {
     }
     const why = runReason(step.reason), started = runTime(step.started_at), ended = runTime(step.ended_at);
     const target = step.kind === "Fight" && fightCount(step.target) && step.target > 0 ? {target:step.target} : {};
+    const observed = simulated === false && started && ["running", "completed", "failed", "stopped", "unconfirmed"].includes(step.status);
+    const infrast = observed && step.kind === "Infrast" && typeof projectInfrast === "function" && projectInfrast(step.infrast);
+    const fight = observed && step.kind === "Fight" && projectFightReadings(step.fight);
     steps.push({ order: step.order, kind: runEnum(step.kind, runKinds), ...target, attempt: step.attempt,
+      ...(infrast ? {infrast} : {}), ...(fight && (!fight.exhausted || ended) ? {fight} : {}),
       status: runOutcome(runEnum(step.status, runStepStatuses, "unconfirmed"), why || !started || !ended, simulated),
       reason: why, started_at: started, ended_at: ended });
   }
@@ -116,7 +153,8 @@ function runHistoryCsv(runs) {
 }
 function runInterval(row) {
   const time = value => value ? value.slice(0, 19).replace("T", " ") : "未记录";
-  return `开始 ${time(row.started_at)} · 结束 ${time(row.ended_at)}（UTC）`;
+  const duration = runDuration(row);
+  return `开始 ${time(row.started_at)} · 结束 ${time(row.ended_at)}（UTC）${duration ? ` · ${duration}` : ""}`;
 }
 function renderRunRow(run) {
   const slot = run.schedule;
@@ -124,7 +162,8 @@ function renderRunRow(run) {
   const costs = run.linked ? Object.entries(fightMetrics).map(([key, label]) => `${label} ${fightValue(run.linked, key)}`).join(" · ") : "无关联记录，场次和消耗未知";
   const why = row => row.reason ? ` · ${runReasons[row.reason]}` : "";
   const steps = run.steps.map(step => `<details class="runStep"><summary>第 ${step.order} 步${step.target ? ` · 库存目标 #${step.target}` : ""} · ${escapeHtml(runKinds[step.kind])} · 第 ${step.attempt} 次 · ${runStepStatuses[step.status]}${why(step)}</summary>
-    <p>${runInterval(step)}</p></details>`).join("");
+    <p>${runInterval(step)}</p>${step.fight ? `<p>${fightReadingsText(step.fight)}</p>` : ""}
+    ${step.infrast ? renderInfrastReview(step.infrast) : ""}</details>`).join("");
   const warning = run.linked?.uncertain_rounds ? " · 结算待核" : "";
   return `<details data-run-id="${run.id}"><summary>游戏日 ${run.day} · ${run.started_at ? run.started_at.slice(11, 19) + " UTC" : "时间未知"} · ${runSources[run.source] || "未知来源"} · <strong>${run.simulated ? "模拟 · " : ""}${runStatuses[run.status]}</strong>${why(run)}${warning}</summary>
     <p>${runInterval(run)} · 轮次 ${run.id}</p>${schedule ? `<p>${schedule}</p>` : ""}
@@ -144,6 +183,7 @@ function runResults(runs) {
   const disabled = runs.length ? "" : " disabled";
   const start = (runPage - 1) * runPageSize;
   return `<p role="status">${summary}</p>
+    ${typeof renderRunTrends === "function" ? renderRunTrends(runs) : ""}
     <div class="runActions"><button type="button" data-run-action="json"${disabled}>导出 JSON</button>
     <button type="button" data-run-action="csv"${disabled}>导出 CSV</button></div>
     ${pages > 1 ? `<div class="runActions"><button type="button" data-run-action="prev"${runPage === 1 ? " disabled" : ""}>上一页</button>
@@ -155,7 +195,7 @@ function renderRunHistory(data) {
     data.history_available !== true || !Array.isArray(data.runs) ? "未记录逐轮历史，旧记录不会补算。" : !data.runs.length ? "暂无执行轮次。" : "";
   const select = (key, title) => `<label>${title}<select data-run-filter="${key}">${option("", "全部", runFilter[key])}${Object.entries(runFilters[key]).map(([value, label]) => option(value, label, runFilter[key])).join("")}</select></label>`;
   return `<section class="runHistory" aria-label="逐轮执行历史"><h3>逐轮执行历史</h3>${empty ? `<p>${empty}</p>` : `
-    <p class="formNote">按开始游戏日筛选，含起止两日。任务筛选仅匹配已列步骤，导出包含符合条件的所有轮次。步骤完成表示任务链已返回成功，不等于所有游戏内目标达成。关联作战仅含已关联的部分记录，不代表整轮消耗。</p>
+    <p class="formNote">按开始游戏日筛选，含起止两日。任务筛选仅匹配已列步骤，导出包含符合条件的所有轮次及已记录的房间、战前读数摘要。步骤完成不等于所有游戏内目标达成。读数之差不是消耗；关联作战仅统计已关联的回执。</p>
     <div class="runFilters"><label>开始日<input type="date" data-run-filter="from" value="${runFilter.from}"></label>
       <label>结束日<input type="date" data-run-filter="to" value="${runFilter.to}"></label>
       ${select("source", "来源")}${select("status", "结果")}${select("kind", "任务种类")}

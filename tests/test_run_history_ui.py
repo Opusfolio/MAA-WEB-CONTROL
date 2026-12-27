@@ -14,7 +14,8 @@ const fs = require('node:fs'), vm = require('node:vm');
 const ctx = vm.createContext({assert:require('node:assert/strict'), window:{},
   document:{getElementById:()=>null}, emit:text=>process.stdout.write(text)});
 for (const file of ['core/storage','core/state','tasks/index','views/tools/index',
-                    'views/tools/fightStats','views/tools/runHistory','views/tools/records']) {
+                    'views/tools/fightStats','views/tools/infrastReview','views/tools/runTrends',
+                    'views/tools/runHistory','views/tools/records']) {
   vm.runInContext(fs.readFileSync('web/'+file+'.js','utf8'), ctx, {filename:file});
 }
 vm.runInContext(fs.readFileSync(0,'utf8'), ctx);
@@ -69,6 +70,29 @@ assert.equal(onRunHistoryClick({target:{closest:()=>null}},snapshot),false);
 assert.equal(change('stage','Fight'),false);
 assert.equal(change('from','2026-02-31'),false);
 assert.equal(change('kind','constructor'),false);
+""")
+
+    def test_step_diagnostics_use_only_validated_fields_and_explicit_real_steps(self):
+        self.check_js(r"""
+const fight = {first:15,last:3,from:10,to:2,short:3,exhausted:true};
+const infrast = {plan_index:5,rooms:[{facility:'Dorm',index:0,elapsed_ms:2200,visits:1,operators:1,confirms:1,issues:[]}],
+  process:[{facility:'Dorm',errors:5,recovered:5}],truncated:false};
+sample.steps = [{...step,fight,infrast},{...step,order:2,kind:'Infrast',infrast,fight}];
+const html = runResults(filteredRuns(snapshot));
+for(const text of ['近 7 个游戏日','自动倍率回退 10 → 2 倍','理智不足，3 次单倍尝试未开战','派发班次 #6',
+                   '宿舍 01','耗时 59.9 秒','5 次后续子链完成']) assert.ok(html.includes(text),text);
+const [f,b] = exported()[0].steps;
+assert.deepEqual(f.fight,fight); assert.deepEqual(b.infrast,infrast);
+assert.ok(!f.infrast && !b.fight);
+for(const simulated of [null,true]) {
+  const row = projectRun({...sample,simulated});
+  assert.ok(!row.steps.some(s=>s.fight||s.infrast));
+}
+infrast.rooms[0].names = ['secret']; fight.raw='secret';
+assert.doesNotMatch(JSON.stringify(exported()),/secret|"fight":|"infrast":/);
+for(const patch of [{first:-1},{exhausted:1},{to:10},{short:false},{short:0},{last:1.2}]) {
+  const {raw,...valid}=fight; assert.equal(projectFightReadings({...valid,...patch}),null);
+}
 """)
 
     def test_filter_inclusive_game_day_paging_and_scope_reset(self):
