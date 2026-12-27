@@ -2,15 +2,16 @@
 
 > 许可说明：本文档引用的 MaaAssistantArknights / MAA 原版代码、路径与协议属于 Maa Team and contributors，原项目以 `AGPL-3.0-only` 发布；本项目同样以 `AGPL-3.0-only` 发布。
 
-## 当前对照（2026-12-24，开发分支 / MaaCore v6.23.5）
+## 当前对照（2026-12-27，开发分支 / MaaCore v6.23.5）
 
-本文区分原生任务、Web 编排和离线验证。对照材料为本地 v6.23.5 的部分 C++ 源码、集成协议和任务资源，辅以 v6.23.4 WPF 快照、单独的卫戍协议模型及分服公招数据。**没有**用完整 v6.23.5 WPF 或真实核心跑通所有入口。下表的「已接入」指代码路径存在，不代表实机、整个 API 测试集或外部服务验收通过。分阶段结果与复查顺序见[晨间报告](overnight-report.md)。
+本文区分原生任务、Web 编排和离线验证。对照材料为本地 v6.23.5 的部分 C++ 源码、集成协议和任务资源，辅以 v6.23.4 WPF 快照、单独的卫戍协议模型及分服公招数据。**没有**用完整 v6.23.5 WPF 或真实核心跑通所有入口。下表的「已接入」指代码路径存在，不代表实机或外部服务验收通过。最初四阶段见[晨间报告](overnight-report.md)，后续框架测试、上游核对点和每批验证见[开发记录](development-track.md)。
 
 | 能力 | 当前实现及证据入口 | 仍有差距 / 使用限制 |
 |---|---|---|
 | 初始模板与兼容 | `app/default_profiles.py`、`app/capabilities.py`、`web/tasks/` 共用或对齐新建默认值；保留原任务顺序、隐藏项及显式旧值 | 旧档不会自动变安全。旧配置中的源石、上报、命令和定时必须自行复查 |
-| 配置管理与计划 | 多端版本保护、中文显示名、另存、脱敏模板预览和只新建导入；手动队列范围与一次性参数、固定或跟随定时、快照变更对照、具体单次日期、重启复核。详见[持续开发记录](development-track.md) | 模板只迁移白名单、全部停用，不是完整备份。手动副本只在本页有效；固定定时不冻结库存和外部资源。仍需真实框架和原生验收 |
+| 配置管理与计划 | 多端版本保护、中文显示名、另存、脱敏模板预览和只新建导入；手动队列范围与一次性参数、固定或跟随定时、快照变更对照、具体单次日期、重启复核 | 模板只迁移白名单、全部停用，不是完整备份。手动副本只在本页有效；固定定时不冻结库存和外部资源。已测进程内 API，实际部署与原生行为待验 |
 | 定时与执行 | `app/scheduler.py`、`runner.py`：星期、单次、持久去重、派发历史、强启等待停止；作业、工具、远控和主任务共用占用 | 单进程；不补跑。定时采用主机本地时钟，区别于区服游戏日。历史是派发结果，不是关卡战报 |
+| [未来七天](user-guide.md#预览未来七天) | **Web 编排**：`app/schedule_policy.py` 共用分钟裁决，`app/schedule_forecast.py` 按候选时刻及启动等待后核对来源、周计划、班次、限次、风险与消耗；不新增核心参数 | 最多预览 128 个启用项。主机时钟重复或跳过时不猜测时间点。不累加未来回执，不预测设备是否就绪、运行时长或真实消耗 |
 | 访问与高风险操作 | `app/access.py`、`run_safety.py`、`host_commands.py`：可选 Bearer/同源会话、WS 鉴权、执行前确认、宿主命令限制 | 未设令牌不鉴权；不是账号体系。只识别已知任务风险，不能把任意自定义资源当作安全沙箱 |
 | 游戏内资源包 | **Web 扩展**：`app/game_update.py` 叠加 `StartUp@StartUpThemes` 识别分支，`runner.py` 将首项唤醒单独等待；不向 Core 传虚构参数 | 仅官服/B 服、默认关；只识别指定的中文强制弹框。模拟过资源拼装、关闭和切服；原生 DSL、字体与坐标、下载、回到主页仍待真机验证 |
 | 理智作战 | `FightTask.cpp`、`app/options.py`、`mapper.py`、`web/tasks/fight.js`：按资源区分 6/10 倍，周计划、候选关卡、多个 `drops` 目标、活动临期药与普通临期药分开 | `txwy`、旧标志或缺可信新标志按 6；活动依赖同服时刻表，非实时查服。周计划空日不执行，`[""]` 指当前/上次 |
@@ -19,13 +20,14 @@
 | 卫戍协议 | `StrongholdProtocolTask.cpp`、`app/tool_tasks.py`：独立 `StrongholdProtocol`，徽章 `Regulation` 目标 3/6，分数模式只下发 `mode` | 不是 `Custom`；不假定活动开放，不扩展到未知赛季 |
 | 公招与仓库 | `app/recruit_calc.py` 使用本地分服数据计算 1–3 标签组合；`app/tools_state.py` 文件锁、原子合并，仓库按身份保存最新和上次有效快照，浏览器不能覆盖可信快照 | 计算不是招募模拟概率，也不替代 OCR；池随本地资源版本变化。旧无身份记录不混入差异；未验证账号、重复或过期回执不推进快照 |
 | 队列、通知和远控 | `app/maa_adapter.py` 核验本次任务 ID 和队列终态；混合结果发 `completed_with_errors`，沿用完成开关。保留 8 个专用渠道、Webhook 及可选出站远控 | 未联网实发；不允许远控代签需确认的动作。非完整回调不能据此宣称混合完成 |
-| 界面 | 桌面居中/铺满继续可用；窄屏适配、可滚动表单与触控目标。`tests/browser_smoke.cjs` 以本地响应检查五种视口 | 仅测试 Chromium 桌面无头渲染；真机软键盘、iOS 安全区、触控手势和其他引擎需另验 |
+| 界面 | 桌面居中/铺满继续可用；窄屏适配、可滚动表单与触控目标。`tests/browser_smoke.cjs` 以本地响应检查八种视口，包含定时冲突筛选、详情对照和返回 | 仅测试 Chromium 桌面无头渲染；真机软键盘、iOS 安全区、触控手势和其他引擎需另验 |
 | 更新与灾备 | `app/update_service.py`、`core_rollback.py`、`backup.py`：后台维护独占、静态预检、上次本机快照、停服导入导出 | 不提供签名或 ABI 保证、跨文件断电事务、Windows 外部更新器回滚或全量数据镜像。还原后定时全部关闭 |
 
 ### 关键接口变化
 
 - `GET/POST/DELETE /api/access`：检查、登录、注销；启用鉴权时用 Bearer 或有效会话。高风险执行另有 HTTP 428 一次性挑战，不能靠保存配置永久批准。
 - `GET /api/scheduler/history`：最近 50 条派发摘要。`POST /api/tools/run` 和 `POST /api/copilot/start` 显式指定的配置不存在或无效时拒绝，不改用其他配置。
+- `GET /api/scheduler/forecast?revision=N`：主机本地滚动七天，只排已启用项，不读任务配置。`GET /api/scheduler/forecast/{index}?revision=N&at=…`：只核对服务端当前仍认可的候选，见[请求示例](user-guide.md#接口验证)。预览不会占用时间、执行命令或代签风险确认。
 - `POST /api/tools/recruit/calculate`：传 `client_type`、`tags`、`nine_hours`。`GET/PUT /api/tools/state?profile_name=…` 按配置解析身份；新版 PUT 只合并公招和干员信息，旧无身份 API 保留原三键。
 - `POST /api/update/core/rollback` 仅接受 `{"confirm":true}`，不允许传入恢复路径。更新与回滚均为后台动作，受理不代表成功；看 `GET /api/update/state` 和重启后版本。
 
