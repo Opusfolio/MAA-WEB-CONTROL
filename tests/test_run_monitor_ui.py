@@ -1,0 +1,126 @@
+"""Read-only run monitor, mocked browser/network and deterministic timers."""
+from pathlib import Path
+import shutil
+import subprocess
+import unittest
+
+
+BOOT = r"""
+const fs = require('node:fs'), vm = require('node:vm');
+const elements = {}, document = {hidden:false, getElementById:id=>elements[id]??={
+  classList:{toggle(){}}, textContent:'', innerHTML:'', scrollTop:0, focus(){},
+  setAttribute(){},removeAttribute(){}, querySelectorAll(){return []},replaceChildren(){this.innerHTML=''}
+}};
+const timers = new Map(); let tick=0;
+const ctx = vm.createContext({assert:require('node:assert/strict'),document,window:{},AbortController,URLSearchParams,
+  setTimeout(fn,delay){timers.set(++tick,{fn,delay});return tick},clearTimeout(id){timers.delete(id)},timers});
+for(const name of ['core/storage','core/state','tasks/index','views/tools/index','views/tools/fightStats',
+    'views/tools/infrastReview','views/tools/runHistory','views/tools/records','views/basement/runMonitor']){
+  vm.runInContext(fs.readFileSync('web/'+name+'.js','utf8'), ctx, {filename:name});
+}
+vm.runInContext(fs.readFileSync(0,'utf8'),ctx).then(()=>console.log('done')).catch(e=>{console.error(e); process.exitCode=1});
+"""
+
+BODY = r"""
+let profileSession={name:'test',tag:'"saved"',savedVersion:1},profileEditVersion=1;
+state.profile={name:'test'};toolsScope=currentToolsScope();toolsIdentity='a'.repeat(64);
+const at='2026-12-27T15:00:00Z', id='2'.repeat(32), as_of='2026-12-27T15:02:03Z';
+const room={facility:'Dorm',index:1,visits:2,elapsed_ms:null,operators:1,confirms:2,issues:[]};
+const step={order:1,attempt:1,status:'running',kind:'Infrast',started_at:at,recent_room:0,
+  infrast:{rooms:[room],process:[{facility:'Dorm',errors:5,recovered:5}],plan_index:5,truncated:false}};
+const run={id,day:'2026-12-27',source:'scheduled',status:'running',simulated:false,started_at:at,steps:[step],
+  schedule:{slot:6,time:'22:05',mode:'follow',once:false,force:false}};
+const receipts={run_id:id,recruit:{detected:1,result:1,special:0,preserved:1,confirm:0,error:0,refreshed:0,truncated:false},
+  fights:[{stage:'1-7',stars:3,rounds:1,battles:2,sanity:12,sanity_known:true,medicine:0,expiring_medicine:0,stone:0,
+    drops:[{name:'固源岩',quantity:3}]}]};
+const payload={identity:toolsIdentity,run,receipts,as_of};
+const content=$('runMonitorContent'),note=$('runMonitorStatus');
+const calls=[];function api(url,options){return new Promise((resolve,reject)=>calls.push({url,options,resolve,reject}))}
+const open=()=>runMonitor={session:profileSession};open();
+(async()=>{
+"""
+
+
+@unittest.skipUnless(shutil.which('node'), 'node is not available')
+class RunMonitorTest(unittest.TestCase):
+    def js(self, code):
+        result = subprocess.run(['node', '-e', BOOT], cwd=Path(__file__).resolve().parents[1],
+                                input=BODY + code + '\n})();', capture_output=True, encoding='utf-8', timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), 'done')
+
+    def test_running_timer_uses_server_clock_and_only_one_request_then_stops(self):
+        self.js(r"""
+        const first=refreshRunMonitor(); await refreshRunMonitor();
+        assert.equal(calls.length,1);
+        const {url,options}=calls[0];
+        assert.equal(url,'/api/execution/latest?profile_name=test&identity='+toolsIdentity);
+        assert.equal(options.cache,'no-store');assert.equal(options.headers['If-Match'],profileSession.tag);
+        assert.ok(!options.method && !options.body && !options.headers['X-MAA-Start-Token']);
+        calls[0].resolve(payload); await first;
+        for(const s of ['已用 2 分 3 秒','定时 #6','派发班次 #6','最近进房：宿舍 02','流程异常 5 次后续子链完成',
+          '保留标签 1','未见确认信号','1 批 · 2 场','最近 3 ★','理智 12','源石 0','固源岩 × 3']) assert.ok(content.innerHTML.includes(s),s);
+        assert.equal(timers.size,1); const timer = timers.get(runMonitor.timer);
+        assert.equal(timer.delay,4000);const next=timer.fn();
+        calls[1].resolve({...payload,run:{...run,status:'completed',ended_at:as_of,
+          steps:[{...step,status:'completed',ended_at:as_of}]}});await next;
+        assert.match(note.textContent,/最近一轮/);assert.doesNotMatch(content.innerHTML,/最近进房/);
+        assert.equal(timers.size,0);
+        """)
+
+    def test_close_hide_disconnect_and_late_same_name_sessions(self):
+        self.js(r"""
+        const first=refreshRunMonitor();closeRunMonitor();assert.ok(calls[0].options.signal.aborted);
+        open();const second=refreshRunMonitor();calls[1].resolve({...payload,run:null});await second;
+        calls[0].resolve(payload);await first;
+        assert.match(note.textContent,/没有逐轮/);assert.equal(content.innerHTML,'');
+        const third=refreshRunMonitor();profileSession={...profileSession};calls[2].resolve(payload);await third;
+        assert.equal(content.innerHTML,'');assert.equal(timers.size,0);
+        open();const fourth=refreshRunMonitor();document.hidden=true;pauseRunMonitor();await refreshRunMonitor();
+        calls[3].resolve(payload);await fourth;assert.equal(calls.length,4);assert.equal(content.innerHTML,'');
+        document.hidden=false;const fifth=refreshRunMonitor();calls[4].resolve(payload);await fifth;
+        state.eventsDisconnected=true;disconnectRunMonitor();await refreshRunMonitor();
+        assert.equal(calls.length,5);assert.equal(timers.size,0);assert.equal(content.innerHTML,'');assert.match(note.textContent,/断开/);
+        """)
+
+    def test_stale_scope_identity_version_errors_and_offline_states_drop_old_results(self):
+        self.js(r"""
+        for(const wrong of [{identity:'other'},{as_of:'unknown'},{run:{...run,id:'<tag>'}}, {run:{...run,day:'2026-02-29'}}]){
+          content.innerHTML='old';const read=refreshRunMonitor();calls.at(-1).resolve({...payload,...wrong});await read;
+          assert.equal(content.innerHTML,'');assert.match(note.textContent,/已清除/);
+        }
+        for(const status of [409,412,501,500]){
+          const read=refreshRunMonitor();calls.at(-1).reject({status,message:'secret'});await read;
+          assert.doesNotMatch(note.textContent,/secret/);assert.equal(timers.size,0);
+        }
+        const changed=refreshRunMonitor();profileSession.tag='other';calls.at(-1).resolve(payload);await changed;
+        assert.equal(content.innerHTML,'');const n=calls.length;profileEditVersion++;
+        await refreshRunMonitor();profileEditVersion--;profileSession.conflict=true;await refreshRunMonitor();assert.equal(calls.length,n);
+        """)
+
+    def test_no_unknown_fields_or_foreign_real_costs_and_no_untrusted_html(self):
+        self.js(r"""
+        const html=(data,linked=receipts)=>monitorContent(projectRun(data),as_of,linked,data.steps);
+        for(const simulated of [true,null]) assert.doesNotMatch(html({...run,simulated}),/固源岩|宿舍 02|保留标签/);
+        assert.doesNotMatch(html(run,{...receipts,run_id:'other'}),/固源岩|保留标签/);
+        const malformed=html(run,{...receipts,recruit:{...receipts.recruit,confirm:true},
+          fights:[{...receipts.fights[0],stage:'<img>',drops:[{name:'<script>',quantity:3}],uncertain_rounds:true,
+          sanity_known:false,medicine:null}]});
+        assert.match(malformed,/结算待核/);assert.match(malformed,/部分未知/);assert.match(malformed,/药剂 未知/);
+        assert.doesNotMatch(malformed,/<img>|<script>|保留标签/);
+        """)
+
+    def test_next_candidate_filters_conflicts_foreign_profiles_and_stale_lookups(self):
+        self.js(r"""
+        const plan={byIndex:new Map([[0,{profile_name:'other'}],[1,{profile_name:'test',mode:'snapshot'}]]),blocked:true,
+          rows:[{status:'candidate',slot_index:0},{status:'conflict',slot_index:1},{status:'occupied',slot_index:1},
+            {status:'candidate',slot_index:1,scheduled_at:'2026-12-28 02:05',offset:'+08:00'}]};
+        assert.match(monitorCandidate(plan,'test'),/#2.*固定快照.*02:05.*保护/);
+        assert.match(monitorCandidate(plan,'missing'),/无定时/);
+        Object.assign(globalThis,{schedulerInputs:()=>1, schedulerSavedInputs:1, schedulerRevision:5, schedulerRequest:1,
+          schedulerLegacy:false,schedulerEditingBlocked:()=>false,schedulerSnapshotSaving:false,schedulerValidationMessage:'',
+          readTimerForecast:()=>plan});
+        const read=requestMonitorForecast();assert.equal(calls[0].url,'/api/scheduler/forecast?revision=5');
+        invalidateMonitorForecast('stale');calls[0].resolve(plan);await read;
+        assert.equal($('runMonitorForecast').textContent,'stale');assert.equal(timers.size,0);
+        """)

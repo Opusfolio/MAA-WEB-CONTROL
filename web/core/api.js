@@ -107,6 +107,7 @@ function applyRunnerStatus(status) {
   state.runnerStartToken = status.start_token;
   state.runReview = status.review ?? null;
   state.runnerState = status.state;
+  if (typeof notifyRunMonitor === "function") notifyRunMonitor(status);
   state.runnerCopilotRunId = status.copilot === true && typeof status.run_id === "string" && /^[0-9a-f]{32}$/.test(status.run_id) ? status.run_id : "";
   setText("runnerState", status.state);
   setText("sideRunnerState", status.state);

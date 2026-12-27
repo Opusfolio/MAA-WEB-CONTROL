@@ -7,6 +7,7 @@ function accessRequest(method, headers = {}) {
 }
 
 function promptForAccess() {
+  if (typeof closeRunMonitor === "function") closeRunMonitor();
   const dialog = $("accessDialog");
   if (!dialog.open) {
     dialog.showModal();

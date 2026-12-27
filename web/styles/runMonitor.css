@@ -1,0 +1,33 @@
+#runMonitorButton { margin-inline-start: auto; }
+#runMonitorTitle { flex: 1; margin: 0; }
+#runMonitorDialog { width: min(700px, calc(100vw - 16px)); }
+#runMonitorBody { line-height: 1.55; font-variant-numeric: tabular-nums; }
+#runMonitorBody p { margin: 4px 0; }
+#runMonitorHint, #runMonitorBody small { color: var(--muted); }
+#runMonitorStatus { color: var(--info-fg); }
+#runMonitorStatus.err, #runMonitorContent .monitorWarn { color: var(--warning-fg); }
+#runMonitorContent h3 { font-size: var(--fs-md); margin: 0; }
+.monitorHeading, .monitorStep > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
+.monitorHeading { margin: 12px 0 8px; }
+.monitorHeading strong { color: var(--info-fg); }
+.monitorStep, .monitorEvidence {
+  min-width: 0;
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--card-line);
+  border-radius: var(--radius);
+  background: var(--card-bg);
+}
+.monitorStep > div > :last-child { margin-inline-start: auto; }
+.monitorStep[data-outcome="running"] { border-inline-start: 4px solid var(--info-fg); }
+.monitorStep[data-outcome="completed"] b { color: var(--success-fg); }
+.monitorStep[data-outcome="running"] b { color: var(--info-fg); }
+.monitorStep:is([data-outcome="failed"], [data-outcome="unconfirmed"], [data-outcome="stopped"]) b { color: var(--warning-fg); }
+.monitorEvidence article + article { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--card-line); }
+#runMonitorContent summary { cursor: pointer; color: var(--info-fg); padding: 6px 0; }
+@media (max-width: 640px) {
+  #runMonitorContent summary { padding-block: 10px; }
+  #runMonitorDialog header { padding-inline: 10px; }
+  #runMonitorBody { padding: 8px 10px; }
+  .monitorStep, .monitorEvidence { padding: 8px; }
+}

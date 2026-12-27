@@ -19,6 +19,7 @@ function discardTimerForecast() {
 }
 
 function invalidateTimerForecast(message) {
+  if (typeof invalidateMonitorForecast === "function") invalidateMonitorForecast(message);
   // 等待自身保存时也可能收到 config.updated；此时尚无任何预览可失效。
   if (!timerForecast || timerForecast.revision === undefined) return;
   discardTimerForecast();

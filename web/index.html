@@ -35,6 +35,7 @@
     <link rel="stylesheet" href="styles/runHistory.css" />
     <link rel="stylesheet" href="styles/infrastReview.css" />
     <link rel="stylesheet" href="styles/runTrends.css" />
+    <link rel="stylesheet" href="styles/runMonitor.css" />
     <link rel="stylesheet" href="styles/fightStats.css" />
     <link rel="stylesheet" href="styles/recognitionReview.css" />
     <link rel="stylesheet" href="styles/copilot.css" />
@@ -155,6 +156,7 @@
               <div class="eventPanel">
                 <div class="panelHead">
                   <span>执行日志</span>
+                  <button id="runMonitorButton" type="button" aria-haspopup="dialog" aria-controls="runMonitorDialog" hidden>本轮摘要</button>
                   <button id="clearLogsButton" type="button">清空</button>
                 </div>
                 <div id="logList" class="logList" data-log-list="main" aria-live="polite" aria-relevant="additions"></div>
@@ -223,6 +225,21 @@
         <button type="button" id="profileConflictCopy">另存并切换</button>
         <button type="button" id="profileConflictKeep">保留草稿，稍后处理</button>
         <button type="button" id="profileConflictReload">放弃草稿并重载</button>
+      </div>
+    </dialog>
+
+    <dialog id="runMonitorDialog" aria-labelledby="runMonitorTitle" aria-describedby="runMonitorHint">
+      <header>
+        <h2 id="runMonitorTitle">本轮摘要</h2>
+        <button type="button" id="runMonitorRefresh">刷新</button>
+        <button type="button" id="runMonitorClose" autofocus>关闭</button>
+      </header>
+      <div id="runMonitorBody" tabindex="0">
+        <p id="runMonitorHint">仅看当前配置最近一轮。运行时每 4 秒刷新；仅读取记录，不操作设备。</p>
+        <p id="runMonitorStatus" role="status"></p>
+        <div id="runMonitorContent"></div>
+        <button type="button" id="runMonitorNext">查看下次定时候选</button>
+        <p id="runMonitorForecast" role="status"></p>
       </div>
     </dialog>
 
@@ -423,6 +440,7 @@
     <script src="views/tools/infrastReview.js"></script>
     <script src="views/tools/runTrends.js"></script>
     <script src="views/tools/runHistory.js"></script>
+    <script src="views/basement/runMonitor.js"></script>
     <script src="views/tools/recognitionReview.js"></script>
     <script src="views/tools/records.js"></script>
     <script src="views/tools/routineReview.js"></script>

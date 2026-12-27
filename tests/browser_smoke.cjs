@@ -24,7 +24,7 @@ const browser = spawn(chrome, [
 ], {windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe']});
 const closed = once(browser, 'exit');
 const pending = new Map(), errors = [], requests = new Set();
-let previewPosts = 0;
+let previewPosts = 0, monitorReads = 0;
 let activeReview = null, acknowledged = 0;
 let seq = 0, remaining = '', sessionId;
 function send(method, params = {}, session = sessionId) {
@@ -310,17 +310,34 @@ function mockApi(url, request) {
     assert.ok(!headers['x-maa-start-token'] && !headers['x-maa-confirmation']);
     return {item_id:'30011',count:31,scanned:'2026-12-23T01:01:01+00:00'};
   }
-  if (query==='execution/state') {
+  if (query==='execution/state' || query==='execution/latest') {
+    assert.equal(request.method,'GET');
+    assert.ok(!request.postData && !Object.keys(request.headers).some(key=>/^x-maa-/i.test(key)));
     assert.equal(url.searchParams.get('identity'), 'simulation');
     assert.equal(url.searchParams.get('profile_name'), 'offline');
     assert.equal(Object.entries(request.headers).find(([key])=>key.toLowerCase()==='if-match')?.[1],profileTag());
     const stamp='2026-12-24T00:11:00+00:00', run_id='a'.repeat(32);
+    const base = {order:2,kind:'Infrast',attempt:1,status:'completed',reason:'',started_at:'2026-12-24T00:01:20Z',ended_at:stamp,
+      infrast:{plan_index:5,rooms:[{facility:'Reception',index:0,visits:2,elapsed_ms:34111,operators:1,confirms:2,issues:['staff']}],
+        process:[{facility:'Reception',errors:5,recovered:5}],truncated:false}};
+    const fight = {order:3,kind:'Fight',attempt:1,status:'completed',reason:'',started_at:stamp,ended_at:'2026-12-24T00:15:25Z',
+      fight:{first:15,last:3,from:10,to:2,short:3,exhausted:true}};
+    if (query==='execution/latest') {
+      const live = ++monitorReads%2===1;
+      return {identity:'simulation',as_of:live?'2026-12-24T00:16:00Z':'2026-12-24T00:16:10Z',
+        run:{id:run_id,day:'2026-12-24',status:live?'running':'completed',started_at:'2026-12-24T00:00:00Z',simulated:false,
+          ended_at:live?null:'2026-12-24T00:16:10Z',source:'scheduled',schedule:{slot:6,time:'22:05',once:false,mode:'follow',force:false},
+          steps:[{order:1,kind:'Recruit',attempt:1,status:'completed',started_at:'2026-12-24T00:01:10Z',ended_at:base.started_at},base,fight]},
+        receipts:{run_id,omitted:0,recruit:{detected:1,preserved:1,result:1,special:0,confirm:0,truncated:false,refreshed:0,error:0},
+          fights:[{stage:'1-7',stars:3,rounds:1,battles:2,sanity:12,sanity_known:true,medicine:0,expiring_medicine:0,stone:0,
+            drops:[{name:'固源岩',quantity:3},{name:'基础作战记录',quantity:2},{name:'龙门币',quantity:144}]}]}};
+    }
     return {identity:'simulation', history_available:true, ledger_available:true,
       inventory:{trusted:true,updated_at:stamp,items:{30011:4,30012:1},unscanned_items:['30012']},
       operbox:{synced_at:stamp, own:[{name:'模拟干员',id:'tester',own:true,elite:1}],not_own:[]},
-      runs:[{id:run_id,day:'2026-12-24',started_at:stamp,ended_at:stamp,simulated:false,source:'scheduled',
+      runs:[{id:run_id,day:'2026-12-24',started_at:'2026-12-24T00:00:00Z',ended_at:stamp,simulated:false,source:'scheduled',
         schedule:{slot:2,time:'08:00',once:false,mode:'snapshot',force:false},status:'review',reason:'disconnected',
-        steps:[{order:1,kind:'Fight',attempt:1,status:'unconfirmed',reason:'missing_receipt',started_at:stamp,ended_at:null}],
+        steps:[{order:1,kind:'Fight',attempt:1,status:'unconfirmed',reason:'missing_receipt',started_at:stamp,ended_at:null},base],
         post_action:'none',omitted:0,secret:'never export'}],
       reports:[{id:'s',run_id,day:'2026-12-24',stage:'1-7',battles:2,rounds:2,sanity:6,sanity_known:false,
         medicine:1,expiring_medicine:0,stone:0,drops:{30011:{quantity:2,name:'源岩'}}}],routine_receipts:[
@@ -348,7 +365,8 @@ function mockApi(url, request) {
         {id:'tester',level:4,name:'模拟干员'},{id:'other',level:3,name:'模拟另一位'}]}]},
       depot:{items:[{itemId:'30011',itemName:'源岩',count:23}],
       synced_at:'2026-01-02',previous:{items:[{itemId:'30011',itemName:'源岩',count:19}],synced_at:'2026-01-01'}}},
-    version:{web_version:'test',core_version:'offline',resource_version:'offline',update:{rollback:{rollback_available:false}}},
+    version:{web_version:'0.3.0',core_version:'v6.23.3',resource_version:'offline',update:{rollback:{rollback_available:false},
+      checked_at:'2026-12-24T12:00:00Z',core:{source:'MaaApi',current:'v6.23.3',latest:'v6.23.5',has_update:true}}},
     options:{resource:{default_client:'Official'},mall:{operators:['讯使','嘉维尔','坚雷']},
       recruit:{tags:[{value:'治疗',label:'治疗'},{value:'支援机械',label:'支援机械'}]}},
     capabilities:{}, 'update/config':{}, adapter:{}, inference:{}, remote:{}, notifications:{}
@@ -454,6 +472,25 @@ async function exercise() {
   const start = document.querySelector('#runButton');
   if (guard.hidden || !start.disabled) throw Error('Missing protection or enabled start during review');
   await inspect('review');
+  const monitor = document.querySelector('#runMonitorDialog');
+  click('#runMonitorButton');
+  await until(()=>monitor.querySelector('.monitorEvidence'));
+  for(const label of ['定时 #6','已用 16 分 0 秒','派发班次 #6','保留标签 1','未见确认信号','9 分 40 秒','10 → 2 倍',
+      '3 次单倍尝试未开战','1 批 · 2 场','理智 12','源石 0','固源岩 × 3','龙门币 × 144']) {
+    if(!monitor.textContent.includes(label)) throw Error('Missing run evidence: '+label);
+  }
+  click('#runMonitorContent details summary');
+  await inspect('monitor live');
+  click('#runMonitorRefresh');
+  await until(()=>monitor.querySelector('#runMonitorStatus').textContent.includes('最近一轮'));
+  if(!monitor.querySelector('details[open] .infrastReview') || !monitor.textContent.includes('16 分 10 秒')) throw Error('Monitor lost expanded room or terminal state');
+  click('#runMonitorNext');
+  await until(()=>!monitor.querySelector('#runMonitorNext').disabled);
+  if(!monitor.textContent.includes('03:59') || !monitor.textContent.includes('执行保护')) throw Error('Unverified forecast: '+monitor.querySelector('#runMonitorForecast').textContent);
+  await inspect('monitor terminal with protection');
+  for(const el of [monitor,monitor.querySelector('#runMonitorBody')]) if(el.scrollWidth>el.clientWidth+1 || el.getBoundingClientRect().bottom>innerHeight+1) issues.push('Monitor overflow '+el.id);
+  click('#runMonitorClose');
+  if(monitor.open || runMonitor || !start.disabled || document.activeElement.id!=='runMonitorButton') throw Error('Monitor changed protection or focus');
   const quick = document.querySelector('#quickDialog');
   const shortcut = (el,key,opts={}) => el.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...opts}));
   const navStart = document.querySelector('#nav-basement');
@@ -541,6 +578,9 @@ async function exercise() {
   const fight='[data-manual-row="3"] ';
   manualField(fight+'[data-manual-field="enabled"]','run');
   click(fight+'summary');
+  click(fight+'.manualBudget summary');
+  if (!manual.querySelector(fight+'[data-budget-apply]').disabled || !manual.querySelector(fight+'[data-budget-hint]').textContent.includes('周计划')) throw Error('Estimated a variable stage');
+  click(fight+'.manualBudget summary');
   manualField(fight+'[data-manual-field="times"]','7');
   manualField(fight+'[data-manual-field="series"]','3');
   if (!manual.querySelector(fight+'[data-manual-series-advice]').textContent.includes('余 1 次')) throw Error('No series remainder');
@@ -707,7 +747,12 @@ async function exercise() {
         input.dispatchEvent(new Event('change',{bubbles:true}));
       };
       const panel=()=>document.querySelector('.runHistory');
+      if(panel().querySelectorAll('.runTrends tbody tr').length!==7 || !panel().querySelector('.runTrends tfoot')) throw Error('Missing seven game days');
+      click('.runTrends summary');
       click('[data-run-id] > summary');click('.runStep > summary');
+      click('.runStep:nth-of-type(2) > summary');
+      if(!panel().querySelector('.infrastReview')?.textContent.includes('会客室 01')) throw Error('Missing archived room');
+      await inspect('trends and room evidence');
       for(const label of ['定时 #2','快照','连接断开','缺少核心回执','部分未知']) {
         if(!panel().textContent.includes(label)) throw Error('Missing history detail: '+label);
       }
@@ -820,6 +865,9 @@ async function exercise() {
     await inspect('settings-' + section.key);
   }
   if (!document.querySelector('[data-settings-action="coreRollback"]')?.disabled) throw Error('Missing or active rollback without backup');
+  for(const [field, expected] of [['loaded','v6.23.3'],['reference','版本号不同'],['candidate','候选 v6.23.5'],['rollback','无有效']]) {
+    if(!document.querySelector(`[data-version-review="${field}"]`)?.textContent.includes(expected)) throw Error('Missing version boundary '+field);
+  }
   const support = document.querySelector('#supportDialog');
   click('#settingsViewRoot [data-support-open]');
   await until(()=>support.open && !support.querySelector('#supportDownload').disabled);
@@ -1133,6 +1181,23 @@ async function exercise() {
   click(stageAction('down',0));
   click(stageAction('up',1));
   click(stageAction('remove',1));
+  click('[data-setting-mode="advanced"]');
+  click('#weekly_schedule');
+  click('[data-setting-mode="general"]');
+  const beforeBudget=JSON.stringify(selectedFight());
+  click('#manualQueueButton');
+  manualField(fight+'[data-manual-field="enabled"]','run');
+  click(fight+'summary');click(fight+'.manualBudget summary');
+  manualField(fight+'[data-manual-field="available"]','15');manualField(fight+'[data-manual-field="cost"]','6');
+  if(!manual.querySelector(fight+'[data-budget-hint]').textContent.includes('需 12 理智，余 3')) throw Error('Unexpected manual budget: '+manual.querySelector(fight+'[data-budget-hint]').textContent);
+  click(fight+'[data-budget-apply]');
+  if(manual.querySelector(fight+'[data-manual-field="times"]').value!=='2'||!manual.querySelector(fight+'[data-manual-field="natural"]').checked ||
+     !manual.querySelector(fight+'[data-manual-field="stone"]').disabled || JSON.stringify(selectedFight())!==beforeBudget) throw Error('Manual budget changed saved profile');
+  await inspect('manual natural budget');
+  if(manual.querySelector('#manualBody').scrollWidth>manual.querySelector('#manualBody').clientWidth+1) issues.push('Budget overflow');
+  try { window.confirm=()=>true;click('#manualReset'); } finally { window.confirm=originalConfirm; }
+  click('#manualClose');
+  click('[data-setting-mode="advanced"]');click('#weekly_schedule');click('[data-setting-mode="general"]');
   click(stageAction('fallback'));
   click(stageAction('fallback'));
   if (JSON.stringify(selectedFight().stage_plan)!=='["1-7",""]') throw Error('Stage fallback was duplicated');
@@ -1406,7 +1471,7 @@ async function run() {
       await evaluate(`new Promise((resolve,reject)=>{
         const end = performance.now()+7000;
         function ready(){
-          if (document.querySelector('[data-task-select]') && !document.querySelector('#quickButton')?.disabled && typeof toolsIdentity !== 'undefined' && toolsIdentity && SETTINGS_STATE.webVersion === 'test') resolve(true);
+          if (document.querySelector('[data-task-select]') && !document.querySelector('#quickButton')?.disabled && typeof toolsIdentity !== 'undefined' && toolsIdentity && SETTINGS_STATE.webVersion === '0.3.0') resolve(true);
           else if (performance.now()>end) reject(Error('Console did not boot'));
           else requestAnimationFrame(ready);
         } ready();
@@ -1420,7 +1485,8 @@ async function run() {
   }
   assert.equal(previewPosts,2*screens.length);
   assert.equal(acknowledged,screens.length);
-  assert.equal(forecastReads,2*screens.length);
+  assert.equal(monitorReads,2*screens.length);
+  assert.equal(forecastReads,3*screens.length);
   assert.equal(forecastDetails,screens.length);
   assert.equal(snapshotWrites,screens.length);
   assert.equal(manualPreviews,screens.length);

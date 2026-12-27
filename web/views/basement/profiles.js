@@ -332,6 +332,7 @@ function scheduleSave() {
 }
 
 function bumpProfileEditVersion() {
+  if (typeof closeRunMonitor === "function") closeRunMonitor();
   profileSession?.deferred?.cancel();
   profileEditVersion += 1;
   return profileEditVersion;
