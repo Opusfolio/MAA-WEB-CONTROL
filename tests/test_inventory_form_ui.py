@@ -1,0 +1,130 @@
+"""Exercise real inventory editor code with synthetic controls and no browser or API."""
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+
+
+HARNESS = r'''
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), vm = require('node:vm');
+for (const name of ['index', 'inventory']) {
+  vm.runInThisContext(fs.readFileSync(`web/tasks/${name}.js`, 'utf8'), {filename:name});
+}
+UI_OPTIONS = {drops:[{value:'30011',label:'源岩'}, {value:'30012',label:'<b>恶意"'}, {value:'4004',label:'禁止'}]};
+const state = {profile:{name:'test'}, currentView:'basement'};
+const task = {type:'DepotMaintain', id:'stock', params:{targets:[]}};
+let lock = false, saves = 0, err = '', selected = task, draft = null, rows = [], version = 'original';
+let profileEditVersion = 1, profileSession = {name:'test',tag:'etag',savedVersion:1}, lastTaskForm = version;
+let output = {}, error = {}, calls = [], complete;
+function profileUrl(name) {return '/api/profiles/' + name;}
+function checkProfileSession(session) {assert.equal(session, profileSession);}
+function profileRequest(session,path,options) {
+  calls.push([path,options.method,JSON.parse(options.body)]);
+  return new Promise(resolve => {complete = resolve;});
+}
+function taskFormValues() {return version;}
+function isProfileEditingLocked(){return lock;}
+function selectedTask(){return selected;}
+function collectTaskForm(){task.params = collectDepotMaintainParams();}
+function scheduleSave(){saves++;}
+function renderTasks(){}
+function renderEditor(){rows = task.params.targets.map(makeRow); draft = null;}
+function showError(e){err = e.message;}
+function makeField(value){return {value:String(value),checked:value === true, hasAttribute(){return false;}, focus(){}};}
+function makeRow(values={}){
+  const fields = Object.fromEntries(Object.entries({item_id:'30011',stage:'1-7',quantity:10,medicine:0,stone:0,
+    use_stone:false,use_medicine:false,...values}).map(([key,value])=>[key,makeField(value)]));
+  return {fields, querySelector(s){return s === '[data-inventory-error]' ? error : fields[s.split('"')[1]];},remove(){draft=null;}};
+}
+const form = {querySelector(s){if(s==='[data-inventory-draft]')return draft; if(s==='[data-inventory-result]')return output; return makeField('');}};
+const elements = {inventoryForm:form, stockMaxTimes:makeField(6)};
+for(const [id,key] of inventoryFlags) elements[id] = makeField(key==='update_depot');
+const $ = key => elements[key];
+const document = {querySelectorAll(s){assert.equal(s,'[data-inventory-row]');return rows;}};
+const button = (action, index) => ({isConnected:true,dataset:{inventoryAction:action,rowIndex:index},
+  insertAdjacentHTML(position, markup){assert.match(markup,/data-inventory-draft/);assert.doesNotMatch(markup,/data-inventory-row=/);draft=makeRow({item_id:'',stage:''});}});
+const preview = () => editInventoryTargets(button('preview'));
+const reply = {trusted:true,scanned_at:'2026-01-01T00:00:00Z',update_depot:true,paused:false,
+  rows:[{index:0,item_id:'30011',quantity:10,stage:'1-7',priority:1,status:'run',raw:1,current:1,deficit:9,medicine:0,stone:0,medicine_expire_days:2}]};
+'''
+
+
+@unittest.skipUnless(shutil.which('node'), 'Node not available')
+class InventoryFormTests(unittest.TestCase):
+    def run_js(self, body):
+        script = HARNESS + '\n(async()=>{\n' + body + '\n})().catch(e=>{console.error(e);process.exitCode=1;});'
+        result = subprocess.run(['node', '-'], cwd=Path(__file__).resolve().parents[1], input=script,
+                                encoding='utf-8', capture_output=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_escaped_filter_choices_legacy_aliases_and_budgets(self):
+        self.run_js(r'''
+        const source={targets:[{item_id:'30011',quantity:1,stage:'"><img>',medicine:1,use_medicine:true,stone:2,use_stone:true}],
+                      use_medicine:'false',use_stone:true,use_expiring_medicine:true};
+        const html=renderDepotMaintainGeneral(source,escapeHtmlFallback);
+        const malformed=renderDepotMaintainGeneral({targets:null,enable:false},escapeHtmlFallback);
+        assert.match(malformed,/原有 targets/);assert.match(malformed,/内部开关/);
+        assert.match(malformed,/data-inventory-action="add" disabled/);
+        assert.match(html,/list="inventoryItems"/);assert.match(html,/list="inventoryStages"/);
+        assert.doesNotMatch(html,/<img>|<b>|禁止|value="CurrentStage"/);
+        assert.match(html,/data-invalid-stock/);assert.match(html,/药剂 0 · 源石 2 · 临期药剂另计/);
+        assert.match(html,/data-inventory-action="preview"/);
+        rows=[makeRow({item_id:'源岩', stage:'龙门币',quantity:999999,medicine:999,stone:3,use_stone:true})];
+        const p=collectDepotMaintainParams();
+        assert.equal(p.targets[0].item_id,'30011');assert.equal(p.targets[0].stage,'CE-6');
+        assert.equal(p.targets[0].stone,3); assert.equal(p.use_stone,false);
+        assert.equal(p.update_depot,true);assert.equal(p.max_times,6);
+        ''')
+
+    def test_invalid_values_and_duplicate_no_fallback(self):
+        self.run_js(r'''
+        for (const [key,invalid] of Object.entries({item_id:['','4004','0','-1','１２','3213'],
+          stage:['',' ','当前','上次','CurrentStage','currentstage','1-7;CE-6','SSReopen-AS'],
+          quantity:['','0','1.5','1e3','-1','1000000'],stone:['-1','1000',''],medicine:['1.2','-1','true']})) {
+          for (const v of invalid){rows=[makeRow({[key]:v})];assert.throws(collectDepotMaintainParams);}
+        }
+        rows=[makeRow(),makeRow({item_id:'源岩'})];assert.throws(collectDepotMaintainParams,/重复/);
+        rows=[makeRow()]; for(const v of ['', '-5','0','1.2','2147483648','true','1e5']){
+          elements.stockMaxTimes.value=v;assert.throws(collectDepotMaintainParams,/场次/);
+        }
+        assert.equal(saves,0);assert.deepEqual(task.params.targets,[]);
+        ''')
+
+    def test_draft_confirmation_cancel_reorder_lock_and_delete(self):
+        self.run_js(r'''
+        await editInventoryTargets(button('add'));assert.equal(saves,0);assert.deepEqual(collectDepotMaintainParams().targets,[]);
+        await editInventoryTargets(button('confirm'));assert.equal(saves,0);assert.match(error.textContent,/材料/);
+        draft.fields.item_id.value='30011';draft.fields.stage.value='1-7';
+        await editInventoryTargets(button('confirm'));assert.equal(saves,1);
+        await editInventoryTargets(button('add'));draft.fields.item_id.value='30011';draft.fields.stage.value='1-7';
+        await editInventoryTargets(button('confirm'));assert.equal(saves,1);assert.match(error.textContent,/重复/);
+        await editInventoryTargets(button('cancel'));assert.equal(saves,1);assert.equal(draft,null);
+        draft=makeRow({item_id:'30012',stone:5,use_stone:true});await editInventoryTargets(button('confirm'));
+        await editInventoryTargets(button('up','1'));assert.equal(task.params.targets[0].stone,5);
+        await editInventoryTargets(button('down','0'));assert.equal(task.params.targets[0].stone,0);
+        for(const index of ['-1','2','0.1','']) await editInventoryTargets(button('remove',index));
+        lock=true;await editInventoryTargets(button('remove','0'));assert.equal(saves,4);
+        lock=false;await editInventoryTargets(button('remove','0'));assert.equal(saves,5);
+        assert.deepEqual(task.params.targets.map(t=>t.item_id),['30012']);
+        ''')
+
+    def test_preview_read_only_scoped_and_rejects_stale_response(self):
+        self.run_js(r'''
+        rows=[makeRow()];collectTaskForm();const original=JSON.stringify(task.params);
+        profileSession.pending=true;await preview();assert.equal(calls.length,0);
+        profileSession.pending=false;
+        const pending=preview();complete(reply);await pending;
+        assert.deepEqual(calls,[['/api/profiles/test/inventory-preview','POST',{task_id:'stock'}]]);
+        assert.match(output.textContent,/预计顺序：#1/);assert.match(output.textContent,/缺 9/);
+        for(const change of [()=>version='edited',()=>profileSession.tag='new',()=>selected={},()=>lock=true,
+          ()=>profileEditVersion++,()=>task.params.targets[0].quantity++,()=>profileSession={...profileSession}]) {
+          const wait=preview();change();complete(reply);await wait;assert.doesNotMatch(output.textContent,/缺 9/);
+          version='original';profileSession.tag='etag';selected=task;lock=false;profileEditVersion=1;task.params=JSON.parse(original);
+        }
+        assert.equal(calls.length,8);assert.equal(saves,0);
+        const unknown={...reply, trusted:false,rows:[{...reply.rows[0],current:null,raw:null,status:'unknown',priority:null,deficit:null}]};
+        assert.match(inventorySummary(unknown,task.params.targets),/不按 0 计算/);
+        assert.throws(()=>inventorySummary({...reply,trusted:false},task.params.targets));
+        assert.throws(()=>inventorySummary(reply,[{...task.params.targets[0],quantity:4}]));
+        ''')

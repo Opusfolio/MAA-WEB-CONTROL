@@ -2,7 +2,8 @@
 let lastTaskForm = null;
 function taskFormValues() {
   const controls = $("taskEditor")?.querySelectorAll?.("input,select,textarea");
-  return controls ? JSON.stringify(Array.from(controls).filter(c => c.id !== "fightStageDraft" && !c.hasAttribute?.("data-stock-total"))
+  return controls ? JSON.stringify(Array.from(controls).filter(c => c.id !== "fightStageDraft" && !c.hasAttribute?.("data-stock-total")
+    && !c.closest?.("[data-progress-draft], [data-inventory-draft]"))
     .map(c => [c.id, c.value, c.checked])) : null;
 }
 
@@ -72,6 +73,11 @@ function onTaskEditorChange(event) {
     renderEditor();
     return;
   }
+  if (selectedTask()?.type === "DepotMaintain" && handleInventoryDraft(event.target)) return;
+  if (selectedTask()?.type === "OperProgress" && event.target.closest?.("[data-progress-draft]")) {
+    refreshProgressionPreview();
+    return;
+  }
   if (event.target.id === "paramInfrastFileSelect" && typeof onInfrastFileSelect === "function") {
     onInfrastFileSelect(event.target);
   }
@@ -104,7 +110,7 @@ function onTaskEditorChange(event) {
     } catch (error) {
       // 严格校验失败时撤销本次输入，不能把无效/重复目标写入自动保存队列。
       if (fight && event.target.closest('[data-drop-row], #paramSeries, #paramTimes, [name="paramStagePlan"], [data-fight-stages]')) renderEditor();
-      if (["Recruit", "Infrast", "Mall", "Award", "Roguelike"].includes(selectedTask()?.type)) renderEditor();
+      if (["Recruit", "Infrast", "Mall", "Award", "Roguelike", "OperProgress", "DepotMaintain"].includes(selectedTask()?.type)) renderEditor();
       showError(error);
       return;
     }
@@ -122,6 +128,14 @@ function onTaskEditorChange(event) {
     }
     if (selectedTask()?.type === "Roguelike") {
       syncRoguelikeForm(selectedTask().params, event.target);
+      lastTaskForm = taskFormValues();
+    }
+    if (selectedTask()?.type === "OperProgress") {
+      refreshProgressionPreview();
+      lastTaskForm = taskFormValues();
+    }
+    if (selectedTask()?.type === "DepotMaintain") {
+      syncInventoryForm();
       lastTaskForm = taskFormValues();
     }
     if (selectedTask()?.type === "Infrast") {

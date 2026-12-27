@@ -13,15 +13,16 @@ from .award_policy import award_params
 from .fight_stages import fight_for_day, fight_limit, select_stage
 from .fight_targets import valid_item
 from .infrast_policy import infrast_params, infrast_weekdays
+from .inventory import normalize_inventory_params
 from .mall_policy import compile_mall, guard_credit_fights
 from .models import AppendCall, Profile, TaskDefinition
 from .options import (EXCLUDED_DROP_IDS, activity_medicine_days,
                       fight_series_max, operator_options, stage_availability)
+from .progression import compile_progression
 from .queue_rules import UNLIMITED_TASK_TIMES, game_day
 from .recruit_policy import recruit_params
 from .resource_paths import normalize_client_type, resolve_maa_root
 from .roguelike_policy import compile_roguelike
-from .inventory import CORE_UNLIMITED_TIMES
 
 
 SUPPORTED_TASK_TYPES = {
@@ -214,36 +215,20 @@ def _single_append_call(
             "enable": params.get("enable", True),
         }
     elif task.type == "OperProgress":
-        _map_oper_progress(params)
+        if params.get("enable") is False:
+            return None
+        try:
+            operators = operator_options(source_dir or resolve_maa_root(), normalize_client_type(client_type), strict=True)
+            params = compile_progression(params, operators)
+        except ValueError as exc:
+            raise TaskMappingError(str(exc)) from exc
     elif task.type == "DepotMaintain":
-        rows = params.get("targets", [])
-        if not isinstance(rows, list) or not rows or len(rows) > 100:
-            raise TaskMappingError("库存保持需要 1–100 项材料目标。")
-        targets = []
-        for row in rows:
-            if not isinstance(row, dict):
-                raise TaskMappingError("库存目标必须包含材料 ID、目标数量、关卡。")
-            item_id = str(row.get("item_id", "")).strip()
-            stage = _normalize_stage_str(str(row.get("stage", "")).strip())
-            target = row.get("quantity")
-            if not item_id or not stage or type(target) is not int or not 1 <= target <= 999999:
-                raise TaskMappingError("库存保持的材料/关卡不能为空，目标数量须为 1–999999 的整数。")
-            if not item_id.isdigit() or item_id in EXCLUDED_DROP_IDS:
-                raise TaskMappingError("该材料不能作为库存保持的作战掉落目标。")
-            target_row = {"item_id": item_id, "stage": stage, "quantity": target}
-            for key in ("medicine", "stone"):
-                amount = row.get(key, 0)
-                if type(amount) is not int or not 0 <= amount <= 999:
-                    raise TaskMappingError("药剂/源石数量须为 0–999。")
-                target_row[key] = amount
-                target_row[f"use_{key}"] = row.get(f"use_{key}") is True
-            targets.append(target_row)
-        max_times = params.get("max_times", CORE_UNLIMITED_TIMES)
-        if type(max_times) is not int or not 1 <= max_times <= CORE_UNLIMITED_TIMES:
-            raise TaskMappingError("库存保持场次上限必须为正整数。")
-        # 库存保持由 runner 执行；绝不直接传入 MaaCore。
-        flags = {key: params.get(key) is True for key in ("sort_by_progress", "only_first", "count_dual_chips", "use_auto_series", "use_medicine", "use_stone", "use_expiring_medicine", "skip_during_activity", "skip_during_resource_collection")}
-        params = {"targets": targets, "max_times": max_times, "update_depot": params.get("update_depot", True) is True, **flags}
+        if params.get("enable") is False:
+            return None
+        try:
+            params = normalize_inventory_params(params, normalize_stage=_normalize_stage_str)
+        except ValueError as exc:
+            raise TaskMappingError(str(exc)) from exc
     elif task.type == "Roguelike":
         client = normalize_client_type(client_type)
         try:
@@ -320,7 +305,7 @@ def profile_to_append_calls(
                 continue
             task = task.model_copy(deep=True)
             task.params = selected
-        if task.enabled and task.type in ("Fight", "Roguelike"):
+        if task.enabled and task.type in ("Fight", "Roguelike", "OperProgress"):
             call = _single_append_call(task, availability=calendar() if task.type == "Fight" else None, report_stage=report_stage,
                                        source_dir=source_dir, client_type=client, now=now)
             if call is not None:
@@ -469,33 +454,6 @@ def _require_int(value: Any, minimum: int, maximum: int, label: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or not minimum <= value <= maximum:
         raise TaskMappingError(f"{label} 必须是 {minimum}–{maximum} 的整数。")
     return value
-
-
-def _map_oper_progress(params: dict[str, Any]) -> None:
-    plans = params.get("plans", [])
-    if not isinstance(plans, list):
-        raise TaskMappingError("干员培养 plans 必须是列表。")
-    normalized = []
-    for index, plan in enumerate(plans, 1):
-        if not isinstance(plan, dict) or not isinstance(plan.get("name"), str) or not plan["name"].strip():
-            raise TaskMappingError(f"培养计划第 {index} 行缺少干员名。")
-        item: dict[str, Any] = {"name": plan["name"].strip()}
-        if plan.get("role"):
-            if plan["role"] not in {"Caster", "Medic", "Pioneer", "Sniper", "Special", "Support", "Tank", "Warrior"}:
-                raise TaskMappingError(f"培养计划第 {index} 行职业无效。")
-            item["role"] = plan["role"]
-        for key, low, high in (("elite", 1, 2), ("skill_level", 2, 7)):
-            if key in plan:
-                item[key] = _require_int(plan[key], low, high, key)
-        if "skill_mastery" in plan:
-            values = plan["skill_mastery"]
-            if not isinstance(values, list) or len(values) != 3:
-                raise TaskMappingError("技能专精目标必须包含三个技能的等级。")
-            item["skill_mastery"] = [_require_int(value, 0, 3, "技能专精") for value in values]
-        normalized.append(item)
-    enabled = params.get("enable", True)
-    params.clear()
-    params.update(plans=normalized, enable=enabled)
 
 
 def _map_reclamation(params: dict[str, Any]) -> None:

@@ -162,6 +162,16 @@ function mockApi(url, request) {
       activeReview = null;
       return {state:'Idle',review:null,start_token:'c'.repeat(32),appended_tasks:0,total_tasks:0};
     }
+    if (query === 'profiles/offline/inventory-preview') {
+      const headers = Object.fromEntries(Object.entries(request.headers).map(([key,v])=>[key.toLowerCase(),v]));
+      assert.equal(request.method, 'POST');
+      assert.equal(headers['if-match'],profileTag());
+      assert.ok(!headers['x-maa-start-token'] && !headers['x-maa-confirmation']);
+      assert.deepEqual(JSON.parse(request.postData),{task_id:'stock'});
+      return {trusted:true,scanned_at:'2026-12-23T01:01:01+00:00',paused:false,update_depot:true,rows:[
+        {index:0,item_id:'30012',stage:'1-7',quantity:30,current:null,raw:null,deficit:null,status:'unknown',priority:null,medicine:0,stone:0},
+        {index:1,item_id:'30011',stage:'1-7',quantity:40,current:31,raw:31,deficit:9,status:'run',priority:1,medicine:2,stone:0}]};
+    }
     if (query === 'profiles/offline/infrast-preview') {
       const headers = Object.fromEntries(Object.entries(request.headers).map(([key,v])=>[key.toLowerCase(),v]));
       assert.equal(request.method, 'POST');
@@ -970,9 +980,73 @@ async function exercise() {
   setValue(document.querySelector('#paramRoguelikeTheme'),'萨米');
   if (rg().mode!==0 || !rg().blackflow_fast_pass || rg().blackflow_start_rewards!==64) throw Error('Lost dormant blackflow settings');
   await inspect('rogue reset strategy');
+  const originalClients = UI_OPTIONS.by_client;
+  UI_OPTIONS.by_client = {Official:{operators:[{name:'阿米娅',role:'Caster',names:{en:'Amiya'}},
+    {name:'阿米娅',role:'Warrior',names:{en:'Amiya'}}]}};
+  state.profile.tasks.push({id:'grow',name:'干员培养',type:'OperProgress',enabled:false,params:{plans:[]}},
+    {id:'stock',name:'库存保持',type:'DepotMaintain',enabled:false,params:{targets:[]}});
+  renderTasks();
+  click('[data-task-select="8"]');
+  const grow = () => state.profile.tasks[8].params.plans;
+  const editPlan = (key,value) => setValue(document.querySelector(`[data-progress-draft] [data-plan-field="${key}"]`),value);
+  const progressButton = action => click(`[data-progress-action="${action}"]`);
+  progressButton('add');
+  const beforeGrow = profileEditVersion;
+  editPlan('name','amiya');
+  progressButton('pick');
+  editPlan('elite','2');
+  editPlan('skill_level','7');
+  setValue(document.querySelector('[data-progress-draft] [data-plan-mastery="1"]'),'3');
+  if (grow().length || profileEditVersion!==beforeGrow || !document.querySelector('[data-progress-status]').textContent.includes('制造站')) throw Error('Unsafe growth draft');
+  await inspect('growth draft');
+  progressButton('commit');
+  if (grow()[0]?.role!=='Caster' || grow()[0].skill_mastery[1]!==3) throw Error('Missing mastery or class');
+  progressButton('copy');
+  if (!document.querySelector('[data-progress-action="commit"]').disabled) throw Error('Duplicate progression allowed');
+  editPlan('role','Warrior');
+  progressButton('commit');
+  progressButton('down');
+  progressButton('edit');
+  editPlan('elite','1');
+  progressButton('cancel');
+  if (grow().length!==2 || grow()[0].role!=='Warrior' || grow()[0].elite!==2) throw Error('Reorder/cancel changed target');
+  await inspect('growth ordered');
+  click('[data-task-select="9"]');
+  const stockRows = () => state.profile.tasks[9].params.targets;
+  const editStock = (key,value) => setValue(document.querySelector(`[data-inventory-draft] [data-stock-field="${key}"]`),value);
+  const inventoryButton = action => click(`[data-inventory-action="${action}"]`);
+  click('#stockMedicine');
+  setValue(document.querySelector('#stockMaxTimes'),'8');
+  for (const [id,amount] of [['30011','40'],['30012','30']]) {
+    const beforeAdd = profileEditVersion;
+    inventoryButton('add');
+    editStock('item_id',id); editStock('quantity',amount); editStock('stage','1-7');
+    if (id==='30011') {
+      click('[data-inventory-draft] [data-stock-field="use_medicine"]');
+      editStock('medicine','2');
+      await inspect('inventory draft');
+    }
+    if (profileEditVersion!==beforeAdd) throw Error('Inventory draft wrote to profile');
+    inventoryButton('confirm');
+  }
+  inventoryButton('down');
+  if (stockRows()[0]?.item_id!=='30012' || stockRows()[1]?.medicine!==2) throw Error('Inventory target order');
+  inventoryButton('add'); editStock('item_id','30013'); inventoryButton('cancel');
+  await flushProfileSave();
+  const stockVersion = profileEditVersion;
+  inventoryButton('preview');
+  const inventoryResult = () => document.querySelector('[data-inventory-result]').textContent;
+  await until(()=>inventoryResult().includes('缺 9'));
+  if (!inventoryResult().includes('不按 0') || !inventoryResult().includes('预计顺序：#2') || profileEditVersion!==stockVersion) throw Error('Invalid inventory projection');
+  await inspect('inventory saved preview');
+  inventoryButton('remove');
+  if (stockRows().length!==1 || inventoryResult()) throw Error('Stale inventory result after deletion');
+  click('[data-task-select="6"]');
+  UI_OPTIONS.by_client = originalClients;
   cancelProfileTimers();
   if (profileSession.pending) await profileSession.pending;
   state.profile=JSON.parse(beforeSwitch);
+  renderTasks();
   renderEditor();
   await flushProfileSave();
   for (const log of state.logs) if (log.level === 'error') issues.push(log.message);

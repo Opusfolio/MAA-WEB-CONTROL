@@ -28,24 +28,35 @@ class StockReading:
     scanned: str
 
 
-def read_stock(inventory: dict, key: str) -> StockReading | None:
-    # Zero is a reading. Absence (including in a completed scan) isn't one.
-    if not valid_item(key) or not isinstance(inventory, dict) or inventory.get("trusted") is not True:
-        return None
+def read_inventory(inventory: dict) -> tuple[dict[str, int] | None, str | None]:
+    """Verified quantities, including non-droppable products needed for chip conversion."""
+    if not isinstance(inventory, dict) or inventory.get("trusted") is not True:
+        return None, None
     unbased = inventory.get("unscanned_items", [])
-    if not isinstance(unbased, list) or key in unbased or inventory.get("uncertain_drops"):
-        return None
+    if (not isinstance(unbased, list) or not all(isinstance(v, str) for v in unbased)
+            or inventory.get("uncertain_drops") or inventory.get("pending_batch")):
+        return None, None
     items, scanned = inventory.get("items"), inventory.get("updated_at")
-    count = items.get(key) if isinstance(items, dict) else None
-    if type(count) is not int or not 0 <= count <= 2_147_483_647 or not isinstance(scanned, str):
-        return None
+    if not isinstance(items, dict) or not items or not isinstance(scanned, str):
+        return None, None
     try:
         when = datetime.fromisoformat(scanned)
     except ValueError:
-        return None
+        return None, None
     if when.tzinfo is None:
+        return None, None
+    unknown = set(unbased)
+    counts = {k: n for k, n in items.items() if isinstance(k, str) and k not in unknown
+              and type(n) is int and 0 <= n <= 2_147_483_647}
+    return (counts, when.isoformat()) if counts else (None, None)
+
+
+def read_stock(inventory: dict, key: str) -> StockReading | None:
+    # Zero is a reading. Absence (including in a completed scan) isn't one.
+    if not valid_item(key):
         return None
-    return StockReading(count, when.isoformat())
+    counts, scanned = read_inventory(inventory)
+    return StockReading(counts[key], scanned) if counts and key in counts else None
 
 
 @dataclass(frozen=True)
@@ -141,6 +152,12 @@ class FightReceipts:
         if core_id in self._pending:
             self._failed = True
         self._pending[core_id] = _FightProgress()
+
+    def rescan(self, remaining: set[int]) -> None:
+        # A new, completed Depot supersedes all prior uncertain increments, but
+        # cannot certify any Fight still queued behind that scan.
+        self._failed = False
+        self._pending = {key: value for key, value in self._pending.items() if key in remaining}
 
     def observe(self, core_id: int, message: int, outer: dict, detail: dict) -> None:
         progress = self._pending.get(core_id)

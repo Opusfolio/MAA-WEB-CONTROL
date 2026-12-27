@@ -33,6 +33,7 @@ recruit_policy recruit_form_ui recruit_receipts recruit_recognition recruit_revi
 infrast_policy infrast_form_ui infrast_rooms infrast_dispatch
 mall_policy mall_form_ui award_policy award_form_ui routine_receipts
 roguelike_policy roguelike_form_ui
+inventory_policy inventory_form_ui progression_policy progression_form_ui
 """.split()
 
 

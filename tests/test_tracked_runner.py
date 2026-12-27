@@ -10,6 +10,7 @@ from app.execution_ledger import ExecutionLedger
 from app.manual_queue import prepare_manual
 from app.manual_review import ManualPlanChanged, ManualReview
 from app.models import AppendCall, EventRecord, Profile, TaskDefinition
+from app.run_safety import ConfirmationRequired, check_scheduled_profile
 from app.runner import MaaRunnerService
 
 
@@ -241,6 +242,7 @@ class TrackedRunnerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.adapter.batches, [['Fight']])
 
     async def test_inventory_uses_real_deficits_and_independent_budgets_even_if_first_incomplete(self):
+        self.adapter.fight_drops = 1  # complete evidence, but far below either target
         status = await self.run_profile([self.inventory_task(use_medicine=True, use_stone=False, use_auto_series=True, use_expiring_medicine=True)])
         self.assertEqual(status.state, "Completed")
         self.assertEqual([call.type for call in self.adapter.calls], ["Depot", "Fight", "Fight"])
@@ -253,8 +255,98 @@ class TrackedRunnerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first.params["times"], 2147483647)
 
     async def test_only_first_stops_after_first_dispatch(self):
+        self.adapter.fight_drops = 1
         await self.run_profile([self.inventory_task(only_first=True)])
         self.assertEqual([call.type for call in self.adapter.calls], ["Depot", "Fight"])
+
+    async def test_missing_material_is_skipped_and_prior_settlement_reduces_next_gap(self):
+        self.adapter.fight_drops = 2
+        original = self.adapter.emit
+
+        def bonus(message, key, **data):
+            if key == 2 and data.get("what") == "StageDrops":
+                data["details"]["drops"].append({"itemId":"30012", "quantity":3})
+                data["details"]["stats"].append({"itemId":"30012", "addQuantity":3})
+            original(message, key, **data)
+        self.adapter.emit = bonus
+        task = self.inventory_task(max_times=4)
+        task.params["targets"].insert(0, dict(item_id="30013", stage="1-7", quantity=50))
+        status = await self.run_profile([task])
+        self.assertEqual(status.state, "Completed")
+        self.assertEqual([(c.task_id,c.params["drops"]) for c in self.adapter.calls[1:]],
+                         [("stock:fight-1", {"30011":8}), ("stock:fight-2", {"30012":4})])
+        self.assertEqual(self.adapter.calls[-1].params["times"],4)
+
+    async def test_other_material_first_and_incomplete_receipt_stops_remaining_targets(self):
+        status = await self.run_profile([self.inventory_task(sort_by_progress=True)])
+        self.assertEqual(status.state, "Failed")
+        self.assertEqual([c.task_id for c in self.adapter.calls], ["stock:depot", "stock:fight-1"])
+        self.assertIsNone(self.ledger.stock_reading(Profile(name="daily"), "30011"))
+
+    async def test_fresh_scan_required_even_when_old_scan_and_adapter_claim_success(self):
+        first = TaskDefinition(id="first", type="UserDataUpdate", params={"update_oper_box":False})
+        self.assertEqual((await self.run_profile([first])).state, "Completed")
+        self.assertIsNotNone(self.ledger.stock_reading(Profile(name="daily"), "30011"))
+        self.adapter.emit = lambda *args, **kwargs: None
+        status = await self.run_profile([self.inventory_task()])
+        self.assertEqual(status.state, "Failed")
+        self.assertEqual([c.type for c in self.adapter.calls], ["Depot", "Depot"])
+        self.assertIsNone(self.ledger.stock_reading(Profile(name="daily"), "30011"))
+
+    async def test_progression_preview_and_challenge_bind_full_plan_without_exposing_names(self):
+        task = TaskDefinition(id="growth", type="OperProgress", params={"plans":[
+            {"name":"private-name", "elite":2, "skill_level":7, "skill_mastery":[1,0,2]}]})
+        profile = Profile(name="daily", tasks=[task])
+        preview = self.runner.preview(profile)
+        self.assertNotIn("private-name", str(preview))
+        self.assertTrue(preview["budget"]["unknown"])
+        for fragment in ("精二 1", "专精 2 槽", "制造站", "采购凭证", "龙门币", "重新识别"):
+            self.assertIn(fragment, str(preview))
+        with self.assertRaisesRegex(ValueError, "精二"):
+            check_scheduled_profile(profile)
+        with self.assertRaisesRegex(ValueError, "手动确认"):
+            await self.runner.run(profile)
+        with self.assertRaises(ConfirmationRequired) as ask:
+            await self.runner.run(profile, confirmation="")
+        profile.tasks[0].params["plans"][0]["skill_level"] = 6
+        with self.assertRaises(ConfirmationRequired) as changed:
+            await self.runner.run(profile, confirmation=ask.exception.token)
+        self.assertFalse(self.adapter.is_connected)
+        await self.runner.run(profile, confirmation=changed.exception.token)
+        self.assertEqual((await self.runner.wait_for_completion()).state,"Completed")
+        with self.assertRaises(ConfirmationRequired):
+            await self.runner.run(profile, confirmation=changed.exception.token)
+        self.assertEqual(len(self.adapter.calls), 1)
+        for kind in ("OperProgress", "DepotMaintain"):
+            with self.assertRaisesRegex(ValueError, "配置队列"):
+                await self.runner.run_external(profile, AppendCall(type=kind, params={}, task_id="unvalidated"))
+        with self.assertRaisesRegex(ValueError, "源石"):
+            check_scheduled_profile(Profile(name="daily", tasks=[self.inventory_task(use_stone=True)]))
+
+    async def test_progression_catalog_and_disabled_plan_never_connect(self):
+        profile = Profile(name="daily", tasks=[TaskDefinition(id="growth", type="OperProgress", params={
+            "plans":[{"name":"甲", "elite":1, "role":"Medic"}]})])
+        with patch("app.mapper.operator_options", return_value=[{"name":"甲", "role":"Caster"}]) as options:
+            with self.assertRaisesRegex(ValueError, "职业"):
+                await self.runner.run(profile)
+            self.assertTrue(options.call_args.kwargs["strict"])
+        self.runner._execute_post_action = AsyncMock()
+        for kind in ("OperProgress", "DepotMaintain"):
+            off = TaskDefinition(id="off", type=kind, params={"enable":False})
+            self.assertEqual((await self.run_profile([off])).state,"Stopped")
+        self.assertFalse(self.adapter.is_connected)
+        self.runner._execute_post_action.assert_not_awaited()
+
+    async def test_inventory_cannot_reuse_pre_growth_stock_but_new_scan_supersedes_it(self):
+        first = TaskDefinition(id="first", type="UserDataUpdate", params={"update_oper_box":False})
+        grow = TaskDefinition(id="grow", type="OperProgress", params={"plans":[{"name":"甲", "elite":1}]})
+        self.adapter.fight_drops = 2
+        status = await self.run_profile([first, grow, self.inventory_task(update_depot=False)])
+        self.assertEqual(status.state,"Failed")
+        self.assertEqual([c.type for c in self.adapter.calls], ["Depot", "OperProgress"])
+        status = await self.run_profile([self.inventory_task(only_first=True)])
+        self.assertEqual(status.state,"Completed")
+        self.assertEqual([c.type for c in self.adapter.calls[2:]], ["Depot", "Fight"])
 
     async def test_failed_or_missing_depot_never_dispatches_fight(self):
         for failed, missing in ((True, False), (False, True)):

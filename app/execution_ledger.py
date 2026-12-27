@@ -12,9 +12,10 @@ from uuid import uuid4
 
 from .batch_receipts import BatchReceipts
 from .events import EventBus
-from .fight_targets import FightReceipts, StockReading, read_stock
+from .fight_targets import FightReceipts, StockReading, read_inventory, read_stock
 from .infrast_plans import InfrastPlan, native_schedule
 from .mall_policy import daily_for, has_daily_limit
+from .progression import progress_action
 from .queue_rules import game_day, mall_params, selected_plan, userdata_due
 from .recruit_receipts import RecruitReceipts, daily_recruit, read_receipts
 from .recruit_recognition import RecognitionResult
@@ -29,6 +30,12 @@ if TYPE_CHECKING:
 
 
 MAX_REPORT_SESSIONS = 1000
+
+
+def _may_consume_stock(call: AppendCall) -> bool:
+    return call.type == "OperProgress" or (call.type == "Custom" and any(
+        "materialsynthesis" in str(name).casefold() for name in call.params.get("task_names", [])
+    ))
 
 
 def profile_identity(profile: Profile) -> str:
@@ -72,6 +79,8 @@ class ExecutionLedger:
         self._started: set[int] = set()
         self._succeeded: dict[str, bool] = {}
         self._complete_depots: set[int] = set()
+        self._stock_steps: set[int] = set()
+        self._stock_bound = False
         self._depot_pending: dict[int, dict[str, int]] = {}
         self._prepared_plans: dict[str, tuple[str, InfrastPlan]] = {}
         self._rotations: dict[int, InfrastPlan] = {}
@@ -97,6 +106,8 @@ class ExecutionLedger:
         self._started.clear()
         self._succeeded.clear()
         self._complete_depots.clear()
+        self._stock_steps.clear()
+        self._stock_bound = False
         self._depot_pending.clear()
         self._discard_shifts()
         self._batch = BatchReceipts()
@@ -145,6 +156,9 @@ class ExecutionLedger:
         self._bindings[core_id] = call.model_copy(deep=True)
         if call.type != "StartUp" or self._switch_task is None:
             self._batch.bind(core_id, call.params.get("enable", True) is not False)
+        if (call.params.get("enable", True) is not False
+                and (call.type in ("Depot", "Fight") or _may_consume_stock(call))):
+            self._stock_bound = True
         if call.type == "Fight" and call.params.get("enable", True) is not False:
             self._fight_receipts.expect(core_id)
         self._started.discard(core_id)
@@ -163,7 +177,24 @@ class ExecutionLedger:
 
     def dispatch_batch(self, *, tags: set[str] | None = None) -> None:
         """Release only the newly bound queue immediately before native start."""
-        self._batch.dispatch()
+        ids = self._batch.dispatch()
+        self._stock_steps = {key for key in ids if self._bindings[key].type in ("Depot", "Fight")
+                             or _may_consume_stock(self._bindings[key])}
+        if self._stock_bound and not self._stock_steps:
+            raise RuntimeError("库存相关任务编号无效或重复，未派发本批任务。")
+        self._stock_bound = False
+        if self._stock_steps and self.account_verified and self.available:
+            # Persist the fence *before* start. A crash, loss of the first callback
+            # or an incomplete terminal must never leave a usable old stock reading.
+            inventory = self._state().get("inventory")
+            if isinstance(inventory, dict) and inventory.get("trusted") is True:
+                if inventory.get("pending_batch"):
+                    inventory["uncertain_drops"] = True
+                inventory["pending_batch"] = True
+                try:
+                    self._save()
+                except (OSError, ValueError, TypeError, RecursionError) as exc:
+                    raise RuntimeError("无法保存库存保护标记，未启动本批任务。") from exc
         self._recruits = RecruitReceipts(tags)
 
     def dispatch_recognition(self, core_id: int) -> None:
@@ -227,6 +258,12 @@ class ExecutionLedger:
             return read_stock(record.get("inventory"), item_id)
         return None
 
+    def confirmed_inventory(self, profile: Profile) -> tuple[dict[str, int] | None, str | None]:
+        record = self._data["profiles"].get(profile_identity(profile))
+        if self.available and not self._error and isinstance(record, dict):
+            return read_inventory(record.get("inventory"))
+        return None, None
+
     def dispatched_stock(self, item_id: str) -> StockReading | None:
         self.check()
         if self._profile is not None and self.account_verified:
@@ -238,17 +275,19 @@ class ExecutionLedger:
         return self._fight_receipts.confirmed
 
     def stock(self, item_id: str) -> int:
-        self.check()
-        if not self.account_verified:
-            raise RuntimeError("本次未确认账号唤醒链，请将唤醒与库存保持放入同一队列。")
-        inventory = self._state().get("inventory", {})
-        if not inventory.get("trusted"):
-            raise RuntimeError("没有成功识别的可信完整仓库，已停止库存保持。")
-        return int(inventory.get("items", {}).get(item_id, 0))
+        items = self.inventory()
+        if item_id not in items:
+            raise RuntimeError("没有该材料的可信读数，请先重新识别仓库。")
+        return items[item_id]
 
     def inventory(self) -> dict[str, int]:
-        self.stock("")
-        return dict(self._state()["inventory"]["items"])
+        self.check()
+        if not self.account_verified or not self._profile:
+            raise RuntimeError("本次未确认账号唤醒链，请将唤醒与库存保持放入同一队列。")
+        items, _ = self.confirmed_inventory(self._profile)
+        if items is None:
+            raise RuntimeError("没有成功识别的可信完整仓库，已停止库存保持。")
+        return items
 
     def check(self) -> None:
         if self._error:
@@ -429,7 +468,8 @@ class ExecutionLedger:
                 and self._recognition.key == "operbox" and self._pending_rosters
                 and (self._tools_root is None or self._recognition.finish(True))):
             self._prior_roster = self._recognition, self._pending_rosters.copy()
-        if call.type in ("Infrast", "Mall", "Award") and (not admitted or not self.account_verified):
+        if ((call.type in ("Infrast", "Mall", "Award", "Depot", "Fight") or _may_consume_stock(call))
+                and (not admitted or not self.account_verified)):
             return
         if call.type == "OperBox":
             # UserDataUpdate expands to independent Depot and OperBox chains. The
@@ -442,7 +482,7 @@ class ExecutionLedger:
             self._recognition.observe(message, outer)
         detail = outer.get("details", {})
         if not isinstance(detail, dict):
-            if call.type in ("Recruit", "OperBox", "Mall", "Award"):
+            if call.type in ("Recruit", "OperBox", "Mall", "Award", "OperProgress"):
                 return  # Invalid optional evidence must not invalidate unrelated inventory.
             raise ValueError("核心回调 details 必须为对象")
         recruit = call.type == "Recruit" and daily_recruit(call.task_id, call.params)
@@ -474,14 +514,17 @@ class ExecutionLedger:
                 items = detail.get("data")
                 if isinstance(items, str):
                     items = json.loads(items)
-                if not isinstance(items, dict) or not items or any(type(v) is not int or v < 0 for v in items.values()):
+                if (core_id in self._depot_pending or not isinstance(items, dict) or not items
+                        or any(not isinstance(k, str) or not k or type(v) is not int or not 0 <= v <= 2147483647
+                               for k, v in items.items())):
                     raise ValueError("仓库识别缺少完整物品映射或数量不是非负整数")
                 self._depot_pending[core_id] = dict(items)
-            elif message == 10002 and core_id in self._depot_pending:
+            elif message == 10002 and core_id in self._depot_pending and not self._error:
                 items = self._depot_pending.pop(core_id)
                 self._complete_depots.add(core_id)
-                state["inventory"] = {"trusted": self.account_verified, "items": items if self.account_verified else {},
-                                      "updated_at": self._now().isoformat() if self.account_verified else None}
+                self._fight_receipts.rescan(self._stock_steps)
+                state["inventory"] = {"trusted": True, "items": items, "updated_at": self._now().isoformat(),
+                                      "pending_batch": True}
                 if self.account_verified and self._tools_root is not None and not self._error:
                     identity = profile_identity(self._profile)
                     try:
@@ -508,7 +551,14 @@ class ExecutionLedger:
             update = self._routines.observe(call.type, call.params, message, outer, detail, now, day, state)
             if update:
                 self._save_routine(state, update)
+        if _may_consume_stock(call) and message == 10001 and state.get("inventory"):
+            # Even a failed promotion can consume EXP, LMD or crafting materials.
+            state["inventory"]["trusted"] = False
+            changed = True
         if call.type == "OperProgress" and message == 20003 and what == "OperProgressDetail":
+            detail = progress_action(detail, call.params.get("plans", []))
+            if not detail:
+                return
             progress = state.setdefault("progress", {})
             name = str(detail.get("name", ""))
             key = f"{detail.get('role', '')}:{name}"
@@ -527,12 +577,13 @@ class ExecutionLedger:
             if self._fight_receipts.failed and inventory and not inventory.get("uncertain_drops"):
                 inventory["uncertain_drops"] = True
                 changed = True
-            if outer.get("taskchain", "Fight") != "Fight":
-                if changed:
-                    self._save()
-                return
             changed = self._consume_fight(core_id, message, outer, detail) or changed
         if message in (10000, 10002, 10004):
+            if core_id in self._stock_steps:
+                self._stock_steps.remove(core_id)
+                inventory = state.get("inventory")
+                if not self._stock_steps and inventory and inventory.pop("pending_batch", None):
+                    changed = True
             plan = self._rotations.pop(core_id, None)
             if plan and message == 10002 and self.account_verified and call.params.get("enable", True):
                 self._completed_shifts[call.task_id] = plan
@@ -624,15 +675,14 @@ class ExecutionLedger:
                 old = session["drops"].setdefault(item_id, {"name": drop.get("itemName", item_id), "quantity": 0})
                 old["quantity"] += count
         inventory = state.get("inventory", {})
-        if inventory.get("trusted") and self.account_verified:
+        if inventory.get("trusted") and self.account_verified and not self._fight_receipts.failed:
             for stat in detail.get("stats", []):
                 if not isinstance(stat, dict):
                     raise ValueError("掉落统计格式无效")
                 item_id = str(stat.get("itemId", ""))
                 if item_id:
                     items = inventory["items"]
-                    # Keep historical totals for reports/DepotMaintain, but a
-                    # delta alone does not establish the pre-fight stock.
+                    # A delta alone does not establish the pre-fight stock.
                     if item_id not in items:
                         inventory.setdefault("unscanned_items", []).append(item_id)
                     items[item_id] = items.get(item_id, 0) + max(0, int(stat.get("addQuantity", 0)))

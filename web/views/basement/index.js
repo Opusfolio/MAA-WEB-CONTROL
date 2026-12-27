@@ -35,7 +35,12 @@ function wireBasementView() {
   addListener("#newProfileButton", "click", () => runFeatureAction("basement", "createProfile")?.catch(showError));
   addListener(".afterRun", "change", onPostActionChange);
   addListener("#taskEditor", "change", onTaskEditorChange);
-  addListener("#taskEditor", "input", event => resetFightStock(event.target));
+  addListener("#taskEditor", "input", event => {
+    resetFightStock(event.target);
+    if (isProfileEditingLocked()) return;
+    if (selectedTask()?.type === "OperProgress") refreshProgressionPreview();
+    if (selectedTask()?.type === "DepotMaintain" && !handleInventoryDraft(event.target)) syncInventoryForm();
+  });
   addListener("#taskEditor", "click", onTaskEditorClick);
   basementWired = true;
 }

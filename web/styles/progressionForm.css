@@ -1,0 +1,55 @@
+.wideForm.progressionForm {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.progressionForm .formNote { margin: 0; }
+.progressionForm small { color: var(--muted); font-size: var(--fs); }
+.progressionForm [data-progress-draft-host]:empty { display: none; }
+.progressionForm [data-progression-preview] {
+  padding: 8px 10px;
+  border-left: 3px solid var(--info-fg);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+.progressionForm ol { margin: 4px 0 0; padding-left: 2em; }
+.progressionForm li + li { margin-top: 4px; }
+.progressionForm .progressionError { color: var(--danger-fg); }
+.progressionForm .progressionRisk { margin-top: 6px; color: var(--warning-fg); }
+.progressionForm code { display: block; white-space: pre-wrap; }
+
+.progressionForm fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 8px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.progressionForm legend { padding-right: 8px; color: var(--info-fg); font-weight: 600; }
+.progressionForm [data-progress-draft] {
+  padding: 10px;
+  border: 1px solid var(--info-fg);
+  border-radius: var(--radius);
+}
+.progressionFields, .progressionSkills {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+  gap: 8px;
+}
+.progressionSkills { grid-template-columns: repeat(auto-fit, minmax(min(100%, 96px), 1fr)); }
+.progressionForm label { display: grid; min-width: 0; gap: 4px; }
+.wideForm.progressionForm :is(input[type="text"], select) { min-width: 0; width: 100%; }
+.progressionActions { display: flex; gap: 6px; flex-wrap: wrap; }
+.progressionActions button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.progressionActions [data-progress-action="remove"] { margin-left: auto; }
+@media (max-width: 640px) {
+  .progressionForm .progressionActions button { min-width: 44px; min-height: 44px; }
+}

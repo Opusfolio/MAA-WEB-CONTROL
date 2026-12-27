@@ -21,10 +21,11 @@ class BatchReceipts:
         if enabled:
             self._queue.append(core_id)
 
-    def dispatch(self) -> None:
+    def dispatch(self) -> tuple[int, ...]:
         if self._invalid:
             self._queue.clear()
         self._dispatched = True
+        return tuple(self._queue)
 
     def admit(self, core_id: int, message: int, chain_matches: bool) -> bool:
         if (not self._dispatched or not self._queue or self._queue[0] != core_id or not chain_matches

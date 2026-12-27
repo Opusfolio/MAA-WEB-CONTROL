@@ -1,0 +1,125 @@
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not available")
+class ProgressionFormTest(unittest.TestCase):
+    def run_js(self, body):
+        script = r"""
+        const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
+        for (const file of ['web/tasks/index.js','web/tasks/progression.js'])
+          vm.runInThisContext(fs.readFileSync(file,'utf8'),{filename:file});
+        const operators = [{name:'甲',role:'Caster',names:{en:'Alpha'}}, {name:'甲',role:'Warrior'}, {name:'乙',role:'Medic'}];
+        global.activeClientOptions = () => ({operators});
+        global.escapeHtml = escapeHtmlFallback;
+        const original = {name:'甲',role:'Caster',elite:2,skill_mastery:[0,3,0]};
+        const task = {type:'OperProgress',params:{plans:[original]}};
+        let rows = [], draft = null, saves = 0, locked = false, confirmed = true;
+        const preview = {};
+        function controls(plan) {
+          const fields = {};
+          for (const k of ['name','role','elite','skill_level']) fields[`[data-plan-field="${k}"]`] = {value:String(plan[k] ?? ''),focus(){}};
+          for (const i of [0,1,2]) fields[`[data-plan-mastery="${i}"]`] = {value:String(plan.skill_mastery?.[i] ?? 0)};
+          fields['[data-progress-status]'] = {classList:{toggle(){}}};
+          fields['[data-progress-action="commit"]'] = {};
+          fields['[data-progress-matches]'] = {};
+          return {querySelector:key=>fields[key],dataset:{progressDraft:'-1'}};
+        }
+        const host = {
+          set innerHTML(markup){
+            if (!markup) { draft=null; return; }
+            // Simulate the submitted values of the actual controls rendered in the draft.
+            draft=controls({});
+            draft.dataset.progressDraft=markup.match(/data-progress-draft="(-?\d+)"/)[1];
+            draft.querySelector('[data-plan-field="name"]').value=markup.match(/data-plan-field="name"[^>]*value="([^"]*)"/)[1];
+            for (const [,key,options] of markup.matchAll(/<select (data-plan-[a-z]+="[^"]+")>(.*?)<\/select>/g))
+              draft.querySelector(`[${key}]`).value=options.match(/value="([^"]*)" selected/)[1];
+          },
+          querySelector:key=>key==='[data-progress-draft]' ? draft : draft.querySelector(key)
+        };
+        const document = {
+          querySelectorAll:()=>rows,
+          querySelector:key=>({'[data-progression-preview]':preview,'[data-progress-draft]':draft,'[data-progress-draft-host]':host})[key]
+        };
+        const window={confirm:()=>confirmed};
+        const selectedTask=()=>task, isProfileEditingLocked=()=>locked;
+        const collectTaskForm=()=>{task.params=collectOperProgressParams();};
+        const renderEditor=()=>{draft=null;rows=task.params.plans.map(controls);};
+        const renderTasks=()=>{}, scheduleSave=()=>saves++, showError=e=>{throw e;};
+        const click=(action,index=-1)=>editProgressPlans({dataset:{progressAction:action,planIndex:String(index)}});
+        renderEditor();
+        """
+        result = subprocess.run(["node", "-e", script + body], cwd=Path(__file__).resolve().parents[1],
+                                capture_output=True, text=True, encoding="utf-8", timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_render_search_preview_and_semantic_errors(self):
+        self.run_js(r"""
+        const markup = renderOperProgressGeneral(task.params,escapeHtml);
+        for(const text of ['精英化 2 → 技能 2 专精 3','专精需要精二','自动合成','训练室占用','作战记录','制造站','凭证购买芯片助剂','data-oper-plan="0"','<option value="0" selected>不指定</option>'])
+          assert.ok(markup.includes(text), text);
+        assert.equal(progressionMatches(operators,'ALPH')[0].name,'甲');
+        assert.equal(progressionMatches(operators,'近卫')[0].role,'Warrior');
+        assert.match(progressionError({name:'甲',elite:1},[],operators),/同名/);
+        assert.match(progressionError({name:'乙',elite:1,role:'Warrior'},[],operators),/不匹配/);
+        assert.match(progressionError({name:'乙',skill_mastery:[0,0,0]},[],operators),/全零/);
+        assert.equal(progressionError({name:'未知',skill_level:7},[],[]),'');
+        rows[0].querySelector('[data-plan-field="skill_level"]').value='7';
+        refreshProgressionPreview();
+        assert.match(preview.innerHTML,/技能等级 7 → 技能 2 专精 3/);
+        assert.equal(original.skill_level,undefined);
+        assert.equal(collectOperProgressParams().plans[0].skill_level,7);
+        """)
+
+    def test_malformed_old_values_and_unknown_fields_survive_other_edits(self):
+        self.run_js(r"""
+        const raw={plans:[{name:'旧',elite:'2'},null,{name:'<img src=x>',skill_mastery:[1,2]},
+          {name:'乙',skill_level:4},{name:'甲',role:'Caster',elite:1,skill_mastery:[0,0,0]}],enable:false,'<b>':2};
+        const before=JSON.stringify(raw);
+        const html=renderOperProgressGeneral(raw,escapeHtml);
+        assert.ok(!html.includes('<img') && !html.includes('<b>'));
+        assert.match(html,/已保留原值/);
+        assert.match(html,/不支持的旧字段/);
+        rows=raw.plans.map(p=>controls(p||{}));
+        assert.deepEqual(collectOperProgressParams(raw),raw);
+        rows[3].querySelector('[data-plan-field="elite"]').value='1';
+        const changed=collectOperProgressParams(raw);
+        assert.deepEqual(changed.plans[3],{name:'乙',elite:1,skill_level:4});
+        assert.deepEqual(changed.plans[4].skill_mastery,[0,0,0]);
+        assert.equal(JSON.stringify(raw),before);
+        assert.deepEqual(collectOperProgressParams({plans:null}),{plans:null});
+        assert.match(renderOperProgressGeneral({plans:null},escapeHtml),/不是列表/);
+        rows[3].querySelector('[data-plan-field="name"]').value='甲';
+        assert.throws(()=>collectOperProgressParams(raw),/重复/);
+        """)
+
+    def test_drafts_duplicate_checks_reorder_removal_and_lock(self):
+        self.run_js(r"""
+        click('copy',0);
+        assert.ok(draft.querySelector('[data-progress-action="commit"]').disabled);
+        assert.throws(()=>click('commit'),/重复/);
+        assert.equal(saves,0);
+        click('pick',2);
+        assert.equal(draft.querySelector('[data-plan-field="role"]').value,'Medic');
+        click('commit');
+        assert.deepEqual(task.params.plans[1],{...original,name:'乙',role:'Medic'});
+        assert.notEqual(task.params.plans[1].skill_mastery,original.skill_mastery);
+        click('up',1); assert.equal(task.params.plans[0].name,'乙');
+        click('down',0); assert.equal(task.params.plans[0].name,'甲');
+        click('edit',1); click('pick',1); click('commit');
+        assert.equal(task.params.plans[1].role,'Warrior');
+        click('add'); click('pick',2);
+        assert.throws(()=>click('commit'),/至少指定/);
+        draft.querySelector('[data-plan-mastery="0"]').value='2';
+        click('commit');
+        assert.deepEqual(task.params.plans[2],{name:'乙',role:'Medic',skill_mastery:[2,0,0]});
+        click('add'); click('cancel'); assert.equal(saves,5);
+        confirmed=false; click('clear'); click('remove',0);
+        confirmed=true; locked=true; click('clear'); click('down',0);
+        locked=false; click('remove',-1); click('up',0); click('down',2);
+        assert.equal(saves,5);
+        click('remove',1); assert.equal(task.params.plans.length,2);
+        click('clear'); assert.deepEqual(task.params.plans,[]); assert.equal(saves,7);
+        """)

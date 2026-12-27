@@ -14,7 +14,7 @@ from .events import EventBus
 from .execution_ledger import ExecutionLedger, profile_identity
 from .fight_targets import StockGoal, bind_stock_goals
 from .host_commands import arbitrary_shell_allowed, spawn_command, validate_command
-from .inventory import inventory_context, stock_with_dual_chips
+from .inventory import inventory_context, inventory_paused, inventory_plan, stock_with_dual_chips
 from .resource_paths import resolve_maa_root
 from .logs import MaaLogService
 from .mall_policy import bind_mall_reviews, has_daily_limit, mall_params
@@ -22,7 +22,7 @@ from .manual_review import ManualReview
 from .mapper import TaskMappingError, profile_to_append_calls
 from .models import AppendCall, EventRecord, PostAction, Profile, RunnerStatus
 from .queue_preview import queue_preview
-from .queue_rules import bind_shift_reviews, game_day, target_allowance, validate_compiled_calls, validate_queue_source
+from .queue_rules import bind_shift_reviews, game_day, validate_compiled_calls, validate_queue_source
 from .recruit_calc import recruit_tags
 from .run_guard import ReviewRequired, RunGuard
 from .run_safety import RunApprovals
@@ -473,6 +473,8 @@ class MaaRunnerService:
             raise ValueError("开始唤醒必须通过配置队列执行。")
         if call.type == "Roguelike":
             raise ValueError("自动肉鸽须经配置队列核对主题、区服与探索次数。")
+        if call.type in ("OperProgress", "DepotMaintain"):
+            raise ValueError("干员培养和库存保持须经配置队列核对计划与消耗。")
         if call.type == "Mall":
             raise ValueError("信用收支须通过配置队列校验关卡和每日限次。")
         self._approvals.check(profile, [call], confirmation or "", interactive=confirmation is not None)
@@ -518,8 +520,10 @@ class MaaRunnerService:
             task_id = await self._append_call(call)
             if self._stop_requested:
                 raise RunStopped("任务已停止。")
-            if ledger_active and call.type in ("Recruit", "OperBox"):
-                self.ledger.dispatch_recognition(task_id)
+            if ledger_active:
+                self.ledger.dispatch_batch()
+                if call.type in ("Recruit", "OperBox"):
+                    self.ledger.dispatch_recognition(task_id)
 
             def announce_start() -> None:
                 self._status.state = "Running"
@@ -592,7 +596,8 @@ class MaaRunnerService:
             if self.ledger:
                 self.ledger.begin(self._profile or profile)
             if (not any(c.params.get("enable") is not False for c in calls)
-                    and any(task.enabled and task.type in ("Fight", "Infrast", "Mall", "Award", "Roguelike") for task in profile.tasks)):
+                    and any(task.enabled and task.type in ("Fight", "Infrast", "Mall", "Award", "Roguelike",
+                                                           "OperProgress", "DepotMaintain") for task in profile.tasks)):
                 run_post_action = False
                 self._stop("今日没有已启用且可执行的任务。")
                 await self._fire_run_event("stopped", "今日没有已启用且可执行的任务。")
@@ -631,7 +636,8 @@ class MaaRunnerService:
                 with suppress(ReviewRequired):
                     self.guard.check_adapter(self._adapter)
             if (run_post_action and not self.guard.blocked and not self._switching and not self._stop_tasks
-                    and (self._appended_work or not (switching(calls) or plan.stock_goals))
+                    and (self._appended_work or not (switching(calls) or plan.stock_goals
+                                                      or any(c.type == "DepotMaintain" for c in calls)))
                     and allow_post_action(calls, self._status.state, stopped=self._stop_requested, errors=self._run_had_errors)):
                 await self._execute_post_action(reviewed_action)
 
@@ -793,41 +799,55 @@ class MaaRunnerService:
         assert self.ledger is not None
         assert self._profile is not None
         params = call.params
-        context = await asyncio.to_thread(inventory_context, resolve_maa_root(adapter=self._adapter), self._profile.adb.client_type)
-        if (params["skip_during_activity"] and context["activity_open"]) or (params["skip_during_resource_collection"] and context["resource_open"]):
+        root, client = resolve_maa_root(adapter=self._adapter), self._profile.adb.client_type
+        context = await asyncio.to_thread(inventory_context, root, client)
+        if inventory_paused(params, context):
             self._logs.append("当前活动满足跳过条件，跳过库存保持。")
             return
         if params["update_depot"]:
-            status = await self._run_segment(AppendCall(task_id=f"{call.task_id}:depot", type="Depot", params={}))
-            if status != "Completed":
-                raise RuntimeError("仓库识别失败，未执行库存保持。")
-        def stock(item_id: str) -> int:
-            return stock_with_dual_chips(item_id, self.ledger.inventory(), context["items"], params["count_dual_chips"])
-        rows = list(enumerate(params["targets"]))
-        if params["sort_by_progress"]:
-            rows.sort(key=lambda item: stock(item[1]["item_id"]) / item[1]["quantity"])
-        for index, row in rows:
-            if row["stage"] in context["known_stages"] and row["stage"] not in context["open_stages"]:
+            key = f"{call.task_id}:depot"
+            status = await self._run_segment(AppendCall(task_id=key, type="Depot", params={}))
+            if status != "Completed" or not self.ledger.task_succeeded(key):
+                raise RuntimeError("本次仓库识别缺少完整成功回执，未执行库存保持。")
+        rows = inventory_plan(params, self.ledger.inventory(), context)
+        for row in rows:
+            if row["status"] == "unknown":
+                self._logs.append(f"库存或折算读数未知，跳过材料 {row['item_id']}。", color_key="WarningLogBrush")
+            elif row["status"] == "closed":
                 self._logs.append(f"今日关卡未开放，跳过库存目标：{row['stage']}", color_key="WarningLogBrush")
+            elif row["status"] == "met":
+                self._logs.append(f"库存已达标：{row['item_id']} ({row['current']}/{row['quantity']})")
+        for row in sorted((r for r in rows if r["priority"]), key=lambda r: r["priority"]):
+            if self._stop_requested:
+                raise RunStopped("Run stopped.")
+            context = await asyncio.to_thread(inventory_context, root, client)
+            if inventory_paused(params, context):
+                self._logs.append("活动已变化，暂停剩余库存目标。")
+                return
+            if row["stage"] in context["known_stages"] and row["stage"] not in context["open_stages"]:
+                self._logs.append(f"关卡已关闭，跳过库存目标：{row['stage']}", color_key="WarningLogBrush")
                 continue
-            current = stock(row["item_id"])
+            current = stock_with_dual_chips(row["item_id"], self.ledger.inventory(), context["items"], params["count_dual_chips"])
             deficit = row["quantity"] - current
             if deficit <= 0:
                 self._logs.append(f"库存已达标：{row['item_id']} ({current}/{row['quantity']})")
                 continue
+            if deficit > row["deficit"] or not self.ledger.earlier_fights_confirmed:
+                raise RuntimeError("库存缺口扩大或前序掉落未确认，已停止后续目标。")
             self._logs.append(f"库存保持：{row['item_id']} 还需 {deficit}，关卡 {row['stage']}")
             status = await self._run_segment(AppendCall(
-                task_id=f"{call.task_id}:fight-{index}", type="Fight",
+                task_id=f"{call.task_id}:fight-{row['index']}", type="Fight",
                 params={"stage": row["stage"], "drops": {row["item_id"]: deficit},
                         "times": params["max_times"],
-                        "medicine": target_allowance(params, row, "medicine"),
-                        "stone": target_allowance(params, row, "stone"),
-                        "medicine_expire_days": 2 if params["use_expiring_medicine"] else 0,
+                        "medicine": row["medicine"], "stone": row["stone"],
+                        "medicine_expire_days": row["medicine_expire_days"],
                         "series": 0 if params["use_auto_series"] else 1},
             ))
             if status != "Completed":
                 raise RuntimeError("库存保持作战失败，已停止后续目标。")
-            after = stock(row["item_id"])
+            if not self.ledger.earlier_fights_confirmed:
+                raise RuntimeError("未收到完整的作战与掉落回执，已停止后续库存目标，请重新识别。")
+            after = stock_with_dual_chips(row["item_id"], self.ledger.inventory(), context["items"], params["count_dual_chips"])
             if after < row["quantity"]:
                 self._logs.append(f"库存尚未达标：{row['item_id']} ({after}/{row['quantity']})；理智/场次不足或未识别掉落。", color_key="WarningLogBrush")
             if params["only_first"]:

@@ -22,8 +22,8 @@ class ExecutionLedgerTest(unittest.TestCase):
         self.ledger.begin(self.profile)
 
     def emit(self, message, core_id=1, **outer):
-        if core_id in getattr(self, 'mall_ids', set()):
-            outer.setdefault('taskchain', 'Mall')
+        if core_id in self.ledger._bindings:
+            outer.setdefault('taskchain', self.ledger._bindings[core_id].type)
         self.events.publish(EventRecord.now("maa.callback", "", detail={
             "message": message, "details": {"taskid": core_id, **outer},
         }))
@@ -33,9 +33,7 @@ class ExecutionLedgerTest(unittest.TestCase):
         if kind == "StartUp":
             params.setdefault("client_type", "Official")
         self.ledger.bind(core_id, AppendCall(task_id=key, type=kind, params=params))
-        if kind == 'Mall':
-            self.mall_ids = getattr(self, 'mall_ids', set()) | {core_id}
-            self.ledger.dispatch_batch()
+        self.ledger.dispatch_batch()
         self.emit(10001, core_id, taskchain=kind)
 
     def depot(self, core_id=1, items=None, terminal=10002):
@@ -76,10 +74,12 @@ class ExecutionLedgerTest(unittest.TestCase):
     def test_two_depots_bound_before_first_run_do_not_restore_failed_snapshot(self):
         for core_id in (1, 2):
             self.ledger.bind(core_id, AppendCall(task_id=str(core_id), type="Depot", params={}))
+        self.ledger.dispatch_batch()
         self.emit(10001)
         self.emit(20003, what="DepotInfo", details={"done": True, "data": {"30011": 12}})
         self.emit(10002)
-        self.assertEqual(self.ledger.stock("30011"), 12)
+        self.assertEqual(self.ledger.snapshot(self.profile)["inventory"]["items"]["30011"], 12)
+        self.assertIsNone(self.ledger.dispatched_stock("30011"))  # second scan still in flight
         self.emit(10001, 2)
         self.emit(10000, 2)
         self.assertFalse(self.ledger.snapshot(self.profile)["inventory"]["trusted"])
@@ -249,10 +249,13 @@ class ExecutionLedgerTest(unittest.TestCase):
         self.assertFalse(report["sanity_known"])
         self.assertEqual((report["medicine"], report["expiring_medicine"], report["stone"]), (2, 1, 1))
         self.assertEqual(report["drops"]["30011"]["quantity"], 8)
-        self.assertEqual(self.ledger.stock("30011"), 17)
+        self.assertEqual(self.ledger.snapshot(self.profile)["inventory"]["items"]["30011"], 17)
+        with self.assertRaises(RuntimeError):  # second settlement lacks stats.addQuantity
+            self.ledger.stock("30011")
 
     def test_unstarted_callbacks_ignored_and_report_day_change_closes_previous(self):
         self.ledger.bind(1, AppendCall(task_id="fight", type="Fight", params={}))
+        self.ledger.dispatch_batch()
         self.emit(20003, what="StageDrops", details={})
         self.assertNotIn("reports", self.ledger.snapshot(self.profile))
         self.emit(10001)
@@ -266,10 +269,11 @@ class ExecutionLedgerTest(unittest.TestCase):
         self.assertEqual([r["day"] for r in reports], ["2026-11-10", "2026-11-11"])
 
     def test_progress_aggregates_actions_and_separates_roles(self):
-        self.start("OperProgress")
+        self.start("OperProgress", plans=[dict(name="阿米娅", role="Caster", elite=2, skill_level=7, skill_mastery=[1, 3, 0]),
+                                         dict(name="阿米娅", role="Warrior", elite=1)])
         for detail in ({"elite": 2}, {"skill_level": 7}, {"skill_mastery": [1, 0, 0]}, {"skill_mastery": [0, 3, 0]}, {"result": "Failed"}):
             self.emit(20003, what="OperProgressDetail", details={"name": "阿米娅", "role": "Caster", "result": "Success", **detail})
-        self.emit(20003, what="OperProgressDetail", details={"name": "阿米娅", "role": "Warrior", "elite": 1})
+        self.emit(20003, what="OperProgressDetail", details={"name": "阿米娅", "role": "Warrior", "elite": 1, "result": "Success"})
         progress = self.ledger.snapshot(self.profile)["progress"]
         self.assertEqual(progress["Caster:阿米娅"]["skill_mastery"], [1, 3, 0])
         self.assertEqual(progress["Caster:阿米娅"]["elite"], 2)
@@ -281,6 +285,87 @@ class ExecutionLedgerTest(unittest.TestCase):
         ledger = ExecutionLedger(self.path, self.events)
         self.assertFalse(ledger.available)
         self.assertEqual(self.path.read_text(encoding="utf-8"), "{broken")
+
+    def test_pre_dispatch_wrong_chain_duplicate_and_late_receipts_never_authenticate_a_depot(self):
+        self.ledger.bind(1, AppendCall(task_id="scan", type="Depot", params={}))
+        def scan(chain="Depot"):
+            self.emit(10001, taskchain=chain)
+            self.emit(20003, taskchain=chain, what="DepotInfo", details={"done": True, "data": {"30011": 0}})
+            self.emit(10002, taskchain=chain)
+        scan()
+        self.assertFalse(self.path.exists())
+        self.ledger.dispatch_batch()
+        scan("Fight")
+        self.assertFalse(self.ledger.task_succeeded("scan"))
+        self.assertIsNone(self.ledger.dispatched_stock("30011"))
+        self.emit(10001)
+        self.emit(20003, what="DepotInfo", taskchain="Fight", details={"done": True, "data": {"30011": 10}})
+        self.emit(10002)
+        scan()
+        self.assertFalse(self.ledger.task_succeeded("scan"))
+        self.depot(2, {"30011": 0})
+        self.assertEqual(self.ledger.stock("30011"), 0)
+        with self.assertRaises(RuntimeError):
+            self.ledger.stock("30012")
+        self.start("Depot", 3)
+        for n in (2, 10):
+            self.emit(20003, 3, what="DepotInfo", details={"done": True, "data": {"30011": n}})
+        self.emit(10002, 3)
+        self.assertFalse(self.ledger.task_succeeded("test-3"))
+        self.assertIsNone(ExecutionLedger(self.path, EventBus()).stock_reading(self.profile, "30011"))
+
+    def test_shutdown_fence_survives_reopen_even_without_start_or_terminal(self):
+        for kind in ("Fight", "OperProgress", "Depot"):
+            with self.subTest(kind=kind):
+                self.ledger.begin(self.profile)
+                self.depot()
+                self.ledger.bind(2, AppendCall(task_id="second", type=kind, params={}))
+                self.ledger.dispatch_batch()
+                self.assertIsNone(ExecutionLedger(self.path, EventBus()).stock_reading(self.profile, "30011"))
+                self.emit(10001, 2)
+                self.events.emit("runner.stopping", "")
+                self.emit(10002, 2)
+                self.ledger.end()
+                self.assertIsNone(ExecutionLedger(self.path, EventBus()).stock_reading(self.profile, "30011"))
+                self.ledger.begin(self.profile)
+                self.start("Fight", 3)
+                self.emit(20003, 3, what="StageDrops", details={"drops":[{"itemId":"30011", "quantity":1}],
+                          "stats":[{"itemId":"30011", "addQuantity":1}]})
+                self.emit(10002, 3)
+                self.assertIsNone(self.ledger.dispatched_stock("30011"))
+                self.depot(4, {"30011": 23})
+                self.assertEqual(self.ledger.stock("30011"), 23)
+
+    def test_progress_requires_matching_objective_and_only_success_advances(self):
+        self.depot()
+        self.start("OperProgress", 2, plans=[dict(name="甲", role="Medic", elite=1)])
+        action = dict(name="甲", role="Medic", elite=1, result="Success")
+        for change in (dict(name="乙"), dict(role="Sniper"), dict(result=None), dict(elite=2),
+                       dict(elite=True), dict(elite=None, skill_mastery=[1, 2, 0])):
+            self.emit(20003, 2, what="OperProgressDetail", details={**action, **change})
+        self.assertNotIn("progress", self.ledger.snapshot(self.profile))
+        self.emit(20003, 2, what="OperProgressDetail", details={**action, "result":"Failed", "unrelated":"private"})
+        self.emit(10000, 2)
+        self.emit(20003, 2, what="OperProgressDetail", details=action)
+        record = self.ledger.snapshot(self.profile)["progress"]["Medic:甲"]
+        self.assertNotIn("elite", record)
+        self.assertNotIn("private", str(record))
+        self.assertIsNone(self.ledger.dispatched_stock("30011"))
+        self.assertIsNone(ExecutionLedger(self.path, EventBus()).stock_reading(self.profile, "30011"))
+
+    def test_material_synthesis_also_expires_preexisting_stock(self):
+        self.depot()
+        self.start("Custom", 2, task_names=["MiniGame@MaterialSynthesis@Begin"])
+        self.emit(10002, 2)
+        self.assertIsNone(self.ledger.dispatched_stock("30011"))
+        self.assertIsNone(ExecutionLedger(self.path, EventBus()).stock_reading(self.profile, "30011"))
+
+    def test_ambiguous_id_is_rejected_before_stock_changing_batch(self):
+        self.depot()
+        self.ledger.bind(1, AppendCall(task_id="fight", type="Fight", params={}))
+        with self.assertRaisesRegex(RuntimeError, "重复"):
+            self.ledger.dispatch_batch()
+        self.assertEqual(self.ledger.stock("30011"), 10)
 
     def test_dual_chip_formula_is_counted_without_consuming_materials(self):
         items = {"3212": 3, "3213": 2, "32001": 99}

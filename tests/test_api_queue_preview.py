@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from app.api import create_api_router
 from app.events import EventBus
-from app.execution_ledger import ExecutionLedger
+from app.execution_ledger import ExecutionLedger, profile_identity
 from app.fight_targets import StockReading
 from app.models import PostAction, Profile, TaskDefinition
 from app.runner import DryRunMaaAdapter, MaaRunnerService
@@ -44,6 +44,63 @@ class PreviewEndpointTest(unittest.TestCase):
 
     def files(self):
         return {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+
+    def test_inventory_preview_saved_targets_only_public_read_only_and_version_bound(self):
+        targets = [dict(item_id=item, quantity=10, stage="1-7") for item in ("30011", "30012", "30013")]
+        self.profile.tasks.append(TaskDefinition(id="stock", type="DepotMaintain", enabled=False,
+                                                 params=dict(targets=targets, sort_by_progress=True)))
+        self.store.save(self.profile)
+        self.open_app()
+        _, tag = self.store.load_versioned("daily")
+        headers, body = {"If-Match": tag}, {"task_id": "stock"}
+        url = "/api/profiles/daily/inventory-preview"
+        ledger = self.runner.ledger
+        ledger._data["profiles"][profile_identity(self.profile)] = {"inventory": dict(
+            trusted=True, updated_at="2026-12-26T08:00:00+00:00", unscanned_items=["30012"],
+            items={"30011": 7, "30012": 6, "30013": 0, "private-item": 98})}
+        before = self.files(), ledger.snapshot(self.profile)
+        for wrong in ({}, {"If-Match": "wrong"}):
+            self.assertEqual(self.client.post(url, headers=wrong, json=body).status_code, 412)
+        for wrong in ({}, {"task_id": "f"}, {"task_id": "no"}, {**body, "targets": []}, {"task_id": []}):
+            self.assertEqual(self.client.post(url, headers=headers, json=wrong).status_code, 400)
+        with patch.object(self.runner, "is_running", return_value=True):
+            self.assertEqual(self.client.post(url, headers=headers, json=body).status_code, 409)
+        with patch("app.api.inventory_context", return_value={}):
+            result = self.client.post(url, headers=headers, json=body)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertIn("no-store", result.headers["cache-control"])
+        self.assertNotIn("private", result.text)
+        self.assertEqual([(r["status"], r["deficit"], r["priority"]) for r in result.json()["rows"]],
+                         [("run", 3, 2), ("unknown", None, None), ("run", 10, 1)])
+        self.assertTrue(result.json()["trusted"] and result.json()["update_depot"])
+        self.assertEqual(before, (self.files(), ledger.snapshot(self.profile)))
+        self.runner.adapter.connect.assert_not_awaited()
+        self.runner.adapter.start.assert_not_awaited()
+        def concurrent_edit(*_):
+            self.profile.tasks.pop()
+            self.store.save(self.profile)
+            return {}
+        with patch("app.api.inventory_context", side_effect=concurrent_edit):
+            self.assertEqual(self.client.post(url, headers=headers, json=body).status_code, 412)
+
+    def test_inventory_preview_without_ledger_keeps_unknown_and_invalid_is_not_zero(self):
+        task = TaskDefinition(id="stock", type="DepotMaintain", params={
+            "targets": [dict(item_id="30011", quantity=5, stage="1-7")], "update_depot": False})
+        self.profile.tasks = [task]
+        self.open_app(tracked=False)
+        for qty in (5, True):
+            task.params["targets"][0]["quantity"] = qty
+            self.store.save(self.profile)
+            _, tag = self.store.load_versioned("daily")
+            result = self.client.post("/api/profiles/daily/inventory-preview", headers={"If-Match": tag},
+                                      json={"task_id": "stock"})
+            if qty is True:
+                self.assertEqual(result.status_code, 400)
+                continue
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertFalse(result.json()["trusted"] or result.json()["update_depot"])
+            self.assertIsNone(result.json()["scanned_at"])
+            self.assertEqual(result.json()["rows"][0]["status"], "unknown")
 
     def test_single_material_get_requires_current_tag_and_only_returns_public_quantity(self):
         self.open_app()

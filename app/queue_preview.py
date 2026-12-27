@@ -90,7 +90,13 @@ def _inventory(p: dict, budget: dict) -> str:
              "各项不限次" if unlimited else f"每项至多 {p['max_times']} 次"]
     if p["only_first"]:
         parts.append("只打首个可执行目标，药、石分别取最大值")
-    parts.append("运行时按开放关卡、实际库存与回执计算缺口")
+    if p.get("sort_by_progress"):
+        parts.append("达成率低的优先")
+    if p.get("count_dual_chips"):
+        parts.append("折算双芯片")
+    if p.get("skip_during_activity") or p.get("skip_during_resource_collection"):
+        parts.append("活动策略命中则整项暂停")
+    parts.append("运行时按开放关卡、实际库存与回执计算缺口，缺少读数的目标跳过")
     return " · ".join(parts)
 
 
@@ -230,6 +236,15 @@ def _describe(call: AppendCall, state: dict, day: str, root: Path, now: datetime
     if kind == "Roguelike":
         budget["unknown"] = True
         return "conditional", describe_roguelike(p, warnings)
+    if kind == "OperProgress":
+        plans = p["plans"]
+        budget["unknown"] = True
+        e1, e2 = (sum(row.get("elite") == level for row in plans) for level in (1, 2))
+        skills = sum("skill_level" in row for row in plans)
+        mastery = sum(n > 0 for row in plans for n in row.get("skill_mastery", []))
+        warnings.append("培养可能消耗材料、作战记录和龙门币，之后使用库存目标前须重新识别仓库。")
+        return "conditional", (f"顺序培养 {len(plans)} 项 · 精一 {e1} / 精二 {e2} · 技能升级 {skills} / 专精 {mastery} 槽"
+                               + (" · 精二可能花费采购凭证并操作制造站" if e2 else ""))
     if kind in {"Custom", "Copilot", "SSSCopilot", "Reclamation"}:
         budget["unknown"] = True
         return "conditional", "消耗由任务脚本或局内情况决定，未计入固定预算"
@@ -269,6 +284,8 @@ def queue_preview(profile: Profile, calls: list[AppendCall], *, state: dict, sou
         if not matching:
             if goal:
                 why = goal.describe()
+            elif task.type in ("OperProgress", "DepotMaintain") and task.params.get("enable") is False:
+                why = "任务内开关关闭"
             elif task.type == "Roguelike":
                 why = "任务内开关关闭" if task.params.get("enable") is False else "指定探索次数为 0"
             elif task.type == "Fight" and task.params.get("times") in (0, "0") and fight_limit(task.params, UNLIMITED_TASK_TIMES) == 0:
@@ -290,7 +307,8 @@ def queue_preview(profile: Profile, calls: list[AppendCall], *, state: dict, sou
     if len(shops) > 1:
         warnings.append("多项信用任务共用同一身份的当日回执；只有设为每日一次的动作会跳过，购物不受日限保护。")
     action = post_action.type
-    if not any(row["status"] != "skipped" for row in rows) and any(row["type"] == "Roguelike" for row in rows):
+    if not any(row["status"] != "skipped" for row in rows) and any(
+            row["type"] in ("Roguelike", "OperProgress", "DepotMaintain") for row in rows):
         action = "none"
     if switching(calls):
         warnings.append("只检查本次换号唤醒链的回执，不验证游戏内实际账号。请确认登录名片段唯一。")

@@ -1,0 +1,115 @@
+"""Validate and compile ordered OperProgress plans without modifying saved profiles."""
+
+from collections.abc import Iterable
+from typing import Any
+
+
+_ROLES = frozenset({"Pioneer", "Warrior", "Tank", "Sniper", "Caster", "Medic", "Support", "Special"})
+_FIELDS = frozenset({"name", "role", "elite", "skill_level", "skill_mastery"})
+
+
+def _target(value: Any, low: int, high: int, label: str) -> int:
+    if type(value) is not int or not low <= value <= high:
+        raise ValueError(f"{label} 必须是 {low}–{high} 的整数。")
+    return value
+
+
+def _plan(row: Any, index: int, catalog: dict[str, set[str]]) -> dict[str, Any]:
+    label = f"培养计划第 {index} 行"
+    if not isinstance(row, dict) or row.keys() - _FIELDS:
+        raise ValueError(f"{label}格式错误或含不支持的字段。")
+    name = row.get("name")
+    if not isinstance(name, str) or not name.strip() or any(ord(c) < 32 for c in name):
+        raise ValueError(f"{label}请填写有效的干员名。")
+    name = name.strip()
+    result: dict[str, Any] = {"name": name}
+    # An empty string was the old selector's automatic-role sentinel.
+    role = row.get("role", "")
+    if not isinstance(role, str) or (role and role not in _ROLES):
+        raise ValueError(f"{label}职业无效。")
+    if role:
+        result["role"] = role
+    if catalog:
+        roles = catalog.get(name, set())
+        if not roles or (role and role not in roles):
+            raise ValueError(f"{label}干员名或职业与当前客户端资源不匹配。")
+        if not role and len(roles) > 1:
+            raise ValueError(f"{label}存在同名干员，请指定职业。")
+
+    if "elite" in row:
+        result["elite"] = _target(row["elite"], 1, 2, f"{label}精英化")
+    if "skill_level" in row:
+        result["skill_level"] = _target(row["skill_level"], 2, 7, f"{label}技能等级")
+    if "skill_mastery" in row:
+        levels = row["skill_mastery"]
+        if not isinstance(levels, list) or len(levels) != 3:
+            raise ValueError(f"{label}技能专精目标必须包含三个技能的等级。")
+        levels = [_target(n, 0, 3, f"{label}技能 {i} 专精") for i, n in enumerate(levels, 1)]
+        # Old web forms always wrote three zeroes. WPF omits all-zero mastery.
+        if any(levels):
+            result["skill_mastery"] = levels
+    if not result.keys() & {"elite", "skill_level", "skill_mastery"}:
+        raise ValueError(f"{label}请至少指定一个培养目标，专精全零表示不指定。")
+    return result
+
+
+def compile_progression(
+    params: dict[str, Any], operators: Iterable[dict[str, Any]] | None = None
+) -> dict[str, Any]:
+    """Compile a Core payload. A missing/empty resource catalog leaves lookup to Core."""
+    if not isinstance(params, dict) or params.keys() - {"plans", "enable"}:
+        raise ValueError("干员培养参数格式错误或含不支持的字段。")
+    enable = params.get("enable", True)
+    if type(enable) is not bool:
+        raise ValueError("干员培养 enable 必须是布尔值。")
+    rows = params.get("plans")
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("干员培养 plans 必须是非空列表，请添加培养计划。")
+    catalog: dict[str, set[str]] = {}
+    for operator in operators or ():
+        name, role = operator.get("name"), operator.get("role")
+        if isinstance(name, str) and name and isinstance(role, str) and role in _ROLES:
+            catalog.setdefault(name, set()).add(role)
+
+    plans = []
+    seen: dict[str, set[str]] = {}
+    for index, row in enumerate(rows, 1):
+        item = _plan(row, index, catalog)
+        roles = seen.setdefault(item["name"], set())
+        role = item.get("role", "")
+        if roles and (not role or "" in roles or role in roles):
+            raise ValueError(f"培养计划第 {index} 行干员重复，请合并目标或区分同名干员的职业。")
+        roles.add(role)
+        plans.append(item)
+    return {"plans": plans, "enable": enable}
+
+
+_DETAILS = ("Completed", "AlreadySatisfied", "ResourceInsufficient", "OperatorNotFound", "PrerequisiteNotMet",
+            "ChipNotCraftable", "FormulaLocked", "Unsupported", "RecognitionFailed", "TrainingRoomBusy",
+            "PrerequisiteTraining", "Interrupt")
+
+
+def progress_action(detail: dict, plans: list[dict]) -> dict | None:
+    """Keep only bounded evidence matching an actual target, not free-form callback data."""
+    name, role, result = (detail.get(key) for key in ("name", "role", "result"))
+    if not isinstance(role, str) or role not in _ROLES or result not in ("Success", "Failed", "Skipped"):
+        return None
+    plan = next((p for p in plans if p.get("name") == name and p.get("role", role) == role), None)
+    if not plan:
+        return None
+    reason = detail.get("result_detail")
+    action = dict(name=name, role=role, result=result, result_detail=reason if reason in _DETAILS else None)
+    if result != "Success":
+        return action
+    if reason is not None and reason not in ("AlreadySatisfied", "Completed"):
+        return None
+    for key, minimum in (("elite", 1), ("skill_level", 2)):
+        value = detail.get(key)
+        if type(value) is int and minimum <= value <= plan.get(key, 0):
+            action[key] = value
+    levels = detail.get("skill_mastery")
+    if (isinstance(levels, list) and len(levels) == 3 and any(levels)
+            and all(type(n) is int and 0 <= n <= goal
+                    for n, goal in zip(levels, plan.get("skill_mastery", [0, 0, 0])))):
+        action["skill_mastery"] = levels.copy()
+    return action if action.keys() & {"elite", "skill_level", "skill_mastery"} else None

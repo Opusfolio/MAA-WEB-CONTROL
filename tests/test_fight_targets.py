@@ -199,6 +199,7 @@ class StockReceiptTest(unittest.TestCase):
 
     def depot(self, count):
         self.ledger.bind(1, Row(type='Depot', task_id='scan', params={}))
+        self.ledger.dispatch_batch()
         self.send(10001,1,'Depot')
         self.send(20003,1,'Depot',what='DepotInfo',details={'done':True,'data':{ITEM:count}})
         self.send(10002,1,'Depot')
@@ -236,6 +237,7 @@ class StockReceiptTest(unittest.TestCase):
         self.assertEqual(dispatch(), {ITEM:19})
         for i, n in enumerate((8, 11), 2):
             self.ledger.bind(i, Row(type='Fight',task_id=f'f{i}',params={}))
+            self.ledger.dispatch_batch()
             self.assertFalse(dispatch())
             self.send(10001,i)
             self.send(20003,i,what='StageDrops',details={'drops':[{'itemId':ITEM,'quantity':n}],
@@ -272,6 +274,7 @@ class StockReceiptTest(unittest.TestCase):
     def test_partial_round_and_unscanned_deltas_do_not_become_a_future_baseline(self):
         self.depot(31)
         self.ledger.bind(2, Row(type='Fight', task_id='first', params={}))
+        self.ledger.dispatch_batch()
         self.send(10001, 2)
         self.send(20003, 2, what='FightTimes', details={'series': 3, 'sanity_cost': 18})
         self.send(20003, 2, what='StageDrops', details={
@@ -281,6 +284,7 @@ class StockReceiptTest(unittest.TestCase):
         self.assertIsNone(self.ledger.dispatched_stock('30012'))
         self.assertEqual(self.ledger.dispatched_stock(ITEM).count, 31)
         self.ledger.bind(3, Row(type='Fight', task_id='second', params={}))
+        self.ledger.dispatch_batch()
         self.send(10001, 3)
         self.send(20003, 3, what='FightTimes', details={})
         self.send(20003, 3, what='StageDrops', details={

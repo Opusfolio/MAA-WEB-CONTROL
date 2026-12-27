@@ -301,6 +301,7 @@ class PerRunLedgerTest(unittest.TestCase):
 
     def stock(self, key, amount):
         self.ledger.bind(key, call("Depot", "data:depot"))
+        self.ledger.dispatch_batch()
         self.emit(10001, key, "Depot")
         self.emit(20003, key, "Depot", what="DepotInfo", details={"done": True, "data": {"30011": amount}})
         self.emit(10002, key, "Depot")

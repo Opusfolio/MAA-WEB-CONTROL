@@ -8,6 +8,8 @@ import time
 from typing import TYPE_CHECKING
 
 from .award_policy import award_params
+from .inventory import normalize_inventory_params
+from .progression import compile_progression
 from .queue_rules import inventory_allowance
 from .resource_paths import normalize_client_type
 from .roguelike_policy import compile_roguelike
@@ -36,6 +38,12 @@ def check_scheduled_profile(profile: Profile) -> None:
         # even if a conflicting core key would currently shadow the UI key.
         if task.type == "Award" and (task.params.get("free_gacha") or task.params.get("recruit")):
             raise ValueError("定时配置不能包含每日免费单抽。")
+        if task.type == "OperProgress" and task.params.get("enable") is not False:
+            if any(plan.get("elite") == 2 for plan in compile_progression(task.params)["plans"]):
+                raise ValueError("定时配置不能包含精二培养，可能使用采购凭证并操作制造站。")
+        if task.type == "DepotMaintain" and task.params.get("enable") is not False:
+            if inventory_allowance(normalize_inventory_params(task.params), "stone"):
+                raise ValueError("定时库存保持不能使用源石，请关闭源石或改用手动确认。")
         if task.type == "Roguelike":
             p = compile_roguelike(task.params, client=normalize_client_type(profile.adb.client_type))
             if p.get("enable", True) and p["starts_count"] >= 99999:
@@ -70,6 +78,9 @@ def risk_reasons(calls: list[AppendCall]) -> list[str]:
                 draws += 1
         elif call.type == "Roguelike" and p.get("enable", True) and p.get("starts_count", 1) >= 99999:
             reasons.append(f"肉鸽最多开始探索 {p['starts_count']} 次，可能长时间占用设备。建议在手动队列临时限次。")
+        elif call.type == "OperProgress" and p.get("enable", True):
+            if any(plan.get("elite") == 2 for plan in p["plans"]):
+                reasons.append("精二培养缺少双芯片时可能在凭证商店花费采购凭证、切换制造站产线。请确认材料与排班，执行后复核产线。")
         elif call.type == "DepotMaintain" and p.get("use_stone"):
             total = inventory_allowance(p, "stone")
             if total:

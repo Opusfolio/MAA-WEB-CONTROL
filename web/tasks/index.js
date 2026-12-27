@@ -399,7 +399,7 @@ function collectParams(type, previous) {
   if (type === "Roguelike") return collectRoguelikeParams(previous);
   if (type === "Reclamation") return collectReclamationParams();
   if (type === "SwitchTheme") return { themes: valueOf("paramSwitchThemeNames", "").split(/\r?\n/).map((name) => name.trim()).filter(Boolean) };
-  if (type === "OperProgress") return collectOperProgressParams();
+  if (type === "OperProgress") return collectOperProgressParams(previous);
   if (type === "DepotMaintain") return collectDepotMaintainParams();
   if (type === "CloseDown") return collectCloseDownParams();
   if (type === "UserDataUpdate") return collectUserDataUpdateParams();

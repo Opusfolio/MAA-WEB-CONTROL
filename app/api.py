@@ -22,7 +22,9 @@ from .fight_targets import valid_item
 from .host_commands import validate_adb_path, validate_command
 from .image_codec import encode_peep_frame
 from .infrast_preview import preview_shifts
+from .inventory import inventory_context, inventory_paused, inventory_plan
 from .logs import MaaLogService
+from .mapper import TaskMappingError, task_to_append_call
 from .manual_queue import ManualQueueError, ManualSourceChanged, prepare_manual
 from .manual_review import ManualPlanChanged, ManualReview
 from .inference import inference_config_error, read_inference_config, save_inference_config
@@ -308,6 +310,44 @@ def create_api_router(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except (TypeError, OSError, RecursionError, OverflowError) as exc:
             raise HTTPException(status_code=400, detail="无法读取排班，请检查文件内容与时间。") from exc
+
+    @router.post("/profiles/{name}/inventory-preview")
+    async def preview_inventory(name: str, request: dict[str, Any], response: Response,
+                                if_match: str | None = Header(default=None)):
+        response.headers["Cache-Control"] = "no-store"
+        try:
+            if not if_match:
+                raise ProfileConflict()
+            profile = store.load(name, expected=if_match)
+            if profile.name != name:
+                raise ProfileConflict()
+            if set(request) != {"task_id"} or not isinstance(request["task_id"], str) or not request["task_id"].strip():
+                raise HTTPException(400, "请指定已保存的库存保持任务。")
+            matches = [t for t in profile.tasks if t.id == request["task_id"]]
+            if len(matches) != 1 or matches[0].type != "DepotMaintain":
+                raise HTTPException(400, "未找到唯一的库存保持任务。")
+            # Evaluate the saved row even if not checked in the daily queue.
+            call = task_to_append_call(matches[0].model_copy(update={"enabled": True}))
+            if not call:
+                raise HTTPException(400, "该库存保持任务的内部开关已关闭。")
+            if runner.is_running():
+                raise HTTPException(409, "运行中库存可能变化，请待本轮结束再试算。")
+            epoch = runner.guard.start_token
+            source = resolve_maa_root(adapter=runner.adapter, project_root=project_root)
+            context = await asyncio.to_thread(inventory_context, source, profile.adb.client_type)
+            counts, scanned = runner.ledger.confirmed_inventory(profile) if runner.ledger else (None, None)
+            rows = await asyncio.to_thread(inventory_plan, call.params, counts, context)
+            store.load(name, expected=if_match)  # resource reads can outlive an edit
+            if runner.is_running() or runner.guard.start_token != epoch:
+                raise HTTPException(409, "运行状态已变化，请重新试算。")
+            return dict(trusted=counts is not None, scanned_at=scanned, rows=rows,
+                        update_depot=call.params["update_depot"], paused=inventory_paused(call.params, context))
+        except ProfileConflict as exc:
+            raise HTTPException(412, str(exc)) from exc
+        except TaskMappingError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except (ValueError, TypeError, OSError, RecursionError, OverflowError) as exc:
+            raise HTTPException(400, "无法核对库存目标或识别来源。") from exc
 
     @router.get("/profiles/{name}/fight-stock/{item_id}")
     async def fight_stock(name: str, item_id: str, response: Response, if_match: str | None = Header(default=None)):
