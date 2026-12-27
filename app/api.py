@@ -969,6 +969,18 @@ def create_api_router(
     async def get_scheduler_history():
         return scheduler.history if scheduler else []
 
+    @router.get("/scheduler/forecast")
+    async def get_scheduler_forecast(revision: int, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        if scheduler is None:
+            raise HTTPException(status_code=501, detail="Scheduler not initialized")
+        try:
+            return scheduler.forecast(revision)
+        except SchedulerConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     source = profile_source(store)
 
     def inspect_source(payload: dict) -> tuple[dict, bool]:

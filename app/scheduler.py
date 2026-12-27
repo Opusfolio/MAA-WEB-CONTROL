@@ -15,6 +15,7 @@ from .events import EventBus
 from .host_commands import is_docker_command, spawn_command
 from .models import EmulatorLaunchConfig, EventRecord, Profile, SchedulerConfig, SnapshotChange, TimerSlot
 from .run_guard import ReviewRequired, RunGuard
+from .schedule_forecast import forecast
 from .schedule_policy import (UNARMED_REVIEW, claims_minute, plan_minute, requires_once_confirmation,
                               resolve_once_at, validate_minute_key)
 from .schedule_snapshots import validate_snapshots, validate_transition
@@ -108,10 +109,17 @@ class SchedulerService:
         if self._read_failed:
             raise SchedulerConflict("定时配置、快照或运行记录损坏，已暂停定时且禁止覆盖。请保留原件并离线核查。")
 
-    def binding(self, index: int, revision: int) -> SlotBinding:
+    def _check_revision(self, revision: int) -> None:
         self.check_readable()
         if revision != self._config.revision:
             raise SchedulerConflict("定时配置已变更，请重新载入并核对。")
+
+    def forecast(self, revision: int) -> dict:
+        self._check_revision(revision)
+        return forecast(self._config, datetime.now(), self._runtime.fired, blocked=self._guard.blocked)
+
+    def binding(self, index: int, revision: int) -> SlotBinding:
+        self._check_revision(revision)
         return SlotBinding(revision, index, _slots(self._config), self._snapshots)
 
     def update_binding(self, index: int, change: SnapshotChange, load: Source, inspect: Inspect) -> SchedulerConfig:

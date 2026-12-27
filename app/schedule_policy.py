@@ -8,7 +8,7 @@ A slot's identity is its list index, as in the scheduler's persisted claims.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence, Set
+from collections.abc import Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import Protocol
@@ -158,13 +158,17 @@ def plan_minute(slots: Sequence[_Slot], now: datetime, fired: _Claims | None = N
     Persist disablements (including expired/review-only plans) and new claims
     before starting the one winner; a failure never promotes a conflict.
     """
+    return _plan_indexed(enumerate(slots), now, fired)
+
+
+def _plan_indexed(slots: Iterable[tuple[int, _Slot]], now: datetime, fired: _Claims | None) -> MinutePlan:
     now = _local_minute(now)
     minute = _key(now)
     # Even a surviving minute key with lost indices is evidence of a claim.
     occupied = fired.get(minute) if fired else None
     dispatch = None
     conflicts, expired, review, disable = [], [], [], []
-    for index, slot in enumerate(slots):
+    for index, slot in slots:
         if slot.enabled is not True or type(slot.once) is not bool:
             continue
         try:
@@ -198,3 +202,52 @@ def plan_minute(slots: Sequence[_Slot], now: datetime, fired: _Claims | None = N
             dispatch = index
 
     return MinutePlan(minute, dispatch, tuple(conflicts), tuple(expired), tuple(review), tuple(disable))
+
+
+def plan_week(slots: Sequence[_Slot], now: datetime, fired: _Claims | None = None) -> dict:
+    """Project [current host minute, same minute next week), without arming or claiming.
+
+    Visit at most seven occurrences per slot, not every tick. Keep the original
+    indices and ordering when applying the very same arbitration as a live tick.
+    """
+    start = _local_minute(now)
+    first_key, end_key = _key(start), _key(start + timedelta(days=7))
+    minutes: dict[datetime, list[tuple[int, _Slot]]] = {}
+    notices = []
+    for index, slot in enumerate(slots):
+        if slot.enabled is not True or type(slot.once) is not bool:
+            continue
+        try:
+            clock, days = _rule(slot)
+        except ValueError:
+            notices.append(dict(slot_index=index, status="review" if slot.once else "invalid"))
+            continue
+        if not days:
+            notices.append(dict(slot_index=index, status="no_days"))
+        elif slot.once:
+            due = _stored_minute(slot, clock, days)
+            if due is None:
+                notices.append(dict(slot_index=index, status="review"))
+            elif not first_key <= due < end_key:
+                notices.append(dict(slot_index=index, status="expired" if due < first_key else "later",
+                                    scheduled_at=due))
+            else:
+                minutes.setdefault(datetime.fromisoformat(due), []).append((index, slot))
+        else:
+            first = datetime.combine(start.date(), clock)
+            if first < start:
+                first += timedelta(days=1)
+            for day in days:
+                at = first + timedelta(days=(day - first.weekday()) % 7)
+                minutes.setdefault(at, []).append((index, slot))
+
+    rows = []
+    for at, group in sorted(minutes.items()):
+        plan = _plan_indexed(group, at, fired)
+        for index, _ in group:
+            # A claim can outlive its slot or even the whole configuration.
+            # Don't attribute that historical dispatch to a current slot.
+            status = "occupied" if plan.dispatch is None else "candidate" if index == plan.dispatch else "conflict"
+            rows.append(dict(scheduled_at=plan.minute, slot_index=index, status=status,
+                             winner=plan.dispatch if status == "conflict" else None))
+    return dict(start=first_key, until=end_key, rows=rows, notices=notices)
