@@ -37,6 +37,7 @@ inventory_policy inventory_form_ui progression_policy progression_form_ui
 run_reports fight_stats_ui run_history_ui recognition_review_ui
 support_bundle backup_review support_ui
 settings_search_ui quick_actions_ui
+copilot_files
 """.split()
 
 

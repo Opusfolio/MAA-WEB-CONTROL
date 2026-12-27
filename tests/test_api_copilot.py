@@ -228,8 +228,8 @@ class CopilotApiTest(unittest.TestCase):
             }
 
             class _Response:
-                def read(self):
-                    return json.dumps(wrapper).encode("utf-8")
+                def read(self, limit):
+                    return json.dumps(wrapper).encode("utf-8")[:limit]
 
                 def __enter__(self):
                     return self
@@ -280,6 +280,127 @@ class CopilotApiTest(unittest.TestCase):
             app.include_router(create_api_router(store, MaaRunnerService(adapter, events), events))
             return adapter, TestClient(app)
 
+
+
+class ReviewedCopilotTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.store = ProfileStore(self.root / 'profiles')
+        self.store.save(Profile(name='daily'))
+        self.store.save(Profile(name='other'))
+        self.adapter = RecordingAdapter(connected=False)
+        events = EventBus()
+        self.runner = MaaRunnerService(self.adapter, events)
+        app = FastAPI()
+        app.include_router(create_api_router(self.store, self.runner, events, project_root=self.root))
+        self.client = self.enterContext(TestClient(app))
+        self.tag = self.store.load_versioned('daily')[1]
+        self.headers = {'If-Match': self.tag}
+        self.start = {**self.headers, 'X-MAA-Start-Token': self.runner.guard.start_token}
+        self.doc = {'stage_name': '1-7', 'opers': [{'name': '甲', 'skill': 1}],
+                    'actions': [{'type': 'Deploy', 'name': '甲', 'location': [2, 3]}]}
+        self.path = self.root / 'sensitive-path.json'
+        self.path.write_text(json.dumps(self.doc), encoding='utf-8')
+        self.job = {'profile_name': 'daily', 'filename': str(self.path)}
+
+    def preview(self, job):
+        with patch('app.api.resolve_copilot', side_effect=AssertionError('no network')):
+            response = self.client.post('/api/copilot/preview', json=job, headers=self.headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers['cache-control'], 'no-store')
+        self.assertEqual(self.adapter.connect_calls + self.adapter.start_calls, 0)
+        self.assertNotIn('sensitive-path', response.text)
+        self.assertFalse((self.root/'data'/'copilot_runs').exists())
+        return response.json()
+
+    def run_plan(self, job):
+        plan = self.preview(job)
+        response = self.client.post('/api/copilot/start', json=dict(job, plan_id=plan['plan_id']), headers=self.start)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertRegex(response.json()['run_id'], r'^[0-9a-f]{32}$')
+        self.assertEqual(response.json()['current_profile'], 'daily')
+        self.assertTrue(self.runner.status().copilot)
+        self.assertEqual(self.adapter.start_calls, 1)
+        return self.adapter.append_calls[0].params
+
+    def test_reviewed_list_navigation_raid_formation_and_potion(self):
+        job = dict(profile_name='daily', copilot_list=[{'filename': str(self.path), 'nav_name_override': '导向一'},
+                   {'filename': str(self.path), 'is_raid': True}], use_sanity_potion=True, formation=True, formation_index=4,
+                   user_additional=[{'name': '乙', 'skill': 0}], support_unit_usage=2, support_unit_name='丙', add_trust=True)
+        params = self.run_plan(job)
+        path = Path(params['copilot_list'][0]['filename'])
+        self.assertEqual(path.parent, self.root / 'data' / 'copilot_runs')
+        self.assertEqual(path.read_bytes(), self.path.read_bytes())
+        self.assertEqual(params.pop('copilot_list'), [dict(filename=str(path), nav_name_override='导向一', is_raid=False),
+                                                      dict(filename=str(path), is_raid=True)])
+        self.assertEqual(params, {k: v for k, v in job.items() if k not in {'copilot_list', 'profile_name'}})
+
+    def test_sss_only_uses_filename_and_loops(self):
+        stage = dict(stage_name='SSS-1', draw_as_possible=True, actions=[], strategies=[])
+        self.path.write_text(json.dumps({'stage_name': 'SSS', 'tool_men': {}, 'stages': [stage]}), encoding='utf-8')
+        params = self.run_plan(dict(self.job, task_type='SSSCopilot', loop_times=3))
+        self.assertEqual(set(params), {'loop_times', 'filename'})
+        self.assertEqual(params['loop_times'], 3)
+
+    def test_paradox_keeps_path_list(self):
+        params = self.run_plan({'profile_name': 'daily', 'task_type': 'ParadoxCopilot', 'list': [str(self.path)]})
+        self.assertEqual(set(params), {'list'})
+        self.assertEqual(Path(params['list'][0]).read_bytes(), self.path.read_bytes())
+
+    def test_start_never_downgrades_a_partial_review_or_replays_a_stale_plan(self):
+        body = dict(self.job, plan_id=self.preview(self.job)['plan_id'])
+        def refuse(job, headers, code=409):
+            reply = self.client.post('/api/copilot/start', json=job, headers=headers)
+            self.assertEqual(reply.status_code, code, reply.text)
+            self.assertEqual(self.adapter.connect_calls + self.adapter.start_calls, 0)
+        refuse(self.job, self.start)
+        refuse(body, self.headers)
+        refuse(body, {}, 412)
+        refuse(body, {**self.headers, 'X-MAA-Start-Token': 'a'*32})
+        refuse(dict(body, profile_name='other'), self.start, 412)
+        refuse(dict(body, loop_times=2), self.start)
+        self.path.write_bytes(self.path.read_bytes()+b' ')
+        refuse(body, self.start)
+        self.store.save(Profile(name='daily', display_name='changed'))
+        refuse(body, self.start, 412)
+        self.assertFalse((self.root/'data'/'copilot_runs').exists())
+
+    def test_configuration_changed_during_file_copy_does_not_launch(self):
+        from app.copilot_review import CopilotPlan
+        body = dict(self.job, plan_id=self.preview(self.job)['plan_id'])
+        freeze = CopilotPlan.freeze
+        def edit_profile(plan, directory):
+            result = freeze(plan, directory)
+            self.store.save(Profile(name='daily', display_name='v2'))
+            return result
+        with patch.object(CopilotPlan, 'freeze', edit_profile):
+            response = self.client.post('/api/copilot/start', json=body, headers=self.start)
+        self.assertEqual(response.status_code, 412)
+        self.assertEqual(self.adapter.connect_calls + self.adapter.start_calls, 0)
+
+    def test_review_privacy_and_bounds(self):
+        for changed in ({'filename': 'maa://123'}, {'filename': ''}, {'loop_times': True}, {'loop_times': 0},
+                        {'user_additional': [{'name': '秘密', 'skill': 9}]}, {'support_unit_usage': 4},
+                        {'formation_index': 5}, {'use_sanity_potion': 'false'}, {'task_type': 'SSSCopilot'}):
+            with self.subTest(changed=changed):
+                response = self.client.post('/api/copilot/preview', json=dict(self.job, **changed), headers=self.headers)
+                self.assertEqual(response.status_code, 400)
+                self.assertNotIn('sensitive-path', response.text)
+                self.assertNotIn('秘密', response.text)
+        self.assertEqual(self.adapter.connect_calls + self.adapter.start_calls, 0)
+
+    def test_stop_requires_real_copilot_ownership_and_current_run(self):
+        current = self.runner._status
+        current.run_id = 'b'*32
+        with patch.object(self.runner, 'stop') as stop:
+            for task in (None, 'copilot-disguised-daily-task'):
+                current.current_task = task
+                self.assertEqual(self.client.post('/api/copilot/stop').status_code, 409)
+            current.copilot = True
+            self.assertEqual(self.client.post('/api/copilot/stop?run_id=old').status_code, 409)
+            stop.assert_not_awaited()
+            self.assertEqual(self.client.post('/api/copilot/stop?run_id=' + current.run_id).status_code, 200)
+            stop.assert_awaited_once()
 
 
 class CopilotRuntimeContractTest(unittest.TestCase):

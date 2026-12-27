@@ -490,14 +490,16 @@ class MaaRunnerService:
             raise ValueError("信用收支须通过配置队列校验关卡和每日限次。")
         self._approvals.check(profile, [call], confirmation or "", interactive=confirmation is not None)
         target = profile.model_copy(deep=True) if profile else None
-        status = RunnerStatus(state="Connecting", current_profile=profile.name if profile else None, current_task=call.task_id, total_tasks=1)
+        status = RunnerStatus(state="Connecting", current_profile=profile.name if profile else None,
+                              current_task=call.task_id, total_tasks=1,
+                              copilot=call.type in ("Copilot", "SSSCopilot", "ParadoxCopilot"))
         started: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
         await self._claim()
         try:
             status.run_id = self.guard.begin()
             self._run_had_errors = False
             if target is not None:
-                source = "remote" if remote else "copilot" if call.type in ("Copilot", "SSSCopilot", "ParadoxCopilot") else "tool"
+                source = "remote" if remote else "copilot" if status.copilot else "tool"
                 self.reports.begin(status.run_id, profile_identity(target), game_day(target.adb.client_type, datetime.now(timezone.utc)).isoformat(),
                                    [call], source=source, simulated=isinstance(self._adapter, DryRunMaaAdapter))
             self._external_task = asyncio.create_task(self._run_external(target, call, started))
@@ -544,7 +546,10 @@ class MaaRunnerService:
             def announce_start() -> None:
                 self._status.state = "Running"
                 self._status.appended_tasks = 1
-                started.set_result({"ok": True, "task_id": task_id})
+                receipt = {"ok": True, "task_id": task_id}
+                if self._status.copilot:
+                    receipt.update(run_id=self._status.run_id, current_profile=self._status.current_profile)
+                started.set_result(receipt)
 
             try:
                 async with asyncio.timeout(self._task_timeout_minutes * 60 or None):

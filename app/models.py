@@ -104,6 +104,7 @@ class ReviewRequest(BaseModel):
 class RunnerStatus(BaseModel):
     state: RunnerStateName = "Idle"
     run_id: str | None = None
+    copilot: bool = False
     start_token: str | None = None
     review: dict[str, Any] | None = None
     current_profile: str | None = None
@@ -210,39 +211,41 @@ class SchedulerConfig(BaseModel):
 
 
 class CopilotJob(BaseModel):
-    name: str = ""
+    name: str = Field("", max_length=256)
     path: str = ""
-    formation: int = 0
-    loop_times: int = 1
+    formation: int = Field(0, ge=0, le=4)
+    loop_times: int = Field(1, ge=0, le=9999)
 
 
 class CopilotListItem(BaseModel):
     filename: str
     stage_name: str = ""
-    is_raid: bool = False
+    nav_name_override: str | None = None
+    is_raid: bool = Field(False, strict=True)
 
 
 class UserAdditionalOperator(BaseModel):
     name: str
-    skill: int = 1
+    skill: int = Field(0, ge=0, le=3, strict=True)
 
 
 class CopilotStartRequest(BaseModel):
-    name: str = ""
+    name: str = Field("", max_length=256)
     profile_name: str = ""
+    plan_id: str | None = Field(None, pattern=r'^[a-f0-9]{64}$')
     task_type: Literal["Copilot", "SSSCopilot", "ParadoxCopilot"] = "Copilot"
     filename: str = ""
     copilot_list: list[CopilotListItem] = Field(default_factory=list)
     paradox_list: list[str] = Field(default_factory=list, alias="list")
-    loop_times: int = 1
-    use_sanity_potion: bool = False
-    formation: bool = False
-    formation_index: int = 0
-    add_trust: bool = False
-    ignore_requirements: bool = False
-    support_unit_usage: int = 0
+    loop_times: int = Field(1, ge=1, le=9999, strict=True)
+    use_sanity_potion: bool = Field(False, strict=True)
+    formation: bool = Field(False, strict=True)
+    formation_index: int = Field(0, ge=0, le=4, strict=True)
+    add_trust: bool = Field(False, strict=True)
+    ignore_requirements: bool = Field(False, strict=True)
+    support_unit_usage: int = Field(0, ge=0, le=3, strict=True)
     support_unit_name: str = ""
-    user_additional: list[UserAdditionalOperator] = Field(default_factory=list)
+    user_additional: list[UserAdditionalOperator] = Field(default_factory=list, max_length=12)
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -265,6 +268,8 @@ class CopilotInfo(BaseModel):
     upstream_id: int | None = None
     rating_level: int | None = None
     uploader: str = ""
+    validation: str = ""
+    operation_type: str = ""
 
 
 class CopilotUploadRequest(BaseModel):
@@ -273,7 +278,7 @@ class CopilotUploadRequest(BaseModel):
 
 
 class CopilotResolveRequest(BaseModel):
-    code: str
+    code: str = Field(max_length=4096)
 
 
 class CopilotResolveResponse(BaseModel):

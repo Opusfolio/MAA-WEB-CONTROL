@@ -33,8 +33,8 @@ def _api_response_factory(payload: dict):
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
 
     class _FakeResponse:
-        def read(self_inner):
-            return body
+        def read(self_inner, limit):
+            return body[:limit]
 
         def __enter__(self_inner):
             return self_inner
@@ -141,11 +141,11 @@ class ResolveTest(unittest.TestCase):
             captured["url"] = getattr(req, "full_url", str(req))
 
             class _Response:
-                def read(self_inner):
+                def read(self_inner, limit):
                     return json.dumps({
                         "status_code": 200,
                         "data": {"id": 91671, "content": json.dumps(SAMPLE_COPILOT)},
-                    }).encode("utf-8")
+                    }).encode("utf-8")[:limit]
 
                 def __enter__(self_inner):
                     return self_inner
@@ -194,6 +194,28 @@ class ResolveTest(unittest.TestCase):
             with patch("app.copilot_resolver.urlrequest.urlopen", side_effect=_api_response_factory(wrapper)):
                 with self.assertRaises(CopilotResolveError):
                     resolve("maa://1", cache)
+
+    def test_local_name_containing_code_never_downloads_or_reveals_object_text(self):
+        with tempfile.TemporaryDirectory() as directory:
+            file = Path(directory) / 'copilot_id=92.json'
+            file.write_text(json.dumps({'doc': {'title': {'private': 'hidden'}}, 'stage_name': 'A',
+                                        'actions': [{}]}), encoding='utf-8-sig')
+            with patch('app.copilot_resolver.urlrequest.urlopen') as remote:
+                path, info = resolve(str(file), Path(directory) / 'cache')
+                remote.assert_not_called()
+            self.assertEqual(path, file)
+            self.assertEqual(info.title, '')
+            self.assertIn('动作', info.validation)
+
+    def test_mismatched_id_invalid_status_duplicate_keys_and_oversize_are_not_cached(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory) / 'cache'
+            for wrapper in ({'data': {'id': 2, 'content': SAMPLE_COPILOT}}, {'status_code': {}},
+                            {'data': {'content': '{"actions":[], "actions":[]}' }}, {'data': {'content': 'x' * 4200000}}):
+                with patch('app.copilot_resolver.urlrequest.urlopen', side_effect=_api_response_factory(wrapper)):
+                    with self.assertRaises(CopilotResolveError):
+                        resolve('maa://1', cache)
+                self.assertFalse(cache.exists())
 
 
 if __name__ == "__main__":

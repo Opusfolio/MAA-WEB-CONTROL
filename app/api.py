@@ -14,7 +14,9 @@ from fastapi.routing import APIRoute
 
 from .backup import backup_scope
 from .capabilities import build_capabilities
+from .copilot_files import CopilotFileError, save_upload
 from .copilot_resolver import CopilotResolveError, resolve as resolve_copilot
+from .copilot_review import CopilotChanged, review_copilot
 from .default_profiles import BUILTIN_TASK_ORDER, complete_profile_tasks
 from .diagnostics import SupportPreviews, build_log_archive
 from .events import EventBus
@@ -96,6 +98,8 @@ class PrivateValidationRoute(APIRoute):
                     raise HTTPException(status_code=400, detail="基建预览请求格式无效。") from exc
                 if self.path.startswith("/api/profiles/{name}/task-copy/"):
                     raise HTTPException(status_code=400, detail="请核对任务、插入位置和目标版本。") from exc
+                if self.path.startswith("/api/copilot/"):
+                    raise HTTPException(status_code=400, detail="请检查作业来源、编队、技能和循环次数。") from exc
                 if self.path.startswith("/api/profile-import/"):
                     raise HTTPException(status_code=400, detail="请检查导入字段、文件大小和预览版本。") from exc
                 if self.path in {"/api/run", "/api/queue/preview", "/api/queue/manual/preview", "/api/queue/manual/run"}:
@@ -867,23 +871,62 @@ def create_api_router(
     @router.post("/copilot/upload")
     async def upload_copilot(request: CopilotUploadRequest):
         """浏览器只能拿到文件名，作业内容必须由前端读出后上传到服务端 MAA 能读到的位置。"""
+        target_dir = (project_root or Path()) / 'data' / 'copilot_upload'
         try:
-            content = json.loads(request.content)
-        except json.JSONDecodeError as exc:
-            raise HTTPException(status_code=400, detail=f"不是合法的作业 JSON：{exc}") from exc
-        target_dir = (project_root / "data" / "copilot_upload") if project_root else Path("data/copilot_upload")
-        target_dir.mkdir(parents=True, exist_ok=True)
-        safe_name = Path(request.name or "copilot.json").name
-        if not safe_name.lower().endswith(".json"):
-            safe_name += ".json"
-        target = target_dir / safe_name
-        target.write_text(json.dumps(content, ensure_ascii=False, indent=2), encoding="utf-8")
-        return {"ok": True, "path": str(target), "name": safe_name}
+            return await asyncio.to_thread(save_upload, target_dir, request.name, request.content)
+        except CopilotFileError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     # ── Copilot ────────────────────────────────────────────────────
 
+    async def checked_copilot(request: CopilotStartRequest, if_match: str | None, *, execute=False, token=None):
+        try:
+            if not request.profile_name or not if_match:
+                raise ProfileConflict()
+            if execute:
+                if not token or not request.plan_id:
+                    raise CopilotChanged('请先刷新状态并核对作业。')
+                runner.guard.check_start(token)
+            elif request.plan_id is not None:
+                raise CopilotFileError('预览时无需提交校验号。')
+            store.load(request.profile_name, expected=if_match)
+            body = request.model_dump(mode='json', by_alias=True, exclude={'plan_id'})
+            plan = await asyncio.to_thread(review_copilot, body, if_match)
+            if not execute:
+                profile = store.load(request.profile_name, expected=if_match)
+                return {**plan.summary, 'client_type': profile.adb.client_type, 'plan_id': plan.plan_id}
+            if request.plan_id != plan.plan_id:
+                raise CopilotChanged('配置、参数或作业文件已变化，请重新核对。')
+            runner.guard.check_start(token)
+            params = await asyncio.to_thread(plan.freeze, (project_root or Path()) / 'data' / 'copilot_runs')
+            # The file work yielded to other requests. Recheck both revisions before claiming the runner.
+            profile = store.load(request.profile_name, expected=if_match)
+            runner.guard.check_start(token)
+            call = AppendCall(task_id=f'copilot-{request.task_type}', type=request.task_type, params=params)
+            result = await runner.run_external(profile, call)
+            return {**result, 'name': request.name, 'task_type': call.type}
+        except (ProfileConflict, FileNotFoundError) as exc:
+            raise HTTPException(status_code=412, detail='当前配置不存在或版本已变化，请重新载入。') from exc
+        except (CopilotChanged, ReviewRequired) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except CopilotFileError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except (ValueError, OSError, TypeError) as exc:
+            raise HTTPException(status_code=400, detail='请检查作业和当前配置。') from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail='未确认作业启动，请核对运行状态。') from exc
+
+    @router.post('/copilot/preview')
+    async def preview_copilot(request: CopilotStartRequest, response: Response, if_match: str | None = Header(default=None)):
+        response.headers['Cache-Control'] = 'no-store'
+        return await checked_copilot(request, if_match)
+
     @router.post("/copilot/start")
-    async def start_copilot(request: CopilotStartRequest, x_maa_start_token: str | None = Header(default=None)):
+    async def start_copilot(request: CopilotStartRequest, x_maa_start_token: str | None = Header(default=None),
+                            if_match: str | None = Header(default=None)):
+        if if_match is not None or 'plan_id' in request.model_fields_set:
+            return await checked_copilot(request, if_match, execute=True, token=x_maa_start_token)
+        # Older API clients use raw server-side paths without a reviewed plan.
         return await _start_copilot(runner, request, _resolve_tool_profile(store, runner, request.profile_name),
                                     start_token=x_maa_start_token)
 
@@ -893,8 +936,9 @@ def create_api_router(
                                     start_token=x_maa_start_token)
 
     @router.post("/copilot/stop")
-    async def stop_copilot():
-        if runner.status().current_task and not runner.status().current_task.startswith("copilot"):
+    async def stop_copilot(run_id: str | None = None):
+        status = runner.status()
+        if not status.copilot or not status.run_id or (run_id is not None and status.run_id != run_id):
             raise HTTPException(status_code=409, detail="当前不是自动战斗任务，请从当前任务入口停止。")
         await stop_runner()
         return {"ok": True}
@@ -1203,8 +1247,10 @@ def _regular_copilot_params(request: CopilotStartRequest) -> dict[str, Any]:
     if request.support_unit_name:
         params["support_unit_name"] = request.support_unit_name
     if request.user_additional:
+        # The legacy Web API used skill 1 when omitted; reviewed plans use the core's default (0).
         params["user_additional"] = [
-            _compact_dict(item.model_dump(mode="json")) for item in request.user_additional
+            {'name': item.name, 'skill': item.skill if 'skill' in item.model_fields_set else 1}
+            for item in request.user_additional
         ]
     return params
 

@@ -7,15 +7,17 @@ from typing import Any
 from urllib import request as urlrequest
 from urllib.error import URLError
 
+from .copilot_files import MAX_FILE, CopilotFileError, decode_document, read_document, store_document
+from .copilot_review import inspect_job
 from .models import CopilotInfo, CopilotOperatorInfo
 
 
 PRTS_PLUS_API = "https://prts.maa.plus/copilot/get/{id}"
 PRTS_PLUS_URL_PATTERNS = [
-    re.compile(r"^maa://(\d+)\b", re.IGNORECASE),
-    re.compile(r"prts\.(?:maa\.)?plus/(?:copilot|copilot/operation|copilots?)/(\d+)", re.IGNORECASE),
-    re.compile(r"copilot[_-]?id[=:](\d+)", re.IGNORECASE),
-    re.compile(r"^\s*(\d{1,9})\s*$"),
+    re.compile(r"^maa://([0-9]{1,9})(?=$|\s|[/?#])", re.IGNORECASE),
+    re.compile(r"^(?:https?://)?prts\.(?:maa\.)?plus/(?:copilot/operation|copilots?)/([0-9]{1,9})(?=$|[/?#])", re.IGNORECASE),
+    re.compile(r"^copilot[_-]?id[=:]([0-9]{1,9})$", re.IGNORECASE),
+    re.compile(r"^([0-9]{1,9})$"),
 ]
 
 
@@ -48,21 +50,21 @@ def resolve(code: str, cache_dir: Path) -> tuple[Path, CopilotInfo]:
         raise CopilotResolveError("作业路径或神秘代码不能为空。")
     copilot_id = extract_copilot_id(raw)
     if copilot_id is not None:
-        path = _download_copilot(copilot_id, cache_dir)
+        try:
+            path = _download_copilot(copilot_id, cache_dir)
+        except (CopilotFileError, OSError, UnicodeError) as exc:
+            raise CopilotResolveError("无法读取或保存有效的作业缓存。") from exc
         info = _parse_copilot_metadata(path)
         info.source = "prts.plus"
         info.upstream_id = copilot_id
         return path, info
     candidate = Path(raw)
-    if not candidate.exists():
-        raise CopilotResolveError(f"作业文件不存在：{raw}")
     info = _parse_copilot_metadata(candidate)
     info.source = "local"
     return candidate, info
 
 
 def _download_copilot(copilot_id: int, cache_dir: Path) -> Path:
-    cache_dir.mkdir(parents=True, exist_ok=True)
     target = cache_dir / f"maa-prts-{copilot_id}.json"
     if target.exists() and target.stat().st_size > 0:
         return target
@@ -70,40 +72,38 @@ def _download_copilot(copilot_id: int, cache_dir: Path) -> Path:
     req = urlrequest.Request(url, headers={"User-Agent": "maa-web-control/1.0"})
     try:
         with urlrequest.urlopen(req, timeout=15) as response:
-            payload_bytes = response.read()
+            payload_bytes = response.read(2 * MAX_FILE + 1)
     except URLError as exc:
-        raise CopilotResolveError(f"作业站请求失败：{exc.reason}") from exc
+        raise CopilotResolveError('作业站请求失败，请检查连接。') from exc
     except Exception as exc:
-        raise CopilotResolveError(f"作业站请求出错：{exc}") from exc
+        raise CopilotResolveError('作业站响应读取失败。') from exc
     try:
-        wrapper = json.loads(payload_bytes.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise CopilotResolveError("作业站返回非 JSON 数据。") from exc
-    if not isinstance(wrapper, dict):
-        raise CopilotResolveError("作业站返回根节点不是对象。")
+        wrapper = decode_document(payload_bytes, 2 * MAX_FILE)
+    except CopilotFileError as exc:
+        raise CopilotResolveError("作业站返回内容无效或过大。") from exc
     status_code = wrapper.get("status_code")
-    if status_code is not None and int(status_code) != 200:
-        msg = wrapper.get("message") or f"status_code={status_code}"
+    if status_code not in (None, 200, '200'):
+        msg = _str(wrapper.get("message"))[:160] or '作业站返回异常状态。'
         raise CopilotResolveError(f"作业 #{copilot_id} 拉取失败：{msg}")
     data = wrapper.get("data")
     if not isinstance(data, dict):
         raise CopilotResolveError("作业站返回缺少 data 字段。")
+    if 'id' in data and str(data['id']) != str(copilot_id):
+        raise CopilotResolveError("作业编号与请求不符。")
     content = data.get("content")
     if isinstance(content, str):
         if not content.strip():
             raise CopilotResolveError(f"作业 #{copilot_id} 内容为空。")
         try:
-            copilot_json = json.loads(content)
-        except json.JSONDecodeError as exc:
+            copilot_json = decode_document(content.encode('utf-8'))
+        except CopilotFileError as exc:
             raise CopilotResolveError(f"作业 #{copilot_id} 内容不是合法 JSON。") from exc
     elif isinstance(content, dict):
         copilot_json = content
     else:
         raise CopilotResolveError(f"作业 #{copilot_id} content 字段类型未知。")
-    target.write_text(
-        json.dumps(copilot_json, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
+    raw = json.dumps(copilot_json, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    target = store_document(cache_dir, raw, name=target.name)
     sidecar_payload: dict[str, Any] = {"id": copilot_id}
     if isinstance(data.get("rating_level"), int):
         sidecar_payload["rating_level"] = data["rating_level"]
@@ -112,25 +112,23 @@ def _download_copilot(copilot_id: int, cache_dir: Path) -> Path:
     if isinstance(copilot_json, dict) and isinstance(copilot_json.get("stage_name"), str):
         sidecar_payload["stage_name"] = copilot_json["stage_name"]
     if len(sidecar_payload) > 1:
-        target.with_suffix(".meta.json").write_text(
-            json.dumps(sidecar_payload, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
+        store_document(cache_dir, json.dumps(sidecar_payload, ensure_ascii=False).encode('utf-8'),
+                       name=target.with_suffix('.meta.json').name)
     return target
 
 
 def _parse_copilot_metadata(path: Path) -> CopilotInfo:
     try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise CopilotResolveError(f"无法读取作业文件：{exc}") from exc
-    try:
-        data = json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise CopilotResolveError(f"作业文件不是合法 JSON：{exc}") from exc
-    if not isinstance(data, dict):
-        raise CopilotResolveError("作业文件根节点不是对象。")
+        _, data = read_document(path)
+    except CopilotFileError as exc:
+        raise CopilotResolveError(str(exc)) from exc
     info = CopilotInfo()
+    info.operation_type = 'SSSCopilot' if 'stages' in data or data.get('type') == 'SSS' else 'Copilot'
+    try:
+        overview = inspect_job(data, info.operation_type)
+        info.action_count = overview['actions']
+    except CopilotFileError as exc:
+        info.validation = str(exc)
     info.stage_name = _str(data.get("stage_name"))
     doc = data.get("doc") if isinstance(data.get("doc"), dict) else {}
     info.title = _str(doc.get("title"))
@@ -142,35 +140,31 @@ def _parse_copilot_metadata(path: Path) -> CopilotInfo:
     opers_raw = data.get("opers")
     if isinstance(opers_raw, list):
         opers: list[CopilotOperatorInfo] = []
-        for item in opers_raw:
+        for item in opers_raw[:128]:
             if isinstance(item, dict):
                 name = _str(item.get("name"))
                 skill = item.get("skill")
                 opers.append(CopilotOperatorInfo(
                     name=name,
-                    skill=int(skill) if isinstance(skill, int) else 1,
+                    skill=skill if type(skill) is int and 0 <= skill <= 3 else 0,
                 ))
         info.opers = opers
     if isinstance(data.get("groups"), list):
         info.group_count = sum(1 for item in data["groups"] if isinstance(item, dict))
-    if isinstance(data.get("actions"), list):
+    if isinstance(data.get("actions"), list) and info.operation_type != 'SSSCopilot':
         info.action_count = sum(1 for item in data["actions"] if isinstance(item, dict))
     sidecar = path.with_suffix(".meta.json")
-    if sidecar.exists():
-        try:
-            meta = json.loads(sidecar.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            meta = {}
-        if isinstance(meta, dict):
-            if isinstance(meta.get("rating_level"), int):
-                info.rating_level = int(meta["rating_level"])
-            info.uploader = _str(meta.get("uploader"))
-            if not info.stage_name:
-                info.stage_name = _str(meta.get("stage_name"))
+    try:
+        _, meta = read_document(sidecar)
+    except CopilotFileError:
+        meta = {}
+    if isinstance(meta.get("rating_level"), int):
+        info.rating_level = int(meta["rating_level"])
+    info.uploader = _str(meta.get("uploader"))
+    if not info.stage_name:
+        info.stage_name = _str(meta.get("stage_name"))
     return info
 
 
 def _str(value: Any) -> str:
-    if value is None:
-        return ""
-    return str(value)
+    return value[:4096] if isinstance(value, str) else ""
