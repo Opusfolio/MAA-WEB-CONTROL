@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Callable
 
+from .fight_attempts import FightAttempts
 from .options import EXCLUDED_DROP_IDS
 
 if TYPE_CHECKING:
@@ -136,6 +137,7 @@ def _confirmed_delta(detail: dict) -> bool:
 
 @dataclass
 class _FightProgress:
+    attempts: FightAttempts
     started: bool = False
     rounds: int = 0
     settlements: int = 0
@@ -180,10 +182,10 @@ class FightReceipts:
         self._pending: dict[int, _FightProgress] = {}
         self._failed = False
 
-    def expect(self, core_id: int) -> None:
+    def expect(self, core_id: int, params: dict | None = None) -> None:
         if core_id in self._pending:
             self._failed = True
-        self._pending[core_id] = _FightProgress()
+        self._pending[core_id] = _FightProgress(FightAttempts(params or {}))
 
     def rescan(self, remaining: set[int]) -> None:
         # A new, completed Depot supersedes all prior uncertain increments, but
@@ -205,15 +207,19 @@ class FightReceipts:
             progress.started = True
         elif not progress.started:
             self._failed = True
+        evidence = progress.attempts.observe(message, outer, detail)
+        if evidence == 'retire' and progress.rounds == progress.settlements + 1 and not progress.missions:
+            # Never remove a settled boundary or clear an earlier mismatch.
+            progress.rounds -= 1
         if message == 20003:
             what = outer.get("what")
             if what == "StageDrops":
                 stage = detail.get("stage")
                 code = stage.get("stageCode") if isinstance(stage, dict) else stage
-                mismatch = not progress.record(mission=False, stage=code)
+                mismatch = not progress.record(mission=False, stage=code) or evidence == 'conflict'
                 if not _confirmed_delta(detail):
                     self._failed = True
-            elif what == "FightTimes":
+            elif what == "FightTimes" and evidence != 'limit':
                 mismatch = not progress.start_round()
             elif what == "StageQueueMissionCompleted":
                 mismatch = not progress.record(mission=True, stage=detail.get("stage_code"))

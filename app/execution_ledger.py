@@ -165,7 +165,7 @@ class ExecutionLedger:
                 and (call.type in ("Depot", "Fight") or _may_consume_stock(call))):
             self._stock_bound = True
         if call.type == "Fight" and call.params.get("enable", True) is not False:
-            self._fight_receipts.expect(core_id)
+            self._fight_receipts.expect(core_id, call.params)
         self._started.discard(core_id)
         if call.type in ("Depot", "OperBox"):
             self._publication_errors.discard(call.task_id)
@@ -667,9 +667,14 @@ class ExecutionLedger:
         what = outer.get("what")
         if message == 20003 and what == "FightTimes":
             pending.pop("unpaired", None)
-            if isinstance(detail.get("sanity_cost"), int) and detail["sanity_cost"] >= 0:
+            # A replacement attempt must not inherit the rejected intent's cost.
+            pending.pop("sanity_cost", None)
+            pending.pop("series", None)
+            series = detail.get("series", 1)
+            if (type(detail.get("sanity_cost")) is int and detail["sanity_cost"] >= 0
+                    and type(series) is int and 1 <= series <= 10):
                 pending["sanity_cost"] = detail["sanity_cost"]
-                pending["series"] = max(1, int(detail.get("series", 1)))
+                pending["series"] = series
             return False
         if message == 20003 and what == "UseMedicine":
             key = "expiring_medicine" if detail.get("is_expiring") else "medicine"
@@ -724,6 +729,8 @@ class ExecutionLedger:
             if type(detail.get("stars")) is int:
                 session["stars"] = detail["stars"]
             return True
+        if type(detail.get("stars")) is int and 0 <= detail["stars"] <= 3:
+            session["stars"] = detail["stars"]
         state = self._state()
         # drops 是单次结算；stats.quantity 是整段累计，绝不能相加。
         for drop in detail.get("drops", []):
