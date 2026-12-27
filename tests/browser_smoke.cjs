@@ -48,6 +48,9 @@ let offlineRevision = 1;
 const profileTag = () => `"${offlineRevision.toString(16).padStart(64, '0')}"`;
 let snapshotWrites = 0;
 let manualPreviews = 0, manualStarts = 0, manualProof;
+let copilotPreviews = 0, copilotStarts = 0, copilotStops = 0, copilotProof, copilotActive = false;
+const cpPath = '/sample/' + 'x'.repeat(104) + '.json';
+const cpRunId = 'b'.repeat(32);
 const templateDocument = {format:'maa-web-control-template',version:1,tasks:[{type:'Fight',params:{stage:'1-7',times:2}}]};
 const templateReview = {document:templateDocument,rows:[{type:'Fight',fields:2}],warnings:['已过滤 <img src="unexpected">']};
 const imported = new Map();
@@ -64,6 +67,50 @@ const timerView = {client_type:'Official',game_day:'2026-12-24',post_action:'无
   budget:{medicine:2,stone:0,recruit:3,expiring:false,expedited:false,shopping:true,unlimited:true,unknown:true}};
 function mockApi(url, request) {
   const query = url.pathname.slice(5);
+  if (query==='status' && copilotActive) return {state:'Running',copilot:true,run_id:cpRunId,review:null,
+    start_token:null,appended_tasks:1,total_tasks:1,current_profile:'offline'};
+  if (query.startsWith('copilot/')) {
+    assert.equal(request.method,'POST');
+    const headers=Object.fromEntries(Object.entries(request.headers).map(([key,v])=>[key.toLowerCase(),v]));
+    if (query!=='copilot/start') assert.ok(!headers['x-maa-start-token'] && !headers['x-maa-confirmation']);
+    if (query==='copilot/stop') {
+      assert.ok(copilotActive);
+      assert.equal(url.searchParams.get('run_id'),cpRunId);
+      copilotActive=false;
+      copilotStops++;
+      return {ok:true};
+    }
+    const {plan_id,...job}=JSON.parse(request.postData);
+    if (query==='copilot/upload') {
+      assert.equal(job.name,'example.json');assert.equal(job.content,'{"example":true}');
+      return {ok:true,name:'example.json',path:cpPath};
+    }
+    if (query==='copilot/resolve') {
+      assert.ok([cpPath,'maa://1010'].includes(job.code));
+      return {ok:true,path:cpPath,info:{operation_type:'Copilot',source:'local',stage_name:'1-7',title:'<img src="unexpected">',
+        details:'x'.repeat(120),opers:[{name:'模拟干员',skill:0}],action_count:3}};
+    }
+    assert.equal(headers['if-match'],profileTag());
+    assert.equal(job.profile_name,'offline');assert.equal(job.task_type,'Copilot');
+    assert.deepEqual(job.copilot_list,[{filename:cpPath,is_raid:true,nav_name_override:'1-7'}, {filename:cpPath,is_raid:false}]);
+    assert.deepEqual(job.user_additional,[{name:'模拟干员',skill:0}]);
+    assert.equal(job.support_unit_usage,2);assert.equal(job.support_unit_name,'模拟助战');
+    assert.equal(job.formation,true);assert.equal(job.use_sanity_potion,true);
+    assert.ok(!job.loop_times && !job.filename && !job.list);
+    if (query==='copilot/start') {
+      assert.equal(headers['x-maa-start-token'],'c'.repeat(32));
+      assert.equal(plan_id,'a'.repeat(64));assert.deepEqual(job,copilotProof);assert.ok(!copilotActive);
+      copilotActive=true;copilotStarts++;
+      return {ok:true,task_id:3,task_type:job.task_type,run_id:cpRunId,current_profile:'offline'};
+    }
+    assert.equal(query,'copilot/preview');assert.ok(!plan_id);
+    copilotPreviews++;copilotProof=job;
+    const {copilot_list,profile_name,task_type,...settings}=job;
+    return {plan_id:'a'.repeat(64),profile_name,task_type,settings,client_type:'Official',
+      rows:copilot_list.map(({filename,...opts},i)=>({...opts,stage:'1-7',fingerprint:'a'.repeat(12),actions:3,groups:1,
+        stage_names:[],minimum:'v6.23.5',duplicate:i>0,direct_inputs:1,set_locations:0,operators:[{name:'模拟干员',skill:0}],
+        choices:[{name:'<img src="unexpected">',operators:[{name:'模拟另一位',skill:2},{name:'y'.repeat(62),skill:1}]}]}))};
+  }
   if (query==='logs/support' && request.method==='GET') {
     const groups={core:0,queue:0,connection:0,runner:0,scheduler:0,ledger:0,notification:0,update:0,remote:0,other:0};
     return {preview_id:'c'.repeat(32),preview:{schema:1,web_version:'0.3.0',cards:5,events:3,
@@ -356,7 +403,7 @@ async function exercise() {
   const inspect = async name => {
     await frame();
     checks++;
-    for (const e of document.querySelectorAll('html,body,.windowShell,.content,.view.active,.view.active .toolsPanel,.view.active .settingsContent,.view.active #taskEditor')) {
+    for (const e of document.querySelectorAll('html,body,.windowShell,.content,.view.active,.view.active .toolsPanel,.view.active .settingsContent,.view.active #taskEditor,.view.active #copilotViewRoot,.view.active .clRows,#copilotReviewDialog,.cpReviewBody')) {
       if (e.clientWidth && e.scrollWidth > e.clientWidth + 2) {
         const beyond = [...e.querySelectorAll('*')].filter(x=>x.getBoundingClientRect().right>e.getBoundingClientRect().right+2);
         issues.push(`${name}: ${e.id || e.className || e.tagName} ${e.scrollWidth}/${e.clientWidth} ${beyond.slice(0,3).map(x=>x.id || x.className || x.tagName)}`);
@@ -556,6 +603,59 @@ async function exercise() {
   click('#quickButton');click('[data-quick-action="copilot"]');
   if(state.currentView!=='copilot' || !document.activeElement.matches('#copilotViewRoot')) throw Error('Copilot navigation');
   await inspect('copilot');
+  {
+    const cp = COPILOT_STATE;
+    const saved = JSON.stringify(cp);
+    const field = key => `[data-copilot-field="${key}"]`;
+    const fill = (selector,value,type='input') => {
+      const node=document.querySelector(selector);node.value=value;node.dispatchEvent(new Event(type,{bubbles:true}));
+    };
+    click(field('useCopilotList'));
+    if(cp.form) throw Error('Multi-job must not silently turn on formation');
+    const dt=new DataTransfer();
+    dt.items.add(new File(['{"example":true}'],'example.json',{type:'application/json'}));
+    dt.items.add(new File([new Uint8Array([0xff])],'damaged.json',{type:'application/json'}));
+    const picker=document.querySelector('#copilotFilePicker');
+    picker.multiple=true;picker.files=dt.files;picker.dispatchEvent(new Event('change',{bubbles:true}));
+    if(!copilotBatch || !document.querySelector('.copilotStartButton').disabled) throw Error('Import did not lock controls');
+    await until(()=>!copilotBatch);
+    if(cp.tasks.length!==1 || !cp.batchNotice.includes('第 2 份')) throw Error('Import isolation: '+cp.batchNotice);
+    fill('#copilotFilenameInput','maa://1010');click('[data-copilot-action="resolve"]');
+    await until(()=>cp.resolvedInfo);
+    if(document.querySelector('#copilotFilenameInput').value!=='maa://1010' || document.querySelector('.copilotInfoBlock img')) throw Error('Unsafe resolution');
+    fill('#copilotTaskNameInput','1-7');click('[data-list-action="raid"]');
+    click('[data-list-row="1"] [data-list-action="first"]');
+    click('[data-list-check="1"]');click('[data-list-action="clean"]');click('[data-list-action="undo"]');click('[data-list-action="all"]');
+    await inspect('copilot-list');
+    click(field('form'));click(field('useSanityPotion'));click(field('useSupportUnit'));
+    fill(field('supportUsage'),'2','change');fill(field('supportUnitName'),'模拟助战');
+    click(field('addUserAdditional'));fill('[data-cp-pick]','模拟干员');click('[data-cp-add]');
+    if(cp.userAdditional!=='模拟干员,0') throw Error('Skill 0 lost');
+    await inspect('copilot-formation');
+    const openReview = async () => {
+      click('.copilotStartButton');
+      await until(()=>document.querySelector('#cpConfirm:enabled'));
+      const panel=document.querySelector('#copilotReviewDialog');
+      if(!panel.open || !panel.contains(document.activeElement) || !document.querySelector('#cpStart').disabled ||
+         panel.querySelector('img') || !['突袭','内容重复','未拥有','点击或滑动','理智药','指定 模拟助战'].every(v=>panel.textContent.includes(v))) {
+        throw Error('Invalid job preview: '+panel.textContent);
+      }
+    };
+    await openReview();await inspect('copilot-review');
+    click('#cpClose');
+    if(!document.activeElement.matches('.copilotStartButton')) throw Error('Copilot focus not restored');
+    await openReview();click('#cpConfirm');click('#cpStart');
+    await until(()=>!copilotReview && document.querySelector('[data-copilot-action="stop"]:enabled'));
+    await inspect('copilot-running');
+    click('[data-copilot-action="stop"]');
+    await until(()=>cp.idle && !cp.stopping);
+    click('[data-copilot-tab="2"]');
+    if(cp.tasks.length || document.querySelector('[data-list-action="raid"]')) throw Error('Paradox inherited regular jobs');
+    await inspect('copilot-paradox');
+    click('[data-copilot-tab="1"]');await inspect('copilot-sss');
+    click('[data-copilot-tab="3"]');await inspect('copilot-other');
+    resetCopilotResolve();Object.assign(cp,JSON.parse(saved));persistCopilotState();renderCopilotView();
+  }
   click('[data-view="tools"]');
   for (let i=0;i<10;i++) {
     click(`[data-tools-tab="${i}"]`);
@@ -1264,6 +1364,9 @@ async function run() {
   assert.equal(snapshotWrites,screens.length);
   assert.equal(manualPreviews,screens.length);
   assert.equal(manualStarts,screens.length);
+  assert.equal(copilotPreviews,2*screens.length);
+  assert.equal(copilotStarts,screens.length);
+  assert.equal(copilotStops,screens.length);
   assert.equal(exportsRead,screens.length);
   assert.equal(importPreviews,2*screens.length);
   assert.equal(imported.size,screens.length);

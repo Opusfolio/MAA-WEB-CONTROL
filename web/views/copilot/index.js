@@ -1,123 +1,70 @@
-const COPILOT_TABS = [
-  "主线/故事集/SideStory",
-  "保全派驻",
-  "悖论模拟",
-  "其他活动"
-];
-
+const COPILOT_TABS = ["主线/故事集/SideStory", "保全派驻", "悖论模拟", "其他活动"];
 const USE_COPILOT_LIST_TIP = [
-  "仅支持以下模式:",
-  "  1. 主线: 同一章节内导航",
-  "  2. SideStory: 当前页面内导航（普通/EX/S 不能互跳）",
-  "  3. 故事集: 当前页面内导航",
-  "  4. 悖论模拟: 从干员列表启动",
-  "请在对应界面启动，不支持跨章节导航",
-  "",
-  "当「多作业模式」启用后, 选择单个作业时会自动添加到「作业列表」"
+  "主线仅支持同一章节。故事集与 SideStory 限当前页面，普通、EX、S 不互跳。",
+  "悖论模拟请从干员列表开始。只执行已勾选的作业。",
+  "选择本地文件会上传并加入列表，手输路径或代码需另点添加。"
 ].join("\n");
 
 const COPILOT_STORAGE_KEY = "maa-web.copilotState";
-const COPILOT_PERSISTED_FIELDS = [
-  "tab",
-  "filename",
-  "form",
-  "useFormation",
-  "formationIndex",
-  "ignoreRequirements",
-  "useSupportUnit",
-  "supportUsage",
-  "supportUnitName",
-  "addTrust",
-  "addUserAdditional",
-  "userAdditional",
-  "useCopilotList",
-  "useSanityPotion",
-  "loop",
-  "loopTimes",
-  "taskName",
-  "tasks"
-];
-
-const COPILOT_STATE = {
-  tab: 0,
-  filename: "",
-  filePopupOpen: false,
-  idle: true,
-  launching: false,
-  runnerState: state.runnerState || "Idle",
-  resolveStatus: "",
-  resolveError: "",
-  resolvedPath: "",
-  resolvedInfo: null,
-  resolveBusy: false,
-  form: false,
-  useFormation: false,
-  formationIndex: "1",
-  ignoreRequirements: false,
-  useSupportUnit: false,
-  supportUsage: "1",
-  supportUnitName: "",
-  addTrust: false,
-  addUserAdditional: false,
-  userAdditional: "",
-  useCopilotList: false,
-  useSanityPotion: false,
-  loop: false,
-  loopTimes: 1,
-  taskName: "",
-  tasks: [],
-  ...restoreCopilotState()
+const COPILOT_DEFAULTS = {
+  tab:0, filename:"", form:false, useFormation:false, formationIndex:"1", ignoreRequirements:false,
+  useSupportUnit:false, supportUsage:"1", supportUnitName:"", addTrust:false, addUserAdditional:false,
+  userAdditional:"", useCopilotList:false, useSanityPotion:false, useSinglePotion:false, loop:false, loopTimes:1,
+  taskName:"", tasks:[], sourcesByTab:{}
 };
-
-COPILOT_STATE.idle = true;
-COPILOT_STATE.filePopupOpen = false;
+const COPILOT_STATE = {
+  ...COPILOT_DEFAULTS, tasks:[], sourcesByTab:{}, ...restoreCopilotState(),
+  filePopupOpen:false, idle:true, launching:false, stopping:false, runnerState:state.runnerState || "Idle",
+  resolvedFor:"", resolveError:"", resolvedPath:"", resolvedInfo:null, resolveBusy:false, batchNotice:""
+};
 normalizeCopilotState();
-
 let COPILOT_OPTIONS = null;
 let copilotWired = false;
-let copilotImportMode = false;
-let copilotLaunchedAt = 0;
-const copilotExpandedFolders = {};
+const copilotExpandedFolders = new Set();
 
 function restoreCopilotState() {
-  const parsed = readCopilotStorage();
+  const parsed = MaaStorage.readObject(COPILOT_STORAGE_KEY, null);
   if (!parsed) return {};
   const restored = {};
-  if (Number.isInteger(parsed.tab) && parsed.tab >= 0 && parsed.tab < COPILOT_TABS.length) restored.tab = parsed.tab;
-  ["filename", "formationIndex", "supportUsage", "supportUnitName", "userAdditional", "taskName"].forEach((field) => MaaStorage.copyString(parsed, restored, field));
-  [
-    "form",
-    "useFormation",
-    "ignoreRequirements",
-    "useSupportUnit",
-    "addTrust",
-    "addUserAdditional",
-    "useCopilotList",
-    "useSanityPotion",
-    "loop"
-  ].forEach((field) => MaaStorage.copyBoolean(parsed, restored, field));
-  if (Number.isFinite(Number(parsed.loopTimes))) restored.loopTimes = parsed.loopTimes;
-  if (Array.isArray(parsed.tasks)) restored.tasks = parsed.tasks.map(normalizeCopilotTask).filter(Boolean);
+  for (const [key,fallback] of Object.entries(COPILOT_DEFAULTS)) {
+    if (typeof fallback === "string") MaaStorage.copyString(parsed, restored, key);
+    if (typeof fallback === "boolean") MaaStorage.copyBoolean(parsed, restored, key);
+    if (Array.isArray(fallback) && Array.isArray(parsed[key])) restored[key] = parsed[key].map(normalizeCopilotTask).filter(Boolean);
+  }
+  if (Number.isInteger(parsed.tab) && COPILOT_TABS[parsed.tab]) restored.tab = parsed.tab;
+  if (["number","string"].includes(typeof parsed.loopTimes)) restored.loopTimes = parsed.loopTimes;
+  restored.sourcesByTab = {};
+  for (const tab of COPILOT_TABS.keys()) {
+    const slot = parsed.sourcesByTab?.[tab];
+    if (tab !== (restored.tab ?? 0) && Array.isArray(slot?.tasks)) {
+      restored.sourcesByTab[tab] = {
+        filename:typeof slot.filename === "string" ? slot.filename : "",
+        taskName:typeof slot.taskName === "string" ? slot.taskName : "",
+        tasks:slot.tasks.map(normalizeCopilotTask).filter(Boolean)
+      };
+    }
+  }
   return restored;
-}
-
-function readCopilotStorage() {
-  return MaaStorage.readObject(COPILOT_STORAGE_KEY, null);
 }
 
 function persistCopilotState() {
   normalizeCopilotState();
-  MaaStorage.writeObject(COPILOT_STORAGE_KEY, MaaStorage.pick(COPILOT_STATE, COPILOT_PERSISTED_FIELDS));
+  MaaStorage.writeObject(COPILOT_STORAGE_KEY, MaaStorage.pick(COPILOT_STATE, Object.keys(COPILOT_DEFAULTS)));
 }
 
 function normalizeCopilotTask(task) {
   if (!task || typeof task !== "object" || Array.isArray(task)) return null;
   return {
-    name: typeof task.name === "string" ? task.name : "未命名",
-    path: typeof task.path === "string" ? task.path : "",
-    raid: Boolean(task.raid),
-    checked: task.checked !== false
+    name:typeof task.name === "string" ? task.name : "未命名",
+    path:typeof task.path === "string" ? task.path : "",
+    // Old display names are often filenames, not stage navigation codes.
+    nav:typeof task.nav === "string" ? task.nav : "",
+    raid:task.raid === true, checked:task.checked !== false
   };
+}
+
+function normalizeCopilotState() {
+  if (![0,2].includes(COPILOT_STATE.tab)) COPILOT_STATE.useCopilotList = false;
 }
 
 function setCopilotViewOptions(options) {
@@ -125,35 +72,52 @@ function setCopilotViewOptions(options) {
   renderCopilotView();
 }
 
+function copilotEditingLocked() {
+  return !COPILOT_STATE.idle || COPILOT_STATE.launching || COPILOT_STATE.stopping || Boolean(copilotBatch || copilotReview);
+}
+
+function idleDisabledAttr() {
+  return copilotEditingLocked() ? " disabled" : "";
+}
+
+function copilotUnavailable() {
+  const feature = state.capabilities?.features?.copilot;
+  return feature?.available === false ? (feature.reason || "后端能力尚未接入。") : "";
+}
+
 function renderCopilotView() {
   syncCopilotRunState(state.runnerState, false);
-  const layout = $("copilotLayout");
-  if (layout) layout.classList.toggle("withList", copilotListVisible());
+  const s = COPILOT_STATE;
+  const withList = s.useCopilotList || [1,3].includes(s.tab);
+  $("copilotLayout")?.classList.toggle("withList", withList);
   const root = $("copilotViewRoot");
   if (!root) return;
   const unavailable = copilotUnavailable();
-  root.className = "copilotViewRoot";
   root.innerHTML = `
     <section class="copilotMain">
       ${unavailable ? `<p class="featureUnavailable">${escapeHtml(unavailable)}</p>` : ""}
       <div class="copilotTop">
-        <div class="copilotTabs">${COPILOT_TABS.map(copilotTabButton).join("")}</div>
+        <div class="copilotTabs" role="group" aria-label="作业类型">${COPILOT_TABS.map(copilotTabButton).join("")}</div>
         ${renderCopilotPathRow()}
-        <div class="copilotInfoBlock">${renderCopilotInfoBlock()}</div>
+        <div class="cpSourceActions">
+          <button type="button" data-copilot-action="resolve"${idleDisabledAttr()}>解析</button>
+          <small>代码或分享链接需点解析，会访问作业站。可直接填服务端 JSON 路径。</small>
+          ${copilotBatch ? '<button type="button" data-copilot-action="cancelImport">停止导入</button>' : ""}
+        </div>
+        <div class="copilotInfoBlock" role="status">${renderCopilotInfoBlock()}</div>
       </div>
       <div class="copilotBody">
         <div class="copilotRunColumn">
           ${renderCopilotRunButton()}
           ${renderCopilotOptions()}
         </div>
-        ${copilotListVisible() ? renderCopilotList() : ""}
+        ${withList ? renderCopilotList() : ""}
       </div>
       <div class="copilotFooter">
         <a class="copilotLink" href="https://prts.plus" target="_blank" rel="noreferrer">自动战斗作业分享</a>
         <a class="copilotLink" href="https://map.ark-nights.com/areas" target="_blank" rel="noreferrer">自动战斗地图坐标</a>
       </div>
-    </section>
-  `;
+    </section>`;
 }
 
 function wireCopilotView() {
@@ -163,704 +127,314 @@ function wireCopilotView() {
   root.addEventListener("contextmenu", onCopilotContextMenu);
   root.addEventListener("change", onCopilotChange);
   root.addEventListener("input", onCopilotInput);
+  root.addEventListener("keydown", event => {
+    if (event.key === "Enter" && !event.isComposing && event.target.id === "copilotFilenameInput") {
+      event.preventDefault();
+      runCopilotAction("resolve");
+    }
+  });
   $("copilotClearLogsButton")?.addEventListener("click", () => clearLogs().catch(showError));
   $("copilotRawLogToggle")?.addEventListener("click", toggleRawLog);
   copilotWired = true;
 }
 
 function copilotTabButton(label, index) {
-  const active = COPILOT_STATE.tab === index ? " active" : "";
-  return `<button class="copilotTab${active}" type="button" data-copilot-tab="${index}"${idleDisabledAttr()}>${escapeHtml(label)}</button>`;
+  const active = COPILOT_STATE.tab === index;
+  return `<button class="copilotTab${active ? " active" : ""}" type="button" aria-pressed="${active}" data-copilot-tab="${index}"${idleDisabledAttr()}>${escapeHtml(label)}</button>`;
 }
 
 function renderCopilotPathRow() {
-  return `
-    <div class="copilotPathRow">
+  const s = COPILOT_STATE;
+  return `<div class="copilotPathRow">
       <div class="copilotPathBox">
-        <input id="copilotFilenameInput" value="${escapeHtml(COPILOT_STATE.filename)}" placeholder="作业路径/神秘代码" autocomplete="off"${idleDisabledAttr()} />
-        <button class="pathDropButton" type="button" data-copilot-action="toggleFiles"${idleDisabledAttr()}>${COPILOT_STATE.filePopupOpen ? "⌃" : "⌄"}</button>
-        ${COPILOT_STATE.filePopupOpen ? renderFilePopup() : ""}
+        <input id="copilotFilenameInput" value="${escapeHtml(s.filename)}" aria-label="作业路径或神秘代码" placeholder="作业路径/神秘代码" autocomplete="off"${idleDisabledAttr()} />
+        <button class="pathDropButton" type="button" data-copilot-action="toggleFiles" aria-label="选择服务端作业" aria-expanded="${s.filePopupOpen}"${idleDisabledAttr()}>${s.filePopupOpen ? "⌃" : "⌄"}</button>
+        ${s.filePopupOpen ? renderFilePopup() : ""}
       </div>
-      ${iconButton("selectFile", "▢", "选择本地作业 JSON（会上传到服务器供 MAA 读取）")}
-      ${iconButton("pasteTask", "⧉", "读取剪贴板并添加为作业")}
-      ${iconButton("pasteSet", "▤", "读取剪贴板并添加为作业集")}
-      <input id="copilotFilePicker" class="hiddenFileInput" type="file" accept=".json"${copilotImportMode ? " multiple" : ""} />
-    </div>
-  `;
+      ${iconButton("selectFile", "上传", "选择本地作业 JSON（会上传到服务器供 MAA 读取）")}
+      ${iconButton("pasteTask", "粘贴", "读取剪贴板并解析一个作业，代码可能请求作业站")}
+      ${[0,2].includes(s.tab) ? iconButton("pasteSet", "作业集", "读取并解析多行或分号分隔的代码或路径，代码可能请求作业站") : ""}
+      <input id="copilotFilePicker" class="hiddenFileInput" type="file" accept=".json" />
+    </div>`;
 }
 
 function renderFilePopup() {
   const files = COPILOT_OPTIONS?.copilot?.files || [];
-  const content = files.length
-    ? files.map((item) => renderFileItem(item, 0)).join("")
-    : '<div class="fileTreeEmpty">resource/copilot 下没有可选作业</div>';
+  const content = files.length ? files.map(item => renderFileItem(item, 0)).join("") :
+    '<div class="fileTreeEmpty">resource/copilot 下没有可选作业</div>';
   return `<div class="copilotFilePopup">${content}</div>`;
 }
 
 function renderFileItem(item, depth) {
   const folder = item.is_folder;
   const children = Array.isArray(item.children) ? item.children : [];
-  // 必须用绝对 path：relative_path 是相对 MAA 目录的，后端按进程 CWD 解析会找不到文件。
   const path = (folder ? (item.relative_path || item.path) : (item.path || item.relative_path)) || "";
-  const escapedPath = escapeHtml(path);
-  const expanded = folder && copilotExpandedFolders[path];
-  const icon = folder ? (expanded ? "▾" : "▸") : "·";
-  const label = `${icon} ${escapeHtml(item.name || "")}`;
-  return `
-    <div class="fileTreeItem ${folder ? "folder" : "file"}" style="--depth:${depth}" ${folder ? `data-copilot-folder="${escapedPath}"` : `data-copilot-file="${escapedPath}"`}>
-      ${label}
-    </div>
-    ${folder && expanded ? children.map((child) => renderFileItem(child, depth + 1)).join("") : ""}
-  `;
+  const expanded = folder && copilotExpandedFolders.has(path);
+  return `<button type="button" class="fileTreeItem ${folder ? "folder" : "file"}" style="--depth:${depth}"
+    data-copilot-${folder ? "folder" : "file"}="${escapeHtml(path)}"${folder ? ` aria-expanded="${expanded}"` : ""}${idleDisabledAttr()}>
+      ${folder ? (expanded ? "▾" : "▸") : "·"} ${escapeHtml(item.name || "")}</button>
+    ${expanded ? children.map(child => renderFileItem(child, depth+1)).join("") : ""}`;
 }
 
 function renderCopilotRunButton() {
-  const unavailable = copilotUnavailable();
-  if (unavailable) {
-    return `<button class="copilotStartButton" type="button" disabled title="${escapeHtml(unavailable)}">开始</button>`;
-  }
-  const label = COPILOT_STATE.runnerState === "Stopping" ? "停止中" : (COPILOT_STATE.idle ? "开始" : "停止");
-  const disabled = COPILOT_STATE.runnerState === "Stopping" ? " disabled" : "";
-  const action = COPILOT_STATE.idle ? "start" : "stop";
-  return `<button class="copilotStartButton" type="button" data-copilot-action="${action}"${disabled}>${label}</button>`;
+  const s = COPILOT_STATE;
+  const busy = isRunnerBusy(s.runnerState);
+  const mine = busy && state.runnerCopilotRunId;
+  const stopping = s.stopping || s.runnerState === "Stopping";
+  const label = stopping ? "停止中" : mine ? "停止作业" : busy ? "其他任务运行中" : s.launching ? "正在提交" : "核对作业";
+  const disabled = busy ? (!mine || stopping || state.runnerStatusUnavailable) : (copilotEditingLocked() || copilotUnavailable());
+  return `<button class="copilotStartButton" type="button" data-copilot-action="${mine ? "stop" : "start"}"${disabled ? " disabled" : ""}>${label}</button>`;
 }
 
 function renderCopilotInfoBlock() {
-  if (COPILOT_STATE.startError) {
-    return `<div class="copilotInfoLine error">${escapeHtml(COPILOT_STATE.startError)}</div>`;
-  }
-  if (COPILOT_STATE.resolveBusy) {
-    return '<div class="copilotInfoLine loading">正在解析作业……</div>';
-  }
-  if (COPILOT_STATE.resolveError) {
-    return `<div class="copilotInfoLine error">${escapeHtml(COPILOT_STATE.resolveError)}</div>`;
-  }
-  const info = COPILOT_STATE.resolvedInfo;
-  if (!info) return "";
+  const s = COPILOT_STATE;
+  const notice = s.batchNotice ? `<div class="cpBatch">${escapeHtml(s.batchNotice)}</div>` : "";
+  if (s.resolveBusy) return '<div class="copilotInfoLine loading">正在解析作业…</div>';
+  if (s.resolveError) return `<div class="copilotInfoLine error">${escapeHtml(s.resolveError)}</div>`;
+  const info = s.resolvedInfo;
+  if (!info) return notice;
   const opers = Array.isArray(info.opers) ? info.opers : [];
-  const sourceLabel = info.source === "prts.plus" ? `prts.plus #${info.upstream_id ?? "?"}` : "本地";
-  const segments = [
-    info.stage_name ? `关卡 ${escapeHtml(info.stage_name)}` : "",
-    info.title ? escapeHtml(truncate(info.title, 28)) : "",
-    `干员 ${opers.length}`,
-    info.action_count ? `动作 ${info.action_count}` : "",
-    Number.isInteger(info.rating_level) ? `评级 ${info.rating_level}` : "",
-    info.uploader ? `by ${escapeHtml(info.uploader)}` : "",
-  ].filter(Boolean);
-  const operNames = opers
-    .map((oper) => (typeof oper === "string" ? oper : `${oper?.name || ""}${oper?.skill ? ` ${oper.skill}技` : ""}`))
-    .filter(Boolean);
-  const detailRows = [
-    info.details ? `<div class="copilotInfoDetail">${escapeHtml(truncate(info.details, 120))}</div>` : "",
-    operNames.length ? `<div class="copilotInfoOpers">${operNames.slice(0, 12).map((name) => `<span>${escapeHtml(name)}</span>`).join("")}${operNames.length > 12 ? `<span class="more">+${operNames.length - 12}</span>` : ""}</div>` : ""
-  ].join("");
-  return `<div class="copilotInfoLine ok"><span class="copilotInfoMain">${segments.join(" · ")}</span><span class="copilotInfoSource">${escapeHtml(sourceLabel)}</span></div>${detailRows}`;
+  const source = info.source === "prts.plus" ? `prts.plus #${info.upstream_id ?? "?"}` : "本地";
+  const segments = [info.stage_name, info.title, `干员 ${opers.length} · 组 ${info.group_count || 0} · 动作 ${info.action_count || 0}`,
+    info.minimum_required && `最低版本 ${info.minimum_required}`, Number.isInteger(info.rating_level) && `评级 ${info.rating_level}`,
+    info.uploader && `by ${info.uploader}`].filter(Boolean);
+  const error = info.validation || ((info.operation_type === "SSSCopilot") !== (s.tab === 1) ? "请切换到匹配的作业模式。" : "");
+  return `${notice}<div class="copilotInfoLine"><span class="copilotInfoMain">${segments.map(v => escapeHtml(String(v))).join(" · ")}</span><span class="copilotInfoSource">${escapeHtml(source)}</span></div>
+    ${error ? `<p class="cpDanger">${escapeHtml(error)}</p>` : ""}
+    ${info.details ? `<details><summary>作业说明</summary><div class="copilotInfoDetail">${escapeHtml(info.details)}</div></details>` : ""}
+    <div class="cpTags">${copilotOperators(opers.slice(0,12), null)}${opers.length > 12 ? `+${opers.length-12}` : ""}</div>`;
 }
 
 function syncCopilotRunState(runnerState = state.runnerState, shouldRender = true) {
-  const nextRunnerState = runnerState || "Idle";
-  const previousIdle = COPILOT_STATE.idle;
-  const previousRunnerState = COPILOT_STATE.runnerState;
-  COPILOT_STATE.runnerState = nextRunnerState;
-  // 自动战斗不走 runner 状态机：profile 在跑时禁用按钮，其余时候由本地 launching 标志
-  // 配合 MaaCore 任务链事件（onCopilotChainEvent）决定。
-  const profileBusy = typeof isRunnerBusy === "function" ? isRunnerBusy(nextRunnerState) : false;
-  COPILOT_STATE.idle = !profileBusy && !COPILOT_STATE.launching;
+  const s = COPILOT_STATE;
+  const next = runnerState || "Idle";
+  const idle = !isRunnerBusy(next) && !s.launching;
+  const owner = state.runnerStatusUnavailable ? "" : state.runnerCopilotRunId;
+  const changed = idle !== s.idle || next !== s.runnerState || owner !== s.owner;
+  Object.assign(s, {runnerState:next, idle, owner});
   if (!shouldRender) return;
-  if ((previousIdle !== COPILOT_STATE.idle || previousRunnerState !== nextRunnerState) && state.currentView === "copilot") {
-    renderCopilotView();
-  }
-}
-
-// 由 shared/logEvents.js 在收到 maa.task_chain.* 时调用。
-function onCopilotChainEvent(type, stamp) {
-  if (!COPILOT_STATE.launching || stamp < copilotLaunchedAt) return;
-  COPILOT_STATE.launching = false;
-  if (type === "maa.task_chain.error") COPILOT_STATE.startError = "任务链执行失败，详见运行日志。";
-  syncCopilotRunState(state.runnerState);
-  if (state.currentView === "copilot") renderCopilotView();
-}
-
-function truncate(text, max) {
-  const value = String(text || "");
-  return value.length > max ? value.slice(0, max) + "…" : value;
+  syncCopilotReview();
+  if (!idle && copilotBatch) stopCopilotImport();
+  else if (changed && state.currentView === "copilot") renderCopilotView();
 }
 
 function renderCopilotOptions() {
-  const tab = COPILOT_STATE.tab;
-  const formVisible = tab === 0 || tab === 3;
-  const listEnabled = tab === 0 || tab === 2;
-  const sss = tab === 1;
-  return `
-    <div class="copilotOptions">
-      ${formVisible ? check("form", "自动编队", COPILOT_STATE.form, "自动编队可能无法识别带有「特别关注」标记的干员") : ""}
-      ${sss ? check("form", "自动编队", false, "保全派驻的自动编队当前不可用", true) : ""}
-      ${formVisible && COPILOT_STATE.form ? renderFormationOptions() : ""}
-      ${check("useCopilotList", "多作业模式", COPILOT_STATE.useCopilotList, USE_COPILOT_LIST_TIP, !listEnabled)}
-      ${COPILOT_STATE.useCopilotList && tab === 0 ? check("useSanityPotion", "使用药剂", COPILOT_STATE.useSanityPotion) : ""}
-      ${!COPILOT_STATE.useCopilotList && tab !== 0 && tab !== 2 ? renderLoopOptions() : ""}
-    </div>
-  `;
-}
-
-function renderFormationOptions() {
-  return `
-    <div class="copilotIndented">${check("useFormation", "使用编队", COPILOT_STATE.useFormation)}${COPILOT_STATE.useFormation ? select("formationIndex", ["1", "2", "3", "4"], COPILOT_STATE.formationIndex) : ""}</div>
-    ${check("ignoreRequirements", "忽略干员属性要求", COPILOT_STATE.ignoreRequirements, "勾选此项将跳过技能等级、模组等检查，但可能导致作业无法正常运行")}
-    <div class="copilotSupportBlock">
-      ${check("useSupportUnit", "借助战", COPILOT_STATE.useSupportUnit, "缺一个还能用用，缺两个以上还是换份作业吧")}
-      ${COPILOT_STATE.useSupportUnit ? `<div class="copilotSupportSelect">${select("supportUsage", [{ label: "补漏", value: "1" }, { label: "指定", value: "2" }, { label: "随机", value: "3" }], COPILOT_STATE.supportUsage)}</div>` : ""}
-      ${COPILOT_STATE.useSupportUnit ? `<input class="copilotTextInput" data-copilot-field="supportUnitName" value="${escapeHtml(COPILOT_STATE.supportUnitName)}" placeholder="指定助战干员（可选）" />` : ""}
-    </div>
-    ${check("addTrust", "补充低信赖干员", COPILOT_STATE.addTrust)}
-    ${check("addUserAdditional", "追加自定干员", COPILOT_STATE.addUserAdditional, "以英文「;」为分隔符，英文「,」分隔干员名与技能，例: 史尔特尔,3;艾雅法拉,1")}
-    ${COPILOT_STATE.addUserAdditional ? `<input class="copilotTextInput" data-copilot-field="userAdditional" value="${escapeHtml(COPILOT_STATE.userAdditional)}" placeholder="史尔特尔,3;艾雅法拉,1" />` : ""}
-  `;
+  const s = COPILOT_STATE;
+  const regular = [0,3].includes(s.tab);
+  const potion = s.useCopilotList ? "useSanityPotion" : "useSinglePotion";
+  return `<div class="copilotOptions">
+    ${[0,2].includes(s.tab) ? check("useCopilotList", "多作业模式", s.useCopilotList, USE_COPILOT_LIST_TIP) : "<small>单份执行；下方收藏仅用于填入路径。</small>"}
+    ${!s.useCopilotList && s.tab !== 2 ? renderLoopOptions() : ""}
+    ${regular ? check(potion, "允许使用理智药", s[potion], "核心会尝试使用理智药，网页不设瓶数上限。") : ""}
+    ${regular ? check("form", "自动编队", s.form, "可能无法识别带有「特别关注」标记的干员。") : ""}
+    ${regular && s.form ? copilotFormationMarkup() : ""}
+  </div>`;
 }
 
 function renderLoopOptions() {
-  return `
-    <label class="copilotCheck">
-      <input type="checkbox" data-copilot-field="loop" ${COPILOT_STATE.loop ? "checked" : ""}${idleDisabledAttr()} />
-      <span>循环次数</span>
-      <input class="loopTimesInput" type="number" min="0" max="9999" value="${COPILOT_STATE.loopTimes}" data-copilot-field="loopTimes"${idleDisabledAttr()} />
-    </label>
-  `;
+  const s = COPILOT_STATE;
+  return `<div class="cpLoop">${check("loop", "循环次数", s.loop)}
+    ${s.loop ? `<input class="loopTimesInput" aria-label="循环次数" type="number" min="1" max="9999" value="${escapeHtml(s.loopTimes)}" data-copilot-field="loopTimes"${idleDisabledAttr()}>` : ""}</div>`;
 }
 
 function renderCopilotList() {
-  const taskRows = COPILOT_STATE.tasks.length
-    ? COPILOT_STATE.tasks.map(renderTaskItem).join("")
-    : '<div class="copilotListEmpty"> </div>';
-  return `
-    <div class="copilotTaskPanel">
-      <div class="copilotTaskList">${taskRows}</div>
-      <div class="copilotTaskTools">
-        ${iconButton("importFiles", "＋", "批量导入")}
-        <div class="taskNameBox"><input id="copilotTaskNameInput" value="${escapeHtml(COPILOT_STATE.taskName)}" placeholder="关卡名" autocomplete="off"${idleDisabledAttr()} />${tip("关卡名, 例: 1-7")}</div>
-        ${iconButton("addTask", "＋", "左键添加普通难度\n右键添加突袭难度")}
-        ${iconButton("clearTasks", "×", "左键清除所有任务\n右键清除未激活任务", "danger")}
-      </div>
-    </div>
-  `;
+  const s = COPILOT_STATE;
+  if (s.useCopilotList) return renderCopilotListEditor();
+  return `<section class="cpShelf" aria-label="作业收藏"><strong>作业收藏 · 不批量执行</strong>
+    <div class="cpSourceActions"><button type="button" data-copilot-action="importFiles"${idleDisabledAttr()}>导入收藏</button>
+      <button type="button" data-copilot-action="addTask"${idleDisabledAttr()}>收藏当前</button></div>
+    ${s.tasks.map((task,i) => `<div class="cpShelfItem"><span>${escapeHtml(task.name)}</span>
+      <button type="button" data-copilot-action="selectTask" data-task-index="${i}"${idleDisabledAttr()}>填入</button>
+      <button type="button" data-copilot-action="deleteTask" data-task-index="${i}"${idleDisabledAttr()}>删除</button></div>`).join("")}
+  </section>`;
 }
 
-function renderTaskItem(task, index) {
-  const raid = task.raid ? " raid" : "";
-  const checked = task.checked ? "checked" : "";
-  const checkbox = COPILOT_STATE.tab === 1 || COPILOT_STATE.tab === 3
-    ? `<span>${escapeHtml(task.name)}</span>`
-    : `<label class="copilotTaskCheck"><input type="checkbox" data-copilot-task-check="${index}" ${checked}${idleDisabledAttr()} /><span>${escapeHtml(task.name)}</span></label>`;
-  return `<div class="copilotTaskItem${raid}">${checkbox}<button type="button" data-copilot-action="selectTask" data-task-index="${index}"${idleDisabledAttr()}>⌁</button><button type="button" data-copilot-action="deleteTask" data-task-index="${index}"${idleDisabledAttr()}>×</button></div>`;
-}
-
-function check(field, label, value, tooltip = "", disabled = false) {
-  const disabledAttr = disabled || !COPILOT_STATE.idle ? " disabled" : "";
-  return `<label class="copilotCheck"><input type="checkbox" data-copilot-field="${field}" ${value ? "checked" : ""}${disabledAttr} /><span>${escapeHtml(label)}</span>${tooltip ? tip(tooltip) : ""}</label>`;
+function check(field, label, value, tooltip = "") {
+  const input = `<label class="copilotCheck"><input type="checkbox" data-copilot-field="${field}" ${value ? "checked" : ""}${idleDisabledAttr()}><span>${escapeHtml(label)}</span></label>`;
+  return tooltip ? `<div class="cpChoice">${input}${tip(tooltip)}</div>` : input;
 }
 
 function select(field, options, value) {
-  const html = options.map((option) => {
-    const normalized = typeof option === "object" ? option : { label: option, value: option };
-    const selected = String(normalized.value) === String(value) ? " selected" : "";
-    return `<option value="${escapeHtml(normalized.value)}"${selected}>${escapeHtml(normalized.label)}</option>`;
+  const html = options.map(option => {
+    const item = typeof option === "object" ? option : {label:option,value:option};
+    return `<option value="${escapeHtml(item.value)}"${String(item.value) === String(value) ? " selected" : ""}>${escapeHtml(item.label)}</option>`;
   }).join("");
-  return `<select class="copilotSmallSelect" data-copilot-field="${field}"${idleDisabledAttr()}>${html}</select>`;
+  return `<select class="copilotSmallSelect" aria-label="${field === "formationIndex" ? "编队栏位" : "助战模式"}" data-copilot-field="${field}"${idleDisabledAttr()}>${html}</select>`;
 }
 
-function iconButton(action, icon, tooltip, className = "") {
-  return `<button class="copilotIconButton ${className}" type="button" data-copilot-action="${action}" title="${escapeHtml(tooltip)}"${idleDisabledAttr()}>${escapeHtml(icon)}${tip(tooltip)}</button>`;
+function iconButton(action, text, tooltip) {
+  return `<button class="copilotIconButton" type="button" data-copilot-action="${action}" title="${escapeHtml(tooltip)}" aria-label="${escapeHtml(tooltip)}"${idleDisabledAttr()}>${escapeHtml(text)}</button>`;
 }
 
 function tip(text) {
-  return `<span class="copilotTipIcon" data-tip="${escapeHtml(text)}" tabindex="0">?</span>`;
+  return `<span class="copilotTipIcon" data-tip="${escapeHtml(text)}" tabindex="0" aria-label="${escapeHtml(text)}">?</span>`;
 }
 
-function idleDisabledAttr() {
-  return COPILOT_STATE.idle ? "" : " disabled";
-}
-
-function copilotListVisible() {
-  return (COPILOT_STATE.useCopilotList && (COPILOT_STATE.tab === 0 || COPILOT_STATE.tab === 2)) || COPILOT_STATE.tab === 1 || COPILOT_STATE.tab === 3;
-}
-
-async function onCopilotClick(event) {
-  const logAction = event.target.closest("[data-copilot-log-action]")?.dataset.copilotLogAction;
-  if (logAction === "clear") {
-    await clearLogs().catch(showError);
-    return;
-  }
-  if (logAction === "toggle-raw") {
-    toggleRawLog();
-    return;
-  }
-
-  const tab = event.target.closest("[data-copilot-tab]");
-  if (tab) {
-    setCopilotTab(Number(tab.dataset.copilotTab));
-    return;
-  }
-
-  const folder = event.target.closest("[data-copilot-folder]");
-  if (folder) {
-    const path = folder.dataset.copilotFolder;
-    copilotExpandedFolders[path] = !copilotExpandedFolders[path];
+function onCopilotClick(event) {
+  if (onCopilotListClick(event) || onCopilotFormationClick(event)) return;
+  const target = event.target.closest("button");
+  if (!target || !target.isConnected || target.disabled) return;
+  const {copilotAction:action, copilotTab:tab, copilotFolder:folder, copilotFile:file} = target.dataset;
+  if (action) return runCopilotAction(action, {event});
+  if (copilotEditingLocked()) return;
+  if (tab !== undefined) return setCopilotTab(Number(tab));
+  if (folder !== undefined) {
+    if (copilotExpandedFolders.has(folder)) copilotExpandedFolders.delete(folder);
+    else copilotExpandedFolders.add(folder);
     renderCopilotView();
-    return;
-  }
-
-  const file = event.target.closest("[data-copilot-file]");
-  if (file) {
-    COPILOT_STATE.filename = file.dataset.copilotFile;
-    COPILOT_STATE.filePopupOpen = false;
+  } else if (file) {
+    fillCopilotSource(file);
     persistCopilotState();
-    scheduleCopilotResolve();
     renderCopilotView();
-    return;
   }
-
-  const action = event.target.closest("[data-copilot-action]")?.dataset.copilotAction;
-  if (!action) return;
-  await runCopilotAction(action, { event });
 }
 
-async function onCopilotContextMenu(event) {
+function onCopilotContextMenu(event) {
+  if (onCopilotListContextMenu(event)) return;
   const action = event.target.closest("[data-copilot-action]")?.dataset.copilotAction;
-  if (action !== "addTask" && action !== "clearTasks") return;
+  if (action !== "addTask" || COPILOT_STATE.tab !== 0) return;
   event.preventDefault();
-  await runCopilotAction(action, { event, alternate: true });
+  runCopilotAction(action, {event, alternate:true});
 }
 
 function onCopilotChange(event) {
-  if (!COPILOT_STATE.idle) return;
-  const field = event.target.dataset.copilotField;
-  if (field) {
-    COPILOT_STATE[field] = event.target.type === "checkbox" ? event.target.checked : event.target.value;
-    normalizeCopilotState();
-    persistCopilotState();
-    renderCopilotView();
-    return;
+  if (onCopilotListChange(event) || copilotEditingLocked()) return;
+  const target = event.target;
+  const field = target.dataset.copilotField;
+  if (target.id === "copilotFilePicker" && target.files?.length) {
+    const files = [...target.files];
+    target.value = "";
+    return importCopilotSources(files, target.multiple);
   }
-
-  const taskIndex = event.target.dataset.copilotTaskCheck;
-  if (taskIndex !== undefined) {
-    COPILOT_STATE.tasks[Number(taskIndex)].checked = event.target.checked;
-    persistCopilotState();
-  }
-
-  if (event.target.id === "copilotFilePicker" && event.target.files?.length) {
-    uploadCopilotFiles([...event.target.files]).catch(showError);
-    event.target.value = "";
-  }
+  if (!Object.hasOwn(COPILOT_DEFAULTS, field)) return;
+  // Text fields already updated on input. Replacing the tags on blur would
+  // remove a just-pressed delete button before its click event can arrive.
+  if (target.type !== "checkbox" && target.tagName !== "SELECT") return;
+  COPILOT_STATE[field] = target.type === "checkbox" ? target.checked : target.value;
+  persistCopilotState();
+  renderCopilotView();
+  $("copilotViewRoot").querySelector(`[data-copilot-field="${field}"]`)?.focus({preventScroll:true});
 }
 
 function onCopilotInput(event) {
-  if (!COPILOT_STATE.idle) return;
-  if (event.target.id === "copilotFilenameInput") {
-    COPILOT_STATE.filename = event.target.value;
-    persistCopilotState();
+  if (copilotEditingLocked()) return;
+  const target = event.target;
+  const field = target.dataset.copilotField;
+  if (target.id === "copilotFilenameInput") {
+    COPILOT_STATE.filename = target.value;
     scheduleCopilotResolve();
-  }
-  if (event.target.id === "copilotTaskNameInput") {
-    COPILOT_STATE.taskName = event.target.value.replace(/[:',.()|[\]?，。【】{}；：]/g, "").trim();
-    persistCopilotState();
-  }
-}
-
-let copilotResolveTimer = 0;
-let copilotResolveSeq = 0;
-
-function scheduleCopilotResolve() {
-  clearTimeout(copilotResolveTimer);
-  // 输入一变，上一次的解析结果立刻作废，否则「换作业后马上点开始」会跑旧作业。
-  COPILOT_STATE.resolvedPath = "";
-  COPILOT_STATE.resolvedInfo = null;
-  const text = (COPILOT_STATE.filename || "").trim();
-  if (!text) {
-    COPILOT_STATE.resolvedInfo = null;
-    COPILOT_STATE.resolvedPath = "";
-    COPILOT_STATE.resolveError = "";
-    COPILOT_STATE.resolveBusy = false;
-    renderCopilotView();
-    return;
-  }
-  copilotResolveTimer = setTimeout(() => {
-    triggerCopilotResolve(text).catch(() => {});
-  }, 350);
-}
-
-async function triggerCopilotResolve(text) {
-  if (typeof api !== "function") return;
-  const seq = ++copilotResolveSeq;
-  COPILOT_STATE.resolveBusy = true;
-  COPILOT_STATE.resolveError = "";
-  refreshCopilotInfoBlock();
-  let result;
-  try {
-    result = await api("/api/copilot/resolve", {
-      method: "POST",
-      body: JSON.stringify({ code: text })
-    });
-  } catch (e) {
-    if (seq !== copilotResolveSeq) return;
-    COPILOT_STATE.resolveBusy = false;
-    COPILOT_STATE.resolveError = `解析失败：${e.message || "请求错误"}`;
-    refreshCopilotInfoBlock();
-    return;
-  }
-  if (seq !== copilotResolveSeq) return;
-  COPILOT_STATE.resolveBusy = false;
-  if (result && result.ok && result.info) {
-    COPILOT_STATE.resolvedInfo = result.info;
-    COPILOT_STATE.resolvedPath = result.path || "";
-    COPILOT_STATE.resolveError = "";
-    // 解析成功后一律回填真实路径：无论输入的是神秘代码、prts.plus 链接还是本地路径。
-    if (result.path && result.path !== COPILOT_STATE.filename) {
-      COPILOT_STATE.filename = result.path;
-      persistCopilotState();
-      const input = document.getElementById("copilotFilenameInput");
-      if (input && document.activeElement !== input) input.value = result.path;
-    }
-  } else {
-    COPILOT_STATE.resolvedInfo = null;
-    COPILOT_STATE.resolvedPath = "";
-    COPILOT_STATE.resolveError = (result && result.message) || "解析失败";
-  }
-  refreshCopilotInfoBlock();
-}
-
-function refreshCopilotInfoBlock() {
-  const container = document.querySelector(".copilotInfoBlock");
-  if (!container) {
-    renderCopilotView();
-    return;
-  }
-  // 整块替换：信息块包含状态行 + 作业说明 + 干员标签三个同级元素。
-  container.innerHTML = renderCopilotInfoBlock();
+  } else if (target.id === "copilotTaskNameInput") {
+    COPILOT_STATE.taskName = target.value;
+  } else if (["userAdditional", "supportUnitName", "loopTimes"].includes(field)) {
+    COPILOT_STATE[field] = target.value;
+    const tags = target.closest(".cpFormation")?.querySelector("[data-cp-ops]");
+    if (tags) tags.innerHTML = copilotExtraMarkup();
+  } else return;
+  persistCopilotState();
 }
 
 async function runCopilotAction(action, payload = {}) {
-  if (action === "start" && copilotUnavailable()) return;
-  if (!COPILOT_STATE.idle && action !== "stop") return;
-  const options = copilotPayload(action, payload);
-  const alternate = Boolean(options.alternate);
-  const persistedAction = ["pasteTask", "pasteSet", "addTask", "clearTasks", "deleteTask", "selectTask"].includes(action);
-  if (action === "start") {
-    copilotLaunchedAt = Date.now();
-    COPILOT_STATE.launching = true;
-    COPILOT_STATE.filePopupOpen = false;
-    syncCopilotRunState(state.runnerState);
-    await fireCopilotStart();
-    return;
-  }
-  if (action === "stop") {
-    COPILOT_STATE.launching = false;
-    syncCopilotRunState(state.runnerState);
-    await fireCopilotStop();
-    return;
-  }
-  if (action === "toggleFiles") COPILOT_STATE.filePopupOpen = !COPILOT_STATE.filePopupOpen;
-  // 打开系统文件对话框后必须立刻返回：重渲染会把 file input 换成新元素，
-  // 用户选完文件时 change 只会在已脱离文档的旧节点上派发。
-  if (action === "selectFile") {
-    pickCopilotFiles(false);
-    return;
-  }
-  if (action === "pasteTask") await pasteCopilotText();
-  if (action === "pasteSet") await pasteCopilotSet();
-  if (action === "importFiles") {
-    pickCopilotFiles(true);
-    return;
-  }
-  if (action === "addTask") addCopilotTask(alternate);
-  if (action === "clearTasks") clearCopilotTasks(alternate);
-  if (action === "deleteTask") deleteCopilotTask(copilotPayloadIndex(options));
-  if (action === "selectTask") selectCopilotTask(copilotPayloadIndex(options), alternate);
-  if (persistedAction) persistCopilotState();
+  if (action === "stop") return fireCopilotStop();
+  if (action === "cancelImport") return stopCopilotImport();
+  if (copilotEditingLocked()) return;
+  if (action === "start") return copilotUnavailable() ? undefined : openCopilotReview();
+  if (action === "resolve") return scheduleCopilotResolve(true);
+  if (action === "selectFile" || action === "importFiles") return pickCopilotFiles(action === "importFiles");
+  if (action === "pasteTask" || action === "pasteSet") return importCopilotSources(null, action === "pasteSet");
+  const s = COPILOT_STATE;
+  const options = payload && typeof payload === "object" ? payload : {taskIndex:payload, alternate:Boolean(payload)};
+  const index = Number(options.taskIndex ?? options.event?.target.closest("[data-task-index]")?.dataset.taskIndex);
+  if (action === "toggleFiles") s.filePopupOpen = !s.filePopupOpen;
+  else if (action === "addTask") {
+    try { addCopilotTask(Boolean(options.alternate)); }
+    catch (error) { showNotice(error.message, "warning"); return; }
+  } else if (action === "clearTasks") s.tasks = options.alternate ? s.tasks.filter(task => task.checked) : [];
+  else if (action === "deleteTask" && s.tasks[index]) s.tasks.splice(index, 1);
+  else if (action === "selectTask" && s.tasks[index]) {
+    const task = s.tasks[index];
+    fillCopilotSource(task.path, task.nav);
+    if (options.alternate) s.useCopilotList = false;
+  } else return;
+  if (action !== "toggleFiles") persistCopilotState();
   renderCopilotView();
-}
-
-function copilotPayload(action, payload) {
-  if (payload && typeof payload === "object") return payload;
-  if (action === "addTask" || action === "clearTasks") return { alternate: Boolean(payload) };
-  return { taskIndex: payload };
-}
-
-function copilotPayloadIndex(payload) {
-  if (Number.isInteger(Number(payload.taskIndex))) return Number(payload.taskIndex);
-  return Number(payload.event?.target.closest("[data-task-index]")?.dataset.taskIndex);
-}
-
-function deleteCopilotTask(index) {
-  if (!Number.isInteger(index) || !COPILOT_STATE.tasks[index]) return;
-  COPILOT_STATE.tasks.splice(index, 1);
 }
 
 function setCopilotTab(tab) {
-  if (!COPILOT_STATE.idle) return;
-  COPILOT_STATE.tab = tab;
-  if (tab === 1 || tab === 3) COPILOT_STATE.useCopilotList = false;
-  normalizeCopilotState();
+  const s = COPILOT_STATE;
+  if (copilotEditingLocked() || !Number.isInteger(tab) || !COPILOT_TABS[tab] || s.tab === tab) return;
+  resetCopilotResolve();
+  // Keep the legacy list in its current mode. Never execute an SSS bookmark
+  // or a regular queue as a paradox job just because a tab was selected.
+  s.sourcesByTab[s.tab] = {filename:s.filename, taskName:s.taskName, tasks:s.tasks};
+  const next = s.sourcesByTab[tab] || {filename:"", taskName:"", tasks:[]};
+  delete s.sourcesByTab[tab];
+  Object.assign(s, next, {tab, batchNotice:"", filePopupOpen:false});
   persistCopilotState();
   renderCopilotView();
+  $("copilotViewRoot")?.querySelector(".copilotTab.active")?.focus({preventScroll:true});
 }
 
-function normalizeCopilotState() {
-  if (COPILOT_STATE.useCopilotList) COPILOT_STATE.form = true;
-  if (COPILOT_STATE.tab === 1 || COPILOT_STATE.tab === 3) COPILOT_STATE.useCopilotList = false;
-  if (COPILOT_STATE.tab === 1) COPILOT_STATE.form = false;
-}
-
-function addCopilotTask(raid) {
-  const path = copilotFilePath();
-  const name = COPILOT_STATE.taskName || basenameWithoutExt(path) || "未命名";
-  if (!path) {
-    showNotice("请先选择作业文件或填写神秘代码", "warning");
-    return;
-  }
-  COPILOT_STATE.tasks.push({ name, path, raid, checked: true });
-}
-
-function clearCopilotTasks(onlyUnchecked) {
-  COPILOT_STATE.tasks = onlyUnchecked ? COPILOT_STATE.tasks.filter((task) => task.checked) : [];
-}
-
-function selectCopilotTask(index, disableList) {
-  const task = COPILOT_STATE.tasks[index];
-  if (!task) return;
-  COPILOT_STATE.filename = task.path || task.name;
-  if (disableList) COPILOT_STATE.useCopilotList = false;
-}
-
-function pickCopilotFiles(multiple) {
-  const picker = $("copilotFilePicker");
-  if (!picker) return;
-  picker.multiple = Boolean(multiple);
-  copilotImportMode = Boolean(multiple);
-  picker.click();
-}
-
-// 浏览器出于安全不提供真实路径，必须把作业内容上传到 MAA 能读到的目录。
-async function uploadCopilotFiles(files) {
-  const uploaded = [];
-  for (const file of files) {
-    const content = await file.text();
-    const result = await api("/api/copilot/upload", {
-      method: "POST",
-      body: JSON.stringify({ name: file.name, content })
-    });
-    if (result?.ok && result.path) uploaded.push({ name: basenameWithoutExt(result.name), path: result.path });
-  }
-  if (!uploaded.length) return;
-  if (copilotImportMode) {
-    if (!COPILOT_STATE.useCopilotList) COPILOT_STATE.useCopilotList = true;
-    uploaded.forEach((item) => COPILOT_STATE.tasks.push({ name: item.name, path: item.path, raid: false, checked: true }));
-    showNotice(`已导入 ${uploaded.length} 个作业`, "success");
-  } else {
-    COPILOT_STATE.filename = uploaded[0].path;
-    COPILOT_STATE.resolvedPath = uploaded[0].path;
-    showNotice(`已上传作业：${uploaded[0].name}`, "success");
-    scheduleCopilotResolve();
-  }
-  persistCopilotState();
-  renderCopilotView();
-}
-
-async function readClipboardText() {
-  // navigator.clipboard 仅在 https / localhost 可用；局域网 http 访问时必须给出明确提示。
-  if (!navigator.clipboard?.readText) {
-    showNotice("当前不是安全上下文（https/localhost），浏览器禁止读取剪贴板，请手动粘贴到路径框。", "warning");
-    return "";
-  }
-  try {
-    return (await navigator.clipboard.readText()) || "";
-  } catch (error) {
-    showNotice(`读取剪贴板失败：${error?.message || "已被浏览器拒绝"}`, "warning");
-    return "";
-  }
-}
-
-async function pasteCopilotText() {
-  const text = await readClipboardText();
-  if (!text.trim()) return;
-  COPILOT_STATE.filename = text.trim();
+function fillCopilotSource(path, nav = "") {
+  Object.assign(COPILOT_STATE, {filename:path, taskName:nav, filePopupOpen:false});
   scheduleCopilotResolve();
 }
 
-// 作业集：剪贴板里每行/每个分号段视为一个作业，批量加入作业列表。
-async function pasteCopilotSet() {
-  const text = await readClipboardText();
-  const entries = text.split(/[\r\n;]+/).map((item) => item.trim()).filter(Boolean);
-  if (!entries.length) return;
-  if (!COPILOT_STATE.useCopilotList) COPILOT_STATE.useCopilotList = true;
-  entries.forEach((entry) => {
-    COPILOT_STATE.tasks.push({ name: basenameWithoutExt(entry) || entry, path: entry, raid: false, checked: true });
-  });
-  showNotice(`已添加 ${entries.length} 个作业到作业列表`, "success");
+function addCopilotTask(raid) {
+  const s = COPILOT_STATE;
+  const path = copilotFilePath();
+  const label = s.taskName.trim();
+  const name = label || s.resolvedInfo?.stage_name || basenameWithoutExt(path) || "未命名";
+  s.tasks.push({name, path, nav:s.tab === 0 ? label : "", raid:s.tab === 0 && raid, checked:true});
+  s.taskName = "";
 }
 
 function basenameWithoutExt(path) {
-  const name = String(path || "").split(/[\\/]/).pop() || "";
-  return name.replace(/\.json$/i, "");
-}
-
-function copilotUnavailable() {
-  const feature = typeof state !== "undefined" ? state.capabilities?.features?.copilot : null;
-  if (!feature || feature.available !== false) return "";
-  return feature.reason || "后端能力尚未接入。";
-}
-
-async function fireCopilotStart() {
-  if (typeof api !== "function") return;
-  const job = copilotStartPayload();
-  if (!job.filename && !job.copilot_list && !job.list) {
-    COPILOT_STATE.launching = false;
-    COPILOT_STATE.startError = "请先选择作业文件或填写神秘代码。";
-    syncCopilotRunState(state.runnerState);
-    showNotice(COPILOT_STATE.startError, "warning");
-    renderCopilotView();
-    return;
-  }
-  COPILOT_STATE.startError = "";
-  try {
-    const result = await api("/api/copilot/start", {
-      method: "POST",
-      body: JSON.stringify(job)
-    });
-    if (!result.ok) {
-      COPILOT_STATE.launching = false;
-      COPILOT_STATE.startError = result.message || "启动失败";
-      showNotice(`自动战斗启动失败：${COPILOT_STATE.startError}`, "error");
-      syncCopilotRunState(state.runnerState);
-      renderCopilotView();
-    }
-  } catch (error) {
-    COPILOT_STATE.launching = false;
-    COPILOT_STATE.startError = error?.message || "请求失败";
-    showError(error);
-    syncCopilotRunState(state.runnerState);
-    renderCopilotView();
-  }
-}
-
-function copilotFilePath() {
-  // 神秘代码/prts.plus 链接解析后拿到的是本地缓存路径，启动时必须用它而不是原始输入。
-  return COPILOT_STATE.resolvedPath || COPILOT_STATE.filename;
+  return (String(path || "").split(/[\\/]/).pop() || "").replace(/\.json$/i, "");
 }
 
 function copilotStartPayload() {
-  const payload = {
-    name: COPILOT_STATE.taskName || basenameWithoutExt(copilotFilePath()) || "copilot",
-    task_type: copilotTaskType(),
-    filename: copilotFilePath()
-  };
-  if (payload.task_type === "Copilot") addRegularCopilotPayload(payload);
-  if (payload.task_type === "SSSCopilot") addSssCopilotPayload(payload);
-  if (payload.task_type === "ParadoxCopilot") addParadoxCopilotPayload(payload);
-  return payload;
-}
-
-function copilotTaskType() {
-  if (COPILOT_STATE.tab === 1) return "SSSCopilot";
-  if (COPILOT_STATE.tab === 2) return "ParadoxCopilot";
-  return "Copilot";
-}
-
-function addRegularCopilotPayload(payload) {
-  if (COPILOT_STATE.useCopilotList) {
-    delete payload.filename;
-    payload.copilot_list = checkedCopilotTasks().map((task) => ({
-      filename: task.path,
-      stage_name: task.name,
-      is_raid: Boolean(task.raid)
-    }));
-    payload.use_sanity_potion = Boolean(COPILOT_STATE.useSanityPotion);
+  const s = COPILOT_STATE;
+  const kind = ["Copilot", "SSSCopilot", "ParadoxCopilot", "Copilot"][s.tab];
+  const job = {profile_name:state.profile?.name, task_type:kind};
+  if (!kind || !job.profile_name) throw Error("请选择作业模式和当前配置。");
+  if (s.useCopilotList && [0,2].includes(s.tab)) {
+    const tasks = s.tasks.filter(task => task.checked !== false);
+    if (!tasks.length || tasks.length > 64) throw Error("请勾选 1 至 64 份作业。");
+    if (tasks.some(task => !task.path?.trim() || !copilotLocalPath(task.path))) throw Error("已选作业缺少有效路径，请重新解析后添加。");
+    if (s.tab === 2) job.list = tasks.map(task => task.path);
+    else job.copilot_list = tasks.map(task => ({filename:task.path, is_raid:Boolean(task.raid),
+      ...(task.nav ? {nav_name_override:task.nav} : {})}));
+  } else {
+    job.filename = copilotFilePath();
+    if (kind !== "ParadoxCopilot" && s.loop) job.loop_times = copilotNumber(s.loopTimes, 1, 9999, "循环次数");
   }
-  if (!COPILOT_STATE.useCopilotList && COPILOT_STATE.loop) {
-    payload.loop_times = Math.max(1, Number(COPILOT_STATE.loopTimes) || 1);
+  if (kind !== "Copilot") return job;
+  if (s.useCopilotList ? s.useSanityPotion : s.useSinglePotion) job.use_sanity_potion = true;
+  if (!s.form) return job;
+  job.formation = true;
+  if (s.useFormation) job.formation_index = copilotNumber(s.formationIndex, 1, 4, "编队栏位");
+  if (s.ignoreRequirements) job.ignore_requirements = true;
+  if (s.addTrust) job.add_trust = true;
+  if (s.useSupportUnit) {
+    job.support_unit_usage = copilotNumber(s.supportUsage, 1, 3, "助战模式");
+    if (job.support_unit_usage === 2) job.support_unit_name = copilotName(s.supportUnitName);
   }
-  if (COPILOT_STATE.form) {
-    payload.formation = true;
-    if (COPILOT_STATE.useFormation) payload.formation_index = Number(COPILOT_STATE.formationIndex) || 1;
-    payload.ignore_requirements = Boolean(COPILOT_STATE.ignoreRequirements);
-    payload.add_trust = Boolean(COPILOT_STATE.addTrust);
-    if (COPILOT_STATE.useSupportUnit) {
-      payload.support_unit_usage = Number(COPILOT_STATE.supportUsage) || 0;
-      if (COPILOT_STATE.supportUnitName) payload.support_unit_name = COPILOT_STATE.supportUnitName;
-    }
-    if (COPILOT_STATE.addUserAdditional) payload.user_additional = parseUserAdditional(COPILOT_STATE.userAdditional);
+  if (s.addUserAdditional) {
+    job.user_additional = parseUserAdditional(s.userAdditional);
+    if (!job.user_additional.length) throw Error("请填写追加干员或取消勾选。");
   }
+  return job;
 }
 
-function addSssCopilotPayload(payload) {
-  if (COPILOT_STATE.loop) payload.loop_times = Math.max(1, Number(COPILOT_STATE.loopTimes) || 1);
-}
-
-function addParadoxCopilotPayload(payload) {
-  if (!COPILOT_STATE.useCopilotList) return;
-  delete payload.filename;
-  payload.list = checkedCopilotTasks().map((task) => task.path);
-}
-
-function checkedCopilotTasks() {
-  return COPILOT_STATE.tasks.filter((task) => task.checked !== false && task.path);
-}
-
-function parseUserAdditional(text) {
-  return String(text || "").split(";")
-    .map((entry) => entry.trim())
-    .filter(Boolean)
-    .map((entry) => {
-      const [name, skill] = entry.split(",").map((part) => part.trim());
-      return { name, skill: Number(skill) || 1 };
-    })
-    .filter((entry) => entry.name);
-}
-
-async function fireCopilotStop() {
-  if (typeof api !== "function") return;
-  try {
-    await api("/api/copilot/stop", { method: "POST" });
-  } catch {
-    // Keep the visible state driven by the next runner status refresh.
-  } finally {
-    syncCopilotRunState(state.runnerState);
-  }
-}
-
-const COPILOT_ACTION_NAMES = [
-  "toggleFiles",
-  "selectFile",
-  "pasteTask",
-  "pasteSet",
-  "start",
-  "stop",
-  "importFiles",
-  "addTask",
-  "clearTasks",
-  "deleteTask",
-  "selectTask"
-];
-
-const COPILOT_ACTIONS = Object.fromEntries(
-  COPILOT_ACTION_NAMES.map((action) => [action, (payload) => runCopilotAction(action, payload)])
-);
-
-COPILOT_ACTIONS.setTab = (payload) => {
-  const value = payload && typeof payload === "object" ? payload.tab : payload;
-  setCopilotTab(Number(value));
-};
+const COPILOT_ACTIONS = Object.fromEntries([
+  "toggleFiles", "selectFile", "pasteTask", "pasteSet", "start", "stop", "resolve", "importFiles",
+  "cancelImport", "addTask", "clearTasks", "deleteTask", "selectTask"
+].map(action => [action, payload => runCopilotAction(action, payload)]));
+COPILOT_ACTIONS.setTab = payload => setCopilotTab(Number(payload?.tab ?? payload));
 
 if (window.MaaFeatures) {
   window.MaaFeatures.register("copilot", {
-    id: "copilot",
-    order: 1,
-    title: "自动战斗",
-    render: renderCopilotView,
-    wire: wireCopilotView,
-    actions: COPILOT_ACTIONS,
-    setOptions: setCopilotViewOptions,
-    getState: () => COPILOT_STATE,
-    persist: persistCopilotState
+    id:"copilot", order:1, title:"自动战斗", render:renderCopilotView, wire:wireCopilotView, actions:COPILOT_ACTIONS,
+    setOptions:setCopilotViewOptions, getState:() => COPILOT_STATE, persist:persistCopilotState
   });
 }

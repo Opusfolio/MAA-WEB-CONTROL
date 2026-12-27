@@ -20,6 +20,7 @@
 }
 
 .copilotViewRoot {
+  container-type: inline-size;
   width: 100%;
   height: 100%;
   min-width: 0;
@@ -30,6 +31,7 @@
 
 .copilotMain {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto 1fr auto;
   min-width: 0;
   min-height: 0;
@@ -37,24 +39,27 @@
 
 .copilotTop {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 
 .copilotTabs {
   display: grid;
-  grid-template-columns: repeat(4, max-content);
+  grid-template-columns: 1.65fr repeat(3, minmax(0, 1fr));
   justify-content: start;
-  width: max-content;
+  width: min(100%, 590px);
   padding: 0;
   border-radius: 4px;
   background: transparent;
 }
 
 .copilotTab {
-  min-width: 108px;
+  min-width: 0;
   min-height: 30px;
   border-radius: 0;
-  padding: 0 10px;
+  padding: 4px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .copilotTab.active {
@@ -77,7 +82,7 @@
 .copilotPathRow {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 34px 34px 34px;
+  grid-template-columns: minmax(0, 1fr) repeat(3, auto);
   width: 552px;
   max-width: 100%;
 }
@@ -111,11 +116,11 @@
 
 .copilotIconButton {
   position: relative;
-  width: 34px;
+  min-width: 48px;
   min-height: 30px;
   border-left: 0;
   border-radius: 0;
-  padding: 0;
+  padding: 0 8px;
   font-size: 14px;
   line-height: 1;
 }
@@ -134,11 +139,11 @@
 
 .copilotFilePopup {
   position: absolute;
-  top: 32px;
+  top: 100%;
   left: 0;
   z-index: 70;
-  width: calc(100% + 102px);
-  max-height: 360px;
+  width: 100%;
+  max-height: min(42vh, 360px);
   overflow-y: auto;
   border: 1px solid var(--line);
   border-radius: 4px;
@@ -149,10 +154,16 @@
 
 .fileTreeItem,
 .fileTreeEmpty {
+  display: block;
+  width: 100%;
+  text-align: start;
+  border: 0;
+  background: transparent;
   min-height: 24px;
-  padding: 4px 10px 4px calc(10px + var(--depth, 0) * 16px);
+  padding: 4px 10px 4px min(25%, calc(10px + var(--depth, 0) * 16px));
   color: var(--text);
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .fileTreeItem.file {
@@ -174,8 +185,8 @@
 
 .copilotBody {
   display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 6px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
   align-items: start;
   justify-content: center;
   padding-top: 16px;
@@ -183,14 +194,19 @@
 
 .copilotRunColumn {
   display: grid;
-  justify-items: center;
-  min-width: 220px;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  justify-items: start;
 }
 
 .copilotStartButton {
-  width: 100px;
-  height: 50px;
-  margin-bottom: 18px;
+  width: min(100%, 320px);
+  min-height: 44px;
+  margin-bottom: 12px;
+  color: var(--blue-fg);
+  background: var(--blue-soft);
+  border-color: var(--blue);
+  font-weight: 600;
 }
 
 .copilotInfoLine {
@@ -220,9 +236,8 @@
 
 .copilotInfoMain {
   flex: 1;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .copilotInfoSource {
@@ -236,6 +251,8 @@
   display: grid;
   gap: 9px;
   justify-items: start;
+  grid-template-columns: minmax(0, 1fr);
+  width: min(100%, 370px);
 }
 
 .copilotCheck {
@@ -256,96 +273,42 @@
 .copilotIndented {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
-  margin-left: 24px;
+  padding-left: 12px;
 }
 
 .copilotSupportBlock {
   display: grid;
-  gap: 3px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  width: 100%;
 }
 
-.copilotSupportSelect {
-  margin-left: 24px;
-}
+.copilotSupportBlock input:not([type=checkbox]) { grid-column: 1 / -1; width: 100%; min-width: 0; }
 
 .copilotSmallSelect {
   width: 96px;
 }
 
 .loopTimesInput {
-  width: 68px;
-  height: 22px;
+  width: 84px;
 }
 
-.copilotTaskPanel {
-  display: grid;
-  grid-template-rows: minmax(210px, 1fr) 30px;
-  width: 360px;
-  min-height: 280px;
-  margin-left: 5px;
-}
-
-.copilotTaskList {
-  border: 1px solid var(--line);
-  border-bottom: 0;
-  border-radius: 4px 4px 0 0;
-  background: var(--panel-2);
-  overflow-y: auto;
-}
-
-.copilotListEmpty {
-  min-height: 210px;
-}
-
-.copilotTaskItem {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 30px 30px;
-  align-items: center;
-  min-height: 31px;
-  padding-left: 8px;
-}
-
-.copilotTaskItem.raid {
-  background: color-mix(in srgb, var(--danger) 16%, transparent);
-}
-
-.copilotTaskCheck {
-  display: inline-flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.copilotTaskCheck span,
-.copilotTaskItem > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.copilotTaskItem button {
-  min-height: 30px;
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-}
-
-.copilotTaskTools {
-  display: grid;
-  grid-template-columns: 34px minmax(0, 1fr) 34px 34px;
-}
-
-.taskNameBox {
-  position: relative;
-}
-
-.taskNameBox input {
-  width: 100%;
-  border-radius: 0;
-  text-align: center;
-}
+.cpChoice, .cpLoop, .cpSourceActions, .cpTags, [data-cp-ops] { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.cpSourceActions small { flex: 1 1 175px; }
+.cpBatch, .cpTags:not(:empty) { padding-block: 5px; }
+.copilotMain small, .cpBatch { color: var(--muted); }
+.cpFormation, .cpShelf { display: grid; grid-template-columns: minmax(0,1fr); gap: 8px; width: 100%; }
+.cpPick, .cpShelfItem { display: grid; grid-template-columns: minmax(0,1fr) auto auto; gap: 5px; align-items: center; }
+.cpPick input, .cpFormation textarea { min-width: 0; width: 100%; }
+.cpFormation textarea { resize: vertical; min-height: 64px; }
+.cpShelf { border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 10px; }
+.cpOper { padding: 3px 7px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--panel-2); }
+.cpWarn { color: var(--warning-fg); }
+.cpDanger { color: var(--danger-fg); }
+.cpOper, .cpShelfItem span, [data-cp-ops] button { overflow-wrap: anywhere; white-space: normal; max-width: 100%; }
+.copilotMain, #copilotReviewDialog { overflow-wrap: anywhere; }
 
 .copilotLogColumn {
   grid-template-rows: minmax(0, 1fr) auto;
@@ -358,13 +321,15 @@
 
 /* 保留运行选项和作业列表的宽度，空间不足时先下移日志。 */
 @media (900px < width < 1024px) {
-  .copilotLayout.withList {
+  .copilotLayout, .copilotLayout.withList {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(118px, 32%);
+    padding: 12px;
   }
 
-  .copilotLayout.withList .copilotLogColumn {
+  .copilotLayout .copilotLogColumn {
     height: auto;
-    min-height: 180px;
+    min-height: 0;
     padding-left: 0;
     border-left: 0;
   }
@@ -422,16 +387,6 @@
   line-height: 14px;
 }
 
-.copilotIconButton > .copilotTipIcon,
-.taskNameBox > .copilotTipIcon {
-  position: absolute;
-  top: 1px;
-  right: 1px;
-  width: 14px;
-  height: 14px;
-  font-size: 10px;
-}
-
 .copilotTipIcon::after {
   position: absolute;
   bottom: 23px;
@@ -449,60 +404,27 @@
   content: attr(data-tip);
   line-height: 1.45;
   opacity: 0;
+  display: none;
   pointer-events: none;
   transform: translateX(-50%) translateY(2px);
   white-space: pre-line;
 }
 
-.copilotIconButton > .copilotTipIcon::after,
-.taskNameBox > .copilotTipIcon::after {
-  right: -2px;
-  left: auto;
-  transform: translateY(2px);
-}
-
 .copilotTipIcon:hover::after,
 .copilotTipIcon:focus::after {
+  display: block;
   opacity: 1;
   transform: translateX(-50%) translateY(0);
-}
-
-.copilotIconButton > .copilotTipIcon:hover::after,
-.copilotIconButton > .copilotTipIcon:focus::after,
-.taskNameBox > .copilotTipIcon:hover::after,
-.taskNameBox > .copilotTipIcon:focus::after {
-  transform: translateY(0);
 }
 
 .copilotInfoDetail {
   margin-top: 4px;
   color: var(--muted);
   line-height: var(--lh);
+  white-space: pre-wrap;
 }
 
-.copilotInfoOpers {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-top: 6px;
-}
-
-.copilotInfoOpers span {
-  padding: 1px 7px;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-sm);
-  background: var(--panel-2);
-  color: var(--text);
-  font-size: var(--fs-xs);
-}
-
-.copilotInfoOpers .more {
-  border-style: dashed;
-  color: var(--muted);
-}
-
-.copilotTab:hover:not(:disabled),
-.copilotTaskItem:hover {
+.copilotTab:hover:not(:disabled) {
   background: var(--hover-bg);
 }
 
@@ -512,5 +434,52 @@
 
 .copilotInfoBlock {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
+}
+
+@container (min-width: 576px) {
+  .copilotLayout.withList .copilotBody { grid-template-columns: minmax(0, 1fr) minmax(290px, 48%); }
+}
+
+@container (max-width: 575px) {
+  .copilotMain .copilotBody { grid-template-columns: minmax(0, 1fr); }
+  .copilotMain .copilotListEditor, .copilotOptions, .copilotStartButton { width: 100%; }
+}
+
+@container (max-width: 455px) {
+  .copilotTabs { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+  .copilotPathRow { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .copilotPathBox { grid-column: 1 / -1; }
+  .copilotInfoLine, .copilotFooter { flex-wrap: wrap; }
+  .copilotTab:not(:first-child), .copilotIconButton { border-left: 1px solid var(--line); }
+}
+
+#copilotReviewDialog {
+  width: min(640px, calc(100vw - 20px));
+  max-height: calc(100dvh - 24px);
+  padding: 0;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+#copilotReviewDialog[open] { display: grid; grid-template-rows: auto minmax(0,1fr) auto; grid-template-columns: minmax(0,1fr); }
+#copilotReviewDialog::backdrop { background: rgb(0 0 0 / .55); }
+#copilotReviewDialog :is(header,footer) {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 8px 12px; background: var(--panel-2);
+}
+#copilotReviewDialog h2 { font-size: 16px; margin: 0; }
+#copilotReviewDialog button { min-width: 52px; flex-shrink: 0; }
+#copilotReviewDialog :is(h3,p) { margin: 6px 0; line-height: 1.55; }
+#copilotReviewDialog ol { padding-inline-start: 26px; }
+#copilotReviewDialog li { border-block-start: 1px solid var(--line); padding-block: 6px; }
+.cpReviewBody { padding: 4px 14px 10px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.cpConsent { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+#cpReviewStatus { overflow-y: auto; max-height: 20dvh; }
+#cpStart:enabled { color: var(--blue-fg); background: var(--blue-soft); border-color: var(--blue); }
+@media (max-width: 640px), (pointer: coarse) {
+  #copilotReviewDialog button, .cpFormation :is(button, input, select) { min-height: 44px; }
+  .copilotMain :is(.cpSourceActions, .cpFormation, .cpShelf) button { min-width: 44px; }
 }

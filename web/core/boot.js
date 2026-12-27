@@ -134,6 +134,7 @@ function navigateToView(id) {
   closeTaskMenus();
   if (id === state.currentView) return true; // Do not destroy the current editor just to focus a section.
   if (state.currentView === "basement" && typeof canLeaveTaskEditor === "function" && !canLeaveTaskEditor()) return false;
+  if (state.currentView === "copilot" && typeof leaveCopilotView === "function" && !leaveCopilotView()) return false;
   const scroller = document.querySelector(".content");
   const positions = viewScroll.get(state.profile) || new Map();
   if (scroller && state.profile) {
@@ -270,6 +271,7 @@ function connectEvents() {
     eventSocket = null;
     state.eventsDisconnected = true;
     renderRunnerConnection();
+    if (typeof syncCopilotReview === "function") syncCopilotReview();
     setTimeout(reconnectEvents, 2000);
   };
 }

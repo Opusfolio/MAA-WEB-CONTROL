@@ -23,15 +23,13 @@ function addLogItem(item) {
   }
 }
 
-// 小工具/自动战斗直接驱动 adapter，不经过 runner 状态机，
-// 只能靠 MaaCore 的任务链事件判断「跑完了没有」。
+// 工具视图保留自己的结果提示。作业启动和停止只以当前 runner 状态为准。
 function notifyTaskChainEvent(event) {
   const finished = ["maa.task_chain.completed", "maa.task_chain.stopped", "maa.task_chain.error"].includes(event.type);
   if (!finished) return;
   // WebSocket 重连时服务端会重放最近 20 条事件，早于本次启动的历史事件不能用来复位状态。
   const at = Date.parse(event.ts);
   const stamp = Number.isNaN(at) ? Date.now() : at;
-  if (typeof onCopilotChainEvent === "function") onCopilotChainEvent(event.type, stamp);
   if (typeof onToolsChainEvent === "function") onToolsChainEvent(event.type, stamp);
 }
 

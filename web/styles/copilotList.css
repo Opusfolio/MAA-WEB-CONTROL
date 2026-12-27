@@ -1,0 +1,68 @@
+.copilotListEditor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  width: 360px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.copilotListEditor :is(.clMeta, .clActions, .clUndo) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.copilotListEditor .clMeta strong { color: var(--blue-fg); }
+.copilotListEditor .clWarning { color: var(--warning-fg); }
+.copilotListEditor :is(.clDanger, [data-list-action="delete"], [data-list-action="clear"]) { color: var(--danger-fg); }
+.copilotListEditor .clUndo { justify-content: space-between; }
+.copilotListEditor .clActions { gap: 4px; }
+.copilotListEditor button { min-width: 44px; padding: 4px 6px; touch-action: manipulation; }
+.copilotListEditor .clActions button { flex: 1 0 auto; }
+.copilotListEditor input:not([type="checkbox"]) { min-width: 0; width: 100%; }
+.copilotListEditor :focus-visible { outline: 2px solid var(--blue-fg); outline-offset: 1px; }
+
+.copilotListEditor .clRows {
+  max-height: clamp(190px, 44vh, 520px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  scroll-padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+
+.copilotListEditor li { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; padding: 8px; }
+.copilotListEditor li + li { border-top: 1px solid var(--line); }
+.copilotListEditor li:focus-within { background: var(--blue-soft); }
+.copilotListEditor label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--control-h);
+  font-weight: 600;
+  touch-action: manipulation;
+}
+.copilotListEditor input[type="checkbox"] { flex-shrink: 0; margin: 0; }
+.copilotListEditor :is(.clPath, small) { font-size: var(--fs); color: var(--muted); }
+.copilotListEditor .clPath { white-space: pre-wrap; user-select: text; }
+
+@media (max-width: 640px), (pointer: coarse) {
+  .copilotListEditor :is(button, label) { min-height: 44px; }
+  .copilotListEditor li .clActions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (max-width: 640px) {
+  .copilotListEditor { width: 100%; padding: 8px; }
+  .copilotListEditor .clRows { max-height: max(230px, 55vh); }
+}

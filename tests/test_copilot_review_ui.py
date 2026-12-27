@@ -1,0 +1,205 @@
+"""Run the production, unbundled Copilot modules with no real browser storage, clipboard or transport."""
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+
+
+HARNESS = r"""
+const fs=require('node:fs'),vm=require('node:vm');
+const storage=new Map();
+const context=vm.createContext({window:{},document:{getElementById:()=>null,querySelector:()=>null},navigator:{},
+  localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},assert:require('node:assert/strict'),
+  AbortController,TextDecoder,TextEncoder,setTimeout,clearTimeout});
+for(const file of ['core/storage','core/state','core/api','views/basement/profiles',
+    ...['listEditor','formation','sources','review','index'].map(name=>'views/copilot/'+name)]) {
+  vm.runInContext(fs.readFileSync('web/'+file+'.js','utf8'), context,{filename:file});
+}
+const input=fs.readFileSync(0,'utf8');
+vm.runInContext('(async()=>{'+input+'})()',context).then(()=>console.log('done'),error=>{console.error(error);process.exitCode=1});
+"""
+
+SETUP = r"""
+const s=COPILOT_STATE, calls=[], notices=[];
+Object.assign(state,{currentView:'copilot',profile:{name:'demo',adb:{client_type:'Official'}},runnerState:'Idle',
+                    runnerStartToken:'c'.repeat(32),runnerStatusReady:true});
+profileSession={name:'demo',tag:'"'+'a'.repeat(64)+'"',savedVersion:0,pending:0};
+showNotice=msg=>notices.push(msg);
+const realRender=renderCopilotView;
+renderCopilotView=()=>{};
+globalThis.isRunnerBusy=(value=state.runnerState)=>BUSY_RUNNER_STATES.has(value);
+const defer=()=>{let resolve; const promise=new Promise(ok=>resolve=ok); return {resolve,promise}};
+const source=(name)=>({ok:true,path:`/${name}.json`,info:{stage_name:name,operation_type:'Copilot'}});
+const row={stage:'1-7',actions:2,operators:[{name:'甲',skill:0}],choices:[],groups:0,stage_names:[],
+           direct_inputs:0,set_locations:0,duplicate:false,fingerprint:'e'.repeat(12)};
+const job={profile_name:'demo',task_type:'Copilot',filename:'/a.json'};
+const plan={profile_name:'demo',task_type:'Copilot',client_type:'Official',plan_id:'a'.repeat(64),rows:[row],settings:{}};
+s.filename=job.filename;
+function panel(){
+  return copilotReview={dialog:{open:true},session:profileSession,tag:profileSession.tag,version:0,
+    generation:runnerStartGeneration,body:JSON.stringify(job),status:{},start:{disabled:false},consent:{checked:true},plan};
+}
+"""
+
+
+@unittest.skipUnless(shutil.which('node'), 'Node.js required')
+class CopilotReviewTest(unittest.TestCase):
+    def js(self, body):
+        result = subprocess.run(['node', '-e', HARNESS], input=SETUP + body, encoding='utf-8',
+                                capture_output=True, cwd=Path(__file__).resolve().parents[1], timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+        self.assertEqual(result.stdout.strip(), 'done')
+
+    def test_legacy_display_name_never_becomes_navigation_and_modes_stay_separate(self):
+        self.js(r"""
+          MaaStorage.writeObject(COPILOT_STORAGE_KEY,{tab:0,tasks:[{name:'old-label.json',path:'a.json',raid:true},
+            {name:'bad',path:'',checked:false}],useCopilotList:true,launching:true,resolvedPath:'wrong.json'});
+          Object.assign(s,restoreCopilotState());
+          assert.equal(s.launching,false);assert.equal(s.resolvedPath,'');
+          assert.deepEqual(copilotStartPayload().copilot_list,[{filename:'a.json',is_raid:true}]);
+          s.tasks[1].checked=true;assert.throws(copilotStartPayload,/路径/);s.tasks[1].checked=false;
+          s.taskName='1-7';addCopilotTask(false);persistCopilotState();
+          const saved=restoreCopilotState();assert.equal(saved.tasks[2].nav,'1-7');
+          assert.equal(copilotStartPayload().copilot_list[1].nav_name_override,'1-7');
+          setCopilotTab(2);assert.throws(copilotStartPayload,/勾选/);assert.equal(s.filename,'');s.filename='/a.json';addCopilotTask(true);
+          assert.deepEqual(copilotStartPayload(),{profile_name:'demo',task_type:'ParadoxCopilot',list:['/a.json']});
+          setCopilotTab(0);assert.equal(s.tasks.length,3);
+          setCopilotTab(25);assert.equal(s.tab,0);
+        """)
+
+    def test_only_effective_options_are_sent_and_no_numeric_fallback(self):
+        self.js(r"""
+          Object.assign(s,{form:true,addTrust:true,ignoreRequirements:true,loop:true,loopTimes:'3',useSinglePotion:true,
+            useFormation:true,formationIndex:'4',useSupportUnit:true,supportUsage:'3',supportUnitName:'ignored',
+            addUserAdditional:true,userAdditional:'甲，０；乙,3\n丙'});
+          assert.deepEqual(copilotStartPayload(),{...job,formation:true,formation_index:4,support_unit_usage:3,
+            add_trust:true,ignore_requirements:true,loop_times:3,use_sanity_potion:true,
+            user_additional:[{name:'甲',skill:0},{name:'乙',skill:3},{name:'丙',skill:0}]});
+          s.supportUsage='2';s.supportUnitName='  ';assert.throws(copilotStartPayload,/干员/);
+          s.supportUnitName='指定';assert.equal(copilotStartPayload().support_unit_name,'指定');
+          s.form=false;assert.deepEqual(copilotStartPayload(),{...job,use_sanity_potion:true,loop_times:3});
+          for(const value of ['0','',1.5,'1e3',10000]){s.loopTimes=value;assert.throws(copilotStartPayload,/整数/)}
+          s.loopTimes=4;setCopilotTab(1);s.filename='/a.json';assert.deepEqual(copilotStartPayload(),{...job,task_type:'SSSCopilot',loop_times:4});
+          setCopilotTab(2);s.filename='/a.json';assert.deepEqual(copilotStartPayload(),{...job,task_type:'ParadoxCopilot'});
+          for(const text of ['甲,','甲,2,3','甲,1.5','甲,4','Ａ;A','x,1;x,2','a\u202e',',1',Array.from({length:13},(_,i)=>`甲${i}`).join(';')]){
+            assert.throws(()=>parseUserAdditional(text));
+          }
+        """)
+
+    def test_changed_or_cleared_input_rejects_late_resolution_before_debounce(self):
+        self.js(r"""
+          const waiting=defer();api=(path,opts)=>{calls.push(opts);return waiting.promise};
+          s.filename='maa://1';const first=triggerCopilotResolve(s.filename);
+          s.filename='maa://12';scheduleCopilotResolve();assert.equal(calls[0].signal.aborted,true);
+          waiting.resolve(source('wrong'));await first;
+          assert.equal(s.resolvedPath,'');assert.equal(s.resolveBusy,false);assert.throws(copilotStartPayload,/解析/);
+          assert.equal(calls.length,1); // typing another code is not permission to download it
+          api=async()=>source('right');await triggerCopilotResolve(s.filename);
+          assert.equal(s.filename,'maa://12');assert.equal(copilotStartPayload().filename,'/right.json');
+          s.filename='';scheduleCopilotResolve();assert.throws(copilotStartPayload,/请选择/);
+          const old=defer();api=()=>old.promise;s.filename='maa://99';const late=triggerCopilotResolve(s.filename);
+          leaveCopilotView();old.resolve(source('late'));await late;assert.equal(s.resolvedInfo,null);
+        """)
+
+    def test_batch_lock_cancellation_and_file_limits_use_fakes(self):
+        self.js(r"""
+          const wait=defer();api=async(url,opts)=>{calls.push(url);return wait.promise};
+          const file={name:'a.json',size:2,arrayBuffer:async()=>new TextEncoder().encode('{}')};
+          const loading=importCopilotSources([file,file],true);await Promise.resolve();await Promise.resolve();
+          assert.ok(copilotEditingLocked());setCopilotTab(1);assert.equal(s.tab,0);
+          await runCopilotAction('start');assert.equal(copilotReview,null);
+          stopCopilotImport();wait.resolve(source('stale'));await loading;
+          assert.equal(s.tasks.length,0);assert.deepEqual(calls,['/api/copilot/upload']);
+          await importCopilotSources(Array(65).fill(file),true);assert.match(s.batchNotice,/64/);
+          await importCopilotSources(Array(9).fill({...file,size:2*1024*1024}),true);assert.match(s.batchNotice,/16 MiB/);
+          await importCopilotSources([{...file,size:2*1024*1024+1}],true);assert.match(s.batchNotice,/第 1 份/);
+          assert.equal(calls.length,1);assert.equal(copilotEditingLocked(),false);
+        """)
+
+    def test_pasted_codes_must_resolve_before_adding_no_silent_retry(self):
+        self.js(r"""
+          navigator.clipboard={readText:async()=>'maa://1；bad\nmaa://3'};
+          api=async(url,opts)=>{const code=JSON.parse(opts.body).code;calls.push([url,code]);
+            return code==='bad'?{ok:false,message:'解析失败'}:source(code.slice(6));};
+          await runCopilotAction('pasteSet');
+          assert.equal(calls.length,3);assert.ok(calls.every(c=>c[0]==='/api/copilot/resolve'));
+          assert.match(s.batchNotice,/第 2 份/);assert.equal(s.useCopilotList,true);
+          assert.deepEqual(s.tasks.map(x=>x.path),['/1.json','/3.json']);
+          assert.deepEqual(restoreCopilotState().tasks,s.tasks);
+          assert.ok(!copilotReview && !s.launching && !s.form);
+        """)
+
+    def test_review_never_authorizes_stale_or_different_parameters(self):
+        self.js(r"""
+          const p=panel();checkCopilotPanel(p,true);
+          for(const [target,key,value] of [[profileSession,'pending',1],[profileSession,'deferred',{}],[profileSession,'tag','old'],
+            [profileSession,'conflict',true],[s,'filename','wrong.json'],[s,'loop',true],[s,'useSinglePotion',true],
+            [state,'currentView','tools'],[state,'eventsDisconnected',true],[state,'runnerState','Connecting'],
+            [state,'runReview',{}],[state,'runnerStartToken',null],[p.consent,'checked',false]]){
+            const old=target[key];target[key]=value;assert.throws(()=>checkCopilotPanel(p,true),Error,key);target[key]=old;
+          }
+          ++runnerStartGeneration;syncCopilotReview();assert.equal(p.start.disabled,true);assert.equal(p.plan,null);
+          const newer=panel();++profileEditVersion;assert.throws(()=>checkCopilotPanel(newer,true));
+        """)
+
+    def test_review_checks_summary_and_only_uses_matched_roster(self):
+        self.js(r"""
+          globalThis.toolsReady=()=>true;
+          globalThis.TOOLS_STATE={operDone:true,operSyncTime:'2026-01-01',operOwnList:[{name:'甲',own:true}],operNotOwnList:[]};
+          assert.match(copilotReviewMarkup(plan,job),/已有/);
+          TOOLS_STATE.operNotOwnList=[{name:'甲',own:false}];assert.match(copilotReviewMarkup(plan,job),/未知/);
+          globalThis.toolsReady=()=>false;assert.doesNotMatch(copilotReviewMarkup(plan,job),/已有|未拥有/);
+          const attack='<img src=x>';const untrusted={...row,stage:attack,operators:[{name:attack,skill:1}],minimum:attack};
+          assert.ok(!copilotReviewMarkup({...plan,rows:[untrusted]},job).includes('<img'));
+          for(const bad of [{plan_id:''},{profile_name:'wrong'},{client_type:'YoStarEN'},{rows:[]},{rows:[{...row,is_raid:true}]},
+              {rows:[{...row,operators:[{name:'甲',skill:attack}]}]},{rows:[{...row,direct_inputs:3}]},{plan_id:[plan.plan_id]},
+              {settings:{use_sanity_potion:true}},{settings:{formation_index:2}},{settings:{user_additional:[{name:'甲'}]}}]){
+            assert.throws(()=>copilotReviewMarkup({...plan,...bad},job));
+          }
+          assert.match(copilotReviewMarkup({...plan,task_type:'SSSCopilot',rows:[{...row,actions:0,stage_names:['一层']}]},
+            {...job,task_type:'SSSCopilot'}),/一层/);
+        """)
+
+    def test_disconnect_invalidates_pending_displayed_and_approval_retries(self):
+        self.js(r"""
+          for(const stage of ['loading','ready','sending']) {
+            const p=panel();p.request=new AbortController();
+            if(stage==='loading') p.plan=null;
+            p.sending=stage==='sending';
+            state.eventsDisconnected=true;syncCopilotReview();
+            state.eventsDisconnected=false;syncCopilotReview();
+            if(!p.sending) {assert.ok(p.start.disabled && p.consent.disabled);assert.ok(p.request.signal.aborted)}
+            p.plan=plan;assert.throws(()=>checkCopilotPanel(p,true),/重新核对/);
+          }
+        """)
+
+    def test_failed_replacement_never_reuses_an_old_file_or_leaks_potion_options(self):
+        self.js(r"""
+          s.useSanityPotion=true;persistCopilotState();assert.deepEqual(copilotStartPayload(),job);
+          await importCopilotSources([{name:'broken.txt',size:1}],false);
+          assert.throws(copilotStartPayload,/请选择/);assert.equal(restoreCopilotState().filename,'');
+          s.filename='first.json';setCopilotTab(1);s.filename='second.json';setCopilotTab(3);s.filename='third.json';persistCopilotState();
+          const restored=restoreCopilotState();assert.equal(restored.sourcesByTab[0].filename,'first.json');
+          assert.equal(restored.sourcesByTab[1].filename,'second.json');assert.equal(restored.filename,'third.json');
+        """)
+
+    def test_single_inflight_start_and_missing_receipt_force_fresh_review(self):
+        self.js(r"""
+          const p=panel(),wait=defer();document.getElementById=()=>({});
+          let reconcile=0;reconcileRunnerStart=()=>reconcile++;
+          profileRequest=async(session,url,opts)=>{opts.beforeStart();calls.push([session,url,JSON.parse(opts.body)]);return wait.promise};
+          const launching=startReviewedCopilot(p);await startReviewedCopilot(p);
+          assert.equal(calls.length,1);assert.equal(calls[0][1],'/api/copilot/start');
+          assert.deepEqual(calls[0][2],{...job,plan_id:plan.plan_id});
+          assert.equal(leaveCopilotView(),false);wait.resolve({ok:true,task_id:1});await launching;
+          assert.equal(p.plan,null);assert.equal(reconcile,1);assert.equal(p.sending,false);assert.match(p.status.textContent,/未确认/);
+          await startReviewedCopilot(p);assert.equal(calls.length,1);
+        """)
+
+    def test_stop_does_not_claim_a_daily_task_or_unknown_owner(self):
+        self.js(r"""
+          api=async path=>calls.push(path);refreshRunnerStatus=async()=>{};
+          state.runnerState='Running';await fireCopilotStop();assert.equal(calls.length,0);
+          state.runnerCopilotRunId='d'.repeat(32);state.runnerStatusUnavailable=true;await fireCopilotStop();assert.equal(calls.length,0);
+          state.runnerStatusUnavailable=false;await fireCopilotStop();assert.deepEqual(calls,['/api/copilot/stop?run_id='+'d'.repeat(32)]);
+        """)

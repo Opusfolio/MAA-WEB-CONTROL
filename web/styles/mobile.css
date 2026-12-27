@@ -62,9 +62,6 @@
   }
 
   /* 800×600 等低分辨率下，内层按内容撑开，不让结果区挤掉操作区。 */
-  .copilotBody { grid-template-columns: minmax(0, 1fr) auto; }
-  .copilotTaskPanel { grid-template-rows: auto auto; min-height: 0; }
-  .copilotTaskList { max-height: min(45vh, 360px); }
   .toolsViewRoot, .toolsTabs { overflow: visible; }
   .toolsTabs {
     grid-template-columns: repeat(auto-fit, minmax(min(105px, 100%), 1fr));
@@ -272,14 +269,9 @@
   .copilotPathBox input { padding-right: 48px; }
   .pathDropButton { width: 44px; top: 0; }
   .copilotIconButton { display: flex; align-items: center; justify-content: center; width: 100%; border: 1px solid var(--line); }
-  .copilotIconButton > .copilotTipIcon { position: static; margin-left: 4px; }
   .copilotRunColumn, .copilotOptions { justify-items: stretch; }
   .copilotStartButton, .copilotTextInput { width: 100%; }
-  .copilotTaskPanel { width: 100%; margin-left: 0; }
-  .copilotTaskTools { grid-template-columns: 44px minmax(0, 1fr) 44px 44px; }
-  .copilotTaskItem { grid-template-columns: minmax(0, 1fr) 44px 44px; }
   .taskNameBox input { padding-right: 28px; }
-  .copilotTaskList { background: var(--panel); }
   .copilotFooter { gap: 4px 12px; }
 
   /* 小工具及日报 */

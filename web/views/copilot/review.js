@@ -1,0 +1,217 @@
+let copilotReview = null;
+
+function copilotRequestError(error) {
+  if ([400,409,412].includes(error.status)) {
+    try {
+      const detail = JSON.parse(error.message).detail;
+      if (typeof detail === "string") return detail;
+    } catch { /* do not expose a raw server response */ }
+  }
+  if (error.status === 404) return "服务端不支持作业核对，请更新后重试。";
+  if (error.status) return `作业请求失败（HTTP ${error.status}），请检查运行状态。`;
+  return error.message || "未能确认作业状态。";
+}
+
+function validCopilotRow(row, sss) {
+  const named = item => typeof item?.name === "string" && Boolean(item.name.trim());
+  const operators = list => Array.isArray(list) && list.every(op => named(op) && Number.isInteger(op.skill) && op.skill >= 0 && op.skill <= 3);
+  return typeof row?.stage === "string" && row.stage.trim() && typeof row.fingerprint === "string" &&
+    /^[a-f0-9]{12}$/.test(row.fingerprint) && typeof row.duplicate === "boolean" &&
+    [row.actions,row.direct_inputs,row.set_locations].every(n => Number.isSafeInteger(n) && n >= 0) &&
+    (sss || row.actions > 0) && row.direct_inputs + row.set_locations <= row.actions &&
+    Array.isArray(row.stage_names) && sss === Boolean(row.stage_names.length) && row.stage_names.every(name => typeof name === "string" && name.trim()) &&
+    operators(row.operators) && Array.isArray(row.choices) && row.choices.length === row.groups &&
+    row.choices.every(group => named(group) && operators(group.operators) && group.operators.length);
+}
+
+function copilotReviewMarkup(plan, job) {
+  const files = job.copilot_list || job.list || [job.filename];
+  const settings = plan?.settings;
+  if (typeof plan?.plan_id !== "string" || !/^[a-f0-9]{64}$/.test(plan.plan_id) || plan.profile_name !== job.profile_name ||
+      plan.task_type !== job.task_type || !plan.client_type || plan.client_type !== state.profile?.adb?.client_type || !MaaStorage.isObject(settings) ||
+      !Array.isArray(plan.rows) || plan.rows.length !== files.length || plan.rows.length === 0 ||
+      !plan.rows.every(row => validCopilotRow(row, job.task_type === "SSSCopilot"))) {
+    throw Error("作业核对结果不完整，请重新核对。");
+  }
+  // Render from the exact options we will send, after checking the normalized server view.
+  for (const key of ["use_sanity_potion", "formation", "add_trust", "ignore_requirements"]) {
+    if ((settings[key] ?? false) !== Boolean(job[key])) throw Error("核对选项不一致，请更新后重试。");
+  }
+  for (const [key, fallback] of [["formation_index",0],["loop_times",1],["support_unit_usage",0],["support_unit_name",""]]) {
+    if ((settings[key] ?? fallback) !== (job[key] ?? fallback)) throw Error("核对参数不一致，请更新后重试。");
+  }
+  const extra = job.user_additional || [];
+  if (!Array.isArray(settings.user_additional || []) || (settings.user_additional || []).length !== extra.length ||
+      extra.some((op,i) => op.name !== settings.user_additional[i]?.name || op.skill !== settings.user_additional[i]?.skill)) {
+    throw Error("核对干员不一致，请重新核对。");
+  }
+  const roster = copilotRoster();
+  const rows = plan.rows.map((row,i) => {
+    const file = files[i];
+    if (row.is_raid !== file.is_raid || (row.nav_name_override ?? "") !== (file.nav_name_override ?? "")) {
+      throw Error("导航或难度与核对内容不一致。");
+    }
+    return `<li><bdi>${escapeHtml(row.stage)}</bdi>${row.is_raid ? ' · <strong class="cpWarn">突袭</strong>' : ""}
+      ${row.nav_name_override ? ` · 导航 ${escapeHtml(row.nav_name_override)}` : ""}
+      ${row.duplicate ? '<strong class="cpWarn"> · 内容重复，仍会执行</strong>' : ""}
+      <p>声明 ${row.actions} 个动作 · ${row.groups} 个干员组 · 文件标记 ${row.fingerprint}${row.minimum ? ` · 最低版本 ${escapeHtml(row.minimum)}` : ""}</p>
+      ${row.stage_names.length ? `<p>保全关卡：${row.stage_names.map(escapeHtml).join(" → ")}</p>` : ""}
+      ${row.direct_inputs ? `<strong class="cpDanger">包含 ${row.direct_inputs} 个点击或滑动动作，请检查来源</strong>` : ""}
+      ${row.set_locations ? `<p>设置单位坐标 ${row.set_locations} 次</p>` : ""}
+      <div class="cpTags">${copilotOperators(row.operators, roster)}</div>
+      ${row.choices.map(group => `<div class="cpTags">候选组 ${escapeHtml(group.name)}：${copilotOperators(group.operators, roster)}</div>`).join("")}</li>`;
+  }).join("");
+  const assistance = ["不借助战", "仅补缺", `补缺或指定 ${escapeHtml(job.support_unit_name || "")}`, "补缺或随机"][job.support_unit_usage || 0];
+  return `<h3>${escapeHtml(job.profile_name)} · ${escapeHtml(plan.client_type)} · ${escapeHtml(job.task_type)}</h3>
+    <p>共 ${files.length} 份 · ${job.loop_times || 1} 轮 · ${job.use_sanity_potion ? '<strong class="cpDanger">允许使用理智药（不设瓶数上限）</strong>' : "不使用理智药"}</p>
+    <p>${job.formation ? `自动编队：${job.formation_index ? `第 ${job.formation_index} 队` : "当前队伍"} · ${assistance}${job.add_trust ? " · 补充低信赖" : ""}${job.ignore_requirements ? ' · <strong class="cpWarn">忽略属性要求</strong>' : ""}` : "不启用自动编队"}</p>
+    ${extra.length ? `<div class="cpTags">追加 ${copilotOperators(extra, roster)}</div>` : ""}
+    <ol>${rows}</ol>
+    <p>${roster ? `按同配置识别快照（${escapeHtml(TOOLS_STATE.operSyncTime)}）精确匹配名称；仅供参考。` : "没有可匹配的完整干员快照，不推测是否拥有。"}不核实技能练度、干员组替代、最低版本或实际界面。</p>
+    <p class="cpWarn">请核实来源、游戏账号和关卡位置。${job.copilot_list ? "列表不支持跨章节导航。" : job.list ? "悖论列表请从干员列表启动。" : ""}核心可能跳过未知动作；执行可能消耗理智。</p>`;
+}
+
+function checkCopilotPanel(panel, start = false) {
+  const {session} = panel;
+  if (copilotReview !== panel || panel.invalidated || state.eventsDisconnected || state.currentView !== "copilot" || !panel.dialog.open ||
+      session !== profileSession || session.conflict || session.name !== state.profile?.name ||
+      session.deferred || session.pending || session.savedVersion !== profileEditVersion ||
+      session.tag !== panel.tag || profileEditVersion !== panel.version || runnerStartGeneration !== panel.generation ||
+      JSON.stringify(copilotStartPayload()) !== panel.body || copilotUnavailable() || isRunnerBusy()) {
+    throw Error("作业、运行状态或配置已变化，请关闭并重新核对。");
+  }
+  if (start) {
+    checkRunnerStart(panel.generation);
+    if (!state.runnerStartToken || state.eventsDisconnected || !panel.plan || !panel.consent.checked) {
+      throw Error("请确认配置、消耗和运行状态后再启动。");
+    }
+  }
+}
+
+function syncCopilotReview() {
+  const panel = copilotReview;
+  if (!panel) return;
+  // This applies even before the preview comes back and between a 428 and
+  // its retry. A reconnect with the same idle token cannot revive this panel.
+  if (state.eventsDisconnected) {
+    panel.invalidated = true;
+    if (!panel.sending) {
+      panel.plan = null;
+      panel.start.disabled = panel.consent.disabled = true;
+      panel.status.textContent = "事件连接已中断，恢复后请关闭并重新核对。";
+      panel.request?.abort();
+    }
+  }
+  if (panel.invalidated || panel.sending || !panel.plan) return;
+  try {
+    checkCopilotPanel(panel);
+    const blocked = !state.runnerStartToken || runnerStartBlocked() || Boolean(state.eventsDisconnected);
+    panel.start.disabled = blocked || !panel.consent.checked;
+    panel.status.textContent = blocked ? "仅可核对。请先检查运行状态、断线与执行保护。" : "核对完成。尚未启动。";
+  } catch (error) {
+    panel.plan = null;
+    panel.start.disabled = panel.consent.disabled = true;
+    panel.status.textContent = copilotRequestError(error);
+  }
+}
+
+function closeCopilotReview(panel) {
+  if (copilotReview !== panel || panel.sending) return;
+  copilotReview = null;
+  panel.request.abort();
+  panel.dialog.close();
+  panel.dialog.remove();
+  if (state.currentView === "copilot" && !document.querySelector('dialog[open]')) {
+    renderCopilotView();
+    $("copilotViewRoot")?.querySelector(".copilotStartButton:not(:disabled)")?.focus({preventScroll:true});
+  }
+}
+
+async function openCopilotReview() {
+  if (copilotReview || copilotEditingLocked() || state.currentView !== "copilot" || document.querySelector('dialog[open]')) return;
+  if (state.eventsDisconnected) return showNotice("请等待事件连接恢复再核对作业。", "warning");
+  const session = profileSession;
+  if (!session?.tag || session.conflict || session.name !== state.profile?.name || session.pending || session.deferred || session.savedVersion !== profileEditVersion) {
+    return showNotice("请先选择当前配置，等待自动保存完成并处理冲突。", "warning");
+  }
+  let job;
+  try { job = copilotStartPayload(); }
+  catch (error) { showNotice(error.message, "warning"); return; }
+  const dialog = document.createElement("dialog");
+  dialog.id = "copilotReviewDialog";
+  dialog.setAttribute("aria-labelledby", "cpTitle");
+  dialog.innerHTML = `<header><h2 id="cpTitle">核对自动战斗</h2><button id="cpClose" type="button">关闭</button></header>
+    <div class="cpReviewBody" tabindex="0"><div id="cpReviewSteps"></div>
+      <label class="cpConsent"><input id="cpConfirm" type="checkbox" disabled>已核对账号、界面、编队和消耗</label></div>
+    <footer><span id="cpReviewStatus" role="status">正在检查本地作业…</span><button id="cpStart" type="button" disabled>确认启动</button></footer>`;
+  document.body.append(dialog);
+  const panel = copilotReview = {dialog, session, tag:session.tag, version:profileEditVersion, generation:runnerStartGeneration,
+    body:JSON.stringify(job), request:new AbortController(), start:$("cpStart"), consent:$("cpConfirm"), status:$("cpReviewStatus")};
+  $("cpClose").onclick = () => closeCopilotReview(panel);
+  dialog.oncancel = event => { event.preventDefault(); closeCopilotReview(panel); };
+  panel.consent.onchange = syncCopilotReview;
+  panel.start.onclick = () => startReviewedCopilot(panel);
+  dialog.showModal();
+  try {
+    const plan = await profileRequest(session, "/api/copilot/preview", {method:"POST", body:panel.body,
+      redirect:"error", cache:"no-store", signal:panel.request.signal});
+    if (copilotReview !== panel || panel.invalidated) return;
+    checkCopilotPanel(panel);
+    $("cpReviewSteps").innerHTML = copilotReviewMarkup(plan, job);
+    panel.plan = plan;
+    panel.consent.disabled = false;
+    syncCopilotReview();
+  } catch (error) {
+    if (copilotReview === panel && !panel.invalidated) panel.status.textContent = copilotRequestError(error);
+  }
+}
+
+async function startReviewedCopilot(panel) {
+  if (copilotReview !== panel || panel.sending || panel.start.disabled || !panel.plan) return;
+  const verify = () => checkCopilotPanel(panel, true);
+  try {
+    verify();
+    panel.sending = COPILOT_STATE.launching = true;
+    panel.start.disabled = panel.consent.disabled = $("cpClose").disabled = true;
+    panel.status.textContent = "正在提交，断线后请核实状态，不要重复启动。";
+    const job = JSON.parse(panel.body);
+    const response = await profileRequest(panel.session, "/api/copilot/start", {method:"POST", beforeStart:verify,
+      body:JSON.stringify({...job, plan_id:panel.plan.plan_id}), signal:globalThis.AbortSignal?.timeout?.(60000)});
+    if (response?.ok !== true || !Number.isSafeInteger(response.task_id) || response.task_id <= 0 ||
+        typeof response.run_id !== "string" || !/^[a-f0-9]{32}$/.test(response.run_id) ||
+        response.current_profile !== panel.session.name || response.task_type !== job.task_type) {
+      reconcileRunnerStart();
+      throw Error("未确认启动回执，请核实运行状态，不要重发。");
+    }
+    // Retire the old idle token now. A stalled status GET must not trap the
+    // user inside the modal after a confirmed POST.
+    reconcileRunnerStart();
+    COPILOT_STATE.launching = panel.sending = false;
+    closeCopilotReview(panel);
+    showNotice("已受理自动战斗，请查看运行状态与战报。", "success");
+  } catch (error) {
+    panel.plan = null;
+    panel.start.disabled = panel.consent.disabled = true;
+    panel.status.textContent = copilotRequestError(error);
+  } finally {
+    COPILOT_STATE.launching = panel.sending = false;
+    if (copilotReview === panel) $("cpClose").disabled = false;
+    syncCopilotRunState(state.runnerState);
+  }
+}
+
+async function fireCopilotStop() {
+  const id = state.runnerCopilotRunId;
+  if (!isRunnerBusy() || state.runnerState === "Stopping" || typeof id !== "string" || !/^[a-f0-9]{32}$/.test(id) ||
+      state.runnerStatusUnavailable || COPILOT_STATE.stopping) return;
+  COPILOT_STATE.stopping = true;
+  renderCopilotView();
+  try {
+    await api(`/api/copilot/stop?run_id=${encodeURIComponent(id)}`, {method:"POST", redirect:"error", signal:globalThis.AbortSignal?.timeout?.(60000)});
+  } catch (error) { showNotice(copilotRequestError(error), "warning"); }
+  finally {
+    await refreshRunnerStatus().catch(showError);
+    COPILOT_STATE.stopping = false;
+    if (state.currentView === "copilot") renderCopilotView();
+  }
+}
