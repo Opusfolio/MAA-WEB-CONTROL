@@ -1,0 +1,68 @@
+"""Real metadata and settings controls, deferred requests, no live API calls."""
+from pathlib import Path
+import shutil
+import subprocess
+import unittest
+
+from test_run_monitor_ui import BOOT, BODY
+
+
+INIT = r"""
+state.currentView='settings';
+const node=$('reportPreviewText');node.isConnected=true;
+const warnings=[], SETTINGS_STATE={notification:defaultNotificationState()};
+function showNotice(message){warnings.push(message)}
+function renderSettingsView(){}
+"""
+
+
+@unittest.skipUnless(shutil.which('node'), 'node is not available')
+class ReportSettingsTest(unittest.TestCase):
+    def js(self, code):
+        boot = BOOT.replace("'views/basement/runMonitor'", "'views/basement/runMonitor',"
+                            "'views/settings/helpers','views/settings/sections/notification'")
+        result = subprocess.run(['node', '-e', boot], input=INIT+BODY+code+'\n})();',
+                                cwd=Path(__file__).resolve().parents[1], capture_output=True, encoding='utf-8', timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), 'done')
+
+    def test_decline_bind_stale_scope_and_explicit_save(self):
+        self.js(r"""
+        const c=SETTINGS_STATE.notification;
+        for(const key of ['send_daily','send_dispatch','send_anomalies']) {
+          assert.equal(c[key],false);assert.equal(mergeNotificationState({[key]:'false'})[key],false);
+        }
+        c.send_daily=true;window.confirm=()=>false;bindReports();await testNotificationConfig();await saveNotificationConfig();
+        assert.equal(c.report_profile,'');assert.equal(calls.length,0);assert.ok(warnings.length);
+        window.confirm=()=>true;bindReports();assert.equal(c.report_profile,'test');assert.equal(calls.length,0);
+        profileSession={...profileSession};await saveNotificationConfig();assert.equal(calls.length,0);
+        bindReports();const pending=saveNotificationConfig();
+        const {url,options,resolve}=calls[0];assert.equal(url,'/api/notifications');assert.equal(options.method,'PUT');
+        assert.deepEqual(options.headers,{'If-Match':'"saved"','X-MAA-Tools-Identity':toolsIdentity});
+        const data=JSON.parse(options.body);assert.ok(data.send_daily && !data.enabled && !data.report_identity);
+        resolve({...data,report_identity:'private'});await pending;
+        assert.ok(!reportBinding && !SETTINGS_STATE.notification.report_identity);
+        const edit=saveNotificationConfig();assert.deepEqual(calls[1].options.headers,{});
+        calls[1].resolve(data);await edit;
+        """)
+
+    def test_preview_context_timeout_late_responses_and_no_credentials(self):
+        self.js(r"""
+        SETTINGS_STATE.notification.webhook.url='private';
+        const first=previewReport(),second=previewReport();
+        assert.ok(calls[0].options.signal.aborted);
+        const {url,options}=calls[1];assert.equal(url,'/api/notifications/preview?profile_name=test');
+        assert.ok(!options.method && !options.body);assert.equal(options.cache,'no-store');
+        assert.deepEqual(options.headers,{'If-Match':'"saved"','X-MAA-Tools-Identity':toolsIdentity});
+        calls[1].resolve({message:'<img> good'});await second;
+        calls[0].resolve({message:'late'});await first;
+        assert.match(node.textContent,/仅预览.*不发送\n<img> good/);assert.equal(node.innerHTML,'');
+        [...timers.values()][0].fn();assert.ok(node.hidden && !node.textContent && !timers.size);
+        const stale=previewReport();profileSession={...profileSession};calls.at(-1).resolve({message:'private'});await stale;
+        assert.doesNotMatch(node.textContent,/private/);
+        const slow=previewReport();[...timers.values()][0].fn();calls.at(-1).resolve({message:'secret'});await slow;
+        assert.doesNotMatch(node.textContent,/secret/);
+        const hidden=previewReport();clearReportPreview();calls.at(-1).resolve({message:'private'});await hidden;
+        assert.equal(node.textContent,'');assert.equal(timers.size,0);
+        state.eventsDisconnected=true;await previewReport();assert.equal(calls.length,5);
+        """)

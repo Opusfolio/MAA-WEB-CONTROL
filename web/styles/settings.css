@@ -635,6 +635,20 @@
 }
 
 .settingsLineText.ok { color: var(--success-fg); }
+.reportSubscription {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  width: min(100%, 410px);
+  border: 1px solid var(--card-line);
+  border-radius: var(--radius);
+  padding: 10px;
+  overflow-wrap: anywhere;
+}
+.reportSubscription legend { color: var(--info-fg); padding-inline: 6px; }
+.reportSubscription p { margin: 0; line-height: 1.55; }
+#reportPreviewText { white-space: pre-wrap; background: var(--card-bg); padding: 8px; border-radius: var(--radius); }
 .settingsLineText.err { color: var(--danger-fg); }
 
 /* 小屏：侧边导航改为顶部横向条 */

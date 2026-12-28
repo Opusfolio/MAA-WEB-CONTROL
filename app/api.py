@@ -72,6 +72,7 @@ from .profile_import import ImportChanged, check_new_target, check_unbound, stag
 from .profile_portable import PortableError, export_template
 from .progress_service import ProgressService
 from .recruit_calc import calculate_recruit
+from .report_text import daily_text
 from .resource_paths import resolve_maa_root
 from .runner import MaaRunnerService
 from .run_guard import ReviewRequired
@@ -106,6 +107,8 @@ class PrivateValidationRoute(APIRoute):
                     raise HTTPException(status_code=400, detail="请检查导入字段、文件大小和预览版本。") from exc
                 if self.path in {"/api/run", "/api/queue/preview", "/api/queue/manual/preview", "/api/queue/manual/run"}:
                     raise HTTPException(status_code=400, detail="队列校验请求无效，请检查配置字段。") from exc
+                if self.path == "/api/notifications/preview":
+                    raise HTTPException(400, "请检查日报预览的配置来源。") from exc
                 if self.path not in {"/api/notifications", "/api/notifications/test", "/api/remote"}:
                     raise
                 raise HTTPException(status_code=422, detail=[
@@ -1170,19 +1173,75 @@ def create_api_router(
 
     # ── Notifications ──────────────────────────────────────────────
 
+    def public_notifications() -> dict:
+        result = notifications.public_config()
+        if name := result['report_profile']:
+            try:
+                profile = store.load(name)
+                result['report_paused'] = profile.name != name or profile_identity(profile) != notifications.config.report_identity
+            except (ValueError, OSError, TypeError, RecursionError):
+                result['report_paused'] = True
+        return result
+
     @router.get("/notifications")
-    async def get_notifications():
+    async def get_notifications(response: Response):
+        response.headers['Cache-Control'] = 'no-store'
         if notifications is None:
-            return NotificationConfig()
-        return notifications.public_config()
+            return NotificationConfig().model_dump(exclude={'report_identity'})
+        return public_notifications()
+
+    def report_source(name: str, identity: str, expected: str | None) -> Profile:
+        if not expected:
+            raise HTTPException(412, '请先载入当前配置版本。')
+        try:
+            profile = store.load(name, expected=expected)
+            if profile.name != name or not identity or profile_identity(profile) != identity:
+                raise HTTPException(409, '订阅来源已变化，请重新载入并核对。')
+            return profile
+        except ProfileConflict as exc:
+            raise HTTPException(412, '配置版本已变化，请重新载入。') from exc
+        except (ValueError, OSError, TypeError, RecursionError) as exc:
+            raise HTTPException(400, '无法核对订阅来源。') from exc
+
+    @router.get('/notifications/preview')
+    async def preview_daily_report(profile_name: str, response: Response, if_match: str | None = Header(default=None),
+                                   x_maa_tools_identity: str = Header(default='')):
+        response.headers['Cache-Control'] = 'no-store'
+        profile = report_source(profile_name, x_maa_tools_identity, if_match)
+        try:
+            summary = daily_overview(profile, runner, None, datetime.now(timezone.utc), previous=True)
+            text = daily_text(summary)
+            if not text:
+                raise ValueError
+            return {'message': text}
+        except (ValueError, OSError, KeyError, TypeError, OverflowError, RecursionError) as exc:
+            raise HTTPException(400, '暂时无法预览昨日统计。') from exc
 
     @router.put("/notifications")
-    async def put_notifications(config: NotificationConfig):
+    async def put_notifications(config: NotificationConfig, if_match: str | None = Header(default=None),
+                                x_maa_tools_identity: str | None = Header(default=None),
+                                x_maa_report_revision: str | None = Header(default=None)):
         if notifications is None:
             raise HTTPException(status_code=501, detail="Notifications not initialized")
+        # Identity is server-owned. Only an explicit, versioned binding can
+        # change it. Ordinary channel edits never silently follow a new account.
+        subscribing = config.send_daily or config.send_anomalies or config.send_dispatch
+        if not notifications.accepts_report_revision(x_maa_report_revision, subscribing=subscribing):
+            raise HTTPException(409, '通知配置已变化，请刷新页面后核对。')
+        if subscribing:
+            if x_maa_tools_identity is not None:
+                profile = report_source(config.report_profile, x_maa_tools_identity, if_match)
+                config.report_identity = profile_identity(profile)
+            else:
+                old = notifications.config
+                if not old.report_identity or old.report_profile != config.report_profile:
+                    raise HTTPException(409, '请先绑定当前配置，再保存订阅。')
+                config.report_identity = old.report_identity
+        else:
+            config.report_identity = config.report_profile = ''
         try:
             notifications.update_config(config)
-            return notifications.public_config()
+            return public_notifications()
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

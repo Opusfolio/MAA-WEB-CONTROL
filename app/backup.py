@@ -184,6 +184,8 @@ def _validate(name: str, raw: bytes) -> dict:
             raise BackupError("定时运行记录时间无效") from None
     elif name == "notifications.json":
         _fields(doc, enabled=bool, webhook=dict, channels=list, blacklist=list, log_pattern=str)
+        _fields(doc, send_anomalies=bool, send_dispatch=bool, send_daily=bool, report_profile=str, report_identity=str)
+        _check(not doc.get('report_identity') or re.fullmatch('[0-9a-f]{64}', doc['report_identity']))
         hook = doc.get("webhook", {})
         _fields(hook, enabled=bool, url=str, headers=dict, body_template=str)
         _check(hook.get("method", "POST") in ("POST", "PUT") and len(doc.get("channels", [])) <= 16)
@@ -506,6 +508,21 @@ def restore_backup(archive: Path, data_dir: Path, *, include_tools: bool = False
         disabled = (json.dumps(doc, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
         _check(len(disabled) <= _MAX_FILE, "停用后的定时文件超过大小限制")
         files = {name: disabled, **{key: raw for key, raw in files.items() if key != name}}
+    # The local delivery journal is deliberately not portable. Restoring an
+    # archive must not revive consent to send an old profile's daily reports.
+    key = 'notifications.json'
+    raw = files.get(key) if key in files else _read_file(root / key)
+    if raw:
+        try:
+            config = _document(raw)
+        except BackupError:
+            config = {}  # Unrelated, unreadable local file: leave untouched.
+        flags = ('send_daily', 'send_anomalies', 'send_dispatch')
+        if any(config.get(flag) for flag in flags):
+            config.update(dict.fromkeys(flags, False))
+            config.update(report_identity='', report_profile='')
+            files[key] = (json.dumps(config, ensure_ascii=False, separators=(',', ':')) + '\n').encode('utf-8')
+            _check(len(files[key]) <= _MAX_FILE, '停用后的通知文件超过大小限制')
     _install(root, files)
     return len(files)
 

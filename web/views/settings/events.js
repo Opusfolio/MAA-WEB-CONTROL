@@ -47,6 +47,7 @@ function onSettingsClick(event) {
   }
   const toggle = event.target.closest("[data-settings-toggle]");
   if (toggle) {
+    if (toggle.dataset.settingsToggle === "notification" && typeof clearReportPreview === "function") clearReportPreview();
     runSettingsAction("toggleSection", { key: toggle.dataset.settingsToggle });
     return;
   }
@@ -100,6 +101,14 @@ function onSettingsClick(event) {
       return;
     }
     applyAdapterConfig();
+    return;
+  }
+  if (event.target.closest("[data-settings-action='bindReports']")) {
+    if (!isSettingsEditingLocked()) bindReports();
+    return;
+  }
+  if (event.target.closest("[data-settings-action='previewReport']")) {
+    previewReport();
     return;
   }
   if (event.target.closest("[data-settings-action='saveNotification']")) {

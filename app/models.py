@@ -369,6 +369,11 @@ class NotificationConfig(BaseModel):
     send_on_timeout: bool = True
     include_details: bool = True
     send_on_start: bool = False
+    send_anomalies: bool = Field(default=False, strict=True)
+    send_dispatch: bool = Field(default=False, strict=True)
+    send_daily: bool = Field(default=False, strict=True)
+    report_profile: str = Field(default="", max_length=250)
+    report_identity: str = Field(default="", pattern=r"^(?:[0-9a-f]{64})?$")
     log_count: int = Field(default=0, ge=0, le=10000)
     log_pattern: str = Field(default="", max_length=200)
     history_lines: int = Field(default=0, ge=0, le=100)

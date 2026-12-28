@@ -73,6 +73,23 @@ const timerView = {client_type:'Official',game_day:'2026-12-24',post_action:'无
   budget:{medicine:2,stone:0,recruit:3,expiring:false,expedited:false,shopping:true,unlimited:true,unknown:true}};
 function mockApi(url, request) {
   const query = url.pathname.slice(5);
+  if (query==='notifications/preview' || query==='notifications' && request.method==='PUT') {
+    const headers=Object.fromEntries(Object.entries(request.headers).map(([k,v])=>[k.toLowerCase(),v]));
+    assert.equal(headers['if-match'],profileTag());
+    assert.equal(headers['x-maa-tools-identity'],'simulation');
+    assert.ok(!headers['x-maa-start-token'] && !headers['x-maa-confirmation']);
+    if (query==='notifications/preview') {
+      assert.equal(request.method,'GET');assert.ok(!request.postData);
+      assert.equal(url.searchParams.get('profile_name'),'offline');
+      return {message:'MAA 日报｜2026-12-23\n非模拟轮次：已完成 2/3\n作战结算待核 · <img src="unwanted">'};
+    }
+    const body=JSON.parse(request.postData);
+    assert.equal(headers['x-maa-report-revision'],'demo-revision');
+    assert.equal(body.report_profile,'offline');
+    assert.ok(body.send_dispatch && body.send_anomalies && body.send_daily);
+    assert.ok(!body.enabled && !body.report_identity);
+    return {...body,report_revision:'demo-saved'};
+  }
   if (query==='status' && copilotActive) return {state:'Running',copilot:true,run_id:cpRunId,review:null,
     start_token:null,appended_tasks:1,total_tasks:1,current_profile:'offline'};
   if (query.startsWith('copilot/')) {
@@ -396,7 +413,7 @@ function mockApi(url, request) {
       checked_at:'2026-12-24T12:00:00Z',core:{source:'MaaApi',current:'v6.23.3',latest:'v6.23.5',has_update:true}}},
     options:{resource:{default_client:'Official'},mall:{operators:['讯使','嘉维尔','坚雷']},
       recruit:{tags:[{value:'治疗',label:'治疗'},{value:'支援机械',label:'支援机械'}]}},
-    capabilities:{}, 'update/config':{}, adapter:{}, inference:{}, remote:{}, notifications:{}
+    capabilities:{}, 'update/config':{}, adapter:{}, inference:{}, remote:{}, notifications:{report_revision:'demo-revision'}
   };
   if (!(query in data)) throw Error('Unmocked API: ' + query);
   return data[query];
@@ -932,6 +949,26 @@ async function exercise() {
     if (document.querySelector(selector)?.nextElementSibling?.hidden) throw Error('Fold is still hidden: ' + section.key);
     await inspect('settings-' + section.key);
   }
+  for (const key of ['send_anomalies','send_dispatch','send_daily']) {
+    const el=document.querySelector(`[data-settings-field="notification.${key}"]`);
+    if(!el || el.checked) throw Error('Report delivery must be opt in');
+  }
+  click('[data-settings-action="previewReport"]');
+  await until(()=>document.querySelector('#reportPreviewText').textContent.includes('2026-12-23'));
+  if(document.querySelector('#reportPreviewText img') || !document.querySelector('#reportPreviewText').textContent.includes('不发送')) throw Error('Unsafe report preview');
+  await inspect('read-only daily preview');
+  click('[data-settings-toggle="notification"]');
+  if(document.querySelector('#reportPreviewText').textContent) throw Error('Old report was retained');
+  click('[data-settings-toggle="notification"]');
+  window.confirm=()=>true;
+  click('[data-settings-action="bindReports"]');
+  window.confirm=originalConfirm;
+  for (const key of ['send_anomalies','send_dispatch','send_daily']) click(`[data-settings-field="notification.${key}"]`);
+  click('[data-settings-action="saveNotification"]');
+  await until(()=>SETTINGS_STATE.notificationStatus==='已保存');
+  if(reportBinding || !SETTINGS_STATE.notification.send_daily || SETTINGS_STATE.notification.enabled) throw Error('Report binding not saved');
+  await inspect('bound reports with master disabled');
+  await loadNotificationConfig(); // Restore the disabled fixture for the next viewport.
   if (!document.querySelector('[data-settings-action="coreRollback"]')?.disabled) throw Error('Missing or active rollback without backup');
   if (!document.querySelector('.settingsVersionColumn')?.textContent.includes(SETTINGS_STATE.webVersion)) throw Error('Web version missing');
   for(const [field, expected] of [['loaded','v6.23.3'],['reference','版本号不同'],['candidate','候选 v6.23.5'],['rollback','无有效']]) {

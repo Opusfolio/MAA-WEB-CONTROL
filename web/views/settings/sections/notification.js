@@ -1,3 +1,6 @@
+// A binding is an explicit draft, not whatever profile is selected at save time.
+let reportBinding = null, reportPreview = null, reportRevision = "", reportPaused = false;
+
 function renderNotificationSection() {
   const notif = SETTINGS_STATE.notification || defaultNotificationState();
   const webhook = notif.webhook || {};
@@ -6,6 +9,20 @@ function renderNotificationSection() {
   return settingsColumn(`
     <p class="settingsGlobalTip">通知由服务端发送，可同时启用多个渠道；密钥只保存于服务端，不写浏览器缓存。</p>
     ${checkLine("启用外部通知", notif.enabled, "全局开关；关闭时即使运行结束也不发送。", "notification.enabled")}
+    <fieldset class="reportSubscription">
+      <legend>按配置订阅</legend>
+      <p class="formNote">${reportBinding ? "待保存的来源" : "已绑定来源"}：${escapeHtml(notif.report_profile || "未绑定")}。切换配置不会自动更换订阅。</p>
+      ${!reportBinding && reportPaused ? '<p class="settingsLineText err">来源不存在或身份已变，订阅暂停。请核对后重新绑定。</p>' : ""}
+      <div class="settingsInlinePair">
+        <button class="settingsButtonSmall" type="button" data-settings-action="bindReports">绑定当前配置</button>
+        <button class="settingsButtonSmall" type="button" data-settings-action="previewReport">仅预览当前日报</button>
+      </div>
+      <p id="reportPreviewText" role="status" hidden></p>
+      ${checkLine("昨日游戏日报", notif.send_daily, "区服 04:05 至 04:10 尝试一次，错过不补发。", "notification.send_daily")}
+      ${checkLine("运行异常与长时间无进展提醒", notif.send_anomalies, "异常和静默每轮各最多一次，静默不表示卡死。", "notification.send_anomalies")}
+      ${checkLine("定时派发异常提醒", notif.send_dispatch, "按同名配置通知新发现的单次错过、跳过或启动异常，不推算往期漏跑。", "notification.send_dispatch")}
+      <p class="formNote">绑定后勾选并保存，需开启外部通知与目标渠道。以上三项只发摘要，不附配置名、日志或任务详情。下方任务和日志通知对所有配置生效，可能另发带配置名的消息；只需摘要时请关闭它们。</p>
+    </fieldset>
     ${checkLine("任务完成时通知", notif.send_on_complete, "", "notification.send_on_complete")}
     ${checkLine("任务失败时通知", notif.send_on_error, "", "notification.send_on_error")}
     ${checkLine("任务超时时通知", notif.send_on_timeout, "需开启「任务超时」并设置非零分钟数。", "notification.send_on_timeout")}
@@ -37,12 +54,77 @@ function renderNotificationSection() {
   `);
 }
 
+function currentReportSource() {
+  if (typeof monitorScope !== "function" || state.eventsDisconnected || !monitorScope()) return null;
+  return {name:profileSession.name, session:profileSession, scope:monitorScope(),
+    headers:{"If-Match":profileSession.tag,"X-MAA-Tools-Identity":toolsIdentity}};
+}
+
+function sameReportSource(value) {
+  const current = currentReportSource();
+  return current && current.session === value.session && current.scope === value.scope && current.name === value.name;
+}
+
+function bindReports() {
+  const source = currentReportSource();
+  if (!source) return showNotice("请等待当前配置保存、载入并确认连接后再绑定。", "warning");
+  if (!window.confirm(`将订阅绑定到当前配置「${source.name}」及其设备、区服和账号？\n确认后还需勾选订阅并保存通知配置。`)) return;
+  SETTINGS_STATE.notification ||= defaultNotificationState();
+  SETTINGS_STATE.notification.report_profile = source.name;
+  reportBinding = source;
+  SETTINGS_STATE.notificationStatus = "请勾选需要的订阅，并保存通知配置。";
+  SETTINGS_STATE.notificationStatusLevel = "";
+  renderSettingsView();
+}
+
+function clearReportPreview() {
+  if (!reportPreview) return;
+  const {node, controller, timer} = reportPreview;
+  reportPreview = null;
+  clearTimeout(timer);
+  controller.abort();
+  node.textContent = "";
+  node.hidden = true;
+}
+
+async function previewReport() {
+  clearReportPreview();
+  const source = currentReportSource(), node = $("reportPreviewText");
+  if (!source || !node || document.hidden) return showNotice("请先载入已保存的当前配置。", "warning");
+  const request = reportPreview = {node,controller:new AbortController()};
+  const current = () => reportPreview === request && node.isConnected && !document.hidden && state.currentView === "settings";
+  node.hidden = false;
+  node.textContent = "正在读取昨日回执，不发送…";
+  request.timer = setTimeout(() => request.controller.abort(),10000);
+  try {
+    const value = await api(`/api/notifications/preview?profile_name=${encodeURIComponent(source.name)}`,
+      {cache:"no-store",redirect:"error",headers:source.headers,signal:request.controller.signal});
+    if (!current()) return;
+    if (request.controller.signal.aborted || !sameReportSource(source) || typeof value?.message !== "string" ||
+        !value.message || value.message.length > 400) throw new Error();
+    node.textContent = `仅预览 · ${source.name} · 不发送\n${value.message}`;
+  } catch {
+    if (current()) node.textContent = "预览不可用，请核对当前配置和连接。未发送通知。";
+  } finally {
+    clearTimeout(request.timer);
+    if (reportPreview === request) request.timer = setTimeout(clearReportPreview,60000);
+  }
+}
+
+if (typeof document !== "undefined") document.addEventListener?.("visibilitychange", () => { if (document.hidden) clearReportPreview(); });
+
+function applyNotificationConfig(data) {
+  SETTINGS_STATE.notification = mergeNotificationState(data);
+  reportRevision = typeof data.report_revision === "string" ? data.report_revision : "";
+  reportPaused = data.report_paused === true;
+}
+
 async function loadNotificationConfig() {
   if (typeof api !== "function") return;
   try {
-    const data = await api("/api/notifications");
-    if (data && typeof data === "object") {
-      SETTINGS_STATE.notification = mergeNotificationState(data);
+    const data = await api("/api/notifications", {cache:"no-store"});
+    if (data && typeof data === "object" && !reportBinding) {
+      applyNotificationConfig(data);
       if (typeof state !== "undefined" && state.currentView === "settings") renderSettingsView();
     }
   } catch (e) { /* ignore */ }
@@ -51,27 +133,37 @@ async function loadNotificationConfig() {
 async function saveNotificationConfig() {
   if (typeof api !== "function") return;
   const config = SETTINGS_STATE.notification || defaultNotificationState();
+  const binding = reportBinding;
+  const subscribed = config.send_daily || config.send_dispatch || config.send_anomalies;
+  if (subscribed && (!config.report_profile || (binding && !sameReportSource(binding)))) {
+    showNotice("订阅尚未绑定或配置已变化，请重新绑定当前配置。", "warning");
+    return;
+  }
   SETTINGS_STATE.notificationStatus = "正在保存……";
   renderSettingsView();
   try {
     const result = await api("/api/notifications", {
-      method: "PUT",
+      method: "PUT", redirect:"error", headers:{...(subscribed && binding ? binding.headers : {}),
+        ...(reportRevision ? {"X-MAA-Report-Revision":reportRevision} : {})},
       body: JSON.stringify(config)
     });
-    if (result && typeof result === "object") SETTINGS_STATE.notification = mergeNotificationState(result);
+    if (reportBinding !== binding) return;
+    reportBinding = null;
+    if (result && typeof result === "object") applyNotificationConfig(result);
     SETTINGS_STATE.notificationStatus = "已保存";
     SETTINGS_STATE.notificationStatusLevel = "ok";
     if (typeof showToast === "function") showToast("通知配置已保存", "success");
   } catch (e) {
-    SETTINGS_STATE.notificationStatus = `保存失败：${e.message || "请求错误"}`;
+    SETTINGS_STATE.notificationStatus = [409,412].includes(e?.status) ? "通知或订阅来源已变化，请刷新页面并核对后再保存。" : "保存失败，请检查通知设置。";
     SETTINGS_STATE.notificationStatusLevel = "err";
-    showError(e);
+    if (typeof showToast === "function") showToast(SETTINGS_STATE.notificationStatus, "error");
   }
   renderSettingsView();
 }
 
 async function testNotificationConfig() {
   if (typeof api !== "function") return;
+  if (!window.confirm("这会按表单中的渠道实际发送测试消息，已填写的 Webhook 即使未勾选也会尝试。继续发送？")) return;
   SETTINGS_STATE.notificationStatus = "正在发送测试……";
   renderSettingsView();
   try {

@@ -1,0 +1,363 @@
+"""Real journal, config, projection, and report writer. No sockets or devices."""
+import json
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app.api import create_api_router
+from app.events import EventBus
+from app.execution_ledger import ExecutionLedger, profile_identity
+from app.models import NotificationConfig, Profile
+from app.notice_claims import NoticeClaims
+from app.notifications import NotificationService
+from app.progress_service import ProgressService
+from app.report_delivery import ReportDelivery, digest_due
+from app.run_reports import RunReports
+from app.runner import DryRunMaaAdapter, MaaRunnerService
+from app.scheduler import SchedulerService, _Dispatch
+from app.storage import ProfileStore
+
+
+NOW = datetime(2026, 12, 28, 20, 5, tzinfo=timezone.utc)
+HOOK = {'enabled': True, 'url': 'https://never.test/secret'}
+NAME = 'private-source'
+URL = '/api/notifications'
+
+
+class Reports(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.events = EventBus()
+        self.store = ProfileStore(self.root / 'profiles')
+        self.profile = self.store.save(Profile(name=NAME))
+        self.identity = profile_identity(self.profile)
+        self.now = NOW - timedelta(minutes=15)
+        self.service = NotificationService(self.root/'notices.json', self.events)
+        self.post = self.enterContext(patch.object(self.service, '_post_sync'))
+        self.channel = self.enterContext(patch('app.notifications.send_channel'))
+        self.runner = SimpleNamespace(reports=RunReports(self.root/'reports.json', self.events, now=lambda:self.now),
+                                      ledger=ExecutionLedger(self.root/'ledger.json', self.events))
+        self.scheduler = SchedulerService(self.events, self.root/'schedule.json')
+        self.progress = ProgressService(self.runner.reports, self.runner.ledger)
+        self.path = self.root/'claims.json'
+        self.start()
+
+    def start(self):
+        self.claims = NoticeClaims(self.path)
+        self.delivery = ReportDelivery(self.service, self.claims, self.store, self.runner, self.scheduler,
+                                       self.progress, self.events, clock=lambda:self.now)
+
+    def configure(self, **changes):
+        cfg = dict(report_profile=NAME, report_identity=self.identity, enabled=True, webhook=HOOK,
+                   history_lines=20, include_details=True)
+        self.service.update_config(NotificationConfig(**{**cfg, **changes}))
+        self.service._history.append('secret-log')
+
+    async def advance(self, seconds=30):
+        self.now += timedelta(seconds=seconds)
+        await self.delivery.poll()
+
+    def finish(self, key='a', *, simulated=False, identity=None, status='Failed'):
+        writer = self.runner.reports
+        writer.begin(key*32, identity or self.identity, '2026-12-28', [], source='manual', simulated=simulated)
+        writer.finish(status, None)
+        self.assertTrue(writer.available)
+
+    def body(self, i=-1):
+        body = self.post.call_args_list[i].args[3]
+        self.assertEqual(set(body), {'message','timestamp','source','event','title'})
+        text = json.dumps(body, ensure_ascii=False)
+        self.assertNotRegex(text, r'secret|private-source|[a-f0-9]{32}|127\.0\.0\.1|https?://')
+        return body
+
+    def test_ambiguous_or_damaged_notification_config_never_reenables_reports(self):
+        self.configure(send_daily=True)
+        path = self.root / 'notices.json'
+        original = path.read_bytes()
+        self.assertIsNotNone(NotificationService(path).report_policy())
+        for bad in (b'\xff', b'"send_daily":false,', b'"other":NaN,', b'"other":"\\ud800",'):
+            path.write_bytes(b'{'+bad+original[1:])
+            self.assertIsNone(NotificationService(path).report_policy())
+
+    async def test_old_disabled_and_no_destination_never_read_profile_or_claim(self):
+        self.now = NOW
+        with patch.object(self.store, 'load') as load:
+            for options in ({}, {'send_daily':True,'enabled':False}, {'send_anomalies':True,'webhook':{}},
+                            {'send_daily':True,'report_identity':''}, {'send_daily':True,'report_profile':''}):
+                self.configure(**options)
+                await self.delivery.poll()
+                self.assertIsNone(self.service.report_policy())
+            load.assert_not_called()
+        self.assertFalse(self.path.exists())
+        self.post.assert_not_called()
+        self.channel.assert_not_called()
+
+    async def test_daily_in_game_zone_prior_date_cannot_be_resent_after_restart_or_config_edit(self):
+        self.configure(send_daily=True)
+        self.finish()
+        self.finish('b', simulated=True)
+        self.finish('c', identity='c'*64)
+        self.now = NOW - timedelta(seconds=1)
+        await self.delivery.poll()
+        self.assertFalse(self.path.exists())
+        await self.advance(1)
+        self.assertTrue(self.path.exists())
+        self.assertEqual(self.body()['event'],'daily')
+        self.assertIn('2026-12-28', self.body()['message'])
+        self.assertIn('已完成 0/1', self.body()['message'])
+        self.assertIn('失败 1', self.body()['message'])
+        await self.advance()
+        self.start()
+        await self.advance()
+        self.configure(send_daily=True)
+        await self.advance()
+        self.post.assert_called_once()
+        await self.advance(86400)
+        self.assertEqual(self.post.call_count,2)
+        self.assertIn('2026-12-29', self.body()['message'])
+        self.assertFalse(digest_due(self.profile,NOW+timedelta(minutes=5)))
+        self.profile.adb.client_type = 'YoStarEN'
+        self.assertFalse(digest_due(self.profile,NOW))
+        self.assertTrue(digest_due(self.profile,NOW+timedelta(hours=15)))
+
+    async def test_no_backfill_on_first_sample_reenable_or_poll_gap(self):
+        self.configure(send_anomalies=True)
+        self.finish()
+        await self.advance()
+        self.now += timedelta(seconds=1)
+        self.finish('b')
+        self.finish('c', simulated=True)
+        self.finish('d', identity='c'*64)
+        self.finish('e', status='Stopped')
+        await self.advance()
+        self.assertEqual(self.body()['event'],'anomaly')
+        self.assertIn('连接阶段',self.body()['message'])
+        await self.advance()
+        self.now += timedelta(seconds=1)
+        self.finish('f')
+        await self.advance(121)
+        self.configure(enabled=False,send_anomalies=True)
+        self.now += timedelta(seconds=1)
+        self.finish('0')
+        self.configure(send_anomalies=True)
+        await self.advance()
+        self.post.assert_called_once()
+
+    async def test_clock_rollback_does_not_turn_historical_future_stamp_into_a_new_failure(self):
+        self.configure(send_anomalies=True)
+        self.finish()
+        self.now -= timedelta(seconds=10)
+        await self.delivery.poll()
+        await self.advance()
+        self.post.assert_not_called()
+        self.finish('b')  # Newly recorded on exactly the prior poll timestamp.
+        await self.advance()
+        self.post.assert_called_once()
+
+    async def test_new_same_name_dispatch_not_arbitrary_messages_candidates_or_other_names(self):
+        self.configure(send_dispatch=True)
+        def record(status, i, name=NAME):
+            self.scheduler._runtime.history.insert(0, _Dispatch(scheduled_at='2026-12-28 15:05', slot_index=i,
+                profile_name=name, status=status, message='secret message'))
+        record('expired',1)
+        await self.advance()
+        record('expired',2,'foreign')
+        for i, kind in enumerate(('pending','unknown','dispatched','not-a-status','secret'),4):
+            record(kind,i)
+        await self.advance()
+        self.post.assert_not_called()
+        record('conflict',3)
+        self.scheduler._runtime.history[5].status = 'busy'
+        await self.advance()
+        self.assertEqual(self.post.call_count,2)
+        for i in range(2):
+            self.assertEqual(self.body(i)['event'],'dispatch')
+            self.assertIn('同名配置',self.body(i)['message'])
+        self.scheduler._runtime.history.clear()
+        await self.advance()
+        record('conflict',3)
+        await self.advance()
+        self.assertEqual(self.post.call_count,2)
+
+    async def test_quiet_rechecks_current_step_and_does_not_stop_run(self):
+        self.configure(send_anomalies=True)
+        reports = self.runner.reports
+        hint = dict(order=1, attempt=1, kind='Infrast', quiet_seconds=1200, threshold_seconds=1200)
+        with patch.object(self.progress, 'hint', side_effect=[hint,None,hint,hint,hint]):
+            for key in ('1','2'):
+                reports.begin(key*32,self.identity,'2026-12-28',[],source='manual',simulated=False)
+                await self.advance()
+                self.assertEqual(reports.latest(self.identity)['status'],'running')
+                if key == '1':
+                    self.post.assert_not_called()
+                    reports.finish('Stopped',None)
+            await self.advance()
+        self.post.assert_called_once()
+        self.assertEqual(self.body()['event'],'quiet')
+        self.assertIn('不代表卡死',self.body()['message'])
+
+    async def test_real_watch_then_terminal_report_are_independent_once_per_run(self):
+        self.configure(send_anomalies=True)
+        reports = self.runner.reports
+        reports.begin('d'*32,self.identity,'2026-12-28',[],source='manual',simulated=False)
+        reports._active['steps'] = [dict(kind='CloseDown',order=1,attempt=1,reason='',status='running',
+                                          started_at=self.now.isoformat(),ended_at=None)]
+        for _ in range(13):
+            self.progress.poll(self.now)
+            await self.delivery.poll()
+            self.now += timedelta(seconds=30)
+        self.post.assert_called_once()
+        self.assertEqual(self.body()['event'],'quiet')
+        self.assertIn('5 分钟',self.body()['message'])
+        reports.finish('Failed',{'reason':'timeout'})
+        await self.advance()
+        await self.advance()
+        self.assertEqual(self.post.call_count,2)
+        self.assertEqual(self.body()['event'],'anomaly')
+        self.assertIn('超时',self.body()['message'])
+
+    async def test_journal_damage_and_profile_change_fail_closed_without_leaking_exceptions(self):
+        self.configure(send_daily=True)
+        self.now = NOW
+        self.path.write_bytes(b'secret-corrupt')
+        await self.delivery.poll()
+        await self.advance()
+        self.assertEqual(self.path.read_bytes(),b'secret-corrupt')
+        warnings = [e for e in self.events.recent() if e.type=='notification.report.paused']
+        self.assertEqual(len(warnings),1)
+        self.assertNotIn('secret',warnings[0].message)
+        self.profile.adb.address='secret-device'
+        self.store.save(self.profile)
+        with patch.object(self.claims,'claim') as claim:
+            await self.advance()
+            claim.assert_not_called()
+        self.post.assert_not_called()
+
+    async def test_rebind_or_consent_change_while_saving_claim_cancels_delivery(self):
+        self.configure(send_daily=True)
+        self.now = NOW
+        def change(*args):
+            self.profile.adb.client_type='YoStarJP'
+            self.store.save(self.profile)
+            return True
+        with patch.object(self.claims,'claim',side_effect=change) as claim:
+            await self.delivery.poll()
+            claim.assert_called_once()
+        self.post.assert_not_called()
+        self.profile.adb.client_type='Official'
+        self.store.save(self.profile)
+        policy = self.service.report_policy()
+        self.configure(send_daily=True)
+        self.assertFalse(await self.service.dispatch_report(policy,'daily','stale',check=AsyncMock(return_value=True)))
+        self.assertFalse(await self.service.dispatch_run_event('daily',{'message':'secret'}))
+        self.post.assert_not_called()
+
+    async def test_blacklist_failure_and_partial_send_consume_claims(self):
+        self.configure(send_daily=True,blacklist=['日报'])
+        self.now = NOW
+        await self.delivery.poll()
+        self.configure(send_daily=True)
+        await self.advance()
+        self.post.assert_not_called()
+        self.post.side_effect = OSError('secret')
+        await self.advance(86400)
+        self.start()
+        await self.advance()
+        self.post.assert_called_once()
+        self.assertNotIn('secret',str(self.events.recent()))
+        self.configure(send_daily=True, channels=[dict(type='smtp',enabled=True)])
+        self.post.side_effect = lambda *_: self.configure()
+        await self.advance(86400)
+        self.assertEqual(self.post.call_count,2)
+        self.channel.assert_not_called()
+
+    async def test_source_rechecked_before_each_channel_after_slow_webhook(self):
+        self.configure(send_daily=True, channels=[dict(type='smtp',enabled=True)])
+        self.now = NOW
+        def change(*_):
+            self.profile.adb.address = 'changed-while-sending'
+            self.store.save(self.profile)
+        self.post.side_effect = change
+        await self.delivery.poll()
+        self.post.assert_called_once()
+        self.channel.assert_not_called()
+
+
+class ReportAPI(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.store = ProfileStore(root/'profiles')
+        self.profile = self.store.save(Profile(name=NAME))
+        self.headers = {'If-Match':self.store.load_versioned(NAME)[1],'X-MAA-Tools-Identity':profile_identity(self.profile)}
+        self.config = dict(enabled=True, send_daily=True, report_profile=NAME, webhook=HOOK)
+        events = EventBus()
+        self.service = NotificationService(root/'notifications.json',events)
+        self.send = self.enterContext(patch.object(self.service,'_send'))
+        runner = MaaRunnerService(DryRunMaaAdapter(),events,ledger=ExecutionLedger(root/'ledger.json', events))
+        runner.run = runner.preview = Mock(side_effect=AssertionError)
+        app = FastAPI()
+        app.include_router(create_api_router(self.store,runner,events,notifications=self.service))
+        self.client = self.enterContext(TestClient(app))
+        self.headers['X-MAA-Report-Revision'] = self.client.get(URL).json()['report_revision']
+        self.root = root
+
+    def test_preview_is_read_only_does_not_send_and_requires_exact_source(self):
+        def snapshot():
+            return {p:p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
+        before = snapshot()
+        path = URL+'/preview?profile_name='+NAME
+        r = self.client.get(path,headers=self.headers)
+        self.assertEqual(r.status_code,200)
+        self.assertEqual(set(r.json()),{'message'})
+        self.assertEqual(r.headers['cache-control'],'no-store')
+        self.assertIn('仅统计留存',r.text)
+        self.assertNotRegex(r.text,r'secret|private-source|[0-9a-f]{32}')
+        self.assertEqual(self.client.get(path).status_code,412)
+        for key,status in [('If-Match',412),('X-MAA-Tools-Identity',409)]:
+            headers={**self.headers,key:'secret'}
+            self.assertEqual(self.client.get(path,headers=headers).status_code,status)
+            self.assertEqual(self.client.put(URL,headers=headers,json=self.config).status_code,status)
+        self.assertEqual(before,snapshot())
+        self.send.assert_not_called()
+
+    def test_explicit_binding_preserved_not_retargeted_or_echoed_and_can_be_removed(self):
+        forged = dict(self.config,report_identity='a'*64)
+        self.assertEqual(self.client.put(URL,json=forged).status_code,409)
+        r = self.client.put(URL,headers=self.headers,json=forged)
+        self.assertEqual(r.status_code,200)
+        public = r.json()
+        self.assertNotIn('report_identity',public)
+        self.assertNotIn('secret',r.text)
+        self.assertEqual(public,self.client.get(URL).json())
+        original = profile_identity(self.profile)
+        self.assertEqual(self.service.report_policy().identity,original)
+        self.profile.adb.address='other'
+        self.store.save(self.profile)
+        old = {'X-MAA-Report-Revision':public['report_revision']}
+        self.assertEqual(self.client.put(URL,json=public).status_code,409)
+        paused = self.client.put(URL,headers=old,json=public)
+        self.assertEqual(paused.status_code,200)
+        self.assertTrue(paused.json()['report_paused'])
+        current = {'X-MAA-Report-Revision':paused.json()['report_revision']}
+        self.assertEqual(self.client.put(URL,headers=old,json=public).status_code,409)
+        self.assertEqual(self.service.report_policy().identity,original)
+        self.assertEqual(self.service.config.webhook.url,HOOK['url'])
+        self.assertEqual(self.client.put(URL,headers=current,json=dict(public,report_profile='other')).status_code,409)
+        self.assertEqual(self.client.put(URL,headers=current,json=dict(public,send_daily=False)).status_code,200)
+        self.assertEqual(self.client.put(URL,headers=current,json=public).status_code,409)
+        self.assertEqual(self.service.config.report_identity,'')
+        self.assertIsNone(self.service.report_policy())
+        self.send.assert_not_called()
+
+    def test_no_echo_on_strict_flags_or_malformed_identity(self):
+        for key in ['send_daily','send_anomalies','send_dispatch','report_identity']:
+            r = self.client.put(URL,json={**self.config,key:'secret-input'})
+            self.assertEqual(r.status_code,422)
+            self.assertNotIn('secret',r.text)
+        self.assertFalse(self.service.config.enabled)

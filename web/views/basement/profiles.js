@@ -332,6 +332,7 @@ function scheduleSave() {
 }
 
 function bumpProfileEditVersion() {
+  if (typeof clearReportPreview === "function") clearReportPreview();
   if (typeof closeDaily === "function") closeDaily();
   if (typeof closeRunMonitor === "function") closeRunMonitor();
   profileSession?.deferred?.cancel();

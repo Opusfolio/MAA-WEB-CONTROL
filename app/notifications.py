@@ -3,8 +3,11 @@ from __future__ import annotations
 import asyncio
 import json
 import regex
+import secrets
 import smtplib
 from collections import deque
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
@@ -20,6 +23,17 @@ from .storage import _replace_with_retry
 
 REGEX_TIMEOUT_SECONDS = 0.05
 MAX_PENDING_NOTIFICATIONS = 4
+ReportCheck = Callable[[], Awaitable[bool]]
+_REPORTS = {'daily': ('send_daily', '昨日游戏日报'), 'anomaly': ('send_anomalies', '运行异常'),
+            'quiet': ('send_anomalies', '长时间未见新进展'), 'dispatch': ('send_dispatch', '定时派发异常')}
+
+
+@dataclass(frozen=True)
+class ReportPolicy:
+    generation: str
+    name: str
+    identity: str
+    kinds: frozenset[str]
 
 
 class NotificationService:
@@ -34,6 +48,7 @@ class NotificationService:
         self._events = events
         self._lock = Lock()
         self._config = self._load_config()
+        self._generation = secrets.token_hex(16)
         self._history: deque[str] = deque(maxlen=100)
         self._log_count = 0
         self._pending: set[asyncio.Task[Any]] = set()
@@ -50,7 +65,8 @@ class NotificationService:
         return self._config.model_copy(deep=True)
 
     def public_config(self) -> dict[str, Any]:
-        config = self._config.model_dump()
+        config = self._config.model_dump(exclude={'report_identity'})
+        config['report_revision'] = self._generation
         webhook = config["webhook"]
         if webhook["url"]:
             webhook["url"] = STORED_SECRET
@@ -98,13 +114,36 @@ class NotificationService:
         with self._lock:
             self._save_config(config)
             self._config = config.model_copy(deep=True)
+            self._generation = secrets.token_hex(16)
             self._regex_disabled = False
             self._log_count = 0
         return self.config
 
+    def accepts_report_revision(self, revision: str | None, *, subscribing: bool) -> bool:
+        # Legacy clients may still save a channel-only configuration. Never
+        # let a stale tab silently reactivate a subscription or change its target.
+        return revision == self._generation or not (subscribing or self._config.report_identity)
+
+    def report_policy(self) -> ReportPolicy | None:
+        cfg = self._config
+        if not (cfg.enabled and cfg.report_profile and cfg.report_identity and
+                ((cfg.webhook.enabled and cfg.webhook.url.strip()) or any(c.enabled for c in cfg.channels))):
+            return None
+        kinds = frozenset(key for key, (flag, _) in _REPORTS.items() if getattr(cfg, flag))
+        return ReportPolicy(self._generation, cfg.report_profile, cfg.report_identity, kinds) if kinds else None
+
+    async def dispatch_report(self, policy: ReportPolicy, kind: str, message: str, *, check: ReportCheck) -> bool:
+        # Never route summaries through the run/log builder. Even with full
+        # details/history enabled, only the preformatted summary may leave.
+        if not policy or kind not in policy.kinds or self.report_policy() != policy or not message:
+            return False
+        body = dict(event=kind, title='MAA ' + _REPORTS[kind][1], message=message,
+                    timestamp=datetime.now(timezone.utc).isoformat(), source='maa-web-control')
+        return await self._send(self._config, body, check=check)
+
     async def dispatch_run_event(self, event_type: str, payload: dict[str, Any]) -> bool:
         config = self._config
-        if not config.enabled:
+        if not config.enabled or event_type in _REPORTS:
             return False
         if event_type == "start" and not config.send_on_start:
             return False
@@ -178,7 +217,8 @@ class NotificationService:
         ok = await self._send(config, body, force=True)
         return {"ok": ok}
 
-    async def _send(self, config: NotificationConfig, body: dict[str, Any], *, force: bool = False) -> bool:
+    async def _send(self, config: NotificationConfig, body: dict[str, Any], *, force: bool = False,
+                    check: ReportCheck | None = None) -> bool:
         webhook = config.webhook
         title = body.get("title") or f"MAA {body.get('event', '')}"
         content = "\n".join([str(body.get("profile") or ""), str(body.get("message") or ""), *body.get("history", [])]).strip()
@@ -186,6 +226,8 @@ class NotificationService:
             return False
         results = []
         if (force or webhook.enabled) and webhook.url.strip():
+            if check and (not await check() or config is not self._config):
+                return False
             try:
                 payload = body
                 if webhook.body_template:
@@ -202,6 +244,8 @@ class NotificationService:
         for channel in config.channels:
             if not channel.enabled:
                 continue
+            if check and (not await check() or config is not self._config):
+                return False  # Consent or source changed during a prior send.
             try:
                 await asyncio.to_thread(send_channel, channel, title, content)
                 results.append(True)
@@ -264,17 +308,20 @@ class NotificationService:
         self._events.publish(EventRecord.now(event_type, message, level=level, detail=detail or {}))  # type: ignore[arg-type]
 
     def _load_config(self) -> NotificationConfig:
+        def unique(pairs):
+            result = dict(pairs)
+            if len(result) != len(pairs):
+                raise ValueError('ambiguous notification config')
+            return result
+
         try:
             text = self._config_path.read_text(encoding="utf-8")
-        except (OSError, FileNotFoundError):
-            return NotificationConfig()
-        try:
-            data = json.loads(text)
-        except json.JSONDecodeError:
-            return NotificationConfig()
-        try:
+            data = json.loads(text, object_pairs_hook=unique)
+            # Same JSON boundary as offline restore: ambiguous local files
+            # left untouched by a profile-only restore cannot activate reports.
+            json.dumps(data, ensure_ascii=False, allow_nan=False).encode('utf-8')
             return NotificationConfig.model_validate(data)
-        except ValueError:
+        except (OSError, ValueError, RecursionError):
             return NotificationConfig()
 
     def _save_config(self, config: NotificationConfig) -> None:

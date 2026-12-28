@@ -7,6 +7,7 @@ function accessRequest(method, headers = {}) {
 }
 
 function promptForAccess() {
+  if (typeof clearReportPreview === "function") clearReportPreview();
   if (typeof closeDaily === "function") closeDaily();
   if (typeof closeRunMonitor === "function") closeRunMonitor();
   const dialog = $("accessDialog");

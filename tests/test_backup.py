@@ -109,6 +109,20 @@ class BackupTest(unittest.TestCase):
         self.assertEqual(runtime["fired"], {"2026-01-01 08:00": [0], "2026-01-02 08:00": [],
                                            "2026-01-03 08:00": [], "2026-01-05 08:00": []})
 
+    def test_report_opt_ins_cannot_travel_with_an_archive_or_a_profile_only_restore(self):
+        flags = dict(send_daily=True, send_anomalies=True, send_dispatch=True)
+        raw = encoded(dict(enabled=True, report_profile='daily', report_identity='d'*64, **flags))
+        for i, bundle in enumerate(({'notifications.json':raw}, {'profiles/daily.json':self.files['profiles/daily.json']})):
+            target = self.base / f'restored{i}'
+            self.put(target, {'notifications.json':raw,'report_claims.json':b'never replaced'})
+            self.bundle(bundle)
+            restore_backup(self.archive, target)
+            restored = json.loads((target/'notifications.json').read_bytes())
+            self.assertTrue(restored['enabled'])
+            for key in (*flags,'report_identity','report_profile'):
+                self.assertFalse(restored[key])
+            self.assertEqual((target/'report_claims.json').read_bytes(),b'never replaced')
+
     def test_profile_only_backup_disables_existing_schedule_without_removing_missing_data(self):
         self.put(self.source, {"profiles/daily.json": self.files["profiles/daily.json"]})
         self.put(self.target, {"scheduler.json": encoded(self.scheduler), "notifications.json": b"keep"})
