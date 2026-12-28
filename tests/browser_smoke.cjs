@@ -278,6 +278,27 @@ function mockApi(url, request) {
       assert.ok(!headers['x-maa-start-token'] && !headers['x-maa-confirmation']);
       const body = JSON.parse(request.postData);
       assert.equal(body.task_id,'infrast');
+      const edited = body.document && JSON.parse(body.document);
+      if (edited && !Object.hasOwn(edited,'author')) {
+        assert.deepEqual(Object.keys(edited),['plans']);
+        assert.deepEqual(Object.keys(body).sort(),['document','task_id']);
+        const [first,second] = edited.plans;
+        if (second) {
+          assert.equal(first.name,'副本 <img src="unexpected">');
+          assert.equal(first.rooms.dormitory[0].operators.join(),'丁');
+          assert.equal(first.rooms.manufacture[1].use_operator_groups,true);
+          assert.deepEqual(first.groups[0].operators,['乙','<img src="unexpected">']);
+          assert.equal(second.rooms.manufacture[0].product,'Pure Gold');
+        } else {
+          assert.deepEqual(first,{name:'新班',period:[['00:00','24:00']],rooms:{dormitory:[],manufacture:[{
+            use_operator_groups:true,operators:['一组'],candidates:['甲，乙','丙'],product:'Pure Gold'}]},
+            groups:[{name:'一组',operators:['甲','乙']}],drones:{enable:true,room:'manufacture',index:1,order:'post'}});
+        }
+        return {facilities:['Dorm','Mfg'],plans:edited.plans,mode:'rotate',selected:0,following:second?1:0,start:0,
+          local:'2026-12-24T13:00+08:00',game_day:'2026-12-24',weekday:3,source:'upload',warnings:[],
+          windows:second?[{start:0,end:300,choices:[0]},{start:300,end:480,choices:[]},{start:480,end:1320,choices:[1]},
+            {start:1320,end:1380,choices:[0,1]},{start:1380,end:1440,choices:[0]}]:[{start:0,end:1440,choices:[0]}]};
+      }
       if (body.document) assert.deepEqual(JSON.parse(body.document),{plans:[{rooms:{}}],author:'hidden'});
       else assert.deepEqual(body,{task_id:'infrast'});
       if (body.at) assert.equal(body.at,'21:15');
@@ -499,7 +520,7 @@ async function exercise() {
   const inspect = async name => {
     await frame();
     checks++;
-    for (const e of document.querySelectorAll('html,body,.windowShell,.content,.view.active,.view.active .toolsPanel,.view.active .settingsContent,.view.active #taskEditor,.view.active #copilotViewRoot,.view.active .clRows,#copilotReviewDialog,.cpReviewBody')) {
+    for (const e of document.querySelectorAll('html,body,.windowShell,.content,.view.active,.view.active .toolsPanel,.view.active .settingsContent,.view.active #taskEditor,.view.active #copilotViewRoot,.view.active .clRows,#copilotReviewDialog,.cpReviewBody,#infrastDialog,#shiftBody,#shiftDraft,.draftPage')) {
       if (e.clientWidth && e.scrollWidth > e.clientWidth + 2) {
         const beyond = [...e.querySelectorAll('*')].filter(x=>x.getBoundingClientRect().right>e.getBoundingClientRect().right+2);
         issues.push(`${name}: ${e.id || e.className || e.tagName} ${e.scrollWidth}/${e.clientWidth} ${beyond.slice(0,3).map(x=>x.id || x.className || x.tagName)}`);
@@ -1429,6 +1450,47 @@ async function exercise() {
   await until(()=>shifts.textContent.includes('21:15'));
   click('#shiftClose');
   if (JSON.stringify(base())!==beforeImport || profileEditVersion!==beforeVersion || shifts.textContent) throw Error('Preview mutated draft');
+  const draftTab = tab=>click(`[data-draft-tab="${tab}"]`);
+  const draftAction = name=>click(`[data-draft-action="${name}"]`);
+  const draftField = name=>shifts.querySelector(`[data-draft-field="${name}"]`);
+  const draftPick = (key,id)=>setValue(shifts.querySelector(`[data-draft-nav="${key}"]`),id);
+  const draftSet = (name,value)=>setValue(draftField(name),value);
+  try {
+    window.confirm=()=>true;
+    click('[data-shift-action="new"]');
+    if (!shifts.open || !document.querySelector('#shiftApply').disabled || !draftField('name')) throw Error('Missing empty shift draft');
+    draftSet('name','新班');draftAction('addPeriod');draftSet('start','00:00');draftSet('end','24:00');
+    await inspect('new shift period');
+    draftAction('copy');draftAction('earlier');draftAction('later');draftAction('remove');
+    draftTab('groups');draftAction('addGroup');draftSet('groupName','一组');draftSet('members','甲\n乙');
+    await inspect('new shift group');
+    draftTab('rooms');draftPick('key','manufacture');draftAction('addRoom');
+    click('[data-draft-field="use_operator_groups"]');draftSet('operators','一组');draftSet('candidates','甲，乙\n丙');
+    draftSet('product','Pure Gold');
+    await inspect('new shift room');
+    draftTab('actions');
+    if(draftField('drones').checked || draftField('Fiammetta').checked) throw Error('New draft enabled spending');
+    click('[data-draft-field="drones"]');draftSet('droneRoom','manufacture');draftSet('droneIndex','1');draftSet('droneOrder','post');
+    await inspect('new shift extra actions');
+    draftTab('rooms');draftAction('popRoom');
+    if(!shifts.querySelector('#shiftDraftError').textContent.includes('无人机目标')) throw Error('Deleted drone target');
+    click('#shiftCheck');await until(()=>shifts.querySelector('.shiftPlan'));
+    if(document.querySelector('#shiftApply').disabled || !shifts.textContent.includes('单班覆盖 1440 分钟')) throw Error('Missing draft review');
+    const shiftDownloads=[],downloadShift=window.downloadTextFile;
+    try {
+      window.downloadTextFile=(text,name)=>shiftDownloads.push([JSON.parse(text),name]);
+      window.confirm=()=>false;click('#shiftDownload');
+      window.confirm=()=>true;click('#shiftDownload');
+    } finally { window.downloadTextFile=downloadShift; }
+    if(shiftDownloads.length!==1 || shiftDownloads[0][1]!=='infrast-private.json' || Object.keys(shiftDownloads[0][0]).join()!=='plans' ||
+       shiftDownloads[0][0].plans[0].name!=='新班') throw Error('Wrong draft download');
+    draftTab('period');draftField('name').value='已变更';draftField('name').dispatchEvent(new Event('input',{bubbles:true}));
+    if(!document.querySelector('#shiftApply').disabled || !document.querySelector('#shiftDownload').hidden || shifts.querySelector('.shiftPlan')) throw Error('Old draft preview survived input');
+    window.confirm=()=>false;click('#shiftClose');
+    if(!shifts.open || draftField('name').value!=='已变更') throw Error('Draft discarded on cancel');
+    window.confirm=()=>true;click('#shiftClose');
+    if(shifts.open || shifts.textContent || JSON.stringify(base())!==beforeImport || profileEditVersion!==beforeVersion) throw Error('Scratch editing wrote to task');
+  } finally { window.confirm=originalConfirm; }
   click(upload);
   supply();
   click('#shiftCheck');
@@ -1445,7 +1507,27 @@ async function exercise() {
     await until(()=>shifts.querySelector('.shiftPlan'));
     if(!shifts.querySelector('[data-shift-issue="shortage"]') || document.querySelector('#shiftApply') || JSON.stringify(base()).includes('shift-issue')) throw Error('Saved preview changed the imported format');
     await inspect('saved duty preview');
-    dismissInfrastSchedule();
+    const beforeEdit=JSON.stringify(base()), editVersion=profileEditVersion;
+    click('#shiftEdit');
+    if(!document.querySelector('#shiftApply').disabled || shifts.querySelector('.shiftPlan') || shifts.querySelector('img')) throw Error('Edit reused saved preview');
+    draftSet('name','副本 <img src="unexpected">');draftTab('rooms');draftSet('operators','丁');
+    draftPick('key','manufacture');draftPick('room','1');
+    if (!draftField('use_operator_groups').checked || draftField('operators').value!=='后备组') throw Error('Saved room lost');
+    draftTab('groups');
+    if(shifts.querySelector('img') || !draftField('members').value.includes('<img')) throw Error('Unsafe group editing');
+    click('#shiftCheck');await until(()=>shifts.querySelector('.shiftPlan'));
+    if(shifts.querySelector('[data-shift-issue="shortage"]') || !shifts.querySelector('[data-shift-issue="possible"]')) throw Error('Conflict not recomputed');
+    await inspect('edited shift projection');
+    click('[data-shift-issue="possible"] [data-shift-go="manufacture:2"]');
+    click('.shiftPlan[open] [data-edit-room="manufacture:2"]');
+    if(!document.activeElement.matches('[data-draft-nav="room"]') || document.activeElement.value!=='2' ||
+       draftField('candidates').value!=='丙\n<img src="unexpected">' || document.querySelector('#shiftApply').disabled) throw Error('Edit room jump changed reviewed draft');
+    await inspect('edit conflicted room');
+    window.confirm=()=>false;click('#shiftApply');
+    if(!shifts.open || JSON.stringify(base())!==beforeEdit || profileEditVersion!==editVersion) throw Error('Cancelled draft applied');
+    window.confirm=()=>true;click('#shiftApply');
+    if(base().inline_plan.plans[0].rooms.dormitory[0].operators.join()!=='丁' || base().plan_mode!=='rotate' || profileEditVersion!==editVersion+1) throw Error('Edited plan not applied exactly once');
+    await flushProfileSave();
     if(shifts.open || shifts.textContent || dismissInfrastSchedule) throw Error('Private roster still present after invalidation');
     click('[data-shift-action="remove"]');
     if (Object.hasOwn(base(),'inline_plan') || !document.querySelector('#paramInfrastFilename')) throw Error('Missing resource picker');

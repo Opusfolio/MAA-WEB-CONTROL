@@ -34,7 +34,7 @@ function separateShiftGroups(rooms, groups) {
   return false;
 }
 
-function renderInfrastRooms(plan, facilities) {
+function renderInfrastRooms(plan, facilities, editable = false) {
   const labels = shiftFacilities, products = shiftProducts;
   const escape = value => escapeHtmlFallback(value).replaceAll("'", "&#39;");
   const warning = text => `<strong class="infrastRoomWarning">${escape(text)}</strong>`;
@@ -44,6 +44,7 @@ function renderInfrastRooms(plan, facilities) {
   const groupNames = new Set(groups.map(group => group.name));
   const separate = separateShiftGroups(rooms, groups);
   const describeGroup = group => `${escape(group.name)}（${names(group.operators)}）`;
+  const usedGroups = new Set();
   const keys = [...labels.keys()];
   const active = activeShiftFacilities(facilities);
   const disabled = keys.filter(key => rooms[key] && !active.includes(key));
@@ -91,6 +92,7 @@ function renderInfrastRooms(plan, facilities) {
     if (room.use_operator_groups) {
       // Core treats references as a set, then tries definitions in their original order.
       const refs = new Set(operators);
+      if (!separate) for (const ref of refs) usedGroups.add(ref);
       if (separate) parts.push(`引用编组（选择顺序见上方定义）：${names([...refs]) || "无"}`);
       else {
         const choices = groups.filter(group => refs.has(group.name)).map(describeGroup);
@@ -106,7 +108,8 @@ function renderInfrastRooms(plan, facilities) {
     if (room.operatorsB?.length) parts.push(`训练位：${names(room.operatorsB)}`);
     if (room.autofill) parts.push("自动填充");
     if (room.sort) parts.push("按名单顺序排列");
-    return `<li data-shift-room="${key}:${i}" tabindex="-1"><strong>${i + 1} 号</strong> ${parts.join(" · ")}</li>`;
+    const jump = editable ? `<button type="button" data-edit-room="${key}:${i}">编辑此房间</button>` : "";
+    return `<li data-shift-room="${key}:${i}" tabindex="-1"><strong>${i + 1} 号</strong> ${parts.join(" · ")} ${jump}</li>`;
   }
 
   for (const key of new Set([...active, ...disabled])) {
@@ -118,6 +121,8 @@ function renderInfrastRooms(plan, facilities) {
       ? "<p>训练室只按协助位和训练位候选选人。训练位按游戏列表顺序选择，不会开启新训练。</p>" : "";
     lines.push(`<details class="infrastRoomFacility"><summary>${label} · ${rooms[key].length} 间 ${status}</summary>${body}${training}</details>`);
   }
+  const unused = separate ? [] : groups.filter(g => !usedGroups.has(g.name));
+  if (unused.length) lines.push(`<details><summary>未被房间引用的编组 · ${unused.length} 组（仍随排班保留）</summary><p>${unused.map(describeGroup).join(" → ")}</p></details>`);
   if (!Object.keys(rooms).length) lines.push("<p>本班没有配置房间。</p>");
   return lines.join("");
 }

@@ -292,6 +292,7 @@ function renderInfrastFilePicker(p) {
     <label>固定索引 / 初始索引<input id="paramInfrastPlanIndex" type="number" min="0" max="31" value="${escapeHtmlFallback(p.plan_index ?? 0)}" ${p.plan_mode === "period" ? "disabled" : ""} /></label>
     <div class="shiftActions">
       <button type="button" data-shift-action="preview" aria-haspopup="dialog">预览与试算</button>
+      <button type="button" data-shift-action="new" aria-haspopup="dialog">新建排班</button>
       <button type="button" data-shift-action="import" aria-haspopup="dialog">导入排班</button>
       ${inline ? '<button type="button" data-shift-action="remove">移除导入</button>' : ""}
     </div>
