@@ -432,6 +432,28 @@ python -B -m app.web_recovery restore /safe/before --sha256 SHA256 --root /srv/o
 
 原数据目录身份或纳入文件的任意字节不符、检查点损坏、空间不足、被中断或其他失败时，保持停服，不使用未确认的输出或 `.pending-` 临时目录，保留原件排查。工具不会删除检查点、替你部署或让旧记录覆盖新的执行结果。
 
+### Web 候选预检与回退演练
+
+**在更换 Web 程序之前**，用上面的检查点和一份来自可信渠道的[标准源码 ZIP](web-build.md#只读校验)离线核对。不从 GitHub 下载，不运行新旧程序，不替换安装，也不自动执行恢复。若现有程序已经损坏，演练会拒绝；这时请按上一节核实能否恢复原程序。
+
+先核实附件来源、目标标签、完整提交号和更新说明。用独立、可信、已安装依赖的本版维护工具执行。只支持从 `0.4.0-beta.1` 起升级到同系列更高且不同提交的发行版，最高 `0.4.0`。**开发包、未知版本、同版和降级都不试装**。Python 要求、项目依赖、可选依赖及构建系统声明必须一致；变动时另行审查和验证环境。声明一致不保证实际安装的版本、接口、设备或数据兼容。
+
+下例中的 `v0.4.0-rc.1` 仅为标签格式示例，不表示该版本已发布。请替换成你明确选择的目标（含 `v` 前缀）。所有路径用相互独立的本地绝对路径。`POINT_SHA` 是创建检查点时独立保存的清单摘要，`ZIP_SHA` 是从可信渠道另存的候选 ZIP 摘要；不能用未知来源旁附的摘要自证可信。
+
+```bash
+python -B -m app.web_upgrade review --checkpoint /safe/before --checkpoint-sha256 POINT_SHA --package /safe/candidate.zip --package-sha256 ZIP_SHA --target v0.4.0-rc.1
+```
+
+`review` 只读这两份输入，**不检查当前安装**。核对 `current_version`、`target_version`、两个完整提交号、`changes` 中运行文件的增删改数量及 `launchers_changed`。启动脚本有变化时务必独立审查。检查点内的数据只在维护工具内存中按本版模型校验并试算保护设置。版本和文件范围正确、改动已审查后，再将本次 `plan_sha256` 填入下方 `PLAN_SHA`。它把确认绑定到两份具体输入和目标标签，不是签名或授权凭据；即使标签不变，换了文件也要重新预检。
+
+```bash
+python -B -m app.web_upgrade rehearse --checkpoint /safe/before --checkpoint-sha256 POINT_SHA --package /safe/candidate.zip --package-sha256 ZIP_SHA --target v0.4.0-rc.1 --root /srv/old --output /safe/trial --offline --confirm-plan PLAN_SHA
+```
+
+- `--offline` 表示已经人工停服、停写且关闭自动重启。报告目录必须不存在。演练持有原数据目录锁，检查原目录身份及纳入检查点的**程序与数据**，在每份副本写出时和最终报告生成前复核，并再次检查检查点和候选 ZIP。变更、锁冲突或中断都不可作为通过依据。
+- 工具先试装候选程序，再重建原程序，均使用临时目录和**虚构的空任务配置**。两份副本都必须处于模拟适配器、自动行为关闭、执行待复核状态，且逐文件回读一致。检查点里的账号、账本、远控记录或通知凭据不会作为试装数据落盘。禁止运行临时程序；中断后若有残留，按敏感文件处理。
+- 仅认可正常退出、返回 `rehearsed: true` 和 `rollback_rehearsed: true` 且输出目录留下 `rehearsal.json` 的结果。`runtime_checked: false`、`activated: false` 表示**未验证运行兼容性、未上线**。这不是整机回滚、真实数据迁移或执行许可。保留原件，实际切换、停启、联网、设备和账号验收须另行安排；不要用旧报告覆盖或补跑后来的操作。
+
 ## 后台启动
 
 部署前先查看 [Linux / redroid 长期验收单](linux-redroid-acceptance.md)。隔离回归不等于真实设备验收；未经确认不要直接启用定时、通知、远控或容器命令。

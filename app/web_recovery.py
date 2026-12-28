@@ -22,6 +22,8 @@ from .web_snapshot import (
 
 _FORMAT = "maa-web-checkpoint-v1"
 _MANIFEST = "checkpoint.json"
+_DISPATCH_RECORDS = {"dispatched", "interrupted", "conflict", "expired", "review", "missing_profile", "error",
+                     "policy_rejected", "launch_failed", "busy", "cancelled"}
 _WARNING = ("仅限可信的停服发行目录。检查点与恢复副本含程序、明文凭据和执行记录，请单独保管。"
             "不含核心、作业、运行缓存、资源覆盖和环境；校验和不能认证来源。")
 
@@ -51,13 +53,21 @@ def _validate_data(files: dict[str, bytes], *, protected=False) -> None:
     models = {"adapter.json": AdapterConfig, "runner_config.json": RunnerConfig,
               "update_config.json": UpdateConfig, "inference.json": InferenceConfig}
     require(any(name.startswith("data/profiles/") for name in files), "未发现可核对的本地配置。")
+    if protected:
+        require(all(f"data/{key}.json" in files for key in ("run_guard", "scheduler", "notifications", "remote_control",
+                                                           "adapter", "update_config")), "缺少离线副本保护设置。")
     evidence = False
     for path, raw in files.items():
         if not path.startswith("data/"):
             continue
         name = path[5:]
         if name in models:
-            models[name].model_validate(backup._document(raw), strict=True)
+            config = models[name].model_validate(backup._document(raw), strict=True)
+            if protected and name == "adapter.json":
+                require(config.adapter == "dry-run" and not config.core_dir, "副本不是模拟适配器。")
+            if protected and name == "update_config.json":
+                require(not (config.startup_update_check or config.scheduled_update_check or config.auto_download_update_package
+                             or config.auto_install_update_package), "副本仍允许自动更新。")
         elif name == "remote_control.json":
             # The reporter retries saved results independently of the polling
             # switch. Never carry an outbox forward or mark it delivered here.
@@ -96,7 +106,17 @@ def _validate_data(files: dict[str, bytes], *, protected=False) -> None:
                 evidence |= bool(doc["profiles"])
             elif name == "scheduler.json":
                 history = doc.get("_runtime", {}).get("history", [])
-                require(not any(row.get("status", "pending") == "pending" for row in history), "仍有未确认的定时派发。")
+                require(all(row.get("status") in _DISPATCH_RECORDS for row in history), "仍有未确认或不支持的定时派发。")
+                # 'interrupted' is a historical unknown, never a success or permission to replay it.
+                evidence |= any(row["status"] in ("dispatched", "interrupted") or row.get("run_id") for row in history)
+                if protected:
+                    require(doc.get("enabled") is False and doc.get("_require_revision") is True
+                            and doc.get("post_action") == {"type": "none"} and doc.get("emulator_launch") == {"enabled": False}
+                            and all(slot.get(key) is False for slot in doc.get("slots", [])
+                                    for key in ("enabled", "force_start", "start_emulator")), "副本的定时或启动动作未关闭。")
+            elif protected and name == "notifications.json":
+                require(all(doc.get(key) is False for key in ("enabled", "send_anomalies", "send_dispatch", "send_daily"))
+                        and not doc.get("report_profile") and not doc.get("report_identity"), "副本仍保留通知订阅。")
     require(not evidence or "data/run_guard.json" in files, "已有运行记录却缺少执行标记，请先核查。")
 
 
