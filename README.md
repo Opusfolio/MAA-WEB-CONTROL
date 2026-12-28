@@ -120,6 +120,7 @@ $env:MAA_WEB_PORT = '8000'
 | --- | --- |
 | [使用指南](docs/user-guide.md) | 配置、定时、各类任务、接口验证与后台运行 |
 | [备份、恢复与核心回滚](docs/user-guide.md#备份恢复与核心回滚) | 离线备份命令、备份范围和回滚限制 |
+| [本地自动测试与打包](docs/web-build.md) | 固定 Git 提交、检查待打包副本、生成 ZIP 和独立校验，不触发发布 |
 | [Ubuntu + redroid 部署](docs/deployment-redroid-ubuntu.md) | 宿主机、容器、网络与服务权限 |
 | [Linux / redroid 长期验收单](docs/linux-redroid-acceptance.md) | 隔离复跑、故障演练、真实环境授权范围与停止条件 |
 | [本地资源覆盖](docs/resource-overrides.md) | 在核心更新后保留局部任务参数和 OCR 纠错规则 |
@@ -143,6 +144,8 @@ MAA_TEST_CHROME=/path/to/chrome node tests/browser_smoke.cjs
 ```
 
 浏览器测试使用临时配置和模拟接口，无需启动控制台。暂缺框架依赖时，可用 `python -B tests/offline.py` 运行选定的离线检查；它不能替代全量测试、真实 API 或设备验收。
+
+需要可复核的源码包时，在无真实资源的隔离环境按[本地打包步骤](docs/web-build.md)执行。`python -B -m app.web_build build` 同时要求完整测试、离线白名单、语法和浏览器回归通过。只测试固定提交导出的内容，不从工作目录复制数据，不自动创建标签或上传附件。
 
 ### Web 版本号
 

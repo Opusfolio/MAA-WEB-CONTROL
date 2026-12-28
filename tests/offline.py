@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # integration tests just because a package happens to be available on the host.
 SUITES = """
 access activity_resources resource_overrides backup core_rollback daily_ledger game_update host_commands
-frontend_core_update version_review web_version web_releases web_lock frontend_fight frontend_guards frontend_modern frontend_task_forms
+frontend_core_update version_review web_version web_releases web_lock web_build frontend_fight frontend_guards frontend_modern frontend_task_forms
 frontend_task_list mobile_layout recruit_calc run_safety scheduler_frontend
 stronghold.StrongholdFrontendTest tools_state queue_preview queue_preview_ui
 profile_versions schedule_policy schedule_forecast post_action_revision run_guard callback_safety
@@ -44,6 +44,24 @@ copilot_files copilot_list_ui copilot_review_ui
 """.split()
 
 
+def syntax_checks(node: str) -> tuple[int, int]:
+    sources = [file for folder in ("app", "tests") for file in Path(folder).rglob("*.py")]
+    for file in sources:
+        compile(file.read_bytes(), str(file), "exec")
+    count = subprocess.check_output([node, "-e", r"""
+        const fs = require('node:fs'), vm = require('node:vm');
+        const sources = ['web','tests'].flatMap(base => fs.readdirSync(base,{ recursive:true })
+          .filter(name => /\.c?js$/.test(name)).map(name => base+'/'+name));
+        for(const filename of sources) new vm.Script(fs.readFileSync(filename,'utf8'), { filename });
+        console.log(sources.length);
+    """])
+    return len(sources), int(count)
+
+
+def selected_suite():
+    return unittest.defaultTestLoader.loadTestsFromNames([f"test_{name}" for name in SUITES])
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser", action="store_true", help="also run temporary Chrome fixtures (MAA_TEST_CHROME)")
@@ -56,19 +74,10 @@ def main() -> int:
         parser.error("--browser requires MAA_TEST_CHROME pointing to a Chrome executable")
     os.chdir(ROOT)
     sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
-    sources = [file for folder in ("app", "tests") for file in Path(folder).rglob("*.py")]
-    for file in sources:
-        compile(file.read_bytes(), str(file), "exec")
-    print(f"Python syntax: {len(sources)} files", flush=True)
-    subprocess.run([node, "-e", r"""
-        const fs = require('node:fs'), vm = require('node:vm');
-        const sources = ['web','tests'].flatMap(base => fs.readdirSync(base,{ recursive:true })
-          .filter(name => /\.c?js$/.test(name)).map(name => base+'/'+name));
-        for(const filename of sources) new vm.Script(fs.readFileSync(filename,'utf8'), { filename });
-        console.log(`JS/CJS syntax: ${sources.length} files`);
-    """], check=True)
+    python_count, js_count = syntax_checks(node)
+    print(f"Python syntax: {python_count} files\nJS/CJS syntax: {js_count} files", flush=True)
     print("Selected offline tests only (not full API or device integration)", flush=True)
-    suite = unittest.defaultTestLoader.loadTestsFromNames([f"test_{name}" for name in SUITES])
+    suite = selected_suite()
     result = unittest.TextTestRunner(verbosity=2 if args.verbose else 1).run(suite)
     if not result.wasSuccessful() or result.skipped or not result.testsRun:
         return 1

@@ -160,11 +160,17 @@ class _Entry(HTMLParser):
 
 def program_version(files: dict[str, bytes]) -> str:
     """A version and a consistent static layout are not proof of provenance or ABI compatibility."""
-    require(_REQUIRED <= files.keys() and all(raw or name == "app/__init__.py" for name, raw in files.items()
-                                             if not name.startswith("data/")), "缺少 Web 运行文件或程序文件为空。")
+    check_layout(files)
     meta = files[".git_archival.txt"].decode("ascii").splitlines()
     require(len(meta) == 2 and release_key(meta[0]) and re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", meta[1]),
             "只支持带有完整发布标签和提交记录的项目发行附件。")
+    return meta[0][1:]
+
+
+def check_layout(files: dict[str, bytes]) -> None:
+    """Common static checks; only the release-only wrapper above can authorize a checkpoint."""
+    require(_REQUIRED <= files.keys() and all(raw or name == "app/__init__.py" for name, raw in files.items()
+                                             if not name.startswith("data/")), "缺少 Web 运行文件或程序文件为空。")
     project = tomllib.loads(files["pyproject.toml"].decode()).get("project")
     require(isinstance(project, dict) and project.get("name") == "maa-web-control"
             and project.get("requires-python") == ">=3.11", "项目名称或 Python 兼容范围与本工具不匹配。")
@@ -179,4 +185,3 @@ def program_version(files: dict[str, bytes]) -> str:
             for node in ast.walk(tree):
                 if isinstance(node, ast.ImportFrom) and node.level == 1 and node.module:
                     require(f"app/{node.module}.py" in files, "后端本地模块缺失。")
-    return meta[0][1:]
