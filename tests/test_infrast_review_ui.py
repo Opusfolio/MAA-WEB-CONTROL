@@ -55,6 +55,30 @@ for (const planned of [null, {}, [], {Dorm:[]}, {Mfg:['roster', '<img>']}, {Dorm
 assert.equal(projectInfrast({...p, plan_index:null}), null);
 ''')
 
+    def test_assistant_signals_are_not_shift_receipts(self):
+        self.check('''
+const control = {...room, facility:'Control', assistant_visits:1, assistant_confirms:1};
+const review = {...data, rooms:[control], planned:{Control:['group']}};
+assert.deepEqual(projectInfrast(review), review);
+assert(renderInfrastReview(review).includes('其中更换助理：进房 1 次 · 确认信号 1 次'));
+assert(infrastBrief(review).includes('已进房 1 间、见确认信号 1 间'));
+control.confirms = 1;
+assert(infrastBrief(review).includes('已进房 1 间、见确认信号 0 间'));
+control.visits = 1;
+control.operators = 0;
+assert(infrastBrief(review).includes('已进房 0 间、见确认信号 0 间'));
+assert(renderInfrastReview(review).includes('排班中未见进房回执：控制中枢 01'));
+for (const patch of [{facility:'Dorm'}, {index:1}, {assistant_visits:true}, {assistant_visits:2},
+                     {assistant_confirms:2}, {assistant_confirms:-1}, {assistant_confirms:'private'}]) {
+  assert.equal(projectInfrast({...review,rooms:[{...control,...patch}]}), null);
+}
+for (const field of ['assistant_visits','assistant_confirms']) {
+  const partial = {...control};
+  delete partial[field];
+  assert.equal(projectInfrast({...review,rooms:[partial]}), null);
+}
+''')
+
     def test_reject_unknown_values_extra_fields_duplicates_and_malformed_types(self):
         self.check('''
 const bad = [null, [], {}, {...data,raw:'private'}, {...data,plan_index:-1}, {...data,truncated:1},

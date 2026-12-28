@@ -34,13 +34,22 @@ function projectInfrast(value) {
   }
   if (!(rooms.length || process.length || data.planned)) return null;
   for (const room of rooms) {
-    if (!shape(room, ["facility", "index", "visits", "elapsed_ms", "operators", "confirms", "issues"], ["swipes", "kept"])) return null;
+    if (!shape(room, ["facility", "index", "visits", "elapsed_ms", "operators", "confirms", "issues"],
+               ["swipes", "kept", "assistant_visits", "assistant_confirms"])) return null;
     const { facility, index, visits, elapsed_ms, operators, confirms, issues } = room;
     if (!known(facility) || !count(index, 0, 31) || !count(visits, 1) || !count(operators) || !count(confirms) ||
         !(elapsed_ms === null || count(elapsed_ms, 1, 86400000)) || !Array.isArray(issues) || issues.length > 3 ||
         new Set(issues).size !== issues.length || ![...issues].every(i => typeof i === "string" && Object.hasOwn(infrastReviewIssues, i)) ||
         data.rooms.some(r => r.facility === facility && r.index === index)) return null;
     const row = { facility, index, visits, elapsed_ms, operators, confirms, issues: [...issues] };
+    const hasVisits = Object.hasOwn(room, "assistant_visits"), hasConfirms = Object.hasOwn(room, "assistant_confirms");
+    if (hasVisits !== hasConfirms) return null;
+    if (hasVisits) {
+      if (facility !== "Control" || index !== 0 || !count(room.assistant_visits, 1, visits) ||
+          !count(room.assistant_confirms, 0, confirms)) return null;
+      row.assistant_visits = room.assistant_visits;
+      row.assistant_confirms = room.assistant_confirms;
+    }
     if (Object.hasOwn(room, "swipes")) {
       if (!count(room.swipes, 1)) return null;
       row.swipes = room.swipes;
@@ -63,7 +72,8 @@ function projectInfrast(value) {
 
 function plannedInfrastRooms({ planned, rooms }) {
   return Object.entries(planned || {}).flatMap(([facility, list]) => list.map((intent, index) => ({
-    facility, index, intent, observed:rooms.find(r => r.facility === facility && r.index === index)
+    facility, index, intent, observed:rooms.find(r => r.facility === facility && r.index === index &&
+      r.visits > (r.assistant_visits || 0))
   })));
 }
 
@@ -72,7 +82,7 @@ function infrastSummary(data) {
   const total = key => rooms.reduce((n, r) => n + r[key], 0);
   const shifts = plannedInfrastRooms(data).filter(r => !["skip", "keep"].includes(r.intent));
   const visited = shifts.filter(r => r.observed);
-  const confirmed = visited.filter(r => r.observed.confirms);
+  const confirmed = visited.filter(r => r.observed.confirms > (r.observed.assistant_confirms || 0));
   const review = rooms.filter(r => r.issues.length).length;
   const recovered = process.reduce((n, p) => n + p.recovered, 0);
   const pending = process.reduce((n, p) => n + p.errors, 0) - recovered;
@@ -101,6 +111,7 @@ function renderInfrastReview(value) {
   const cards = data.rooms.map(r => `<li><div><strong>${name(r)}</strong> · ${time(r.elapsed_ms)}</div>
     ${data.planned ? `<div>计划：${plan(r)}</div>` : ""}
     <div>进房 ${r.visits} 次 · 排班 ${r.operators} 次 · 确认信号 ${r.confirms} 次</div>
+    ${r.assistant_visits ? `<div>其中更换助理：进房 ${r.assistant_visits} 次 · 确认信号 ${r.assistant_confirms} 次（不计入计划换人）</div>` : ""}
     ${r.swipes ? `<div>干员列表滑动回执 ${r.swipes} 次</div>` : ""}
     ${r.kept ? `<div>曾保持原样：${infrastKept[r.kept]}</div>` : ""}
     ${r.issues.length ? `<strong>需核对：${r.issues.map(i => infrastReviewIssues[i]).join("、")}</strong>` : ""}</li>`).join("");

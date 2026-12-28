@@ -8,6 +8,8 @@ from .infrast_rooms import valid_intents
 
 _FACILITIES = frozenset(INFRAST_FACILITY_VALUES.values())
 _SUBTASKS = {f'Infrast{name}Task': name for name in _FACILITIES}
+_ASSISTANT_ROOM = ('Control', 0)
+_ASSISTANT_COUNTS = {'assistant_visits', 'assistant_confirms'}
 _ISSUES = {'NotEnoughStaff': 'staff', 'ProductIncorrect': 'product', 'ProductUnknown': 'product',
            'ProductChangeFail': 'product', 'CustomInfrastRoomGroupsMatchFailed': 'group'}
 _SIGNALS = {'CustomInfrastRoomOperators': 'operators', 'InfrastConfirmButton': 'confirms'}
@@ -38,7 +40,7 @@ def valid_infrast(data) -> bool:
         return False
     seen = set()
     for room in data['rooms']:
-        if not (type(room) is dict and room.keys() - {'swipes', 'kept'} == {
+        if not (type(room) is dict and room.keys() - {'swipes', 'kept'} - _ASSISTANT_COUNTS == {
                     'facility', 'index', 'visits', 'elapsed_ms', 'operators', 'confirms', 'issues'}
                 and ('swipes' not in room or _number(room['swipes'], 1))
                 and ('kept' not in room or room['kept'] in _KEPT)
@@ -48,6 +50,11 @@ def valid_infrast(data) -> bool:
                 and len(room['issues']) <= 3 and all(i in _ISSUES.values() for i in room['issues'])
                 and len(set(room['issues'])) == len(room['issues'])):
             return False
+        if room.keys() & _ASSISTANT_COUNTS:
+            if not (_room_key(room) == _ASSISTANT_ROOM
+                    and _number(room.get('assistant_visits'), 1, room['visits'])
+                    and _number(room.get('assistant_confirms'), 0, room['confirms'])):
+                return False
         seen.add(_room_key(room))
     seen.clear()
     for item in data['process']:
@@ -91,7 +98,7 @@ class InfrastReceipts:
                 self._room['elapsed_ms'] = self._previous + ms
         self._room = None
 
-    def _enter(self, key, now):
+    def _enter(self, key, now, scope):
         self._in_room = False
         if key is None:
             self._room = None  # An invalid boundary cannot time the preceding visit.
@@ -99,7 +106,7 @@ class InfrastReceipts:
             self.data['truncated'] = True
             return
         self.close_visit(now)
-        self._scope(key[0])
+        self._scope(scope)
         if key not in self._rooms:
             if len(self._rooms) >= _LIMIT:
                 self.data['truncated'] = True
@@ -111,6 +118,10 @@ class InfrastReceipts:
         self._previous = room['elapsed_ms'] if room['visits'] else 0
         room['elapsed_ms'] = None
         if self._increment(room, 'visits'):
+            if scope == 'AssistantChange' and key == _ASSISTANT_ROOM:
+                room.setdefault('assistant_visits', 0)
+                room.setdefault('assistant_confirms', 0)
+                self._increment(room, 'assistant_visits')
             self._room, self._entered = room, now
             self._in_room = True
 
@@ -158,13 +169,20 @@ class InfrastReceipts:
             if type(what) is not str or type(details) is not dict:
                 return
             key = _room_key(details)
-            if facility and key and facility != key[0]:
+            # v6.23.3: assistant changes revisit the physical Control room, but
+            # ProcessTask failures and completions still belong to AssistantChange.
+            assistant = facility == 'AssistantChange' and key == _ASSISTANT_ROOM
+            if assistant and what not in ('EnterFacility', 'InfrastConfirmButton'):
                 return
+            if facility and key and facility != key[0] and not assistant:
+                return
+            scope = facility or (key and key[0])
             if what == 'EnterFacility':
-                self._enter(key, now().astimezone(timezone.utc))
-            elif self._in_room and self._room and key and self._facility == key[0] and self._rooms.get(key) is self._room:
+                self._enter(key, now().astimezone(timezone.utc), scope)
+            elif self._in_room and self._room and key and self._facility == scope and self._rooms.get(key) is self._room:
                 if what in _SIGNALS:
-                    self._increment(self._room, _SIGNALS[what])
+                    if self._increment(self._room, _SIGNALS[what]) and assistant:
+                        self._increment(self._room, 'assistant_confirms')
                 elif what in _ISSUES and _ISSUES[what] not in self._room['issues']:
                     self._room['issues'].append(_ISSUES[what])
                 elif what == 'CustomInfrastRoomKeptUnchanged' and details.get('reason') in _KEPT:

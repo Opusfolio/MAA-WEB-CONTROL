@@ -83,6 +83,83 @@ class InfrastTests(unittest.TestCase):
         self.assertEqual([(p['facility'], p['errors'], p['recovered']) for p in data['process']],
                          [('Mfg', 1, 1), ('Reception', 5, 5), ('Dorm', 5, 5)])
 
+    def test_assistant_revisit_splits_dorm_time_and_preserves_physical_room_order(self):
+        self.start()
+        self.emit(10001)
+        for facility, count in [('Mfg', 4), ('Trade', 3), ('Power', 3), ('Control', 1),
+                                ('Office', 1), ('Reception', 1), ('Dorm', 4)]:
+            sub = f'Infrast{facility}Task'
+            self.emit(20001, subtask=sub)
+            for index in range(count):
+                for what in ('EnterFacility', 'CustomInfrastRoomOperators', 'InfrastConfirmButton'):
+                    self.extra(what, facility, index, subtask=sub)
+                seconds = 38 if (facility, index) == ('Dorm', 3) else 26
+                self.now += timedelta(seconds=seconds)
+            self.emit(20002, subtask=sub)
+        sub = 'InfrastAssistantChangeTask'
+        self.now += timedelta(seconds=3)
+        self.emit(20001, subtask=sub, details=dict(facility='Control', index=0))
+        self.now += timedelta(seconds=2)
+        self.extra(facility='Control', subtask=sub)
+        self.now += timedelta(seconds=57)
+        self.extra('InfrastConfirmButton', 'Control', subtask=sub)
+        self.now += timedelta(seconds=6)
+        self.emit(20002, subtask=sub, details=dict(facility='Control', index=0))
+        step = self.history.latest(self.identity)['steps'][0]
+        self.assertEqual(step['recent_room'], 10)
+        self.assertIsNone(step['infrast']['rooms'][10]['elapsed_ms'])
+        self.now += timedelta(seconds=3)
+        self.emit(10002)
+        raw = self.path.read_bytes()
+        self.assertNotIn(b'private', raw)
+        rooms = read_run_history(raw)[0]['steps'][0]['infrast']['rooms']
+        self.assertEqual(len(rooms), 17)
+        self.assertEqual([sum(r[k] for r in rooms) for k in ('visits', 'operators', 'confirms')], [18, 17, 18])
+        self.assertEqual(rooms[-1]['elapsed_ms'], 43000)
+        self.assertEqual(rooms[10], dict(facility='Control', index=0, visits=2, operators=1, confirms=2,
+                                         assistant_visits=1, assistant_confirms=1, issues=[], elapsed_ms=92000))
+
+    def test_assistant_subchain_scope_mismatches_and_failed_completion(self):
+        self.start()
+        self.emit(10001)
+        assistant, control = 'InfrastAssistantChangeTask', 'InfrastControlTask'
+        self.extra(facility='Control', subtask=control)
+        self.extra('CustomInfrastRoomOperators', 'Control', subtask=control)
+        self.extra('InfrastConfirmButton', 'Control', subtask=assistant)
+        for sub, facility, index in [(assistant, 'Control', 1), (assistant, 'Dorm', 0),
+                                     ('InfrastDormTask', 'Control', 0)]:
+            self.extra(facility=facility, index=index, subtask=sub)
+        self.emit(20000, subtask='ProcessTask')
+        self.emit(20000, subtask=control)
+        for end in (20000, 20002):
+            self.emit(20001, subtask=assistant)
+            self.emit(20000, subtask='ProcessTask')
+            self.extra(facility='Control', subtask=assistant)
+            self.emit(20002, subtask=control)
+            self.extra('InfrastConfirmButton', 'Control', subtask=control)
+            self.extra('InfrastConfirmButton', 'Control', index=1, subtask=assistant)
+            self.extra('CustomInfrastRoomOperators', 'Control', subtask=assistant)
+            if end == 20002:
+                self.extra('InfrastConfirmButton', 'Control', subtask=assistant)
+            self.emit(end, subtask=assistant)
+            self.extra('InfrastConfirmButton', 'Control', subtask=assistant)
+        self.emit(10002)
+        doc = json.loads(self.path.read_bytes())
+        data = doc['runs'][0]['steps'][0]['infrast']
+        room, = data['rooms']
+        self.assertEqual((room['visits'], room['operators'], room['confirms']), (3, 1, 1))
+        self.assertEqual((room['assistant_visits'], room['assistant_confirms']), (2, 1))
+        self.assertEqual(data['process'], [dict(facility='Control', errors=1, recovered=0),
+                                           dict(facility='AssistantChange', errors=2, recovered=1)])
+        for field, bad in [('assistant_visits', True), ('assistant_visits', 4), ('assistant_confirms', 2),
+                           ('assistant_confirms', -1), ('facility', 'Dorm'), ('index', 1)]:
+            with patch.dict(room, {field: bad}), self.assertRaises(ValueError):
+                read_run_history(json.dumps(doc).encode())
+        for field in ('assistant_visits', 'assistant_confirms'):
+            with patch.dict(room), self.assertRaises(ValueError):
+                del room[field]
+                read_run_history(json.dumps(doc).encode())
+
     def test_invalid_or_late_receipts_never_attach(self):
         self.start()
         self.extra()
