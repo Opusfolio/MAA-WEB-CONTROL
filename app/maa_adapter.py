@@ -18,6 +18,7 @@ from .game_update import load_game_update
 from .host_commands import validate_adb_path
 from .image_codec import encode_log_preview
 from .inference import prepare_inference, read_inference_config
+from .login_screen import is_wake_screen, wake_template
 from .logs import MaaLogService
 from .models import AppendCall, EventRecord, InferenceConfig, Profile
 from .recruit_recognition import parse_recruit_combinations as _parse_recruit_combinations
@@ -83,6 +84,7 @@ class OfficialMaaAdapter:
         inference_config: InferenceConfig | None = None,
     ) -> None:
         self._core_dir = core_dir
+        self._resource_roots = (core_dir,)
         self._python_dir = python_dir
         self._user_dir = user_dir
         self._connect_config = connect_config
@@ -135,6 +137,50 @@ class OfficialMaaAdapter:
 
     def task_completed(self, task_id: int) -> bool:
         return self._receipts.task_completed(task_id)
+
+    def request_login_stop(self, task_id: int) -> None:
+        # Called synchronously while publishing the admitted dialog on our loop.
+        if self._has_started:
+            self._receipts.request_interrupt(task_id)
+
+    def login_stop_confirmed(self, task_id: int) -> bool:
+        return not self._has_started and self._receipts.interrupted(task_id)
+
+    async def confirm_login_screen(self, task_id: int) -> bool:
+        """Two independently acknowledged, private captures after native idle."""
+        batch, generation, asst = self._receipts, self._generation, self._asst
+        target = self.connection_target
+
+        def same_batch() -> bool:
+            return (self.is_connected and self._asst is asst and self._generation is generation
+                    and target is not None and self.connection_target == target and batch is self._receipts
+                    and batch.ids == {task_id} and not self._queued_ids and not self._has_started
+                    and batch.status in ('Completed', 'Failed'))
+
+        if type(task_id) is not int or not same_batch():
+            return False
+        try:
+            async with asyncio.timeout(CALLBACK_DRAIN_TIMEOUT_SECONDS):
+                pattern = await asyncio.to_thread(wake_template, self._resource_roots)
+                if pattern is None:
+                    return False
+                for sample in range(2):
+                    if sample:
+                        await asyncio.sleep(.25)
+                    if not same_batch():
+                        return False
+                    frame = await self.capture_image()  # not the last cached frame
+                    if not frame or not same_batch() or not await asyncio.to_thread(is_wake_screen, frame, pattern):
+                        return False
+                    del frame
+                    if not same_batch():
+                        return False
+                    self._thumbnail_epoch = None
+                return True
+        except (RuntimeError, OSError, ValueError):
+            # Never turn an unavailable capture into a login. RunGuard still
+            # checks the connection after both a match and a failed probe.
+            return False
 
     @property
     def completed_with_errors(self) -> bool:
@@ -469,9 +515,11 @@ class OfficialMaaAdapter:
         self.prepare_inference()
         if not asst_cls.load(self._core_dir, user_dir=self._user_dir):
             return False
-        for root in resource_incremental_roots(self._core_dir, profile.adb.client_type):
+        roots = resource_incremental_roots(self._core_dir, profile.adb.client_type)
+        for root in roots:
             if not asst_cls.load(self._core_dir, incremental_path=root):
                 return False
+        self._resource_roots = (self._core_dir, *roots)
         if self._update_requested or OfficialMaaAdapter._game_overlay_loaded:
             OfficialMaaAdapter._game_overlay_loaded = True
             if not load_game_update(asst_cls, self._core_dir, self._user_dir, self._update_requested,
@@ -587,6 +635,13 @@ class OfficialMaaAdapter:
         # ── TaskChain events (10001 / 10002 / 10000 / 10004 / 3) ──────────────
         msg_name = _MSG_EVENT_MAP.get(message, "")
         if msg_name in TASK_CHAIN_EVENTS:
+            if self._receipts.interrupt_requested and message in (10002, 10004, 3):
+                # Preserve the raw native receipt, not its misleading green
+                # completion or an apparent manual stop in the semantic log.
+                text = '登录已失效，当前任务未确认完成。'
+                if message != 3 and self._log_service is not None:
+                    self._log_service.append(text, color_key='WarningLogBrush', raw=detail)
+                return [EventRecord.now('maa.task_chain.error', text, level='warning', detail=detail)]
             if self._log_service is not None:
                 self._append_task_chain_log(msg_name, details, detail)
             event_type, text, level = TASK_CHAIN_EVENTS[msg_name]
@@ -1052,6 +1107,11 @@ class OfficialMaaAdapter:
                 return
             image_data = await self.get_image()
             if image_data:
+                # A direct return to the title can precede TaskChainError by
+                # seconds without any OfflineConfirm. Never publish this frame.
+                pattern = await asyncio.to_thread(wake_template, self._resource_roots)
+                if pattern is not None and await asyncio.to_thread(is_wake_screen, image_data, pattern):
+                    return
                 preview_image = await asyncio.to_thread(encode_log_preview, image_data)
                 if generation is self._generation and epoch is self._thumbnail_epoch and not self.uncertain_reason:
                     self._log_service.attach_real_thumbnail(card_id, image_data, preview_image)
@@ -1070,7 +1130,22 @@ class OfficialMaaAdapter:
     async def wait_until_idle(self) -> None:
         asst = self._require_asst()
         batch = self._receipts
-        await batch.wait(asst.running, poll=self._poll_interval, timeout=CALLBACK_DRAIN_TIMEOUT_SECONDS)
+        generation = self._generation
+
+        async def interrupt() -> None:
+            async with self._native_lock:
+                if (batch is not self._receipts or generation is not self._generation
+                        or asst is not self._asst or not self._has_started and batch.needs_interrupt):
+                    batch.invalidate('missing_receipt')
+                    batch.check()
+                try:
+                    await batch.stop(asst.stop, asst.running, started=self._has_started, interrupt=True,
+                                     poll=self._poll_interval, timeout=CALLBACK_DRAIN_TIMEOUT_SECONDS)
+                finally:
+                    self._faulted = batch.reason == 'stop_failed'
+
+        await batch.wait(asst.running, poll=self._poll_interval, timeout=CALLBACK_DRAIN_TIMEOUT_SECONDS,
+                         interrupt=interrupt)
         if batch is self._receipts:
             self._has_started = False
 

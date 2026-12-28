@@ -303,15 +303,6 @@ class RunReports:
             if name.startswith(key + ':fight-') and name[len(key)+7:].isdigit():
                 self.skip(name, reason)
 
-    def login_expired(self, key: str) -> None:
-        step = self._by_key.get(key)
-        if self._active and step and step['status'] in ('failed', 'completed'):
-            if step['status'] == 'completed':
-                step['status'] = 'unconfirmed'  # Stop can end the ProcessTask without doing the work.
-            step['reason'] = 'login_expired'
-            self._interrupted = self._active['steps'].index(step)
-            self._save()
-
     def login_recovered(self, key: str) -> None:
         if self._active and self._interrupted is not None:
             steps, i = self._active['steps'], self._interrupted
@@ -361,18 +352,23 @@ class RunReports:
             self._appending = None
             self._stage = 'dispatch'
 
-    def dispatch(self) -> None:
+    def dispatch(self, *, monitored: bool = False) -> None:
         if not self._active:
             return
         self._dispatching = True
-        self._queue.dispatch()
+        self._queue.dispatch(monitored=monitored)
         for step in self._pending.values():
             step.update(status='queued')
         self._save()
 
-    def drained(self, *, returned: bool = True) -> None:
+    def drained(self, *, returned: bool = True, login_expired: bool = False) -> None:
         if not self._active:
             return
+        terminal = self._queue.take_terminal()
+        if returned and terminal is not None:
+            self._observe(terminal, expired=login_expired and not self._queue.stopping)
+            if not self._active:
+                return  # The report could not be persisted.
         self._dispatching = False
         self._stage = 'task_error' if returned else 'dispatch'
         self._pending.clear()
@@ -384,7 +380,7 @@ class RunReports:
     def evidence(self, task_id: str, reason: str) -> None:
         """Only an admitted terminal can be upgraded by verified evidence."""
         step = self._by_key.get(task_id)
-        if not step or not step['ended_at'] or not step['started_at']:
+        if not step or not step['ended_at'] or not step['started_at'] or step['reason'] == 'login_expired':
             return
         if reason and step['status'] in ('completed', 'unconfirmed'):
             step.update(status='unconfirmed' if reason == 'missing_receipt' else 'failed', reason=reason)
@@ -394,7 +390,7 @@ class RunReports:
             return
         self._save()
 
-    def _observe(self, event) -> None:
+    def _observe(self, event, *, expired: bool = False) -> None:
         if not self._active:
             return
         post = {'runner.post_action': 'requested', 'runner.post_action.error': 'error', 'runner.post_action.skipped': 'skipped'}
@@ -407,6 +403,8 @@ class RunReports:
         if event.type == 'runner.stopping':
             self._queue.stopping = True
         if event.type != 'maa.callback' or not isinstance(event.detail, dict):
+            return
+        if self._queue.defer_terminal(event):
             return
         msg, outer = event.detail.get('message'), event.detail.get('details')
         if type(msg) is not int:
@@ -425,7 +423,7 @@ class RunReports:
         if key in self._fights:
             attempts = self._fights[key]
             detail = outer.get('details')
-            attempts.observe(msg, outer, detail if isinstance(detail, dict) else {})
+            attempts.observe(10000 if expired and msg == 10002 else msg, outer, detail if isinstance(detail, dict) else {})
             if attempts.data:
                 step['fight'] = attempts.data
         if msg >= 20000:
@@ -444,6 +442,10 @@ class RunReports:
             if msg == 10002 and (step['kind'] in ('Depot', 'OperBox', 'OperProgress') or
                                  step['kind'] == 'Recruit' and self._external):
                 status, reason = 'unconfirmed', 'missing_receipt'
+            if expired:
+                status, reason = ('failed' if msg == 10000 else 'unconfirmed'), 'login_expired'
+                if self._active['source'] == 'scheduled':
+                    self._interrupted = self._active['steps'].index(step)
             step.update(status=status, ended_at=self._stamp(), reason=reason)
             if key in self._infrast:
                 self._infrast.pop(key).close_visit(datetime.fromisoformat(step['ended_at']))

@@ -113,6 +113,60 @@ class CallbackSafetyTest(unittest.TestCase):
 
 
 class CallbackWaitTest(unittest.IsolatedAsyncioTestCase):
+    async def test_interrupt_wakes_long_poll_but_does_not_forge_a_native_stop(self):
+        batch = CallbackBarrier([12])
+        polled, requested = asyncio.Event(), asyncio.Event()
+        loop = asyncio.get_running_loop()
+
+        def running():
+            loop.call_soon_threadsafe(polled.set)
+            return not requested.is_set()
+
+        async def interrupt():
+            await batch.stop(lambda: True, lambda: False, started=True, poll=0, timeout=1, interrupt=True)
+            requested.set()
+
+        job = asyncio.create_task(batch.wait(running, poll=60, timeout=2, interrupt=interrupt))
+        await asyncio.wait_for(polled.wait(), 1)
+        batch.request_interrupt(12)
+        await asyncio.wait_for(requested.wait(), 1)
+        self.assertFalse(job.done())
+        self.assertFalse(batch.interrupted(12))
+        self.assertFalse(batch.accept(10004, {'taskid':13}))
+        self.assertTrue(batch.accept(10004, {'taskid':12}))
+        await asyncio.wait_for(job, 1)
+        self.assertTrue(batch.interrupted(12))
+        self.assertFalse(batch.interrupted(13))
+
+    async def test_interrupt_is_single_id_only_and_yields_to_existing_outcome(self):
+        for batch, key in [(CallbackBarrier([12,13]),12), (CallbackBarrier([12]),13),
+                           (CallbackBarrier([1]), True), (CallbackBarrier([12], switch_ids=[12]),12)]:
+            batch.request_interrupt(key)
+            self.assertFalse(batch.needs_interrupt)
+        for terminal in (10000, 10002, 10004):
+            batch = CallbackBarrier([12])
+            batch.request_interrupt(12)
+            self.assertTrue(batch.needs_interrupt)
+            batch.accept(terminal, {'taskid':12})
+            stop = Mock(return_value=True)
+            await batch.stop(stop, lambda: False, started=True, poll=0, timeout=1, interrupt=True)
+            stop.assert_not_called()
+            self.assertFalse(batch.interrupted(12))
+
+    async def test_real_stop_without_idle_is_not_reusable(self):
+        batch = CallbackBarrier([12])
+        batch.request_interrupt(12)
+        loop = asyncio.get_running_loop()
+
+        def stop():
+            loop.call_soon_threadsafe(batch.accept, 10004, {'taskid':12})
+            return True
+
+        with self.assertRaises(RuntimeError):
+            await batch.stop(stop, lambda: True, started=True, poll=0, timeout=.05, interrupt=True)
+        self.assertEqual(batch.reason, 'stop_failed')
+        self.assertFalse(batch.interrupted(12))
+
     async def test_disconnect_from_native_thread_interrupts_long_poll_without_idle(self):
         loop = asyncio.get_running_loop()
         for what in ("Disconnect", "ResolutionChanged"):

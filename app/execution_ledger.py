@@ -190,9 +190,9 @@ class ExecutionLedger:
                         return {k: list(entries) for k, entries in plan.intents if k in facilities} or None
         return None
 
-    def dispatch_batch(self, *, tags: set[str] | None = None) -> None:
+    def dispatch_batch(self, *, tags: set[str] | None = None, monitored: bool = False) -> None:
         """Release only the newly bound queue immediately before native start."""
-        ids = self._batch.dispatch()
+        ids = self._batch.dispatch(monitored=monitored)
         self._stock_steps = {key for key in ids if self._bindings[key].type in ("Depot", "Fight")
                              or _may_consume_stock(self._bindings[key])}
         if self._stock_bound and not self._stock_steps:
@@ -211,6 +211,20 @@ class ExecutionLedger:
                 except (OSError, ValueError, TypeError, RecursionError) as exc:
                     raise RuntimeError("无法保存库存保护标记，未启动本批任务。") from exc
         self._recruits = RecruitReceipts(tags)
+
+    def settle_monitored(self, *, returned: bool, login_expired: bool, before_battle: int | None) -> None:
+        event = self._batch.take_terminal()
+        if event is None:
+            return
+        raw, outer = event.detail, event.detail['details']
+        if (before_battle is not None and returned and login_expired and not self._batch.stopping
+                and outer.get('taskid') == before_battle and outer.get('taskchain') == 'Fight'):
+            self._fight_receipts.withdraw_navigation(before_battle)
+        # Keep actual costs, visits, drops and recruit actions. An expired
+        # chain cannot commit success, a plan advance or a fresh stock scan.
+        if raw['message'] == 10002 and (login_expired or not returned):
+            raw = {**raw, 'message': 10000}  # Accounting only; never alter the original event.
+        self._consume_checked(raw)
 
     def dispatch_recognition(self, core_id: int) -> None:
         # Explicitly armed only for a single external tool, never daily or nested calls.
@@ -479,8 +493,12 @@ class ExecutionLedger:
             self._discard_recognition()
         if event.type != "maa.callback" or not isinstance(event.detail, dict):
             return
+        if not self._batch.defer_terminal(event):
+            self._consume_checked(event.detail)
+
+    def _consume_checked(self, raw: dict[str, Any]) -> None:
         try:
-            self._consume(event.detail)
+            self._consume(raw)
         except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
             self._error = "执行记录更新失败，请核对本轮结果与库存。"
             self._state().setdefault("inventory", {})["trusted"] = False

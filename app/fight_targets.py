@@ -187,6 +187,14 @@ class FightReceipts:
             self._failed = True
         self._pending[core_id] = _FightProgress(FightAttempts(params or {}))
 
+    def withdraw_navigation(self, core_id: int) -> None:
+        # Only after the controller proved this exact attempt never reached
+        # combat. Do not reset any previous uncertainty or infer a settlement.
+        progress = self._pending.get(core_id)
+        if (progress and progress.started and not progress.rounds and not progress.settlements
+                and not progress.missions and not progress.attempts.data):
+            self._pending.pop(core_id)
+
     def rescan(self, remaining: set[int]) -> None:
         # A new, completed Depot supersedes all prior uncertain increments, but
         # cannot certify any Fight still queued behind that scan.

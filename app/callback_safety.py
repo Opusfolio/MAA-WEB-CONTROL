@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from typing import Any, Literal
 
 
@@ -34,7 +34,28 @@ class CallbackBarrier:
         self._diagnostic_failure = False
         self._stopped = False
         self._finished = False
-        self._ready = asyncio.Event()
+        self._changed = asyncio.Event()
+        self.interrupt_requested = self._interrupt_accepted = False
+
+    @property
+    def _ready(self) -> bool:
+        return self._stopped or self._finished or self.reason is not None
+
+    def request_interrupt(self, task_id: int) -> None:
+        """Wake the owner of this single-task batch; never synthesize a terminal."""
+        if (type(task_id) is int and self.ids == {task_id} and not self._ready
+                and not self._succeeded and not self._failed and not self._switch_ids):
+            self.interrupt_requested = True
+            self._changed.set()
+
+    @property
+    def needs_interrupt(self) -> bool:
+        return (self.interrupt_requested and not self._interrupt_accepted
+                and not self._ready and not self._succeeded and not self._failed)
+
+    def interrupted(self, task_id: int) -> bool:
+        return (type(task_id) is int and self.ids == {task_id} and self._interrupt_accepted
+                and self.status == 'Stopped' and not self._succeeded and not self._failed)
 
     @property
     def status(self) -> str | None:
@@ -56,7 +77,7 @@ class CallbackBarrier:
     def invalidate(self, reason: Uncertainty) -> None:
         if not self.reason or reason == "stop_failed":
             self.reason = reason
-        self._ready.set()
+        self._changed.set()
 
     def check(self) -> None:
         if self.reason:
@@ -77,7 +98,7 @@ class CallbackBarrier:
             if message == 10000:
                 self._diagnostic_failure = True
             return message not in (3, 10002)
-        if self._ready.is_set():
+        if self._ready:
             return False
         task_id = data.get("taskid")
         if "taskid" in data and (type(task_id) is not int or task_id not in self.ids):
@@ -104,14 +125,14 @@ class CallbackBarrier:
                 self.invalidate("missing_receipt")
                 return False
             self._finished = True
-            self._ready.set()
+            self._changed.set()
         elif message == 10004:
             # The native worker's catch-all can emit {} after losing the chain.
             if task_id is None:
                 self.invalidate("missing_receipt")
                 return False
             self._stopped = True
-            self._ready.set()
+            self._changed.set()
         elif message in (10000, 10002):
             error = data.get("details")
             fatal = (message == 10000 and isinstance(error, dict)
@@ -131,12 +152,14 @@ class CallbackBarrier:
             own.add(task_id)
         return True
 
-    async def wait(self, running: Callable[[], bool], *, poll: float, timeout: float) -> None:
+    async def wait(self, running: Callable[[], bool], *, poll: float, timeout: float,
+                   interrupt: Callable[[], Awaitable[None]] | None = None) -> None:
         """Both native idle and a matching terminal event are required, in either order."""
         loop = asyncio.get_running_loop()
         deadline = None
         while True:
             self.check()
+            self._changed.clear()
             try:
                 busy = require_native_bool(await asyncio.to_thread(running))
             except Exception as exc:
@@ -146,7 +169,12 @@ class CallbackBarrier:
             delay = max(poll, .01)
             if busy:
                 deadline = None
-            elif self._ready.is_set():
+                if interrupt is not None and self.needs_interrupt:
+                    await interrupt()  # No detached worker that could stop the next batch.
+                    continue
+                if self._ready:
+                    delay = min(delay, .5)
+            elif self._ready:
                 return
             else:
                 if deadline is None:
@@ -155,17 +183,17 @@ class CallbackBarrier:
                 if delay <= 0:
                     self.invalidate("missing_receipt")
                     self.check()
-            if self._ready.is_set():
-                await asyncio.sleep(min(delay, .5))
-            else:
-                try:
-                    await asyncio.wait_for(self._ready.wait(), delay)
-                except TimeoutError:
-                    pass
+            try:
+                await asyncio.wait_for(self._changed.wait(), delay)
+            except TimeoutError:
+                pass
 
     async def stop(self, stop: Callable[[], bool], running: Callable[[], bool], *,
-                   started: bool, poll: float, timeout: float) -> None:
+                   started: bool, poll: float, timeout: float, interrupt: bool = False) -> None:
         """A rejected, timed-out or interrupted native stop poisons the handle."""
+        if interrupt and not (started and self.needs_interrupt):
+            return  # Natural outcome or user stop won the race for the native lock.
+        self._interrupt_accepted = False
         try:
             async with asyncio.timeout(timeout):
                 if not require_native_bool(await asyncio.to_thread(stop)):
@@ -173,10 +201,16 @@ class CallbackBarrier:
                 if started:
                     while require_native_bool(await asyncio.to_thread(running)):
                         await asyncio.sleep(max(poll, .01))
+                    if interrupt:
+                        # Unlike a user stop, acceptance + idle alone cannot
+                        # authorize another start. wait() still needs the FIFO
+                        # TaskChainStopped, or a natural terminal and drain.
+                        self._interrupt_accepted = True
+                        return
                     # stop can clear the queue before the first TaskChainStart.
                     self._stopped = True
                     self._finished = False
-                    self._ready.set()
+                    self._changed.set()
         except asyncio.CancelledError:
             self.invalidate("stop_failed")
             raise

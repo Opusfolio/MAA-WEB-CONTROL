@@ -15,7 +15,7 @@ from .execution_ledger import ExecutionLedger, profile_identity
 from .fight_targets import StockGoal, bind_stock_goals
 from .host_commands import arbitrary_shell_allowed, spawn_command, validate_command
 from .inventory import inventory_context, inventory_paused, inventory_plan, stock_with_dual_chips
-from .login_recovery import ChainReceipt, ScheduledLogin, daily_chain
+from .login_recovery import ChainReceipt, ScheduledLogin, monitored_chain
 from .resource_paths import resolve_maa_root
 from .logs import MaaLogService
 from .mall_policy import bind_mall_reviews, has_daily_limit, mall_params
@@ -680,16 +680,57 @@ class MaaRunnerService:
                 await self._execute_post_action(reviewed_action)
 
     async def _execute_native(self, *, started: Callable[[], None] | None = None,
-                              require_task: int | None = None) -> str:
+                              require_task: int | None = None, monitor: ChainReceipt | None = None) -> str:
         verify = self.ledger.check if self.ledger and self._profile is not None else None
-        self.reports.dispatch()
+        self.reports.dispatch(monitored=monitor is not None)
         status = None
         try:
-            status = await self.guard.execute(self._adapter, started=started, stopped=lambda: self._stop_requested,
+            result = await self.guard.execute(self._adapter, started=started, stopped=lambda: self._stop_requested,
                                               require_task=require_task, verify=verify)
-            return status
+            if monitor and monitor.needs_title_check(result):
+                # A cancellation midway must not release shutdown/other post-actions.
+                monitor.checking_screen = True
+                await self._check_login_screen(monitor, result)
+                monitor.checking_screen = False
+            status = result  # do not commit a successful drain if inspection was cancelled
+            if status == 'Stopped' and monitor and monitor.offline and not self._stop_requested and not self._timed_out:
+                confirmed = getattr(self._adapter, 'login_stop_confirmed', None)
+                monitor.interrupt_confirmed = callable(confirmed) and confirmed(monitor.core_id) is True
         finally:
-            self.reports.drained(returned=status is not None)
+            expired = monitor is not None and monitor.offline
+            self.reports.drained(returned=status is not None, login_expired=expired)
+            if monitor and self.ledger:
+                # Settle observed actions even if the final drain was lost. A
+                # missing drain cannot commit success or certify zero battles.
+                before_battle = status is not None and monitor.kind == 'Fight' and monitor.can_resume(status)
+                self.ledger.settle_monitored(returned=status is not None, login_expired=expired,
+                                             before_battle=monitor.core_id if before_battle else None)
+        if monitor and self.ledger:
+            self.guard.check_receipts(self.ledger.check)
+        return status
+
+    async def _check_login_screen(self, receipt: ChainReceipt, status: str) -> None:
+        probe = getattr(self._adapter, 'confirm_login_screen', None)
+        if self._stop_requested or self._timed_out:
+            raise RunStopped('任务已停止，取消登录复核。')
+        if not callable(probe):
+            return
+        assert self._profile and self.ledger
+        adb = self._profile.adb
+        target = (adb.adb_path, adb.address, adb.client_type)
+        if getattr(self._adapter, 'connection_target', None) != target:
+            raise RuntimeError('连接目标已改变，未复核登录状态。')
+        matched = await probe(receipt.core_id)
+        self.guard.check_adapter(self._adapter)
+        self.guard.check_receipts(self.ledger.check)
+        if self._stop_requested or self._timed_out:
+            raise RunStopped('任务已停止，取消登录复核。')
+        if not self._adapter.is_connected or self._adapter.connection_target != target:
+            raise RuntimeError('登录复核期间连接已改变，未继续定时任务。')
+        if matched is True and receipt.confirm_title(status):
+            message = '连续两次确认游戏已回到开始唤醒页，暂停后续任务。'
+            self._logs.append(message, color_key='WarningLogBrush')
+            self._events.emit('runner.login_title', message, level='warning', detail={'type': receipt.kind})
 
     def _finish_recognition(self, status: str) -> str:
         """Return the publication failure reason, including for single-tool recruitment."""
@@ -764,8 +805,8 @@ class MaaRunnerService:
             # Only a login interruption may suspend it and insert a recovery.
             failed = succeeded = False
             for group in login.groups(batch) if login else (batch,):
-                if login and len(group) == 1 and daily_chain(group[0]):
-                    status = await self._run_daily_chain(group[0], login)
+                if login and len(group) == 1 and monitored_chain(group[0]):
+                    status = await self._run_scheduled_chain(group[0], login)
                 else:
                     status = await self._run_batch(group)
                 failed |= status != 'Completed'
@@ -795,7 +836,7 @@ class MaaRunnerService:
                     continue
             if call.type == "DepotMaintain":
                 await flush()
-                await self._maintain_inventory(call)
+                await self._maintain_inventory(call, login)
                 continue
             if call.type == "Fight" and call.task_id in goals:
                 await flush()
@@ -829,11 +870,17 @@ class MaaRunnerService:
         await flush(final=True)
         await self._finish_from_status("Completed")
 
-    async def _run_segment(self, call: AppendCall) -> str:
+    async def _run_segment(self, call: AppendCall, login: ScheduledLogin | None) -> str:
+        if login:
+            # Inventory decisions depend on a live deficit. Never replay a
+            # previously computed target, even when its stage looks ordinary.
+            return await self._run_scheduled_chain(call, login, allow_replay=False)
         return await self._run_batch([call])
 
     def _check_login_context(self, login: ScheduledLogin) -> None:
         assert self.ledger and self._profile
+        if not login.wake:
+            raise RuntimeError('此定时队列未授权自动重登。')
         if self._stop_requested or self._timed_out:
             raise RunStopped('任务已停止，取消登录恢复。')
         self.guard.check_adapter(self._adapter)
@@ -848,26 +895,27 @@ class MaaRunnerService:
         if game_day(adb.client_type, datetime.now(timezone.utc)) != login.day:
             raise RuntimeError('登录恢复时区服已换日，未重试旧计划。')
 
-    async def _run_daily_chain(self, call: AppendCall, login: ScheduledLogin) -> str:
+    async def _run_scheduled_chain(self, call: AppendCall, login: ScheduledLogin, *, allow_replay: bool = True) -> str:
         """Run a single native chain, never re-submit a prefix or an entire schedule."""
         assert self.ledger
         receipt = ChainReceipt()
         try:
             status = await self._run_batch([call], receipt=receipt)
         finally:
-            if receipt.offline:
+            if receipt.offline or receipt.checking_screen:
                 login.interrupted = True  # Also suppress post-actions if stopped during the drain.
         if not receipt.offline:
             return status
 
-        self.reports.login_expired(call.task_id)
         if login.used:
             raise RuntimeError('本轮已尝试重新登录，再次出现登录失效，停止后续任务。')
-        if status != 'Failed' or not receipt.replayable:
+        if not login.wake or not allow_replay or not receipt.entry:
+            raise RuntimeError('检测到登录失效，当前任务不支持自动重登重试，已停止后续任务。')
+        if not receipt.can_resume(status):
             raise RuntimeError('检测到登录失效，无法确认任务尚未操作，为避免重复消耗已停止。')
         self._check_login_context(login)
         login.used = True
-        message = '定时任务入口检测到登录失效，在当前连接上重新登录一次。'
+        message = '确认当前任务只做了导航，在原连接上重新登录一次。'
         self._logs.append(message, color_key='WarningLogBrush', split_mode='Before')
         self._events.emit('runner.login_recovery', message, level='warning', detail={'type': call.type})
         wake = ChainReceipt()
@@ -886,8 +934,6 @@ class MaaRunnerService:
         self._logs.append('重新登录成功，仅重试受阻的当前任务。', color_key='InfoLogBrush')
         retry = ChainReceipt()
         status = await self._run_batch([call], receipt=retry, recovery=login)
-        if retry.offline:
-            self.reports.login_expired(call.task_id)
         if status != 'Completed' or retry.offline:
             raise RuntimeError('重新登录后原任务仍未成功，已停止，不再重试。')
         if not retry.confirmed(10002) or not self.ledger.task_succeeded(call.task_id):
@@ -915,17 +961,30 @@ class MaaRunnerService:
             # Reading the tag dictionary or appending the task may span a reset.
             # The task has not started yet; cleanup can still discard it safely.
             self._check_login_context(recovery)
+        monitor = receipt if receipt and receipt.kind != 'StartUp' else None
         if self.ledger:
-            self.ledger.dispatch_batch(tags=tags)
+            self.ledger.dispatch_batch(tags=tags, monitored=monitor is not None)
         self._status.state = "Running"
         if receipt is None:
             status = await self._execute_native()
         else:
             assert len(calls) == 1 and receipt.core_id is not None
-            with self._events.listening(receipt.observe):
-                status = await self._execute_native(require_task=receipt.core_id)
-        if status == "Stopped":
-            raise RunStopped("Run stopped.")
+            def observe(event: EventRecord) -> None:
+                already_offline = receipt.offline
+                receipt.observe(event)
+                if not already_offline and receipt.offline and not self._stop_requested:
+                    request = getattr(self._adapter, 'request_login_stop', None)
+                    if callable(request):
+                        request(receipt.core_id)
+                    self._logs.append('检测到登录失效，暂停下发后续任务，等待核心确认。', color_key='WarningLogBrush')
+
+            with self._events.listening(observe):
+                status = await self._execute_native(require_task=receipt.core_id, monitor=monitor)
+        if status == 'Stopped' and not (receipt and receipt.interrupt_confirmed):
+            raise RunStopped('Run stopped.')
+        if receipt and receipt.offline and not receipt.valid:
+            self.guard.protect('missing_receipt')
+            raise ReviewRequired('登录失效前后的核心回执不匹配，已暂停后续任务。')
         if self.ledger and any(c.type == "Infrast" for c in calls):
             drained = status == "Completed" or (
                 status == "Failed" and getattr(self._adapter, "completed_with_errors", False) is True)
@@ -935,7 +994,7 @@ class MaaRunnerService:
             self.ledger.finish_rotations(drained, require_receipts=not isinstance(self._adapter, DryRunMaaAdapter))
             self.guard.check_receipts(self.ledger.check)
         if self.ledger and any(c.type == "OperBox" for c in calls):
-            self._finish_recognition(status)
+            self._finish_recognition('Failed' if receipt and receipt.offline else status)
         if self.ledger:
             for call in calls:
                 reason = self.ledger.missing_evidence(call)
@@ -946,7 +1005,7 @@ class MaaRunnerService:
                                       color_key="WarningLogBrush")
         return status
 
-    async def _maintain_inventory(self, call: AppendCall) -> None:
+    async def _maintain_inventory(self, call: AppendCall, login: ScheduledLogin | None) -> None:
         assert self.ledger is not None
         assert self._profile is not None
         params = call.params
@@ -958,7 +1017,7 @@ class MaaRunnerService:
             return
         if params["update_depot"]:
             key = f"{call.task_id}:depot"
-            status = await self._run_segment(AppendCall(task_id=key, type="Depot", params={}))
+            status = await self._run_segment(AppendCall(task_id=key, type="Depot", params={}), login)
             if status != "Completed" or not self.ledger.task_succeeded(key):
                 raise RuntimeError("本次仓库识别缺少完整成功回执，未执行库存保持。")
         rows = inventory_plan(params, self.ledger.inventory(), context)
@@ -1001,7 +1060,7 @@ class MaaRunnerService:
                         "medicine": row["medicine"], "stone": row["stone"],
                         "medicine_expire_days": row["medicine_expire_days"],
                         "series": 0 if params["use_auto_series"] else 1},
-            ))
+            ), login)
             if status != "Completed":
                 raise RuntimeError("库存保持作战失败，已停止后续目标。")
             if not self.ledger.earlier_fights_confirmed:

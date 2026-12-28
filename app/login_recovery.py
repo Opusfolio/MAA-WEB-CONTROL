@@ -7,40 +7,41 @@ from datetime import date, datetime
 from typing import Iterator
 
 from .callback_privacy import offline_stop
+from .login_navigation import NavigationProof
 from .models import AppendCall, EventRecord, Profile
 from .queue_rules import game_day
 from .resource_paths import CLIENT_OPTIONS, normalize_client_type
 from .startup_policy import configured_account
 
 
-DAILY_CHAINS = frozenset({'Recruit', 'Infrast', 'Fight', 'Mall', 'Award'})
-
-
-def daily_chain(call: AppendCall) -> bool:
-    return call.type in DAILY_CHAINS and call.params.get('enable', True) is True
+def monitored_chain(call: AppendCall) -> bool:
+    # Monitoring is universal; _entry selects only the calls we can replay.
+    # StartUp has its own OfflineConfirmImpl reconnect sequence.
+    return call.type != 'StartUp' and call.params.get('enable', True) is True
 
 
 @dataclass
 class ScheduledLogin:
-    wake: AppendCall
+    wake: AppendCall | None
     day: date
     used: bool = False
     interrupted: bool = False
 
     @classmethod
-    def for_queue(cls, profile: Profile, calls: list[AppendCall], now: datetime) -> ScheduledLogin | None:
+    def for_queue(cls, profile: Profile, calls: list[AppendCall], now: datetime) -> ScheduledLogin:
+        client = normalize_client_type(profile.adb.client_type)
+        policy = cls(None, game_day(client, now))
         # Do not introduce a login into a queue without an authorised wake-up,
         # reuse an account selector, or carry over update/host retry commands.
         if not calls or calls[0].type != 'StartUp' or configured_account(profile):
-            return None
+            return policy
         first = calls[0]
-        client = normalize_client_type(profile.adb.client_type)
         if (client not in {item['value'] for item in CLIENT_OPTIONS} or first.params.get('client_type') != client
                 or first.params.get('enable', True) is not True or first.params.get('account_name')
                 or any(c.type == 'StartUp' for c in calls[1:])):
-            return None
-        wake = AppendCall(task_id=first.task_id, type='StartUp', params={'client_type': client, 'start_game_enabled': False})
-        return cls(wake, game_day(client, now))
+            return policy
+        policy.wake = AppendCall(task_id=first.task_id, type='StartUp', params={'client_type': client, 'start_game_enabled': False})
+        return policy
 
     @staticmethod
     def groups(calls: list[AppendCall]) -> Iterator[list[AppendCall]]:
@@ -48,7 +49,7 @@ class ScheduledLogin:
         # reaches Python. Never append the suffix behind a recoverable item.
         start = 0
         for i, call in enumerate(calls):
-            if daily_chain(call):
+            if monitored_chain(call):
                 if i > start:
                     yield calls[start:i]
                 yield [call]
@@ -81,8 +82,8 @@ def _entry(call: AppendCall) -> str | None:
 class ChainReceipt:
     """Bound to one dispatched native ID, after the adapter's generation filter.
 
-    A Stop only ends a ProcessTask. Require a matching chain failure and drain;
-    any non-entry work, before *or after* a hit, permanently vetoes replay.
+    A Stop only ends a ProcessTask. Wait for a matching native outcome; any
+    non-navigation work, before *or after* a hit, permanently vetoes replay.
     Keep no OCR, templates, account text or event history.
     """
     def __init__(self):
@@ -90,12 +91,17 @@ class ChainReceipt:
         self.entry = None
         self.core_id: int | None = None
         self.started = self.drained = self.offline = False
+        self.interrupt_confirmed = False
+        self.checking_screen = False
         self.terminal = None
         self.valid = self.clean = True
+        self._title = self._subtask_error = False
+        self._misses = 0
         self._phase = 'begin'
         self._wrapped = self._closed = False
         self._flag_failed = False
         self._stage = None
+        self._navigation: NavigationProof | None = None
 
     def bind(self, core_id: int, call: AppendCall) -> None:
         # Bind the actual native call, after the day's Mall limits were applied.
@@ -106,10 +112,50 @@ class ChainReceipt:
     def confirmed(self, terminal: int) -> bool:
         return self.valid and self.started and self.drained and self.terminal == terminal
 
+    def needs_title_check(self, status: str) -> bool:
+        """Only a drained single chain may request read-only visual confirmation."""
+        if self.offline or self.kind == 'StartUp':
+            return False
+        if status == 'Failed':
+            return self.confirmed(10000)
+        # A subtask can fail while the wrapper still reports success. Also
+        # check a chain ending on a pure entrance with no business action.
+        return (status == 'Completed' and self.confirmed(10002)
+                and (self._subtask_error or self.clean and self._navigation is not None))
+
+    def confirm_title(self, status: str) -> bool:
+        if not self.needs_title_check(status):
+            return False
+        self._title = self.offline = True
+        return True
+
     @property
     def replayable(self) -> bool:
-        return (self.confirmed(10000) and self.offline and self.clean and self._phase == 'stopped'
-                and (not self._wrapped or self._closed))
+        if self._title:
+            # A title identifies the screen, not the work done. Only replay
+            # an attested navigation miss, never a generic error or success.
+            return (self.confirmed(10000) and self.clean and self._phase == 'missed'
+                    and (not self._wrapped or self._closed))
+        # A bare Begin + native success is still contradictory. A completed,
+        # attested menu transition followed by Stop is a different case.
+        if not self._blocked:
+            return False
+        if self.confirmed(10000):
+            return not self._wrapped or self._closed
+        return (self.confirmed(10002) and not self._wrapped and not self._closed
+                and self._navigation is not None and self._navigation.navigated)
+
+    @property
+    def _blocked(self) -> bool:
+        return (self.valid and self.started and self.offline and self.clean
+                and self._phase == 'stopped' and self._navigation is not None)
+
+    def can_resume(self, status: str) -> bool:
+        # Runner admits Stopped only for its own acknowledged interruption of
+        # this one ID. That path has no AllTasksCompleted or wrapper failure.
+        if status == 'Stopped':
+            return self.interrupt_confirmed and self._blocked and self.terminal == 10004 and not self.drained
+        return self.replayable and {10000: 'Failed', 10002: 'Completed'}.get(self.terminal) == status
 
     def observe(self, event: EventRecord) -> None:
         if event.type != 'maa.callback' or not isinstance(event.detail, dict):
@@ -130,7 +176,14 @@ class ChainReceipt:
         if msg < 10000:
             return  # Connection faults are handled by CallbackBarrier / RunGuard.
         if (type(outer.get('taskid')) is not int or outer['taskid'] != self.core_id
-                or outer.get('taskchain') != self.kind or self.terminal or self.drained):
+                or outer.get('taskchain') != self.kind):
+            self.valid = False
+            return
+        # A missing start or an out-of-order success invalidates the proof,
+        # not the dialog. Never release the suffix on that false success.
+        hit = self.kind != 'StartUp' and offline_stop(msg, outer)
+        self.offline |= hit
+        if self.terminal or self.drained:
             self.valid = False
             return
         if msg == 10001:
@@ -144,16 +197,16 @@ class ChainReceipt:
             if outer.get('details', {}) != {} or 'error' in outer or 'what' in outer:
                 self.valid = False  # Native exception, not an ordinary TaskChainError.
         elif self.kind != 'StartUp':
-            self._observe_entry(msg, outer)
+            self._subtask_error |= msg == 20000
+            self._observe_entry(msg, outer, hit)
 
-    def _observe_entry(self, msg: int, outer: dict) -> None:
+    def _observe_entry(self, msg: int, outer: dict, hit: bool) -> None:
         sub, detail = outer.get('subtask'), outer.get('details', {})
         prefix = {'VisitBegin': 'Visit', 'MailBegin': 'Mail'}.get(self.entry, self.kind)
         # AbstractTask normally strips the prefix. Never match a substring or
         # OfflineConfirmImpl / OfflineConfirmAfterBattle / a log message.
-        hit = offline_stop(msg, outer) and detail['task'] in ('OfflineConfirm', f'{prefix}@OfflineConfirm')
-        if hit:
-            self.offline = True
+        if hit and detail['task'] not in ('OfflineConfirm', f'{prefix}@OfflineConfirm'):
+            self.clean = False
         if (not isinstance(detail, dict) or 'what' in outer or 'error' in outer or 'error' in detail
                 or self._closed or not self.clean):
             self.clean = False
@@ -187,24 +240,38 @@ class ChainReceipt:
                 if msg == 20001 and self._phase == 'begin' and not self._wrapped:
                     self._wrapped = True
                     return
-                if msg == 20000 and self._wrapped and self._phase == 'stopped':
+                if msg == 20000 and self._wrapped and self._phase in ('stopped', 'missed'):
                     self._closed = True
                     return
-            if (sub == 'ProcessTask' and msg == 20000 and first == ['RecruitFlag']
+            if (self._wrapped and sub == 'ProcessTask' and msg == 20000 and first == ['RecruitFlag']
                     and previous == '' and self._phase == 'stopped' and not self._flag_failed):
                 self._flag_failed = True
                 return
-        times = detail.get('exec_times', 1)
-        if self.entry and first == [self.entry] and sub == 'ProcessTask' and type(times) is int and times == 1:
-            if task == self.entry and previous == '' and action == 'DoNothing':
-                if msg == 20001 and (self._phase == 'begin' or self._phase == 'stopped' and self.kind == 'Recruit'):
+        times = detail.get('exec_times')
+        if (self.entry and sub == 'ProcessTask' and isinstance(first, list) and len(first) == 1
+                and isinstance(first[0], str) and isinstance(previous, str)):
+            if (msg == 20000 and first == [self.entry] and not detail and self._phase == 'opened'
+                    and self._navigation and self._navigation.missed(previous) and not self.offline):
+                self._misses += 1
+                self._phase = 'missed'
+                return
+            if (first == [self.entry] and task == self.entry and previous == '' and action == 'DoNothing'
+                    and type(times) is int and times == 1 and detail.get('algorithm', 'JustReturn') == 'JustReturn'):
+                # AutoRecruitTask makes up to four read-only attempts to get
+                # to RecruitFlag. A fresh Begin never resets an unsafe receipt.
+                retry = self._wrapped and (self._phase == 'stopped' and self._flag_failed
+                                          or self._phase == 'missed' and self._misses < 4)
+                if msg == 20001 and (self._phase == 'begin' or retry):
                     self._phase = 'opening'
                     return
                 if msg == 20002 and self._phase == 'opening':
+                    self._navigation = NavigationProof(self.entry)
                     self._phase = 'opened'
                     return
-            if hit and previous == self.entry and self._phase == 'opened':
-                self._phase = 'stopped'
-                self._flag_failed = False
+            if (self._phase == 'opened' and self._navigation
+                    and self._navigation.observe(msg, first[0], previous, detail, hit=hit)):
+                if hit:
+                    self._phase = 'stopped'
+                    self._flag_failed = False
                 return
         self.clean = False
