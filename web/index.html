@@ -39,6 +39,7 @@
     <link rel="stylesheet" href="styles/runTrends.css" />
     <link rel="stylesheet" href="styles/runMonitor.css" />
     <link rel="stylesheet" href="styles/dailyOverview.css" />
+    <link rel="stylesheet" href="styles/sanityPlanner.css" />
     <link rel="stylesheet" href="styles/fightStats.css" />
     <link rel="stylesheet" href="styles/recognitionReview.css" />
     <link rel="stylesheet" href="styles/copilot.css" />
@@ -244,10 +245,13 @@
           <button type="button" id="dailyYesterday" aria-pressed="false">昨天</button>
         </div>
         <p id="dailyHint">区服 04:00 换日。仅统计留存的非模拟记录，不会补跑任务。</p>
+        <button type="button" data-sanity-open aria-haspopup="dialog" aria-controls="sanityDialog">理智规划</button>
         <p id="dailyStatus" role="status"></p>
         <div id="dailyContent"></div>
       </div>
     </dialog>
+
+    <dialog id="sanityDialog" aria-labelledby="sanityTitle" aria-describedby="sanityHint"></dialog>
 
     <dialog id="runMonitorDialog" aria-labelledby="runMonitorTitle" aria-describedby="runMonitorHint">
       <header>
@@ -462,6 +466,8 @@
     <!-- Tools view -->
     <script src="views/tools/index.js"></script>
     <script src="views/tools/fightStats.js"></script>
+    <script src="views/tools/sanityBudget.js"></script>
+    <script src="views/tools/sanityPlanner.js"></script>
     <script src="views/tools/infrastReview.js"></script>
     <script src="views/tools/infrastInsights.js"></script>
     <script src="views/tools/runRecovery.js"></script>

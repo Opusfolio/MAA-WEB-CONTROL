@@ -1,0 +1,19 @@
+#sanityDialog { width: min(660px, calc(100vw - 16px)); }
+#sanityTitle { margin: 0; }
+#sanityBody { line-height: 1.55; font-variant-numeric: tabular-nums; }
+#sanityBody h3 { font-size: var(--fs-md); margin: 10px 0 4px; }
+#sanityBody p { margin: 6px 0; }
+#sanityBody small, #sanityHint { color: var(--text-secondary); }
+#sanityDialog button, [data-sanity-open] { min-width: 44px; min-height: 44px; padding-inline: 12px; white-space: normal; }
+#sanityBody fieldset, #sanityBody section { min-width: 0; margin: 10px 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius); }
+#sanityBody legend { padding-inline: 4px; }
+#sanityBody .sanityFields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; margin: 10px 0; }
+#sanityBody label { display: grid; grid-template-columns: minmax(0,1fr); gap: 4px; align-content: end; }
+#sanityBody input { min-width: 0; width: 100%; min-height: 44px; }
+.sanityActions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+#sanityCompute, .sanitySummary { background: var(--blue-soft); }
+#sanityCompute, #sanityBody strong { color: var(--info-fg); }
+#sanityBody .sanityWarn, #sanityStatus { color: var(--warning-fg); }
+#sanityBody .sanityRow { background: var(--card-bg); }
+#sanityBody section h3 { margin-top: 0; }
+.toolsScroll > .buttonRow:has([data-sanity-open]) { flex-wrap: wrap; }

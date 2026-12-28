@@ -148,6 +148,7 @@ function navigateToView(id) {
   }
   if (state.currentView === "settings" && typeof clearReportPreview === "function") clearReportPreview();
   if (state.currentView === "basement" && typeof dismissInfrastSchedule === "function") dismissInfrastSchedule();
+  if (typeof closeSanityPlanner === "function") closeSanityPlanner();
   state.currentView = id;
   persistCurrentView();
   renderView();
@@ -194,6 +195,8 @@ function wireSettingsContentScroll() {
 }
 
 function onDocumentClick(event) {
+  const sanity = event.target.closest("[data-sanity-open]");
+  if (sanity) return openSanityPlanner(sanity);
   const supportButton = event.target.closest("[data-support-open]");
   if (supportButton) return openSupport(supportButton);
   const thumbnail = event.target.closest("[data-log-thumbnail]");

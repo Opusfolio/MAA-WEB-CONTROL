@@ -520,7 +520,7 @@ async function exercise() {
   const inspect = async name => {
     await frame();
     checks++;
-    for (const e of document.querySelectorAll('html,body,.windowShell,.content,.view.active,.view.active .toolsPanel,.view.active .settingsContent,.view.active #taskEditor,.view.active #copilotViewRoot,.view.active .clRows,#copilotReviewDialog,.cpReviewBody,#infrastDialog,#shiftBody,#shiftDraft,.draftPage')) {
+    for (const e of document.querySelectorAll('html,body,.windowShell,.content,.view.active,.view.active .toolsPanel,.view.active .settingsContent,.view.active #taskEditor,.view.active #copilotViewRoot,.view.active .clRows,#copilotReviewDialog,.cpReviewBody,#infrastDialog,#shiftBody,#shiftDraft,.draftPage,#sanityDialog,#sanityBody,#sanitySlots')) {
       if (e.clientWidth && e.scrollWidth > e.clientWidth + 2) {
         const beyond = [...e.querySelectorAll('*')].filter(x=>x.getBoundingClientRect().right>e.getBoundingClientRect().right+2);
         issues.push(`${name}: ${e.id || e.className || e.tagName} ${e.scrollWidth}/${e.clientWidth} ${beyond.slice(0,3).map(x=>x.id || x.className || x.tagName)}`);
@@ -580,6 +580,41 @@ async function exercise() {
   }
   await inspect('daily summary');
   for(const el of [daily,dailyBody]) if(el.scrollWidth>el.clientWidth+1 || el.getBoundingClientRect().bottom>innerHeight+1) issues.push('Daily overflow '+el.id);
+  const sanityDialogElement=document.querySelector('#sanityDialog');
+  const sanityField=(key,row=sanityDialogElement)=>row.querySelector(`[data-sanity-field="${key}"]`);
+  const enterSanity=(key,n,row)=>{const input=sanityField(key,row);input.value=n;input.dispatchEvent(new Event('input',{bubbles:true}));};
+  const sanityRows=()=>sanityDialogElement.querySelectorAll('fieldset');
+  const sanityOutputText=()=>sanityDialogElement.querySelector('#sanityOutput').textContent;
+  const beforeSanity=JSON.stringify(state.profile),sanityVersion=profileEditVersion,readingScope=profileSession.tag;
+  click('#dailyDialog [data-sanity-open]');
+  if(!daily.open || !sanityDialogElement.open || sanityField('balance').value || sanityField('capacity').value ||
+     document.activeElement!==sanityField('balance')) throw Error('Sanity used historical reading or lost focus');
+  click('#sanityCompute');
+  if(!sanityDialogElement.querySelector('#sanityStatus').textContent.includes('当前理智') || sanityOutputText()) throw Error('Missing balance counted as zero');
+  enterSanity('balance','14');enterSanity('capacity','15');enterSanity('reserve','2');
+  click('#sanityCompute');
+  if(!sanityOutputText().includes('1 秒 至 6 分') || !sanityOutputText().includes('手填快照')) throw Error('Missing unknown tick bounds');
+  await inspect('sanity recovery');
+  for(const [i,minutes] of ['5','11'].entries()) {
+    click('#sanityAdd');const row=sanityRows()[i];
+    enterSanity('minutes',minutes,row);enterSanity('cost','6',row);enterSanity('goal','3',row);enterSanity('series','2',row);
+  }
+  if(sanityOutputText()) throw Error('Stale recovery result after adding slots');
+  click('#sanityCompute');
+  for(const text of ['共可安排 2 场','支出 12','自然恢复 1 至 2','结束余 3 至 4','预计段前 14 至 15','暂停恢复 0 秒 至 4 分 59 秒','额外消耗 1 点','不足一整轮','预算 0 场','还差 11 理智','预计攒够时间']) {
+    if(!sanityOutputText().includes(text)) throw Error('Missing sanity result '+text+': '+sanityOutputText());
+  }
+  await inspect('sanity slots');
+  const sanityBodyElement=document.querySelector('#sanityBody');
+  sanityBodyElement.scrollTop=sanityBodyElement.scrollHeight;await frame();
+  if(Math.abs(sanityBodyElement.scrollHeight-sanityBodyElement.clientHeight-sanityBodyElement.scrollTop)>2) issues.push('Sanity end unreachable');
+  enterSanity('minutes','4',sanityRows()[1]);click('#sanityCompute');
+  if(sanityOutputText() || !document.querySelector('#sanityStatus').textContent.includes('从小到大')) throw Error('Unordered sanity slots accepted');
+  click('[data-sanity-remove]');
+  if(sanityRows().length!==1 || sanityRows()[0].querySelector('legend').textContent!=='第 1 段' || sanityField('minutes',sanityRows()[0]).value!=='4') throw Error('Wrong slot removed');
+  click('#sanityClose');
+  if(sanityDialogElement.open || sanityDialogElement.textContent || !daily.open || !document.activeElement.matches('#dailyDialog [data-sanity-open]')) throw Error('Sanity did not clear or return to opener');
+  if(profileEditVersion!==sanityVersion || JSON.stringify(state.profile)!==beforeSanity || profileSession.tag!==readingScope || !start.disabled) throw Error('Sanity changed execution state');
   dailyBody.scrollTop = dailyBody.scrollHeight;
   await frame();
   if(Math.abs(dailyBody.scrollHeight-dailyBody.clientHeight-dailyBody.scrollTop)>2) issues.push('Daily end unreachable');
@@ -846,6 +881,20 @@ async function exercise() {
     if (i===2 && !document.querySelector('.toolsContent').textContent.includes('+4')) throw Error('Missing saved depot diff');
     if (i===6) {
       await until(()=>document.querySelector('.recruitHistory summary'));
+      click('#toolsViewRoot [data-sanity-open]');
+      if(sanityField('balance').value || sanityRows().length || sanityOutputText()) throw Error('Reused unrelated sanity input');
+      enterSanity('balance','153');enterSanity('capacity','150');click('#sanityCompute');
+      if (!sanityOutputText().includes('至少消耗 4 点')) throw Error('Overfill clipped');
+      await inspect('sanity overfill');
+      for(let item=0;item<12;item++) {
+        click('#sanityAdd');const row=sanityRows()[item];
+        enterSanity('minutes',String(item*720),row);enterSanity('cost','9999',row);enterSanity('goal','9999',row);enterSanity('series','10',row);
+      }
+      click('#sanityCompute');
+      if(!document.querySelector('#sanityAdd').disabled || !sanityOutputText().includes('第 12 段') || !sanityOutputText().includes('只等待恢复不够')) throw Error('Missing bounded sanity result');
+      await inspect('sanity twelve slots');
+      sanityDialogElement.dispatchEvent(new Event('cancel',{cancelable:true}));
+      if(sanityDialogElement.open || sanityDialogElement.textContent) throw Error('Sanity scratch survived cancel');
       const filter = (selector, value) => {
         const input=document.querySelector(selector); input.value=value;
         input.dispatchEvent(new Event('change',{bubbles:true}));

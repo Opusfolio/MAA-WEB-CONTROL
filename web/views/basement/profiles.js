@@ -64,6 +64,7 @@ async function profileRequest(session, path, options) {
 }
 
 function showProfileConflict() {
+  if (typeof closeSanityPlanner === "function") closeSanityPlanner();
   if (typeof dismissInfrastSchedule === "function") dismissInfrastSchedule();
   const dialog = $("profileConflictDialog");
   $("profileConflictButton").hidden = false;
@@ -333,6 +334,7 @@ function scheduleSave() {
 }
 
 function bumpProfileEditVersion() {
+  if (typeof closeSanityPlanner === "function") closeSanityPlanner();
   if (typeof dismissInfrastSchedule === "function") dismissInfrastSchedule();
   if (typeof clearReportPreview === "function") clearReportPreview();
   if (typeof closeDaily === "function") closeDaily();
