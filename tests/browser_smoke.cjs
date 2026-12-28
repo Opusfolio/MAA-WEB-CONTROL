@@ -324,12 +324,19 @@ function mockApi(url, request) {
         process:[{facility:'Reception',errors:5,recovered:5}],truncated:false}};
     const fight = {order:3,kind:'Fight',attempt:1,status:'completed',reason:'',started_at:stamp,ended_at:'2026-12-24T00:15:25Z',
       fight:{first:15,last:3,from:10,to:2,short:3,exhausted:true}};
+    const wake = {order:1,kind:'StartUp',attempt:1,status:'completed',reason:'',started_at:'2026-12-24T00:00:00Z',ended_at:'2026-12-24T00:01:10Z'};
+    const interrupted = {order:5,kind:'Mall',attempt:1,status:'unconfirmed',reason:'login_expired',started_at:fight.ended_at,ended_at:'2026-12-24T00:15:31Z'};
+    const login = {...wake,attempt:2,started_at:interrupted.ended_at,ended_at:'2026-12-24T00:15:50Z'};
+    const prefix = [wake,{order:2,kind:'Recruit',attempt:1,status:'completed',started_at:wake.ended_at,ended_at:base.started_at},
+      {...base,order:3},{...fight,order:4}];
+    const recovered = [...prefix,{...interrupted,status:'recovered'},login,
+      {...interrupted,attempt:2,reason:'',status:'completed',started_at:login.ended_at,ended_at:'2026-12-24T00:16:10Z'}];
     if (query==='execution/latest') {
       const live = ++monitorReads%2===1;
       return {identity:'simulation',as_of:live?'2026-12-24T00:16:00Z':'2026-12-24T00:16:10Z',
         run:{id:run_id,day:'2026-12-24',status:live?'running':'completed',started_at:'2026-12-24T00:00:00Z',simulated:false,
           ended_at:live?null:'2026-12-24T00:16:10Z',source:'scheduled',schedule:{slot:6,time:'22:05',once:false,mode:'follow',force:false},
-          steps:[{order:1,kind:'Recruit',attempt:1,status:'completed',started_at:'2026-12-24T00:01:10Z',ended_at:base.started_at},base,fight]},
+          steps:live?[...prefix,interrupted,login,{...recovered.at(-1),status:'running',ended_at:null}]:recovered},
         receipts:{run_id,omitted:0,recruit:{detected:1,preserved:1,result:1,special:0,confirm:0,truncated:false,refreshed:0,error:0},
           fights:[{stage:'1-7',stars:3,rounds:1,battles:2,sanity:12,sanity_known:true,medicine:0,expiring_medicine:0,stone:0,
             drops:[{name:'固源岩',quantity:3},{name:'基础作战记录',quantity:2},{name:'龙门币',quantity:144}]}]}};
@@ -340,7 +347,12 @@ function mockApi(url, request) {
       runs:[{id:run_id,day:'2026-12-24',started_at:'2026-12-24T00:00:00Z',ended_at:stamp,simulated:false,source:'scheduled',
         schedule:{slot:2,time:'08:00',once:false,mode:'snapshot',force:false},status:'review',reason:'disconnected',
         steps:[{order:1,kind:'Fight',attempt:1,status:'unconfirmed',reason:'missing_receipt',started_at:stamp,ended_at:null},base],
-        post_action:'none',omitted:0,secret:'never export'}],
+         post_action:'none',omitted:0,secret:'never export'},
+        {id:'e'.repeat(32),day:'2026-12-24',started_at:wake.started_at,ended_at:recovered.at(-1).ended_at,simulated:false,source:'scheduled',
+         schedule:{slot:6,time:'22:05',once:false,mode:'follow',force:false},status:'completed',reason:'',steps:recovered,post_action:'none',omitted:0},
+        {id:'d'.repeat(32),day:'2026-12-23',started_at:wake.started_at,ended_at:login.ended_at,simulated:false,source:'scheduled',
+         schedule:{slot:5,time:'18:05',once:false,mode:'follow',force:false},status:'failed',reason:'task_error',post_action:'none',omitted:0,
+         steps:[...prefix,interrupted,{...login,status:'failed',reason:'task_error'}]}],
       reports:[{id:'s',run_id,day:'2026-12-24',stage:'1-7',battles:2,rounds:2,sanity:6,sanity_known:false,
         medicine:1,expiring_medicine:0,stone:0,drops:{30011:{quantity:2,name:'源岩'}}}],routine_receipts:[
       {kind:'Mall',run_id,day:'2026-12-24',steps:['visit_friends','credit_fight','mall','shopping','only_buy_discount'],
@@ -478,6 +490,7 @@ async function exercise() {
   click('#runMonitorButton');
   await until(()=>monitor.querySelector('.monitorEvidence'));
   for(const label of ['定时 #6','已用 16 分 0 秒','派发班次 #6','保留标签 1','未见确认信号','9 分 40 秒','10 → 2 倍',
+      '等待确认','第 5 步 · 信用收支 · 登录失效','重登：已完成（耗时 19 秒）','重试：执行中（已用 10 秒）',
       '计划换人 2 间，其中已进房 1 间、见确认信号 1 间','宿舍 01（自动补位）','干员列表滑动回执 4 次',
       '3 次单倍尝试未开战','1 批 · 2 场','理智 12','源石 0','固源岩 × 3','龙门币 × 144']) {
     if(!monitor.textContent.includes(label)) throw Error('Missing run evidence: '+label);
@@ -486,6 +499,8 @@ async function exercise() {
   await inspect('monitor live');
   click('#runMonitorRefresh');
   await until(()=>monitor.querySelector('#runMonitorStatus').textContent.includes('最近一轮'));
+  if(!monitor.querySelector('[data-login-state="recovered"]')?.textContent.includes('重试：已完成（耗时 20 秒）') ||
+     monitor.querySelector('[data-login-state="pending"]')) throw Error('Monitor lost confirmed retry');
   if(!monitor.querySelector('details[open] .infrastReview') || !monitor.textContent.includes('16 分 10 秒')) throw Error('Monitor lost expanded room or terminal state');
   click('#runMonitorNext');
   await until(()=>!monitor.querySelector('#runMonitorNext').disabled);
@@ -772,9 +787,18 @@ async function exercise() {
       if(linked.textContent.includes('other-run') || linked.querySelector('[data-routine="Award"]')) throw Error('Unrelated receipt rendered');
       await inspect('scheduled run receipts');
       click('[data-run-action="receipts"]');
+      if(!panel().querySelector('.runTrends').textContent.includes('定时登录失效 2 轮 · 受阻项已恢复 1 · 等待确认 0 · 需核对 1')) throw Error('Wrong login totals');
+      for (const [mode,label] of [['check','重登：失败'],['recovered','重试：已完成']]) {
+        filter('[data-run-filter="login"]',mode);
+        if(panel().querySelectorAll('[data-run-id]').length!==1) throw Error('Wrong login filter: '+mode);
+        click('[data-run-id] > summary');
+        if(!panel().querySelector(`[data-login-state="${mode}"]`)?.textContent.includes(label)) throw Error('Missing login receipt: '+mode);
+        await inspect('login history '+mode);
+      }
       filter('[data-run-filter="source"]','tool');
       if(panel().querySelector('[data-run-id]') || !panel().querySelector('[data-run-action="csv"]').disabled) throw Error('History scope');
       click('[data-run-action="reset"]');
+      if(panel().querySelector('[data-run-filter="login"]').value || panel().querySelectorAll('[data-run-id]').length!==3) throw Error('Stale login filter');
       filter('[data-run-filter="status"]','review');
       for(const [period,label] of [['week','2026-12-21'],['month','2026-12']]) {
         filter('[data-fight-filter="period"]',period);

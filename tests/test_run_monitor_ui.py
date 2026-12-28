@@ -15,7 +15,7 @@ const timers = new Map(); let tick=0;
 const ctx = vm.createContext({assert:require('node:assert/strict'),document,window:{},AbortController,URLSearchParams,
   setTimeout(fn,delay){timers.set(++tick,{fn,delay});return tick},clearTimeout(id){timers.delete(id)},timers});
 for(const name of ['core/storage','core/state','tasks/index','views/tools/index','views/tools/fightStats',
-    'views/tools/infrastReview','views/tools/runHistory','views/tools/records','views/basement/runMonitor']){
+    'views/tools/infrastReview','views/tools/runRecovery','views/tools/runHistory','views/tools/records','views/basement/runMonitor']){
   vm.runInContext(fs.readFileSync('web/'+name+'.js','utf8'), ctx, {filename:name});
 }
 vm.runInContext(fs.readFileSync(0,'utf8'),ctx).then(()=>console.log('done')).catch(e=>{console.error(e); process.exitCode=1});
@@ -48,6 +48,33 @@ class RunMonitorTest(unittest.TestCase):
                                 input=BODY + code + '\n})();', capture_output=True, encoding='utf-8', timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), 'done')
+
+    def test_relogin_retry_and_confirm_are_distinct_monitor_snapshots(self):
+        self.js(r"""
+        const stamp=seconds=>'2026-12-27T15:0'+Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0')+'Z';
+        const wake={order:1,attempt:1,kind:'StartUp',status:'completed',started_at:at,ended_at:stamp(5)};
+        const base={...step,order:2,status:'unconfirmed',reason:'login_expired',started_at:stamp(5),ended_at:stamp(10)};
+        const login={...wake,attempt:2,status:'running',started_at:stamp(12),ended_at:null};
+        const retry={...step,order:2,attempt:2,started_at:stamp(45)};
+        const show=async(steps,final=false)=>{
+          const read=refreshRunMonitor();const call=calls.at(-1);assert.ok(!call.options.method && !call.options.body);
+          call.resolve({...payload,run:{...run,status:final?'completed':'running',ended_at:final?as_of:null,steps}});
+          await read;return content.innerHTML;
+        };
+        const first=await show([wake,base,login]);
+        assert.match(first,/等待确认/);assert.match(first,/重登：执行中（已用 1 分 51 秒）/);
+        assert.doesNotMatch(first,/受阻项已恢复|重试已成功/);
+        const completed={...login,status:'completed',ended_at:stamp(44)};
+        const next=await show([wake,base,completed,retry]);
+        assert.match(next,/重登：已完成（耗时 32 秒）.*重试：执行中（已用 1 分 18 秒）/);
+        assert.doesNotMatch(next,/受阻项已恢复/);
+        const done={...retry,status:'completed',ended_at:stamp(120)};
+        assert.match(await show([wake,base,completed,done]),/尚未确认恢复/);
+        const final=await show([wake,{...base,status:'recovered'},completed,done],true);
+        assert.match(final,/受阻项已恢复/);assert.match(final,/重试：已完成（耗时 1 分 15 秒）/);
+        assert.doesNotMatch(final,/等待确认|再次登录失效/);assert.equal(calls.length,4);assert.equal(timers.size,0);
+        disconnectRunMonitor();assert.equal(content.innerHTML,'');
+        """)
 
     def test_running_timer_uses_server_clock_and_only_one_request_then_stops(self):
         self.js(r"""

@@ -8,8 +8,8 @@ import unittest
 
 BOOT = r"""
 const fs = require('node:fs'), vm = require('node:vm');
-const ctx = vm.createContext({assert:require('node:assert/strict'), TASK_NAMES:{Infrast:'基建换班',Fight:'作战'}});
-for (const file of ['fightStats', 'runHistory', 'runTrends']) {
+const ctx = vm.createContext({assert:require('node:assert/strict'), TASK_NAMES:{StartUp:'开始唤醒',Infrast:'基建换班',Fight:'作战'}});
+for (const file of ['fightStats', 'runRecovery', 'runHistory', 'runTrends']) {
   vm.runInContext(fs.readFileSync(`web/views/tools/${file}.js`, 'utf8'), ctx, {filename:file});
 }
 vm.runInContext(fs.readFileSync(0,'utf8'), ctx);
@@ -71,6 +71,25 @@ assert.doesNotMatch(html,/<img>|aaaaaaaa/);
 assert.match(html,/仅统计当前筛选下保留的历史/);
 assert.equal(render(), '');
 assert.doesNotMatch(render({simulated:true}, {simulated:null}, {day:'<img>'}),/<table|<img>|%/);
+""")
+
+    def test_expiry_is_counted_per_run_not_per_attempt_or_success_denominator(self):
+        self.check_js(r"""
+const wake = {...step,kind:'StartUp'}, base = {...step,order:2}, interrupted = {...base,status:'unconfirmed',reason:'login_expired'};
+const login = {...wake,attempt:2}, retry = {...base,attempt:2};
+const schedule = {slot:5,time:'18:05',mode:'snapshot',once:false,force:false};
+const scheduled = {source:'scheduled',schedule,steps:[wake,interrupted]};
+const done = {...scheduled,id:'f'.repeat(32),steps:[wake,{...interrupted,status:'recovered'},login,retry]};
+const again = {...scheduled,status:'failed',steps:[wake,interrupted,login,{...interrupted,attempt:2}]};
+const rows=[done,done,again,{...scheduled,status:'review'}, {...scheduled,status:'running'},
+  {...scheduled,day:'2024-02-23',status:'failed'},{...scheduled,simulated:true},{...scheduled,source:'single',status:'stopped'},{}];
+const html = render(...rows);
+assert.match(html,/定时登录失效 4 轮 · 受阻项已恢复 1 · 等待确认 1 · 需核对 2/);
+assert.deepEqual(cells(html,'sum').slice(0,2),['50%:2/4','2']);
+runFilter.login='recovered'; const selected = render(...rows);
+assert.match(selected,/定时登录失效 1 轮 · 受阻项已恢复 1/);
+assert.deepEqual(cells(selected,'sum'),['100%:1/1','0','10:1 轮','4:1 步']);
+runFilter.login='';assert.doesNotMatch(render({}, {source:'scheduled',schedule,steps:[wake,login]}),/定时登录失效/);
 """)
 
     def test_weighted_means_and_slowest_completed_base_step(self):

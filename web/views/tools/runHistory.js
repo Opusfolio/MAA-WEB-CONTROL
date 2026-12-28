@@ -22,11 +22,12 @@ const runKinds = {
   ...TASK_NAMES, Copilot: "自动战斗", SSSCopilot: "保全派驻", ParadoxCopilot: "悖论模拟",
   Depot: "仓库识别", OperBox: "干员识别", StrongholdProtocol: "卫戍协议", unknown: "未知任务"
 };
-const runFilters = { source: runSources, status: { ...runStatuses, simulated: "模拟" }, kind: runKinds };
+const runFilters = { source: runSources, status: { ...runStatuses, simulated: "模拟" }, kind: runKinds,
+  login: { any: "有登录失效", ...loginStates } };
 const runPageSize = 10;
 let runFilter, runPage;
 function resetRunHistory() {
-  runFilter = { from: "", to: "", source: "", status: "", kind: "" };
+  runFilter = { from: "", to: "", source: "", status: "", kind: "", login: "" };
   runPage = 1;
 }
 resetRunHistory();
@@ -89,14 +90,15 @@ function projectRun(row) {
   const reason = runReason(row.reason);
   const simulated = typeof row.simulated === "boolean" ? row.simulated : null;
   const steps = [];
-  let omitted = fightCount(row.omitted) ? row.omitted : 0;
+  let omitted = row.omitted === undefined ? 0 : fightCount(row.omitted) ? row.omitted : null;
   for (const step of Array.isArray(row.steps) ? row.steps : []) {
-    if (!fightCount(step?.order) || !step.order || !fightCount(step.attempt) || !step.attempt) {
-      omitted++;
+    if (!fightCount(step?.order) || !step.order || !fightCount(step.attempt) || !step.attempt ||
+        Object.hasOwn(step, "target") && (step.kind !== "Fight" || !fightCount(step.target) || !step.target)) {
+      if (omitted !== null) omitted++;
       continue;
     }
     const why = runReason(step.reason), started = runTime(step.started_at), ended = runTime(step.ended_at);
-    const target = step.kind === "Fight" && fightCount(step.target) && step.target > 0 ? {target:step.target} : {};
+    const target = step.target ? {target:step.target} : {};
     const observed = simulated === false && started && ["running", "completed", "failed", "stopped", "unconfirmed", "recovered"].includes(step.status);
     const infrast = observed && step.kind === "Infrast" && typeof projectInfrast === "function" && projectInfrast(step.infrast);
     const fight = observed && step.kind === "Fight" && projectFightReadings(step.fight);
@@ -105,35 +107,36 @@ function projectRun(row) {
       status: runOutcome(runEnum(step.status, runStepStatuses, "unconfirmed"), why || !started || !ended, simulated),
       reason: why, started_at: started, ended_at: ended });
   }
-  const recovered = steps.filter(s => s.status === "recovered");
-  for (const s of recovered) {
-    const i = steps.indexOf(s), wake = steps[i + 1], retry = steps[i + 2];
-    if (recovered.length !== 1 || row.source !== "scheduled" || !runSchedule(row.schedule) || simulated !== false || !s.started_at || !s.ended_at ||
-        s.attempt !== 1 || s.target || retry?.target ||
-        s.reason !== "login_expired" || !["Recruit", "Infrast", "Fight", "Mall", "Award"].includes(s.kind) ||
-        wake?.kind !== "StartUp" || wake.status !== "completed" || !steps.slice(0, i).some(prior => prior.kind === "StartUp" &&
-          prior.order === wake.order && prior.attempt + 1 === wake.attempt && prior.status === "completed") || retry?.status !== "completed" ||
-        retry.kind !== s.kind || retry.order !== s.order || retry.attempt !== s.attempt + 1) s.status = "unconfirmed";
-  }
-  let status = runOutcome(runEnum(row.status, runStatuses, "unconfirmed"), reason, simulated);
-  if (status === "completed" && (omitted || !runTime(row.ended_at) || !runTime(row.started_at) || !steps.some(s => s.status === "completed")
-      || steps.some(s => !["completed", "skipped", "recovered"].includes(s.status)))) status = "unconfirmed";
-  return { id: row.id, day: row.day, started_at: runTime(row.started_at), ended_at: runTime(row.ended_at),
+  const status = runOutcome(runEnum(row.status, runStatuses, "unconfirmed"), reason, simulated);
+  const run = { id: row.id, day: row.day, started_at: runTime(row.started_at), ended_at: runTime(row.ended_at),
     source: runEnum(row.source, runSources), schedule: runSchedule(row.schedule), status, simulated, reason,
     post_action: runEnum(row.post_action, runPostActions), steps, omitted, linked: null };
+  if (steps.some(s => s.status === "recovered")) {
+    const login = runLoginEvidence(run);
+    for (const s of steps) {
+      if (s.status === "recovered" && !(login?.confirmed && login.first === s)) s.status = "unconfirmed";
+    }
+  }
+  if (status === "completed" && (omitted !== 0 || !run.ended_at || !run.started_at || !steps.some(s => s.status === "completed")
+      || steps.some(s => !["completed", "skipped", "recovered"].includes(s.status)))) run.status = "unconfirmed";
+  return run;
 }
 function runResult(run) {
   return run.simulated ? "simulated" : run.status;
 }
 function filteredRuns(data) {
   if (data?.history_available !== true || !Array.isArray(data.runs)) return [];
-  const { from, to, source, status, kind } = runFilter;
+  const { from, to, source, status, kind, login } = runFilter;
   const runs = new Map();
   for (const row of data.runs) {
     if (typeof row?.id !== "string" || !/^[a-f0-9]{32}$/.test(row.id) || runs.has(row.id) || !validFightDay(row.day)) continue;
     if ((from && row.day < from) || (to && row.day > to) || (source && source !== row.source)) continue;
     const run = projectRun(row);
     if ((status && status !== runResult(run)) || (kind && !run.steps.some(s => s.kind === kind))) continue;
+    if (login) {
+      const evidence = runLoginEvidence(run);
+      if (!evidence || login !== "any" && login !== evidence.state) continue;
+    }
     runs.set(run.id, run);
   }
   const reports = new Map();
@@ -176,7 +179,10 @@ function renderRunRow(run) {
     <p>${runInterval(step)}</p>${step.fight ? `<p>${fightReadingsText(step.fight)}</p>` : ""}
     ${step.infrast ? renderInfrastReview(step.infrast) : ""}</details>`).join("");
   const warning = run.linked?.uncertain_rounds ? " · 结算待核" : "";
-  return `<details data-run-id="${run.id}"><summary>游戏日 ${run.day} · ${run.started_at ? run.started_at.slice(11, 19) + " UTC" : "时间未知"} · ${runSources[run.source] || "未知来源"} · <strong>${run.simulated ? "模拟 · " : ""}${runStatuses[run.status]}</strong>${why(run)}${warning}</summary>
+  const login = runLoginEvidence(run);
+  const badge = login ? ` · 登录失效：${loginStates[login.state]}` : "";
+  return `<details data-run-id="${run.id}"><summary>游戏日 ${run.day} · ${run.started_at ? run.started_at.slice(11, 19) + " UTC" : "时间未知"} · ${runSources[run.source] || "未知来源"} · <strong>${run.simulated ? "模拟 · " : ""}${runStatuses[run.status]}</strong>${why(run)}${warning}${badge}</summary>
+    ${renderRunLogin(login)}
     <p>${runInterval(run)} · 轮次 ${run.id}</p>${schedule ? `<p>${schedule}</p>` : ""}
     <p>结束动作：${runPostActions[run.post_action] || "未知"}</p><p>关联作战${warning ? "（仅为回执小计）" : ""}：${costs}</p>
     ${steps || "<p>未记录步骤明细。</p>"}${run.omitted ? `<p>另有 ${run.omitted} 条步骤未列出。</p>` : ""}
@@ -209,7 +215,7 @@ function renderRunHistory(data) {
     <p class="formNote">按开始游戏日筛选，含起止两日。任务筛选仅匹配已列步骤，导出包含符合条件的所有轮次及已记录的房间、战前读数摘要。步骤完成不等于所有游戏内目标达成。读数之差不是消耗；关联作战仅统计已关联的回执。</p>
     <div class="runFilters"><label>开始日<input type="date" data-run-filter="from" value="${runFilter.from}"></label>
       <label>结束日<input type="date" data-run-filter="to" value="${runFilter.to}"></label>
-      ${select("source", "来源")}${select("status", "结果")}${select("kind", "任务种类")}
+      ${select("source", "来源")}${select("status", "结果")}${select("kind", "任务种类")}${select("login", "定时登录恢复")}
       <button type="button" data-run-action="reset">重置筛选</button></div>
     <div data-run-results>${runResults(filteredRuns(data))}</div>`}</section>`;
 }

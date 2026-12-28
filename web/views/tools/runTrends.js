@@ -54,9 +54,11 @@ function renderRunTrends(runs) {
       <thead><tr><th scope="col">日期</th><th scope="col">成功率</th><th scope="col">异常</th><th scope="col">整轮<small>平均秒数</small></th><th scope="col">基建<small>平均秒数</small></th></tr></thead>
       <tbody>${rows}</tbody><tfoot><tr><th scope="row">七日</th>${cells(sum)}</tr></tfoot>
     </table>
+    ${loginTrend(real.filter(run => days.has(run.day)))}
     <p>${longest ? `基建单步最长 ${secondsText(longest.value)} 秒 · ${longest.day}（共 ${sum.steps} 步）` : "暂无可计时的已完成基建步骤。"}</p>
     <details><summary>成功率与耗时口径</summary>
       <p>成功率 = 已完成轮数 /（已完成 + 异常）。部分完成、失败、已停止、已中断各计一次异常。模拟、跳过、执行中、待复核和未确认等不计入。</p>
+      <p>登录失效另按轮计，包括执行中和待复核的定时轮次。同轮再次失效只计一轮需核对。受阻项恢复不等于整轮成功。</p>
       <p>整轮取上述轮次，基建只取其中已列出且已完成的换班步骤，分别按有效样本求平均。起止时间缺失或倒序不计时。</p>
     </details></section>`;
 }

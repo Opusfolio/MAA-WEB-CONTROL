@@ -42,6 +42,21 @@
 .runHistory summary:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 .runHistory details p { color: var(--text-secondary); margin: 0 0 8px; }
 .runHistory .runStep { border-top: 1px solid var(--card-line); padding-inline-start: 8px; }
+.runLogin {
+  --login-color: var(--info-fg);
+  margin-block: 8px;
+  padding: 8px 12px;
+  border-inline-start: 4px solid var(--login-color);
+  background: var(--panel-2);
+  border-radius: var(--radius);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.runLogin[data-login-state="recovered"] { --login-color: var(--success-fg); }
+.runLogin[data-login-state="check"] { --login-color: var(--warning-fg); }
+.runLogin strong { color: var(--login-color); }
+.runLogin div { display: flex; flex-wrap: wrap; column-gap: 14px; }
+.runLogin small { display: block; color: var(--text-secondary); }
 @media (max-width: 640px) {
   .runHistory :is(button, input, select, summary) { min-height: 44px; }
   .runFilters label { flex-basis: 100%; }

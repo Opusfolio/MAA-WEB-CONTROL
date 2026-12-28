@@ -54,6 +54,7 @@ function monitorContent(run, asOf, linked, rawSteps = []) {
   return `<div class="monitorHeading"><strong>${label}${why(run)}</strong><span>${runDuration(run, asOf)}</span>
     <span>游戏日 ${run.day} · ${runSources[run.source] || "未知来源"}${schedule}</span></div>
     <small>轮次 ${run.id.slice(0, 8)} · ${run.started_at ? `开始 ${run.started_at.slice(11, 19)} UTC` : "未记录开始时间"}</small>
+    ${renderRunLogin(runLoginEvidence(run), run.status === "running" ? asOf : null)}
     ${steps || "<p>暂无任务步骤。</p>"}${run.omitted ? `<p>另有 ${run.omitted} 步未列出。</p>` : ""}
     ${evidence || `<p>${!real ? "不展示真实消耗或公招回执。" : receipts ? "暂无已关联的作战或公招回执。" : "执行账本不可用，不能据此判断消耗。"}</p>`}
     <small>任务完成仅表示链路返回成功，不代表所有游戏内目标均已达成。</small>`;

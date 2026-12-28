@@ -14,7 +14,7 @@ const fs = require('node:fs'), vm = require('node:vm');
 const ctx = vm.createContext({assert:require('node:assert/strict'), window:{},
   document:{getElementById:()=>null}, emit:text=>process.stdout.write(text)});
 for (const file of ['core/storage','core/state','tasks/index','views/tools/index',
-                    'views/tools/fightStats','views/tools/infrastReview','views/tools/runTrends',
+                    'views/tools/fightStats','views/tools/infrastReview','views/tools/runRecovery','views/tools/runTrends',
                     'views/tools/runHistory','views/tools/records']) {
   vm.runInContext(fs.readFileSync('web/'+file+'.js','utf8'), ctx, {filename:file});
 }
@@ -115,6 +115,95 @@ for(const steps of [[wake,interrupted,retry], [wake,interrupted,login,{...retry,
 }
 assert.equal(projectRun({...sample,source:'queue'}).status,'unconfirmed');
 assert.equal(projectRun({...sample,schedule:null}).status,'unconfirmed');
+""")
+
+    def test_same_shift_recovery_is_independent_of_run_outcome_and_costs(self):
+        self.check_js(r"""
+const wake = {...step,kind:'StartUp'}, recruit = {...step,kind:'Recruit',order:2};
+const base = {...step,order:3,kind:'Infrast'}, interrupted = {...base,status:'recovered',reason:'login_expired'};
+const login = {...wake,attempt:2,started_at:'2026-01-03T02:01:15Z'}, retry = {...base,attempt:2};
+const fight = {...step,order:4};
+sample.schedule = {...sample.schedule,slot:5,time:'18:05'};
+sample.steps = [wake,recruit,interrupted,login,retry,fight];
+const after = {...sample,id:'b'.repeat(32),status:'failed',reason:'dispatch',steps:[
+  ...sample.steps.slice(0,-1),{...fight,status:'unconfirmed',reason:'login_expired'}]};
+const partial = {...sample,id:'c'.repeat(32),status:'partial',reason:'task_error',steps:[
+  {...wake,status:'failed',reason:'task_error'},{...wake,attempt:2},recruit,interrupted,{...login,attempt:3},retry]};
+snapshot.runs = [sample,after,partial];
+snapshot.reports = [{run_id:sample.id,id:'secret',battles:3,rounds:1,sanity:18,sanity_known:true}];
+const before = JSON.stringify(snapshot);
+assert.match(renderRunHistory(snapshot),/定时登录恢复<select data-run-filter="login"/);
+assert.equal(change('login','constructor'),false);
+assert.ok(change('login','recovered'));
+const selected = exported();
+assert.deepEqual(selected.map(r=>r.status),['completed','partial']);
+assert.equal(selected[0].linked.battles,3); assert.equal(selected[0].linked.sanity,18);
+assert.equal(selected[0].steps.filter(s=>s.kind==='Recruit').length,1);
+for(const text of ['受阻项已恢复','第 3 步 · 基建换班 · 登录失效','重登：已完成（耗时 45 秒）','重试：已完成','18:05'])
+  assert.ok(results.innerHTML.includes(text),text);
+assert.ok(change('login','check'));
+assert.deepEqual(exported().map(r=>r.id),[after.id]);
+assert.match(results.innerHTML,/前一项重试成功，但第 4 步 · 理智作战再次登录失效/);
+assert.doesNotMatch(results.innerHTML,/data-login-state="recovered"|secret/);
+assert.ok(change('status','completed'));assert.match(results.innerHTML,/没有有效执行记录/);
+click('reset'); assert.equal(runFilter.login,''); assert.equal(exported().length,3);
+assert.equal(JSON.stringify(snapshot),before);
+""")
+
+    def test_failed_retry_missing_commit_and_repeated_expiry_are_not_recovery(self):
+        self.check_js(r"""
+const wake = {...step,kind:'StartUp'}, original = {...step,order:2,kind:'Recruit',status:'failed',reason:'login_expired'};
+const login = {...wake,attempt:2}, retry = {...step,order:2,kind:'Recruit',attempt:2};
+const screen = (...rest) => renderRunRow(projectRun({...sample,status:'review',steps:[wake,original,...rest]}));
+assert.match(screen(),/未见重登回执/);
+assert.match(screen({...login,status:'failed',reason:'task_error'}),/重登：失败.*未见重试回执/);
+assert.match(screen(login),/重登：已完成.*未见重试回执/);
+assert.match(screen(login,{...retry,status:'failed',reason:'task_error'}),/重试：失败/);
+assert.match(screen(login,{...retry,status:'failed',reason:'login_expired'}),/自动公招再次登录失效/);
+assert.match(screen(login,retry),/有重试完成回执，尚未确认恢复/);
+assert.doesNotMatch(screen(login,retry),/受阻项已恢复|重试已成功/);
+assert.match(screen({...login,ended_at:'2025-01-01T00:00:00Z'}),/重登：已完成<\/span>/);
+assert.doesNotMatch(screen({...login,order:9},retry),/重登：已完成/);
+assert.doesNotMatch(screen(login,{...retry,order:9}),/重试：已完成/);
+""")
+
+    def test_old_or_ambiguous_records_do_not_invent_login_evidence(self):
+        self.check_js(r"""
+const wake = {...step,kind:'StartUp'}, original = {...step,order:2,status:'recovered',reason:'login_expired'};
+const login = {...wake,attempt:2}, retry = {...step,order:2,attempt:2};
+const steps = [wake,original,login,retry];
+for(const patch of [{steps:[wake,login]},{steps:[{...step,status:'failed',reason:'disconnected'}]},
+    {steps:[{...step,reason:'login_expired <img>'}]},{steps,source:'manual'},{steps,simulated:true},
+    {steps,simulated:null},{steps,schedule:{...sample.schedule,time:'99:99'}},{login:{state:'recovered'}}]) {
+  const row = projectRun({...sample,...patch}); assert.equal(runLoginEvidence(row),null);
+  assert.doesNotMatch(renderRunRow(row),/data-login-state|重试已成功|<img/);
+}
+for(const patch of [{steps,omitted:1},{steps,omitted:'0'},{steps:[wake,original,null,login,retry]},
+    {steps:[...steps,retry]},{steps:[...steps,login]},
+    {steps:[wake,original,login,{...retry,target:'=secret'}]},
+    {steps:[wake,original,login,{...retry,started_at:null}]},
+    {steps:[wake,{...wake,status:'failed',attempt:2},original,login,retry]},
+    {steps:[wake,{...original,target:2},login,{...retry,target:2}]}]) {
+  const row = projectRun({...sample,...patch}); assert.equal(row.status,'unconfirmed');
+  assert.equal(runLoginEvidence(row).state,'check');
+  assert.doesNotMatch(renderRunRow(row),/重试已成功|受阻项已恢复|secret/);
+  if(row.omitted!==0) assert.match(renderRunRow(row),/步骤记录不完整/);
+}
+""")
+
+    def test_login_filter_export_spans_pages_and_resets_with_scope(self):
+        self.check_js(r"""
+const expired = {...step,status:'unconfirmed',reason:'login_expired'};
+const rows = Array.from({length:14},(_,i)=>({...sample,id:i.toString(16).padStart(32,'0'),
+  status:i<12?'failed':'running',steps:[expired]}));
+snapshot.runs = [...rows,rows[0],sample,{...sample,id:'f'.repeat(32),simulated:true,steps:[expired]}];
+change('login','any');assert.equal(exported().length,14);click('next');
+assert.match(results.innerHTML,/第 2 \/ 2 页/);change('login','check');assert.equal(runPage,1);
+click('csv');const csv=downloads.pop().text;assert.equal(csv.split('\r\n').length,13);
+assert.doesNotMatch(csv,/secret/);assert.match(csv,/login_expired/);
+change('login','pending');assert.equal(exported().length,2);
+change('source','manual');assert.match(results.innerHTML,/没有有效执行记录/);
+resetRunHistory();assert.equal(exported().length,16);
 """)
 
     def test_filter_inclusive_game_day_paging_and_scope_reset(self):
