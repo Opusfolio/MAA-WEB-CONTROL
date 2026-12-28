@@ -15,7 +15,7 @@ const ctx = vm.createContext({assert:require('node:assert/strict'), window:{},
   document:{getElementById:()=>null}, emit:text=>process.stdout.write(text)});
 for (const file of ['core/storage','core/state','tasks/index','views/tools/index',
                     'views/tools/fightStats','views/tools/infrastReview','views/tools/runRecovery','views/tools/runTrends',
-                    'views/tools/runHistory','views/tools/records']) {
+                    'views/tools/infrastInsights','views/tools/runHistory','views/tools/records']) {
   vm.runInContext(fs.readFileSync('web/'+file+'.js','utf8'), ctx, {filename:file});
 }
 vm.runInContext(fs.readFileSync(0,'utf8'), ctx);

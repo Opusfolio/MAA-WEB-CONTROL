@@ -77,12 +77,21 @@ function plannedInfrastRooms({ planned, rooms }) {
   })));
 }
 
-function infrastSummary(data) {
-  const { plan_index, rooms, process, truncated } = data;
-  const total = key => rooms.reduce((n, r) => n + r[key], 0);
+function infrastRoomName(r) {
+  return `${infrastReviewNames[r.facility]} ${String(r.index + 1).padStart(2, "0")}`;
+}
+
+function infrastShiftSignals(data) {
   const shifts = plannedInfrastRooms(data).filter(r => !["skip", "keep"].includes(r.intent));
   const visited = shifts.filter(r => r.observed);
   const confirmed = visited.filter(r => r.observed.confirms > (r.observed.assistant_confirms || 0));
+  return { shifts, visited, confirmed };
+}
+
+function infrastSummary(data) {
+  const { plan_index, rooms, process, truncated } = data;
+  const total = key => rooms.reduce((n, r) => n + r[key], 0);
+  const { shifts, visited, confirmed } = infrastShiftSignals(data);
   const review = rooms.filter(r => r.issues.length).length;
   const recovered = process.reduce((n, p) => n + p.recovered, 0);
   const pending = process.reduce((n, p) => n + p.errors, 0) - recovered;
@@ -101,7 +110,7 @@ function infrastBrief(value) {
 function renderInfrastReview(value) {
   const data = projectInfrast(value);
   if (!data) return "";
-  const name = r => `${infrastReviewNames[r.facility]} ${String(r.index + 1).padStart(2, "0")}`;
+  const name = infrastRoomName;
   const time = ms => ms === null ? "耗时未知" : ms < 1000 ? `约 ${ms} 毫秒` : `约 ${+(ms / 1000).toFixed(1)} 秒`;
   const longest = Math.max(0, ...data.rooms.map(r => r.elapsed_ms || 0));
   const slow = data.rooms.filter(r => r.elapsed_ms === longest);

@@ -371,6 +371,11 @@ function mockApi(url, request) {
           fights:[{stage:'1-7',stars:3,rounds:1,battles:2,sanity:12,sanity_known:true,medicine:0,expiring_medicine:0,stone:0,
             drops:[{name:'固源岩',quantity:3},{name:'基础作战记录',quantity:2},{name:'龙门币',quantity:144}]}]}};
     }
+    const earlier = t => t.replace('2026-12-24','2026-12-23');
+    const priorSteps = [...prefix,interrupted,{...login,status:'failed',reason:'task_error'}].map(s => ({
+      ...s,started_at:earlier(s.started_at),ended_at:earlier(s.ended_at),
+      ...(s.infrast ? {infrast:{...s.infrast,rooms:[{...s.infrast.rooms[0],elapsed_ms:15111,confirms:0}]}} : {})
+    }));
     return {identity:'simulation', history_available:true, ledger_available:true,
       inventory:{trusted:true,updated_at:stamp,items:{30011:4,30012:1},unscanned_items:['30012']},
       operbox:{synced_at:stamp, own:[{name:'模拟干员',id:'tester',own:true,elite:1}],not_own:[]},
@@ -380,9 +385,9 @@ function mockApi(url, request) {
          post_action:'none',omitted:0,secret:'never export'},
         {id:'e'.repeat(32),day:'2026-12-24',started_at:wake.started_at,ended_at:recovered.at(-1).ended_at,simulated:false,source:'scheduled',
          schedule:{slot:6,time:'22:05',once:false,mode:'follow',force:false},status:'completed',reason:'',steps:recovered,post_action:'none',omitted:0},
-        {id:'d'.repeat(32),day:'2026-12-23',started_at:wake.started_at,ended_at:login.ended_at,simulated:false,source:'scheduled',
-         schedule:{slot:5,time:'18:05',once:false,mode:'follow',force:false},status:'failed',reason:'task_error',post_action:'none',omitted:0,
-         steps:[...prefix,interrupted,{...login,status:'failed',reason:'task_error'}]}],
+        {id:'d'.repeat(32),day:'2026-12-23',started_at:earlier(wake.started_at),ended_at:earlier(login.ended_at),simulated:false,source:'scheduled',
+          schedule:{slot:5,time:'18:05',once:false,mode:'follow',force:false},status:'failed',reason:'task_error',post_action:'none',omitted:0,
+          steps:priorSteps}],
       reports:[{id:'s',run_id,day:'2026-12-24',stage:'1-7',battles:2,rounds:2,sanity:6,sanity_known:false,
         medicine:1,expiring_medicine:0,stone:0,drops:{30011:{quantity:2,name:'源岩'}}}],routine_receipts:[
       {kind:'Mall',run_id,day:'2026-12-24',steps:['visit_friends','credit_fight','mall','shopping','only_buy_discount'],
@@ -825,6 +830,22 @@ async function exercise() {
       const panel=()=>document.querySelector('.runHistory');
       if(panel().querySelectorAll('.runTrends tbody tr').length!==7 || !panel().querySelector('.runTrends tfoot')) throw Error('Missing seven game days');
       click('.runTrends summary');
+      click('.infrastInsights > summary');
+      const analysis=()=>panel().querySelector('[data-infrast-analysis]');
+      if(panel().querySelector('[data-infrast-sample]').length!==2) throw Error('Review was included in ranking');
+      for(const text of ['此前 1 轮中位 15.11 秒 · 多 19 秒','此前 1 轮合计 0/2 间次','未见进房：宿舍 01','需核对：可用干员不足']) {
+        if(!analysis().textContent.includes(text)) throw Error('Missing room analysis: '+text);
+      }
+      await inspect('infrastructure comparison');
+      for(const el of panel().querySelectorAll('.infrastInsights,.infrastInsights li,.shiftCoverage')) {
+        if(el.scrollWidth>el.clientWidth+1) issues.push('Overflow in room analysis: '+el.className);
+      }
+      filter('[data-infrast-sample]','1');
+      if(!analysis().textContent.includes('已进房、未见确认：会客室 01') || analysis().textContent.includes('轮中位')) throw Error('Compared an earlier step to a future one');
+      click('[data-run-action="locate-infrast"]');
+      if(!document.activeElement.matches('[data-run-id^="dddd"][open] .runStep[open] > summary') ||
+         !document.activeElement.textContent.includes('基建换班')) throw Error('Wrong infrastructure step focused');
+      await inspect('locate infrastructure step');
       click('[data-run-id] > summary');click('.runStep > summary');
       click('.runStep:nth-of-type(2) > summary');
       if(!panel().querySelector('.infrastReview')?.textContent.includes('会客室 01')) throw Error('Missing archived room');
@@ -841,6 +862,7 @@ async function exercise() {
       if(!panel().querySelector('.runTrends').textContent.includes('定时登录失效 2 轮 · 受阻项已恢复 1 · 等待确认 0 · 需核对 1')) throw Error('Wrong login totals');
       for (const [mode,label] of [['check','重登：失败'],['recovered','重试：已完成']]) {
         filter('[data-run-filter="login"]',mode);
+        if(panel().querySelector('[data-infrast-sample]').length!==1 || analysis().textContent.includes('轮中位')) throw Error('Prior room comparison survived a filter');
         if(panel().querySelectorAll('[data-run-id]').length!==1) throw Error('Wrong login filter: '+mode);
         click('[data-run-id] > summary');
         if(!panel().querySelector(`[data-login-state="${mode}"]`)?.textContent.includes(label)) throw Error('Missing login receipt: '+mode);
@@ -851,6 +873,7 @@ async function exercise() {
       click('[data-run-action="reset"]');
       if(panel().querySelector('[data-run-filter="login"]').value || panel().querySelectorAll('[data-run-id]').length!==3) throw Error('Stale login filter');
       filter('[data-run-filter="status"]','review');
+      if(analysis() || !panel().querySelector('.infrastInsights').textContent.includes('暂无可分析步骤')) throw Error('Review records must not yield room rankings');
       for(const [period,label] of [['week','2026-12-21'],['month','2026-12']]) {
         filter('[data-fight-filter="period"]',period);
         if(!document.querySelector('[data-fight-summary="periods"]').textContent.includes(label)) throw Error('Wrong stats '+period);

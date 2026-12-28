@@ -188,7 +188,7 @@ function renderRunRow(run) {
     ${steps || "<p>未记录步骤明细。</p>"}${run.omitted ? `<p>另有 ${run.omitted} 条步骤未列出。</p>` : ""}
     ${run.simulated === false ? '<div class="runActions"><button type="button" data-run-action="receipts" aria-expanded="false">查看本轮回执</button></div><div data-run-receipts hidden></div>' : ""}</details>`;
 }
-function runResults(runs) {
+function runResults(runs, sampleIndex = 0) {
   const pages = Math.ceil(runs.length / runPageSize);
   runPage = Math.max(1, Math.min(runPage, pages));
   const counts = Object.entries(runFilters.status).map(([key, label]) => {
@@ -201,6 +201,7 @@ function runResults(runs) {
   const start = (runPage - 1) * runPageSize;
   return `<p role="status">${summary}</p>
     ${typeof renderRunTrends === "function" ? renderRunTrends(runs) : ""}
+    ${typeof renderInfrastInsights === "function" ? renderInfrastInsights(runs, sampleIndex) : ""}
     <div class="runActions"><button type="button" data-run-action="json"${disabled}>导出 JSON</button>
     <button type="button" data-run-action="csv"${disabled}>导出 CSV</button></div>
     ${pages > 1 ? `<div class="runActions"><button type="button" data-run-action="prev"${runPage === 1 ? " disabled" : ""}>上一页</button>
@@ -221,6 +222,12 @@ function renderRunHistory(data) {
 }
 function onRunHistoryChange(event, data) {
   const { dataset, value } = event.target;
+  if (dataset.infrastSample !== undefined) {
+    const samples = infrastSamples(filteredRuns(data));
+    const panel = event.target.closest(".infrastInsights").querySelector("[data-infrast-analysis]");
+    panel.innerHTML = renderInfrastAnalysis(samples, event.target.selectedIndex);
+    return true;
+  }
   const key = dataset.runFilter;
   if (!Object.hasOwn(runFilter, key) || typeof value !== "string") return false;
   if (value && !(key === "from" || key === "to" ? validFightDay(value) : Object.hasOwn(runFilters[key], value))) return false;
@@ -242,6 +249,21 @@ function onRunHistoryClick(event, data) {
     panel.hidden = !show;
     button.textContent = show ? "收起本轮回执" : "查看本轮回执";
     button.setAttribute("aria-expanded", String(show));
+  } else if (action === "locate-infrast") {
+    const runs = filteredRuns(data);
+    const index = root.querySelector("[data-infrast-sample]").selectedIndex;
+    const target = infrastSamples(runs).items[index];
+    if (!target) return true;
+    const page = Math.floor(runs.indexOf(target.run) / runPageSize) + 1;
+    if (page !== runPage) {
+      runPage = page;
+      root.querySelector("[data-run-results]").innerHTML = runResults(runs, index);
+    }
+    const row = root.querySelector(`[data-run-id="${target.run.id}"]`);
+    const step = row.querySelectorAll(".runStep")[target.run.steps.indexOf(target.step)];
+    row.open = step.open = true;
+    step.querySelector("summary").focus();
+    step.scrollIntoView({block:"start"});
   } else if (action === "reset") {
     resetRunHistory();
     for (const control of root.querySelectorAll("[data-run-filter]")) control.value = "";
