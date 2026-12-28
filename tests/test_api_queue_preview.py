@@ -293,6 +293,64 @@ class PreviewEndpointTest(unittest.TestCase):
         self.runner.ledger = None
         unknown()
 
+    def test_material_stage_projection_uses_only_matching_history_and_no_private_labels(self):
+        from test_stage_advice import NOW, ITEM, CALENDAR, fixture
+        self.open_app()
+        _, tag = self.store.load_versioned('daily')
+        identity = profile_identity(self.profile)
+        ledger = self.runner.ledger
+        runs, rows = zip(fixture(1),fixture(2,amount=0),fixture(3,amount=1),fixture(4,amount=888))
+        self.runner.reports._rows = [dict(run,identity=identity if i<3 else 'b'*64) for i,run in enumerate(runs)]
+        ledger._data['profiles'][identity] = dict(reports=list(rows),inventory={
+            'trusted':True,'updated_at':'2026-01-01T00:00:00+00:00','items':{ITEM:4}})
+        before = self.files(), repr(ledger._data), repr(self.runner.reports._rows), self.runner.guard.start_token
+        with patch('app.api.datetime') as clock, patch('app.api.stage_data',return_value=CALENDAR) as load:
+            clock.now.return_value = NOW
+            response = self.client.post('/api/profiles/daily/material-stock?stages=1', headers={'If-Match':tag},
+                                        json={'identity':identity,'items':[ITEM]})
+            load.assert_called_once_with(self.root,self.profile.adb.client_type)
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertEqual(response.headers['cache-control'],'no-store')
+        data = response.json()
+        self.assertEqual(data['rows'],[{'item_id':ITEM,'count':4}])
+        stages = data['advice']['rows'][0]['stages']
+        self.assertEqual(stages[0],dict(code='1-7',source='verified',unit=6,runs=3,sessions=3,battles=6,
+                                        elapsed_ms=360000,amount=4,until=None))
+        self.assertEqual(stages[1]['source'],'calendar')
+        for secret in ('private', '30099', '30012', 'XX-100', runs[0]['id'],rows[0]['id']):
+            self.assertNotIn(secret,response.text)
+        self.assertEqual(before,(self.files(),repr(ledger._data),repr(self.runner.reports._rows),self.runner.guard.start_token))
+
+    def test_material_calendar_read_rechecks_profile_and_execution_before_snapshot(self):
+        self.open_app()
+        path = '/api/profiles/daily/material-stock?stages=1'
+        def query():
+            profile, tag = self.store.load_versioned('daily')
+            return self.client.post(path,headers={'If-Match':tag},json=dict(identity=profile_identity(profile),items=['30011']))
+        with patch('app.api.stage_data',side_effect=OSError('private')):
+            result = query()
+            self.assertEqual(result.status_code,200)
+            self.assertNotIn('advice',result.json())
+        def edit(*args):
+            self.profile.tasks.pop()
+            self.store.save(self.profile)
+            return {}
+        def protected(*args):
+            self.runner.guard.protect('interrupted',persist=False)
+            return {}
+        def between(*args):
+            self.runner.guard.begin()
+            self.runner.guard.finish()
+            return {}
+        with patch.object(self.runner.ledger,'confirmed_inventory',side_effect=AssertionError), \
+                patch.object(self.runner.reports,'retained',side_effect=AssertionError):
+            for action, code in ((edit,412),(between,409),(protected,409)):
+                with patch('app.api.stage_data',side_effect=action) as lookup:
+                    self.assertEqual(query().status_code,code)
+                    lookup.assert_called_once()
+            with patch('app.api.stage_data',side_effect=AssertionError):
+                self.assertEqual(query().status_code,409)
+
     def test_shift_preview_if_match_read_only_and_no_raw_metadata_in_response(self):
         self.profile.tasks = [TaskDefinition(id='base', type='Infrast', params={
             'mode':10000, 'facilities':['制造站'], 'filename':'missing.json', 'plan_mode':'period'})]

@@ -15,3 +15,8 @@
 .materialRow b { margin-inline-start: auto; }
 #materialCheck, [data-material-open] { color: var(--info-fg); background: var(--blue-soft); }
 .materialWarn, #materialStatus { color: var(--warning-fg); }
+.stageAdvice { margin-block: 16px; overflow-wrap: anywhere; }
+.stageMaterial { border: 1px solid var(--line-soft); padding: 10px; border-radius: 8px; margin: 8px 0; }
+.stageOption { border-inline-start: 3px solid var(--line-soft); margin-top: 10px; padding-inline-start: 10px; }
+.stageOption strong { color: var(--info-fg); }
+.stageAdvice summary { min-height: 44px; padding-block: 10px; cursor: pointer; }

@@ -266,8 +266,13 @@ function mockApi(url, request) {
       assert.equal(request.method,'POST');assert.equal(headers['if-match'],profileTag());
       assert.ok(!headers['x-maa-start-token'] && !headers['x-maa-confirmation']);
       assert.deepEqual(JSON.parse(request.postData),{identity:'simulation',items:['30011','30012','30013']});
-      assert.equal(url.search,'');
+      assert.equal(url.search,'?stages=1');
+      const verified={code:'1-7',until:null,source:'verified',runs:3,sessions:3,battles:6,unit:6,amount:4,elapsed_ms:360000};
       return {identity:'simulation',as_of:'2026-12-24T00:16:10Z',scanned_at:'2026-12-23T01:01:01+00:00',
+        advice:{history:true,day:'2026-12-24',rows:[{item_id:'30011',stages:[
+          {...verified,code:'AA-1',unit:18,until:'2026-12-24T00:18:10Z'}, {...verified,code:'R8-11',unit:15,amount:6},verified]},
+          {item_id:'30012',stages:[{...verified,code:'ZZ-8'}]},
+          {item_id:'30013',stages:[{code:'YY-2',source:'calendar',until:'2026-12-25T02:00:00Z'}]}]},
         rows:[{item_id:'30011',count:31},{item_id:'30012',count:null},{item_id:'30013',count:0}]};
     }
     if (query === 'profiles/offline/inventory-preview') {
@@ -912,6 +917,14 @@ async function exercise() {
         }
         if(elt('Output').querySelector('img') || elt('Output').textContent.includes('账面 23')) throw Error('Material result used an untrusted source');
         await inspect('multi-material-'+i);
+        click('.stageMaterial details summary');click('.stageAdvice > details summary');
+        const advice=elt('Output').querySelector('.stageAdvice').innerText;
+        for(const part of ['优先参考 · 1-7','预计 6 场，需 36 理智','预计完成 2026-12-24T00:22:10Z',
+          '预计 4 场，需 60 理智','预计触及或跨过','日历标注掉落','未掉目标材料的有效样本']){
+          if(!advice.includes(part)) throw Error('Stage projection missing '+part);
+        }
+        if(advice.includes('ZZ-8') || elt('Output').querySelector('.stageAdvice button')) throw Error('No action or recommendation for unknown gaps');
+        await inspect('material-stage-advice-'+i);
         click('#materialDownload');click('#materialClose');
         if(!elt('Dialog').open || exports.length) throw Error('Material confirmation cancelled ineffectively');
         window.confirm=()=>true;click('#materialDownload');

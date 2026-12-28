@@ -316,6 +316,13 @@ def _load_activity_stages(client_data: dict[str, Any], now: datetime) -> list[di
 
 
 def _activity_stage_entries(client_data: dict[str, Any], now: datetime) -> Iterator[tuple[dict[str, str], bool]]:
+    for value, stage, activity in activity_stage_records(client_data):
+        label = stage.get("Display") or value
+        yield {"label": str(label), "value": str(value)}, _activity_is_open(activity, now)
+
+
+def activity_stage_records(client_data: dict[str, Any]) -> Iterator[tuple[Any, dict, Any]]:
+    """Resolve stage overrides once for both the normal selector and read-only advice."""
     side_story = client_data.get("sideStoryStage")
     if not isinstance(side_story, dict):
         return
@@ -329,9 +336,8 @@ def _activity_stage_entries(client_data: dict[str, Any], now: datetime) -> Itera
                 continue
             activity = stage.get("Activity") or stage.get("activity") or group_activity
             value = stage.get("Value") or stage.get("Display")
-            label = stage.get("Display") or value
-            if value and label:
-                yield {"label": str(label), "value": str(value)}, _activity_is_open(activity, now)
+            if value:
+                yield value, stage, activity
 
 
 def _load_permanent_stages(day_of_week: int, resource_collection_open: bool) -> list[dict[str, str]]:

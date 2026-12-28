@@ -33,7 +33,8 @@ const empty=()=>{assert.equal(root.innerHTML,'');assert.equal(timers.size,0);ass
 class MaterialPlanTest(unittest.TestCase):
     def js(self, script):
         modules = ['views/basement/runMonitor', 'core/api', 'core/access', 'views/basement/profiles',
-                   'views/basement/runner', 'tasks/inventory', 'views/tools/materialPlan', 'views/tools/materialPlanner']
+                   'views/basement/runner', 'tasks/inventory', 'views/tools/materialPlan', 'views/tools/stageAdvice',
+                   'views/tools/materialPlanner']
         boot = BOOT.replace("'views/basement/runMonitor'", ','.join(map(repr, modules)))
         result = subprocess.run(['node', '-e', boot], cwd=Path(__file__).resolve().parents[1],
                                 input=INIT + script + '\n})();', capture_output=True, encoding='utf-8', timeout=15)
@@ -123,10 +124,53 @@ for(let n=0;n<2401;n++){
 }
 """)
 
+    def test_stage_order_rounds_each_estimate_before_comparing_and_breaks_ties_by_time(self):
+        self.js(r"""
+const observed={code:'1-7',until:null,source:'verified',runs:3,sessions:3,battles:6,unit:6,amount:5,elapsed_ms:360000};
+const options=[{...observed,code:'AA-1',unit:10,amount:9},observed,
+  {...observed,code:'PR-B-2',elapsed_ms:350000},{...observed,code:'AA-2',runs:2},
+  {...observed,code:'AA-3',battles:4},{...observed,code:'AA-4',amount:50,until:'2026-12-24T00:17:10Z'}];
+const ranked=stageChoices(options,4,sample.as_of,true);
+// AA-1 has better fractional sanity/item, but 3 x 10 ties 5 x 6 and is faster.
+assert.deepEqual(ranked.slice(0,3).map(r=>r.code),['AA-1','PR-B-2','1-7']);
+const best=ranked[0];assert.equal(best.cost,30);assert.equal(best.count,3);assert.equal(best.seconds,180);
+assert.equal(best.finish,'2026-12-24T00:19:10Z');assert.equal(ranked[2].count,5);
+assert.ok(ranked.slice(3).every(r=>r.reason && !r.cost));assert.match(ranked.find(r=>r.code==='AA-4').reason,/跨过/);
+assert.equal(stageChoice({...options.at(-1),until:'2026-12-24T00:17:10.000001Z'},4,sample.as_of,true).count,1);
+assert.match(stageChoice(observed,49999950,sample.as_of,true).reason,/拆分/);
+for(let gap=1;gap<=100;gap++)for(let amount=1;amount<=50;amount++){
+  const row=stageChoice({...observed,amount},gap,sample.as_of,true);
+  assert.ok(row.count*amount>=gap*6 && (row.count-1)*amount<gap*6);
+  assert.equal(row.seconds,row.count*60);assert.equal(row.cost,row.count*6);
+}
+""")
+
+    def test_advice_does_not_turn_hints_unknown_stock_or_bad_rows_into_recommendations(self):
+        self.js(r"""
+const base={code:'1-7',until:null,source:'verified',runs:3,sessions:3,battles:6,unit:6,amount:4,elapsed_ms:360000};
+const result=materialAllocation(plan,sample,toolsIdentity);
+const advice={history:true,day:'2026-12-24',rows:[{item_id:'30011',stages:[base,{code:'CE-6',source:'observed',until:null}]},
+  {item_id:'30012',stages:[{...base,code:'ZZ-7'}]},{item_id:'30013',stages:[{code:'YY-2',source:'calendar',until:'2026-12-24T20:00:00Z'}]}]};
+const html=materialStageSummary(result,names,advice);
+assert.match(html,/优先参考 · 1-7/);assert.match(html,/预计 21 场，需 126 理智/);assert.match(html,/历史每件 9.00 理智/);
+assert.match(html,/曾记录掉落/);assert.match(html,/日历标注掉落/);assert.doesNotMatch(html,/ZZ-7|<img/);
+assert.equal(materialStageSummary({...result,summary:[{gap:0},{gap:null}]},names,advice),'');
+for(const bad of [null,{}, {...advice,history:false},{...advice,day:'<img>'},{...advice,rows:[...advice.rows].reverse()}]){
+  assert.match(materialStageSummary(result,names,bad),/不可核对/);
+}
+for(const bad of [{code:'<script>'},{code:'XY-1000000000'},{source:'proto'},{until:sample.as_of},{runs:4},{runs:true},
+    {sessions:1},{battles:2},{amount:0},{unit:1.5},{elapsed_ms:'1'},{elapsed_ms:10},{source:'calendar'}]){
+  assert.equal(stageChoices([{...base,...bad}],4,sample.as_of,true),null);
+}
+assert.equal(stageChoices([base,base],4,sample.as_of,true),null);
+const hints=materialStageSummary(result,names,{...advice,history:false,rows:[{item_id:'30011',stages:[]},...advice.rows.slice(1)]});
+assert.match(hints,/历史不可用/);assert.doesNotMatch(hints,/优先参考/);assert.match(hints,/YY-2/);
+""")
+
     def test_only_ids_sent_new_request_replaces_previous_and_times_out(self):
         self.js(r"""
 const first=read(), next=read();assert.equal(calls.length,2);assert.ok(calls[0].options.signal.aborted);
-const {url,options}=calls[1];assert.equal(url,'/api/profiles/demo/material-stock');
+const {url,options}=calls[1];assert.equal(url,'/api/profiles/demo/material-stock?stages=1');
 assert.equal(options.method,'POST');assert.equal(options.cache,'no-store');assert.equal(options.redirect,'error');
 assert.deepEqual(options.headers,{'If-Match':'"saved"'});assert.deepEqual(JSON.parse(options.body),{identity:toolsIdentity,items:plan.items});
 assert.equal(timers.get(panel.expiry).delay,10000);calls[1].resolve(sample);await next;

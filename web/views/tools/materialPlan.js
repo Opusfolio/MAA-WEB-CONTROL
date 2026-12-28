@@ -96,7 +96,7 @@ function materialPurposes(details) {
   return groups;
 }
 
-function materialSummary(result, names) {
+function materialSummary(result, names, guidance = "") {
   const {summary, details, scanned, asOf} = result;
   const missing = summary.filter(r => r.gap > 0).length, unknown = summary.filter(r => r.gap === null).length;
   const item = key => names.get(key) ? `${escapeHtml(names.get(key))}（${key}）` : `ID ${key}`;
@@ -113,7 +113,7 @@ function materialSummary(result, names) {
     ${result.age >= 86400 ? `<p class="materialWarn">仓库识别已过去 ${Math.floor(result.age/86400)} 天，请核实是否仍适用。</p>` : ""}
     <p>账面不是实时库存。切号、线下消耗或识别过旧时请先单独更新仓库。不会合成或折算其他材料。</p>
     ${summary.map(r=>`<div class="materialRow"><strong>${item(r.key)}</strong><span>需要 ${r.total} · 账面 ${r.stock ?? "未知"}</span>${gap(r.gap)}</div>`).join("")}
-    </section>${goals ? `<section><h3>各用途还缺什么</h3><p>按行分配后合并同名用途，未填写用途的行仍参与分配。</p>${goals}</section>` : ""}
+    </section>${guidance}${goals ? `<section><h3>各用途还缺什么</h3><p>按行分配后合并同名用途，未填写用途的行仍参与分配。</p>${goals}</section>` : ""}
     <section><h3>按清单顺序分配</h3><p>前面的行优先。同一份库存只分配一次，不实际扣除。点「同料优先」仅将该行移至首个同种材料之前，需重新核对。</p>
     ${details.map(r=>`<div class="materialRow"><strong>第 ${r.number} 行${r.purpose ? ` · ${escapeHtml(r.purpose)}` : ""}</strong>
       <span>${item(r.key)} · 需要 ${r.amount} · 可分 ${r.allocated ?? "未知"}</span>${gap(r.gap)}

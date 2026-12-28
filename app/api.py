@@ -32,6 +32,7 @@ from .mapper import TaskMappingError, task_to_append_call
 from .manual_queue import ManualQueueError, ManualSourceChanged, prepare_manual
 from .manual_review import ManualPlanChanged, ManualReview
 from .material_plan import material_items, material_stock
+from .stage_advice import stage_advice, stage_data
 from .inference import inference_config_error, read_inference_config, save_inference_config
 from .image_tools import pixel_paint, background_image
 from .tool_tasks import tool_append_call
@@ -387,7 +388,7 @@ def create_api_router(
 
     @router.post("/profiles/{name}/material-stock")
     async def read_material_stock(name: str, request: dict[str, Any], response: Response,
-                                  if_match: str | None = Header(default=None)):
+                                  if_match: str | None = Header(default=None), stages: bool = False):
         """Read a single scoped ledger snapshot, not a series of per-item reads."""
         response.headers["Cache-Control"] = "no-store"
         if not if_match:
@@ -398,11 +399,28 @@ def create_api_router(
             identity = profile_identity(profile)
             if profile.name != name or identity != request['identity']:
                 raise HTTPException(409, "配置来源已变化，请重新载入。")
-            if runner.is_running() or runner.guard.start_token is None:
+            generation = runner.guard.start_token
+            if runner.is_running() or generation is None:
                 raise HTTPException(409, "执行中或待复核，暂不能核对库存。")
-            # No await or device/resource access between ownership check and projection.
+            calendar = None
+            if stages:
+                root = resolve_maa_root(adapter=runner.adapter, project_root=project_root)
+                try:
+                    calendar = await asyncio.to_thread(stage_data, root, profile.adb.client_type)
+                except (OSError, ValueError, TypeError, RecursionError, OverflowError):
+                    pass  # Optional guidance must not replace a valid stock reading.
+                store.load(name, expected=if_match)
+                if runner.is_running() or runner.guard.start_token != generation:
+                    raise HTTPException(409, "运行状态已变化，请重新核对。")
+            # No await between the final ownership check and both projections.
+            now = datetime.now(timezone.utc)
             counts, scanned = runner.ledger.confirmed_inventory(profile) if runner.ledger else (None, None)
-            return material_stock(identity, items, counts, scanned, datetime.now(timezone.utc))
+            result = material_stock(identity, items, counts, scanned, now)
+            if calendar is not None:
+                receipts = runner.ledger.daily_receipts(identity) if runner.ledger else None
+                result['advice'] = stage_advice(profile.adb.client_type, now, items, calendar,
+                                                runner.reports.retained(identity), receipts)
+            return result
         except ProfileConflict as exc:
             raise HTTPException(412, "配置版本已变化，请重新载入。") from exc
         except FileNotFoundError as exc:

@@ -135,6 +135,26 @@ def _confirmed_delta(detail: dict) -> bool:
     return bool(drops) and drops == amounts(detail.get("stats"), "addQuantity")
 
 
+def settled_unit(pending: dict, detail: dict, requested: object) -> int:
+    """Additional evidence for projections only; never authorize stock or dispatch.
+
+    Called before the ledger consumes the intent. Any ambiguous price, stage,
+    multiplier or rating poisons the entire sample, including earlier rounds.
+    FightReceipts separately checks deltas and boundary order through terminal.
+    """
+    stage = detail.get('stage')
+    code = stage.get('stageCode') if isinstance(stage, dict) else None
+    series, cost = pending.get('series'), pending.get('sanity_cost')
+    actual = detail.get('cur_times', 1 if series == 1 else None)
+    if (not isinstance(code, str) or not code or requested not in ('', None, code)
+            or type(detail.get('stars')) is not int or detail['stars'] != 3
+            or type(actual) is not int or actual != series or not 1 <= actual <= 10
+            or type(cost) is not int or not 1 <= cost <= 9999 or cost % actual):
+        return 0
+    unit = cost // actual
+    return unit if pending.get('yield_unit', unit) == unit else 0
+
+
 @dataclass
 class _FightProgress:
     attempts: FightAttempts

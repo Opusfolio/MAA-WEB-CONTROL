@@ -49,7 +49,7 @@ async function checkMaterialStock(panel, plan) {
   panel.expiry = setTimeout(() => expire("读取超时，请重试。"), 10000);
   $("materialCheck").disabled = true;
   try {
-    const data = await api(`${profileUrl(panel.session.name)}/material-stock`, {
+    const data = await api(`${profileUrl(panel.session.name)}/material-stock?stages=1`, {
       method:"POST", headers:{"If-Match":panel.session.tag}, cache:"no-store", redirect:"error",
       signal:read.controller.signal, body:JSON.stringify({identity,items:plan.items})
     });
@@ -60,7 +60,7 @@ async function checkMaterialStock(panel, plan) {
     const result = materialAllocation(plan, data, identity);
     if (!result) return expire("库存来源、时间或材料不符，未计算缺口。");
     const output = $("materialOutput");
-    output.innerHTML = materialSummary(result, panel.names);
+    output.innerHTML = materialSummary(result, panel.names, materialStageSummary(result, panel.names, data.advice));
     output.onclick = event => {
       const button = event.target.closest("[data-material-first]");
       if (!button || !output.contains(button) || !current()) return;
@@ -100,8 +100,8 @@ function openMaterialPlanner(opener) {
       </div>
       <label>需求清单<textarea id="materialList" spellcheck="false" autocomplete="off" rows="5" placeholder="30011:20 干员甲专精&#10;30011:15 干员乙精二"></textarea></label>
       <p>每行「材料ID:数量 用途」，可直接修改、粘贴或调换顺序，最多 50 行。重复材料的需求相加，先满足靠前的行。</p>
-      <div class="materialActions"><button type="button" id="materialCheck">核对库存缺口</button><button type="button" id="materialDownload">下载私有清单</button></div>
-      <p>只查当前配置的执行账本，不使用仓库页的展示数字。清单关窗即清空，下载后可粘贴回来。</p>
+      <div class="materialActions"><button type="button" id="materialCheck">核对缺口与关卡建议</button><button type="button" id="materialDownload">下载私有清单</button></div>
+      <p>按当前配置的执行账本、战报和本地关卡日历试算，不使用仓库页的展示数字。清单关窗即清空，下载后可粘贴回来。</p>
       <p id="materialStatus" role="status"></p><div id="materialOutput" tabindex="-1"></div>
     </div>`;
   const key = $("materialKey"), amount = $("materialAmount"), purpose = $("materialPurpose"), list = $("materialList");

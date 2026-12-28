@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from .batch_receipts import BatchReceipts
 from .events import EventBus
-from .fight_targets import FightReceipts, StockReading, read_inventory, read_stock
+from .fight_targets import FightReceipts, StockReading, read_inventory, read_stock, settled_unit
 from .infrast_plans import InfrastPlan, native_schedule
 from .mall_policy import daily_for, has_daily_limit
 from .progression import progress_action
@@ -670,6 +670,13 @@ class ExecutionLedger:
                     segment["uncertain_rounds"] = True
                     changed = True
             if message in (10000, 10002, 10004):
+                # Opt in only after the complete admitted chain. Older reports
+                # lack per-settlement verification and stay observational.
+                if (message == 10002 and not self._fight_receipts.failed and not self._error
+                        and pending.get("yield_unit") and len(pending.get("segments", ())) == 1):
+                    segment = pending["segments"][0]
+                    if segment["status"] == "completed" and segment["sanity_known"]:
+                        segment["yield_unit"] = pending["yield_unit"]
                 self._pending_fights.pop(core_id)
         if message in (10000, 10002, 10004):
             if core_id in self._stock_steps:
@@ -712,6 +719,8 @@ class ExecutionLedger:
             series = detail.get("series", 1)
             if (type(detail.get("sanity_cost")) is int and detail["sanity_cost"] >= 0
                     and type(series) is int and 1 <= series <= 10):
+                if "series" not in detail or "finished" in detail:
+                    pending["yield_unit"] = 0
                 pending["sanity_cost"] = detail["sanity_cost"]
                 pending["series"] = series
             return False
@@ -735,11 +744,13 @@ class ExecutionLedger:
         if message != 20003 or what not in ("StageDrops", "StageQueueMissionCompleted"):
             return False
         if what == "StageQueueMissionCompleted":
+            pending["yield_unit"] = 0
             stage = detail.get("stage_code")
             if not isinstance(stage, str) or not stage.strip():
                 return False
             stage = stage.strip()
         else:
+            pending["yield_unit"] = settled_unit(pending, detail, self._bindings[core_id].params.get("stage"))
             stage_info = detail.get("stage", {})
             previous = self._sessions.get(core_id, {})
             stage = str(stage_info.get("stageCode") or stage_info.get("stageId") or previous.get("stage") or "未知关卡") if isinstance(stage_info, dict) else str(stage_info)
