@@ -58,7 +58,7 @@ class ReportTextTest(unittest.TestCase):
 
     def test_numbers_are_never_coerced_or_unbounded(self):
         for bad in (True, 4.5, '123456', PRIVATE, -1, 2**31, [], {}):
-            row = dict(day=DAY, runs=dict(total=bad, completed=bad, review=bad, unconfirmed=1),
+            row = dict(day=DAY, runs=dict(total=bad, completed=bad, review=bad, unconfirmed=1, clock_conflicts=bad),
                        fight=dict(battles=bad, medicine=bad, sanity=bad, unknown=['sanity']),
                        recruit=dict(confirm=bad), infrast=dict(completed=bad))
             body = daily_text(row)
@@ -69,13 +69,14 @@ class ReportTextTest(unittest.TestCase):
 
     def test_widest_allowed_counts_keep_scope_note_and_uncertainty(self):
         fields = 'total completed partial failed interrupted running stopped skipped login_expired login_recovered'
-        runs = dict(dict.fromkeys(fields.split(), 200), review=100, unconfirmed=100)
+        runs = dict(dict.fromkeys(fields.split(), 200), review=100, unconfirmed=100, clock_conflicts=200)
         costs = ['medicine', 'expiring_medicine', 'sanity', 'stone']
         fight = dict(dict.fromkeys(costs, 2**31 - 1), sessions=1, battles=2**31 - 1, unknown=costs,
                      uncertain_rounds=True)
         body = daily_text(dict(day=DAY, runs=runs, fight=fight, recruit=dict(confirm=2**31 - 1, truncated=True),
                                infrast=dict(completed=100_000)))
         self.closed(body)
+        self.assertIn('时间待核 200 轮', body)
         self.assertIn('结算待核', body)
         self.assertIn('跨日作战按结算日', body)
 

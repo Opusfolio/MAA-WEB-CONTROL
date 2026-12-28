@@ -15,6 +15,7 @@ from app.events import EventBus
 from app.execution_ledger import ExecutionLedger, profile_identity
 from app.models import Profile
 from app.progress_service import ProgressService
+from app.report_text import daily_text
 from app.runner import DryRunMaaAdapter, MaaRunnerService
 from app.scheduler import SchedulerService
 from app.storage import ProfileStore
@@ -159,6 +160,46 @@ class DailyAPI(unittest.TestCase):
         self.assertEqual(statuses()[0],'unverified')
         tick(-1); tick(2); self.scheduler.load_config()
         self.assertEqual(statuses()[0],'unverified')
+        self.runner.run.assert_not_called()
+
+    def test_clock_conflicts_do_not_count_as_success_in_overview_or_digest(self):
+        at = NOW - timedelta(minutes=5)
+        rows = [run(at, f'{i:032x}') for i in range(7)]
+        rows[1]['ended_at'] = (NOW + timedelta(seconds=1)).isoformat()
+        rows[2]['ended_at'] = (at - timedelta(seconds=1)).isoformat()
+        rows[3]['steps'][0].update(kind='Infrast', ended_at=NOW.isoformat())  # after the recorded end
+        rows[4]['steps'][0].update(kind='Infrast', started_at=(at - timedelta(seconds=1)).isoformat())
+        rows[5] = run(at - timedelta(days=1), rows[5]['id'])  # wrong server game day
+        rows[6] = run(NOW + timedelta(minutes=1), rows[6]['id'], status='unconfirmed', simulated=True, steps=[])
+        self.open(rows=rows, history=[entry(at, 'dispatched', run_id=rows[3]['id'])])
+        original = self.runner.reports.snapshot(self.identity)
+        data = self.get().json()
+        self.assertEqual(data['runs']['completed'], 1)
+        self.assertEqual(data['runs']['total'], 1)
+        self.assertEqual(data['runs']['clock_conflicts'], 5)
+        self.assertEqual(data['infrast']['completed'], 0)
+        self.assertEqual(data['schedule']['rows'][0]['outcome'], 'unconfirmed')
+        self.assertIn('已完成 1/1', daily_text(data))
+        self.assertIn('时间待核 5 轮', daily_text(data))
+        self.assertEqual(original, self.runner.reports.snapshot(self.identity))
+        self.runner.run.assert_not_called()
+
+    def test_future_or_current_minute_expiry_never_confirms_a_miss(self):
+        self.now.return_value = NOW + timedelta(seconds=59)
+        self.open(history=[entry(NOW + timedelta(minutes=i), 'expired', i+1) for i in (-1, 0, 1)])
+        self.assertEqual([r['dispatch'] for r in self.get().json()['schedule']['rows']], ['expired','clock','clock'])
+        self.runner.run.assert_not_called()
+
+    def test_cross_day_start_and_finish_still_confirm_the_previous_dispatch(self):
+        start, _ = game_window('Official', DAY)
+        due, begin = start - timedelta(minutes=1), start + timedelta(minutes=1)
+        row = run(begin, 'e'*32, ended_at=(start + timedelta(minutes=3)).isoformat())
+        row['schedule']['time'] = host(due)[11:]
+        self.open(history=[entry(due, 'dispatched', run_id=row['id'])], rows=[row])
+        then = self.get(previous=True).json()
+        self.assertEqual(then['schedule']['rows'][0]['outcome'], 'completed')
+        self.assertEqual(then['runs']['total'], 0)
+        self.assertEqual(self.get().json()['runs']['completed'], 1)
         self.runner.run.assert_not_called()
 
     def test_claim_for_another_profile_never_promotes_or_becomes_a_miss(self):

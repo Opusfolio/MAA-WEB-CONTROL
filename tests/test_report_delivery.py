@@ -160,10 +160,30 @@ class Reports(unittest.IsolatedAsyncioTestCase):
         await self.advance()
         self.post.assert_called_once()
 
+    async def test_inconsistent_step_clock_has_no_terminal_alert_but_digest_mentions_exclusion(self):
+        self.configure(send_anomalies=True, send_daily=True)
+        await self.delivery.poll()
+        self.now += timedelta(seconds=1)
+        writer = self.runner.reports
+        writer.begin('a'*32, self.identity, '2026-12-28', [], source='manual', simulated=False)
+        writer._active['steps'] = [dict(order=1, attempt=1, kind='Infrast', reason='task_error', status='failed',
+                                        started_at=self.now.isoformat(), ended_at=(self.now + timedelta(seconds=1)).isoformat())]
+        writer.finish('Failed', None)
+        await self.advance()
+        self.post.assert_not_called()
+        self.assertFalse(self.path.exists())
+        self.now = NOW
+        await self.delivery.poll()
+        self.post.assert_called_once()
+        self.assertEqual(self.body()['event'], 'daily')
+        self.assertIn('时间待核 1 轮', self.body()['message'])
+        self.assertIn('失败 0', self.body()['message'])
+
     async def test_new_same_name_dispatch_not_arbitrary_messages_candidates_or_other_names(self):
         self.configure(send_dispatch=True)
         def record(status, i, name=NAME):
-            self.scheduler._runtime.history.insert(0, _Dispatch(scheduled_at='2026-12-28 15:05', slot_index=i,
+            at = (NOW - timedelta(hours=1)).astimezone().strftime('%Y-%m-%d %H:%M')
+            self.scheduler._runtime.history.insert(0, _Dispatch(scheduled_at=at, slot_index=i,
                 profile_name=name, status=status, message='secret message'))
         record('expired',1)
         await self.advance()
@@ -184,6 +204,26 @@ class Reports(unittest.IsolatedAsyncioTestCase):
         record('conflict',3)
         await self.advance()
         self.assertEqual(self.post.call_count,2)
+
+    async def test_dispatch_clock_conflict_no_claim_or_delayed_miss_alert(self):
+        self.configure(send_dispatch=True)
+        await self.delivery.poll()
+        def record(delta, index):
+            at = (self.now + timedelta(minutes=delta)).astimezone().strftime('%Y-%m-%d %H:%M')
+            self.scheduler._runtime.history.insert(0, _Dispatch(scheduled_at=at, slot_index=index,
+                profile_name=NAME, status='expired'))
+        record(0, 0); record(1, 1)
+        await self.advance()
+        record(-15, 2)
+        with patch('app.daily_schedule._host_offset', return_value=None):
+            await self.advance()
+        await self.advance(90)
+        self.post.assert_not_called()
+        self.assertFalse(self.path.exists())
+        record(-10, 3)
+        await self.advance()
+        self.post.assert_called_once()
+        self.assertIn('已错过单次定时', self.body()['message'])
 
     async def test_quiet_rechecks_current_step_and_does_not_stop_run(self):
         self.configure(send_anomalies=True)

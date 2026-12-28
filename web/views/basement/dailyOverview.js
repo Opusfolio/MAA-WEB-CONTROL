@@ -58,9 +58,11 @@ function dailyContent(data, previous) {
   const cost = key => !known(f?.[key]) || !Array.isArray(f.unknown) ? "未知" :
     f.unknown.includes(key) ? (f[key] ? `至少 ${f[key]}` : "未知") : f[key];
   const settled = known(f?.sessions) && f.sessions > 0;
-  const headline = [["真实轮次",dailyNumber(r?.total)],["已完成",dailyNumber(r?.completed)],
+  const conflicts = known(r?.clock_conflicts) && r.clock_conflicts > 0 ? r.clock_conflicts : 0;
+  const headline = [[conflicts ? "计入统计的轮次" : "真实轮次",dailyNumber(r?.total)],["已完成",dailyNumber(r?.completed)],
     ["已入账场次",settled ? dailyNumber(f.battles) : "—"],["理智消耗",settled ? cost("sanity") : "—"]];
   const outcomes = Object.keys(runStatuses).filter(k => known(r?.[k]) && r[k]).map(k => `${runStatuses[k]} ${r[k]}`);
+  const empty = conflicts ? "暂无时间可核实的轮次。" : "暂无真实轮次。";
   const causes = Object.keys(runReasons).filter(k => known(data.causes?.[k]) && data.causes[k]).map(k => `${runReasons[k]} ${data.causes[k]}`);
   const average = r && known(r.duration_samples) && r.duration_samples && Number.isFinite(r.duration_seconds) && r.duration_seconds >= 0 ?
     Math.round(r.duration_seconds / r.duration_samples) : null;
@@ -68,7 +70,8 @@ function dailyContent(data, previous) {
     .filter(d => typeof d?.name === "string" && known(d.quantity) && d.quantity)
     .map(d => `${escapeHtml(d.name.slice(0,40))} × ${d.quantity}`);
   return `<div class="dailyNumbers">${headline.map(([title,value]) => `<div><small>${title}</small><strong>${value}</strong></div>`).join("")}</div>
-    <section><h3>当日启动的轮次</h3><p>${outcomes.join(" · ") || (r?.total === 0 ? "暂无真实轮次。" : "逐轮记录不可用。")}</p>
+    <section><h3>当日启动的轮次</h3><p>${outcomes.join(" · ") || (r?.total === 0 ? empty : "逐轮记录不可用。")}</p>
+      ${conflicts ? `<p class="dailyWarn">另有 ${conflicts} 轮时间待核，未计入轮次、基建与公招统计。请核对主机时间及逐轮记录。</p>` : ""}
       ${causes.length ? `<p class="dailyWarn">${causes.join(" · ")}</p>` : ""}
       ${average !== null ? `<p>平均 ${Math.floor(average/60)} 分 ${average%60} 秒 · 有效样本 ${r.duration_samples} 轮</p>` : ""}
       ${r ? `<p>定时登录失效 ${dailyNumber(r.login_expired)} 轮 · 其中受阻项恢复 ${dailyNumber(r.login_recovered)} 轮</p>` : ""}

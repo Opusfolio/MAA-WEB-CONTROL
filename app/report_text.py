@@ -40,7 +40,10 @@ def _rounds(runs):
 
     review, unconfirmed = runs.get('review'), runs.get('unconfirmed')
     pending = _count(review + unconfirmed, 200) if _number(review, 200) and _number(unconfirmed, 200) else '未知'
+    conflicts = runs.get('clock_conflicts')
+    warning = [f"另有时间待核 {conflicts} 轮，未计入轮次统计"] if _number(conflicts, 200) and conflicts else []
     return [f"非模拟轮次：已完成 {n('completed')}/{n('total')}",
+            *warning,
             f"部分失败 {n('partial')} · 失败 {n('failed')} · 中断 {n('interrupted')}",
             f"待核 {pending} · 进行中 {n('running')} · 停止 {n('stopped')} · 跳过 {n('skipped')}",
             f"定时登录失效 {n('login_expired')} 轮，其中受阻项恢复 {n('login_recovered')} 轮"]

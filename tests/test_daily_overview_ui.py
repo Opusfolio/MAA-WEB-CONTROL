@@ -50,6 +50,17 @@ class DailyOverviewUI(unittest.TestCase):
         assert.match(invalid,/作战账本不可用/);assert.match(invalid,/逐轮记录不可用/);
         """)
 
+    def test_clock_conflicts_are_not_silent_zero_or_an_expired_dispatch(self):
+        self.js(r"""
+        const data={...sample, runs:{total:0,completed:0,clock_conflicts:2},
+          schedule:{rows:[{...slot,dispatch:'clock',outcome:'completed'}]}};
+        const content=dailyContent(data,false);
+        assert.match(content,/2 轮时间待核/);assert.match(content,/主机时刻有歧义/);
+        assert.doesNotMatch(content,/暂无真实轮次|已错过单次|dailyDone/);
+        data.runs.clock_conflicts='<secret>';
+        assert.doesNotMatch(dailyContent(data,true),/secret/);
+        """)
+
     def test_late_days_close_hide_and_disconnect_clear_everything(self):
         self.js(r"""
         const first=refreshDaily(),second=refreshDaily(true);assert.ok(calls[0].options.signal.aborted);

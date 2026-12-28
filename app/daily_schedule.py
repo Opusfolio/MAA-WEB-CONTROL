@@ -28,6 +28,15 @@ def game_window(client: str, day: date) -> tuple[datetime, datetime]:
     return start.astimezone(timezone.utc), (start + timedelta(days=1)).astimezone(timezone.utc)
 
 
+def dispatch_clock_valid(minute: str, status: str, now: datetime) -> bool:
+    """A durable expiry is only possible after the entire due minute has passed."""
+    offset = _host_offset(minute)
+    if offset is None:
+        return False
+    due = datetime.fromisoformat(minute + offset)
+    return due < now.replace(second=0, microsecond=0) if status == 'expired' else due <= now
+
+
 def run_cause(run: dict) -> str | None:
     """Use only validated, closed-enum receipts, never exception or log text."""
     if run.get('simulated') is not False:
@@ -103,7 +112,7 @@ def daily_schedule(*, name: str, client: str, day: date, now: datetime, config, 
             continue
         recorded.add(key)
         row = _history_row(entry, steps, links, offset, now)
-        if offset is None:
+        if not dispatch_clock_valid(key[0], entry['status'], now):
             row.update(dispatch='clock', outcome=None, cause=None, recovered=False)
         rows.append(dict(**row, offset=offset))
 

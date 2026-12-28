@@ -9,8 +9,8 @@ import asyncio
 import hashlib
 from datetime import datetime, timedelta, timezone
 
-from .daily_overview import daily_overview
-from .daily_schedule import game_window
+from .daily_overview import daily_overview, run_clock_valid
+from .daily_schedule import dispatch_clock_valid, game_window
 from .execution_ledger import profile_identity
 from .notice_claims import NoticeClaimError, NoticeClaims
 from .notifications import NotificationService, ReportPolicy
@@ -107,13 +107,15 @@ class ReportDelivery:
                 if row['id'] in finished or row['simulated'] or not row['ended_at'] or row['status'] == 'running':
                     continue
                 end = datetime.fromisoformat(row['ended_at'])
-                if previous <= end <= now and datetime.fromisoformat(row['started_at']) <= end:
+                if previous <= end <= now and run_clock_valid(row, profile.adb.client_type, now):
                     receipts = ledger.run_summary(policy.identity, row['id']) if ledger else None
                     yield 'anomaly', row['id'], anomaly_text(row, receipts)
         if old is None or self._dispatch is None:
             return
         for (at, index), status in self._dispatch.items():
-            if (at, index) in old:
+            # Remember contradictory entries in the observation baseline, not in the
+            # delivery journal. A clock catching up is not a new dispatch event.
+            if (at, index) in old or not dispatch_clock_valid(at, status, now):
                 continue
             key = hashlib.sha256(f'{at}:{index}'.encode('ascii')).hexdigest()[:32]
             # No identity can be inferred for a slot that did not start.
