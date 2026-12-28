@@ -25,4 +25,18 @@
 .shiftSlot { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 12px; padding: 7px 0; border-top: 1px solid var(--line-soft); }
 .shiftSlot span:first-child { font-variant-numeric: tabular-nums; }
 #shiftResult :is(.shiftWarn,.infrastRoomWarning) { color: var(--warning-fg); }
+#shiftResult .shiftOverlap { color: var(--danger-fg); }
+#shiftResult .shiftCoverage svg { display: block; width: 100%; height: 20px; background: var(--panel-2); }
+#shiftResult .shiftCoverage .single { fill: var(--blue); }
+#shiftResult .shiftCoverage .gap { fill: var(--warning-fg); }
+#shiftResult .shiftCoverage .overlap { fill: var(--danger-fg); }
+.shiftTicks { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+.shiftChecks { padding: 1px 10px; background: var(--panel-2); border-radius: var(--radius); }
+#shiftResult .shiftChecks ul { padding: 0; list-style: none; }
+.shiftChecks li { padding-block: 6px; border-top: 1px solid var(--card-line); }
+.shiftChecks li > div { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 5px; }
+.shiftChecks [data-shift-go] { max-width: 100%; overflow-wrap: anywhere; }
+.shiftChecks strong { font-weight: 500; color: var(--warning-fg); }
+.shiftChecks [data-shift-issue="shortage"] strong { color: var(--danger-fg); }
+#shiftResult [data-shift-room]:focus { background: var(--blue-soft); outline: 2px solid var(--blue-fg); }
 #shiftApply { margin-top: 12px; width: 100%; }

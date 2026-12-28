@@ -18,24 +18,21 @@ function shiftSummary(data) {
   }
   const title = i => escapeHtmlFallback(shiftTitle(plans, i));
   const method = {fixed:"固定", rotate:"成功后轮换", period:"按文件时段"}[mode];
-  const enabled = plans.some(p => p.period?.length);
-  const gaps = windows.filter(w => w.choices.length !== 1);
-  const coverage = enabled && windows.length ? `<details class="shiftWindows" ${gaps.length ? "open" : ""}>
-      <summary>全天时段表 · ${gaps.length ? `${gaps.length} 处空档或重叠` : "完整覆盖"}</summary>
-      <p>主机时间，含开始、不含结束。只有按时段选班才使用此表。空档或多班同时命中时中止，不改用第一班。</p>
-      ${windows.map(w => `<div class="shiftSlot ${w.choices.length === 1 ? "" : "shiftWarn"}">
-        <span>${shiftClock(w.start)}–${shiftClock(w.end)}</span><span>${w.choices.length ? (w.choices.length > 1 ? "重叠：" : "") + w.choices.map(title).join("、") : "空档"}</span></div>`).join("")}
-    </details>` : '<p>没有可用的时段表。可选固定或成功后轮换。</p>';
+  const coverage = renderShiftCoverage(data, title);
+  const checks = plans.map(plan => checkShiftRoster(plan, facilities));
+  const alerts = checks.filter(check => shiftCheckLabel(check)).length;
   return `<section class="shiftSelected"><strong>${method} · ${title(selected)}</strong>
     ${following !== null ? `<p>成功后下次：${title(following)}</p>` : ""}
     <p>主机 ${escapeHtmlFallback(data.local)}<br>区服游戏日 ${escapeHtmlFallback(data.game_day)} · 周${"一二三四五六日"[data.weekday] || "?"}</p>
     ${warnings.map(text => `<p class="shiftWarn">${escapeHtmlFallback(text)}</p>`).join("")}</section>
     ${coverage}
-    <h3>各班安排 · 共 ${plans.length} 班</h3>
-    <p>当前勾选设施与文件房间分开核对。未配置不等于跳过，预览不代表实际换班结果。</p>
+    <h3>各班安排 · 共 ${plans.length} 班${alerts ? ` · <span class="shiftWarn">${alerts} 班请核对人员</span>` : ""}</h3>
+    <p>按班核对已勾选且未跳过的房间，按原名精确匹配。备选、编组和训练位只是候选，共用不一定冲突。</p>
+    <p>缺口只检查每间或每个训练角色能否各取 1 个不同名字，不计自动填充、无名单或编组不明的房间。未核实房间容量、持有、心情和在岗情况。未配置不等于跳过，提示不会修改排班。</p>
     ${plans.map((plan, i) => `<details class="shiftPlan" ${i === selected ? "open" : ""}>
-      <summary>${title(i)}${i === selected ? "（试算命中）" : ""}</summary>
+      <summary>${title(i)}${i === selected ? "（试算命中）" : ""}${shiftCheckLabel(checks[i]) ? ` · <span class="shiftWarn">${shiftCheckLabel(checks[i])}</span>` : ""}</summary>
       ${plan.period?.length ? `<p>时段：${escapeHtmlFallback(plan.period.map(pair => pair.join("–")).join("、"))}</p>` : ""}
+      ${renderShiftChecks(checks[i])}
       ${renderInfrastRooms(plan, facilities)}
     </details>`).join("")}`;
 }
@@ -47,6 +44,8 @@ async function readInfrastFile(file) {
   try { return new TextDecoder("utf-8", {fatal:true}).decode(bytes); }
   catch { throw new Error("请选择 UTF-8 编码的 JSON 文件。"); }
 }
+
+let dismissInfrastSchedule = null;
 
 function editInfrastSchedule(button) {
   if (button.disabled || !button.isConnected || isProfileEditingLocked() || state.settingMode !== "advanced") return;
@@ -92,15 +91,29 @@ function editInfrastSchedule(button) {
     check.disabled = false;
   }
   function close() {
+    if (dismissInfrastSchedule !== close) return;
+    dismissInfrastSchedule = null;
     reset();
     if (file) file.value = "";
-    dialog.oncancel = null;
-    dialog.close();
+    dialog.oncancel = dialog.onclose = null;
+    if (dialog.open) dialog.close();
     dialog.innerHTML = "";
     if (button.isConnected) button.focus({preventScroll:true});
   }
+  dismissInfrastSchedule = close;
   $("shiftClose").onclick = close;
+  target.onclick = event => {
+    const link = event.target.closest("[data-shift-go]");
+    if (!link || !link.isConnected || !current()) return;
+    const plan = link.closest(".shiftPlan");
+    const room = [...plan.querySelectorAll("[data-shift-room]")].find(el => el.dataset.shiftRoom === link.dataset.shiftGo);
+    if (!room) return;
+    room.closest("details").open = true;
+    room.focus();
+    room.scrollIntoView({block:"center"});
+  };
   dialog.oncancel = event => { event.preventDefault(); close(); };
+  dialog.onclose = () => { if (!dialog.open) close(); };
   time.oninput = time.onchange = reset;
   if (file) file.onchange = reset;
   check.onclick = async () => {
@@ -121,7 +134,8 @@ function editInfrastSchedule(button) {
       if (request !== generation || !current() || tag !== session.tag) return;
       const result = await profileRequest(session, `${profileUrl(session.name)}/infrast-preview`, {method:"POST", body:JSON.stringify(body)});
       if (request !== generation || !current() || tag !== session.tag) return;
-      if (upload !== (result.source === "upload")) throw new Error("排班来源不一致，请重新核对。");
+      const source = upload ? "upload" : Object.hasOwn(task.params, "inline_plan") ? "inline" : "resource";
+      if (result.source !== source) throw new Error("排班来源不一致，请重新核对。");
       target.innerHTML = shiftSummary(result);
       status.textContent = upload ? "仅预览，尚未应用。请检查全部班次和警告。" : "只读预览 · 派发前重新核对。";
       if (upload && result.selected !== null) {

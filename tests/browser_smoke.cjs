@@ -282,7 +282,9 @@ function mockApi(url, request) {
       else assert.deepEqual(body,{task_id:'infrast'});
       if (body.at) assert.equal(body.at,'21:15');
       return {facilities:['Dorm','Mfg'], plans:[
-        {name:'<img src="unexpected">',period:[['22:00','05:00']],rooms:{dormitory:[{operators:['<img src="unexpected">']}]}},
+        {name:'<img src="unexpected">',period:[['22:00','05:00']],groups:[{name:'后备组',operators:['乙','<img src="unexpected">']}],
+          rooms:{dormitory:[{operators:['甲']},{skip:true,operators:['甲']}],manufacture:[{operators:['甲']},
+            {use_operator_groups:true,operators:['后备组']},{candidates:['丙','<img src="unexpected">']}] }},
         {name:'白班',period:[['08:00','23:00']],rooms:{manufacture:[{product:'Pure Gold'}]}}],
         mode:'rotate',selected:0,following:1,start:0,local:body.at?'2026-12-24T21:15+08:00':'2026-12-24T13:00+08:00',
         game_day:'2026-12-24',weekday:3,source:body.document?'upload':'inline',warnings:['模拟预览'],
@@ -1408,10 +1410,19 @@ async function exercise() {
   await until(()=>shifts.querySelector('.shiftPlan'));
   click('.shiftPlan[open] .infrastRoomFacility summary');
   if (shifts.querySelector('img') || !shifts.textContent.includes('重叠：') || !shifts.textContent.includes('05:00–08:00') || !shifts.textContent.includes('第 2 班')) throw Error('Unsafe or incomplete duty preview');
+  for (const text of ['单班覆盖 1200 分钟','空档 180 分钟','重叠 60 分钟','1 班请核对人员','至少还差 1 名','主名单跨房重复：甲','候选或编组可能共用：<img']) {
+    if (!shifts.textContent.includes(text)) throw Error('Incomplete shift check: '+text);
+  }
+  if (shifts.querySelectorAll('.shiftCoverage svg rect').length!==5 || shifts.querySelectorAll('[data-shift-issue]').length!==3 ||
+      shifts.querySelector('[data-shift-go="dormitory:1"]')) throw Error('Skipped room, gap or candidate counted incorrectly');
   for (const el of [shifts,shifts.querySelector('#shiftBody')]) {
     if (el.scrollWidth>el.clientWidth+1 || el.getBoundingClientRect().bottom>innerHeight+1) issues.push('Shift overflow '+el.id);
   }
   await inspect('shift import draft');
+  click('[data-shift-issue="shortage"] [data-shift-go="manufacture:0"]');
+  if(!document.activeElement.matches('.shiftPlan[open] .infrastRoomFacility[open] [data-shift-room="manufacture:0"]') ||
+     !document.activeElement.textContent.includes('甲') || JSON.stringify(base())!==beforeImport || profileEditVersion!==beforeVersion) throw Error('Shift room navigation changed the profile or lost focus');
+  await inspect('shift conflict room');
   setValue(document.querySelector('#shiftTime'),'21:15');
   if (!document.querySelector('#shiftApply').disabled || shifts.querySelector('.shiftPlan')) throw Error('Stale plan after time change');
   click('#shiftCheck');
@@ -1432,8 +1443,10 @@ async function exercise() {
     await flushProfileSave();
     click('[data-shift-action="preview"]');
     await until(()=>shifts.querySelector('.shiftPlan'));
+    if(!shifts.querySelector('[data-shift-issue="shortage"]') || document.querySelector('#shiftApply') || JSON.stringify(base()).includes('shift-issue')) throw Error('Saved preview changed the imported format');
     await inspect('saved duty preview');
-    click('#shiftClose');
+    dismissInfrastSchedule();
+    if(shifts.open || shifts.textContent || dismissInfrastSchedule) throw Error('Private roster still present after invalidation');
     click('[data-shift-action="remove"]');
     if (Object.hasOwn(base(),'inline_plan') || !document.querySelector('#paramInfrastFilename')) throw Error('Missing resource picker');
   } finally { window.confirm=originalConfirm; }

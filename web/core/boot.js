@@ -147,6 +147,7 @@ function navigateToView(id) {
     if (typeof resetRecognitionReview === "function") resetRecognitionReview();
   }
   if (state.currentView === "settings" && typeof clearReportPreview === "function") clearReportPreview();
+  if (state.currentView === "basement" && typeof dismissInfrastSchedule === "function") dismissInfrastSchedule();
   state.currentView = id;
   persistCurrentView();
   renderView();
@@ -271,6 +272,7 @@ function connectEvents() {
     if (eventSocket !== socket) return;
     eventSocket = null;
     state.eventsDisconnected = true;
+    if (typeof dismissInfrastSchedule === "function") dismissInfrastSchedule();
     if (typeof clearReportPreview === "function") clearReportPreview();
     if (typeof pauseDaily === "function") pauseDaily("事件连接已断开，重连后请刷新。");
     if (typeof disconnectRunMonitor === "function") disconnectRunMonitor();

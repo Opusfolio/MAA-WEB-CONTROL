@@ -64,6 +64,7 @@ async function profileRequest(session, path, options) {
 }
 
 function showProfileConflict() {
+  if (typeof dismissInfrastSchedule === "function") dismissInfrastSchedule();
   const dialog = $("profileConflictDialog");
   $("profileConflictButton").hidden = false;
   if (dialog.open) return;
@@ -332,6 +333,7 @@ function scheduleSave() {
 }
 
 function bumpProfileEditVersion() {
+  if (typeof dismissInfrastSchedule === "function") dismissInfrastSchedule();
   if (typeof clearReportPreview === "function") clearReportPreview();
   if (typeof closeDaily === "function") closeDaily();
   if (typeof closeRunMonitor === "function") closeRunMonitor();
@@ -351,6 +353,7 @@ function isProfileEditingLocked(value = state.runnerState) {
 
 function syncProfileEditingControls() {
   const locked = isProfileEditingLocked();
+  if (locked && typeof dismissInfrastSchedule === "function") dismissInfrastSchedule();
   if (typeof syncTaskCopy === "function") syncTaskCopy();
   setDisabledByIds(["addTaskButton", "deleteTaskButton", "moveUpButton", "taskMoreButton", "postActionInput"], locked);
   document.querySelectorAll("#taskList [data-task-index]").forEach((item) => {

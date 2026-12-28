@@ -1,24 +1,51 @@
-// Preview the plan as configured. Room order follows the active facilities, not the JSON keys.
+// Preview and roster checks use the selected facilities, not the JSON key order.
+const shiftFacilities = new Map([
+  ["manufacture", ["Mfg", "制造站"]], ["trading", ["Trade", "贸易站"]],
+  ["control", ["Control", "控制中枢"]], ["power", ["Power", "发电站"]],
+  ["meeting", ["Reception", "会客室"]], ["hire", ["Office", "办公室"]],
+  ["dormitory", ["Dorm", "宿舍"]], ["processing", ["Processing", "加工站"]],
+  ["training", ["Training", "训练室"]], ["recycle", ["Recycle", "回收站"]]
+]);
+const shiftProducts = new Map([
+  ["Battle Record", "作战记录"], ["Pure Gold", "赤金"], ["Dualchip", "双芯片"],
+  ["Originium Shard", "源石碎片"], ["LMD", "龙门币"], ["Orundum", "合成玉"]
+]);
+
+function activeShiftFacilities(facilities) {
+  const keys = [...shiftFacilities.keys()];
+  return [...new Set(facilities)].map(id => keys.find(k => shiftFacilities.get(k)[0] === id)).filter(Boolean);
+}
+
+// Keep legacy resource previews proportional to their input, even when many
+// rooms (including skipped and disabled ones) reference the same large groups.
+function separateShiftGroups(rooms, groups) {
+  const sizes = new Map();
+  for (const group of groups) sizes.set(group.name, (sizes.get(group.name) || 0) + 1 + group.operators.length);
+  let remaining = 8192;
+  for (const list of Object.values(rooms)) {
+    for (const room of list) {
+      if (!room.use_operator_groups) continue;
+      for (const ref of new Set(room.operators || [])) {
+        remaining -= sizes.get(ref) || 0;
+        if (remaining < 0) return true;
+      }
+    }
+  }
+  return false;
+}
+
 function renderInfrastRooms(plan, facilities) {
-  const labels = new Map([
-    ["manufacture", ["Mfg", "制造站"]], ["trading", ["Trade", "贸易站"]],
-    ["control", ["Control", "控制中枢"]], ["power", ["Power", "发电站"]],
-    ["meeting", ["Reception", "会客室"]], ["hire", ["Office", "办公室"]],
-    ["dormitory", ["Dorm", "宿舍"]], ["processing", ["Processing", "加工站"]],
-    ["training", ["Training", "训练室"]], ["recycle", ["Recycle", "回收站"]]
-  ]);
-  const products = new Map([
-    ["Battle Record", "作战记录"], ["Pure Gold", "赤金"], ["Dualchip", "双芯片"],
-    ["Originium Shard", "源石碎片"], ["LMD", "龙门币"], ["Orundum", "合成玉"]
-  ]);
+  const labels = shiftFacilities, products = shiftProducts;
   const escape = value => escapeHtmlFallback(value).replaceAll("'", "&#39;");
   const warning = text => `<strong class="infrastRoomWarning">${escape(text)}</strong>`;
   const names = list => list.map(escape).join("、");
   const rooms = plan.rooms;
   const groups = plan.groups || [];
   const groupNames = new Set(groups.map(group => group.name));
+  const separate = separateShiftGroups(rooms, groups);
+  const describeGroup = group => `${escape(group.name)}（${names(group.operators)}）`;
   const keys = [...labels.keys()];
-  const active = facilities.map(id => keys.find(key => labels.get(key)[0] === id)).filter(Boolean);
+  const active = activeShiftFacilities(facilities);
   const disabled = keys.filter(key => rooms[key] && !active.includes(key));
   const missing = active.filter(key => !rooms[key]).map(key => labels.get(key)[1]);
   const lines = [];
@@ -49,8 +76,9 @@ function renderInfrastRooms(plan, facilities) {
   if (useFia && !active.includes("dormitory")) lines.push(`<p>${warning("宿舍未启用，菲亚梅塔仍可单独执行。")}</p>`);
   if (bothPre && !active.includes(drone.room)) lines.push(`<p>${warning("无人机会单独执行，即使设施未启用也可能消耗。")}</p>`);
   if (missing.length) lines.push(`<p>${warning(`已启用但本班未配置：${missing.join("、")}。核心仍可能自动换人。`)}</p>`);
+  if (separate) lines.push(`<details><summary>编组名单较长，集中列出 · 按定义顺序</summary><p>${groups.map(describeGroup).join(" → ")}</p></details>`);
 
-  function describeRoom(room, i) {
+  function describeRoom(room, i, key) {
     const parts = [];
     const operators = room.operators || [];
     if (room.skip) parts.push("跳过换班（优先于名单和自动填充）");
@@ -63,10 +91,12 @@ function renderInfrastRooms(plan, facilities) {
     if (room.use_operator_groups) {
       // Core treats references as a set, then tries definitions in their original order.
       const refs = new Set(operators);
-      const choices = groups.filter(group => refs.has(group.name))
-        .map(group => `${escape(group.name)}（${names(group.operators)}）`);
+      if (separate) parts.push(`引用编组（选择顺序见上方定义）：${names([...refs]) || "无"}`);
+      else {
+        const choices = groups.filter(group => refs.has(group.name)).map(describeGroup);
+        parts.push(`编组（按定义顺序）：${choices.join(" → ") || "无可用定义"}`);
+      }
       const unresolved = [...refs].filter(name => !groupNames.has(name));
-      parts.push(`编组（按定义顺序）：${choices.join(" → ") || "无可用定义"}`);
       if (unresolved.length) parts.push(warning(`未定义编组：${unresolved.join("、")}`));
     } else if (operators.length) {
       parts.push(`干员：${names(operators)}`);
@@ -76,14 +106,14 @@ function renderInfrastRooms(plan, facilities) {
     if (room.operatorsB?.length) parts.push(`训练位：${names(room.operatorsB)}`);
     if (room.autofill) parts.push("自动填充");
     if (room.sort) parts.push("按名单顺序排列");
-    return `<li><strong>${i + 1} 号</strong> ${parts.join(" · ")}</li>`;
+    return `<li data-shift-room="${key}:${i}" tabindex="-1"><strong>${i + 1} 号</strong> ${parts.join(" · ")}</li>`;
   }
 
   for (const key of new Set([...active, ...disabled])) {
     if (!rooms[key]) continue;
     const label = labels.get(key)[1];
     const status = disabled.includes(key) ? warning("设施未启用") : "";
-    const body = rooms[key].length ? `<ul>${rooms[key].map(describeRoom).join("")}</ul>` : "<p>房间列表为空，不换人。</p>";
+    const body = rooms[key].length ? `<ul>${rooms[key].map((r, i) => describeRoom(r, i, key)).join("")}</ul>` : "<p>房间列表为空，不换人。</p>";
     const training = key === "training" && rooms[key].length
       ? "<p>训练室只按协助位和训练位候选选人。训练位按游戏列表顺序选择，不会开启新训练。</p>" : "";
     lines.push(`<details class="infrastRoomFacility"><summary>${label} · ${rooms[key].length} 间 ${status}</summary>${body}${training}</details>`);
