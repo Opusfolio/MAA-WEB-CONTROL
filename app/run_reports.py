@@ -23,8 +23,8 @@ MAX_BYTES = 6 * 1024 * 1024
 _KINDS = set("StartUp Fight Infrast Recruit Mall Award SwitchTheme Roguelike Copilot SSSCopilot ParadoxCopilot CloseDown Depot OperBox OperProgress DepotMaintain Reclamation Custom UserDataUpdate StrongholdProtocol unknown".split())
 _SOURCES = set("queue single manual scheduled remote tool copilot".split())
 _STATUSES = set("running completed partial failed stopped interrupted review unconfirmed skipped".split())
-_STEPS = set("not_run queued running completed failed skipped stopped unconfirmed".split())
-_REASONS = {"", *"interrupted disconnected missing_receipt stop_failed timeout storage_error cancelled unknown connect append dispatch post_action task_error disabled conditions not_due stock_unknown stock_met closed paused deferred stopped simulated insufficient not_reached".split()}
+_STEPS = set("not_run queued running completed failed skipped stopped unconfirmed recovered".split())
+_REASONS = {"", *"interrupted disconnected missing_receipt stop_failed timeout storage_error cancelled unknown connect append dispatch post_action task_error disabled conditions not_due stock_unknown stock_met closed paused deferred stopped simulated insufficient not_reached login_expired".split()}
 _KEYS = set("identity id day started_at ended_at source schedule status simulated reason post_action steps omitted".split())
 _STEP_KEYS = set("order kind attempt status reason started_at ended_at".split())
 _IO_ERRORS = (OSError, ValueError, TypeError, OverflowError, RecursionError)
@@ -57,6 +57,20 @@ def _valid_schedule(slot) -> bool:
             and slot['mode'] in ('snapshot', 'follow') and type(slot['once']) is type(slot['force']) is bool)
 
 
+def _recovery_complete(steps: list[dict], index: int) -> bool:
+    if index + 2 >= len(steps):
+        return False
+    original, wake, retry = steps[index:index + 3]
+    return (original['kind'] in ('Recruit', 'Infrast', 'Fight', 'Mall', 'Award')
+            and original['attempt'] == 1 and 'target' not in original and 'target' not in retry
+            and original['started_at'] and original['ended_at'] and original['reason'] == 'login_expired'
+            and wake['kind'] == 'StartUp' and wake['attempt'] > 1 and wake['status'] == 'completed'
+            and any(s['kind'] == 'StartUp' and s['status'] == 'completed' and s['order'] == wake['order']
+                    and s['attempt'] + 1 == wake['attempt'] for s in steps[:index])
+            and retry['status'] == 'completed' and retry['kind'] == original['kind']
+            and retry['order'] == original['order'] and retry['attempt'] == original['attempt'] + 1)
+
+
 def _validate(row: dict) -> None:
     _require(type(row) is dict and row.keys() == _KEYS and re.fullmatch('[0-9a-f]{64}', row['identity'])
              and re.fullmatch('[0-9a-f]{32}', row['id']) and date.fromisoformat(row['day']).isoformat() == row['day']
@@ -74,18 +88,21 @@ def _validate(row: dict) -> None:
             _require(step['kind'] == 'Fight' and _number(step['target']))
         if 'infrast' in step:
             _require(step['kind'] == 'Infrast' and not row['simulated'] and step['started_at']
-                     and step['status'] in ('running', 'completed', 'failed', 'stopped', 'unconfirmed')
+                     and step['status'] in ('running', 'completed', 'failed', 'stopped', 'unconfirmed', 'recovered')
                      and valid_infrast(step['infrast']))
         if 'fight' in step:
             _require(step['kind'] == 'Fight' and not row['simulated'] and step['started_at']
-                     and step['status'] in ('running', 'completed', 'failed', 'stopped', 'unconfirmed')
+                     and step['status'] in ('running', 'completed', 'failed', 'stopped', 'unconfirmed', 'recovered')
                      and valid_fight(step['fight']) and (not step['fight']['exhausted'] or step['ended_at']))
         if step['status'] == 'completed':
             _require(not row['simulated'] and step['started_at'] and step['ended_at'] and not step['reason'])
+    recovered = [i for i, s in enumerate(row['steps']) if s['status'] == 'recovered']
+    if recovered:
+        _require(len(recovered) == 1 and row['source'] == 'scheduled' and _recovery_complete(row['steps'], recovered[0]))
     if row['status'] == 'completed':
         _require(not row['simulated'] and not row['reason'] and not row['omitted'] and row['ended_at']
                  and any(s['status'] == 'completed' for s in row['steps'])
-                 and all(s['status'] in ('completed', 'skipped') for s in row['steps']))
+                 and all(s['status'] in ('completed', 'skipped', 'recovered') for s in row['steps']))
 
 
 def read_run_history(raw: bytes) -> list[dict]:
@@ -163,6 +180,7 @@ class RunReports:
         self._dispatching = False
         self._external = False
         self._appending = None
+        self._interrupted: int | None = None
         self._stage = 'connect'
 
     def _stamp(self) -> str:
@@ -285,14 +303,41 @@ class RunReports:
             if name.startswith(key + ':fight-') and name[len(key)+7:].isdigit():
                 self.skip(name, reason)
 
+    def login_expired(self, key: str) -> None:
+        step = self._by_key.get(key)
+        if self._active and step and step['status'] in ('failed', 'completed'):
+            if step['status'] == 'completed':
+                step['status'] = 'unconfirmed'  # Stop can end the ProcessTask without doing the work.
+            step['reason'] = 'login_expired'
+            self._interrupted = self._active['steps'].index(step)
+            self._save()
+
+    def login_recovered(self, key: str) -> None:
+        if self._active and self._interrupted is not None:
+            steps, i = self._active['steps'], self._interrupted
+            self._interrupted = None
+            if _recovery_complete(steps, i) and steps[i + 2] is self._by_key.get(key):
+                steps[i]['status'] = 'recovered'
+                self._save()
+
     def appending(self, call) -> None:
         if not self._active:
             return
         self._stage = 'append'
         step = self._by_key.get(call.task_id)
         if step and step['status'] != 'not_run':
+            previous = step
             step = self._step(call.task_id, call.type, step['order'], attempt=step['attempt'] + 1,
                               target=step.get('target'))
+            if step:
+                # Keep ordinary startup attempts together too: a successful
+                # second attempt may be the one authorising a later recovery.
+                steps = self._active['steps']
+                if self._interrupted is not None:
+                    index = self._interrupted + (1 if call.type == 'StartUp' else 2)
+                else:
+                    index = steps.index(previous) + 1
+                steps.insert(index, steps.pop())
         self._appending = step
 
     def bound(self, key: int, call, *, planned_rooms: dict | None = None) -> None:
@@ -429,7 +474,7 @@ class RunReports:
         elif not outcomes or outcomes == {'skipped'}:
             status, reason = 'skipped', 'conditions'
         elif (state != 'Completed' or row['omitted'] or 'completed' not in outcomes
-              or not outcomes.issubset({'completed', 'skipped'})):
+              or not outcomes.issubset({'completed', 'skipped', 'recovered'})):
             status, reason = 'unconfirmed', 'missing_receipt'
         else:
             status, reason = 'completed', ''

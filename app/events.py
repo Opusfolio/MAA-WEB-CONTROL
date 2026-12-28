@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Callable
 
 if TYPE_CHECKING:
@@ -28,6 +29,14 @@ class EventBus:
 
     def add_listener(self, listener: Callable[[EventRecord], None]) -> None:
         self._listeners.append(listener)
+
+    @contextmanager
+    def listening(self, listener: Callable[[EventRecord], None]):
+        self.add_listener(listener)
+        try:
+            yield
+        finally:
+            self._listeners.remove(listener)
 
     def recent(self, limit: int = 100) -> list[EventRecord]:
         if limit <= 0:

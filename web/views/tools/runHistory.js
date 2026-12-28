@@ -6,7 +6,7 @@ const runStatuses = {
 };
 const runStepStatuses = {
   not_run: "未执行", queued: "已排队", running: "执行中", completed: "已完成",
-  failed: "失败", skipped: "已跳过", stopped: "已停止", unconfirmed: "未确认"
+  failed: "失败", skipped: "已跳过", stopped: "已停止", unconfirmed: "未确认", recovered: "重试已成功"
 };
 const runReasons = {
   interrupted: "执行中断", disconnected: "连接断开", missing_receipt: "缺少核心回执", stop_failed: "停止失败",
@@ -14,7 +14,8 @@ const runReasons = {
   connect: "连接失败", append: "添加任务失败", dispatch: "下发失败", post_action: "结束动作异常",
   task_error: "任务错误", disabled: "未启用", conditions: "条件不满足", not_due: "未到执行时间",
   stock_unknown: "库存未知", stock_met: "库存已达标", closed: "未开放", paused: "已暂停", deferred: "已推迟",
-  stopped: "已停止", simulated: "模拟执行", insufficient: "库存目标未达标", not_reached: "未执行到此步"
+  stopped: "已停止", simulated: "模拟执行", insufficient: "库存目标未达标", not_reached: "未执行到此步",
+  login_expired: "登录认证失效"
 };
 const runPostActions = { none: "无", requested: "已请求（未确认完成）", skipped: "已跳过", error: "出错" };
 const runKinds = {
@@ -96,7 +97,7 @@ function projectRun(row) {
     }
     const why = runReason(step.reason), started = runTime(step.started_at), ended = runTime(step.ended_at);
     const target = step.kind === "Fight" && fightCount(step.target) && step.target > 0 ? {target:step.target} : {};
-    const observed = simulated === false && started && ["running", "completed", "failed", "stopped", "unconfirmed"].includes(step.status);
+    const observed = simulated === false && started && ["running", "completed", "failed", "stopped", "unconfirmed", "recovered"].includes(step.status);
     const infrast = observed && step.kind === "Infrast" && typeof projectInfrast === "function" && projectInfrast(step.infrast);
     const fight = observed && step.kind === "Fight" && projectFightReadings(step.fight);
     steps.push({ order: step.order, kind: runEnum(step.kind, runKinds), ...target, attempt: step.attempt,
@@ -104,9 +105,19 @@ function projectRun(row) {
       status: runOutcome(runEnum(step.status, runStepStatuses, "unconfirmed"), why || !started || !ended, simulated),
       reason: why, started_at: started, ended_at: ended });
   }
+  const recovered = steps.filter(s => s.status === "recovered");
+  for (const s of recovered) {
+    const i = steps.indexOf(s), wake = steps[i + 1], retry = steps[i + 2];
+    if (recovered.length !== 1 || row.source !== "scheduled" || !runSchedule(row.schedule) || simulated !== false || !s.started_at || !s.ended_at ||
+        s.attempt !== 1 || s.target || retry?.target ||
+        s.reason !== "login_expired" || !["Recruit", "Infrast", "Fight", "Mall", "Award"].includes(s.kind) ||
+        wake?.kind !== "StartUp" || wake.status !== "completed" || !steps.slice(0, i).some(prior => prior.kind === "StartUp" &&
+          prior.order === wake.order && prior.attempt + 1 === wake.attempt && prior.status === "completed") || retry?.status !== "completed" ||
+        retry.kind !== s.kind || retry.order !== s.order || retry.attempt !== s.attempt + 1) s.status = "unconfirmed";
+  }
   let status = runOutcome(runEnum(row.status, runStatuses, "unconfirmed"), reason, simulated);
   if (status === "completed" && (omitted || !runTime(row.ended_at) || !runTime(row.started_at) || !steps.some(s => s.status === "completed")
-      || steps.some(s => !["completed", "skipped"].includes(s.status)))) status = "unconfirmed";
+      || steps.some(s => !["completed", "skipped", "recovered"].includes(s.status)))) status = "unconfirmed";
   return { id: row.id, day: row.day, started_at: runTime(row.started_at), ended_at: runTime(row.ended_at),
     source: runEnum(row.source, runSources), schedule: runSchedule(row.schedule), status, simulated, reason,
     post_action: runEnum(row.post_action, runPostActions), steps, omitted, linked: null };

@@ -26,6 +26,15 @@ def login_callback(data: dict) -> bool:
     return False
 
 
+def offline_stop(message: int, data: dict) -> bool:
+    """An authentication dialog may be visible outside the StartUp chain."""
+    if message != 20001 or data.get('subtask') != 'ProcessTask':
+        return False
+    detail = data.get('details')
+    task = detail.get('task') if isinstance(detail, dict) else None
+    return isinstance(task, str) and task.rsplit('@', 1)[-1] == 'OfflineConfirm' and detail.get('action') == 'Stop'
+
+
 _LOGIN_EVENTS = frozenset({"AccountSwitch", "SwitchAccount", "switch-account", "account_switch", "switch_account",
                             "SanityBeforeStage", "Disconnect", "ResolutionChanged"})
 _LOGIN_SUBTASKS = frozenset({"ProcessTask", "StartGameTask", "AccountSwitchTask", "StartUpTask",

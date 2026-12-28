@@ -504,13 +504,12 @@ class ExecutionLedger:
         call = self._bindings.get(core_id)
         if call is None:
             return
-        if self._switch_task is not None:
-            if call.type == "StartUp":
-                if outer.get("taskchain") != "StartUp":
-                    return
-            elif not self.account_verified:
-                return
         matches = outer.get("taskchain") == call.type
+        if call.type == "StartUp":
+            if not matches:
+                return
+        elif self._switch_task is not None and not self.account_verified:
+            return
         admitted = self._batch.admit(core_id, message, matches)
         if (admitted and message == 10001 and self._recognition and self._recognition.ended
                 and self._recognition.key == "operbox" and self._pending_rosters

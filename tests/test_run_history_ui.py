@@ -95,6 +95,28 @@ for(const patch of [{first:-1},{exhausted:1},{to:10},{short:false},{short:0},{la
 }
 """)
 
+    def test_only_a_matching_login_and_retry_can_resolve_the_interrupted_step(self):
+        self.check_js(r"""
+const wake = {...step,kind:'StartUp'}, recruit = {...step,kind:'Recruit',order:2};
+const interrupted = {...recruit,status:'recovered',reason:'login_expired'};
+const login = {...wake,attempt:2}, retry = {...recruit,attempt:2};
+sample.steps = [wake,interrupted,login,retry];
+const [run] = exported();
+assert.equal(run.status,'completed');
+assert.match(renderRunRow(run),/重试已成功 · 登录认证失效/);
+assert.doesNotMatch(JSON.stringify(run),/secret/);
+for(const steps of [[wake,interrupted,retry], [wake,interrupted,login,{...retry,order:3}], [interrupted,login,retry],
+    [wake,interrupted,{...login,order:4},retry], [wake,interrupted,{...login,attempt:5},retry],
+    [wake,{...interrupted,attempt:2},login,{...retry,attempt:3}],
+    [wake,{...interrupted,kind:'Fight',target:1},login,{...retry,kind:'Fight',target:1}],
+    [wake,interrupted,login,{...retry,status:'failed'}], [wake,interrupted,wake,retry],
+    [wake,interrupted,login,retry,interrupted,login,retry]]) {
+  assert.equal(projectRun({...sample,steps}).status,'unconfirmed');
+}
+assert.equal(projectRun({...sample,source:'queue'}).status,'unconfirmed');
+assert.equal(projectRun({...sample,schedule:null}).status,'unconfirmed');
+""")
+
     def test_filter_inclusive_game_day_paging_and_scope_reset(self):
         self.check_js(r"""
 snapshot.runs = Array.from({length:13},(_,i)=>({...sample,id:i.toString(16).padStart(32,'0')}));

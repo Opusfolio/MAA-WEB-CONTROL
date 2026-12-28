@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import Any, Mapping
 
-from .callback_privacy import decode_callback_details, login_callback
+from .callback_privacy import decode_callback_details, login_callback, offline_stop
 from .callback_safety import CallbackBarrier, require_native_bool
 from .events import EventBus
 from .execution_ledger import profile_identity
@@ -94,6 +94,7 @@ class OfficialMaaAdapter:
         self._callback_events: list[EventRecord] = []
         self._native_lock = asyncio.Lock()
         self._generation = object()
+        self._thumbnail_epoch: object | None = object()
         self._receipts = CallbackBarrier()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._poll_interval = poll_interval
@@ -170,6 +171,7 @@ class OfficialMaaAdapter:
                 raise RuntimeError("请在重新连接前先确认 MaaCore 已停止。")
             self._loop = asyncio.get_running_loop()
             self._generation = object()
+            self._thumbnail_epoch = object()
             self._receipts = CallbackBarrier()
             self._queued_ids.clear()
             self._queued_switches.clear()
@@ -544,6 +546,12 @@ class OfficialMaaAdapter:
             self._capture_result_changed.set()
         if not accepted:
             return
+        # Error thumbnails run after a delay. Do not let a failed daily chain
+        # photograph the subsequent login screen, even on this same handle.
+        if offline_stop(message, decoded_details) or message == 10001 and login_callback(decoded_details):
+            self._thumbnail_epoch = None
+        elif message == 10001 and self._thumbnail_epoch is None:
+            self._thumbnail_epoch = object()
         event = EventRecord.now(
             "maa.callback",
             f"MAA callback {message}",
@@ -641,7 +649,7 @@ class OfficialMaaAdapter:
             return
         if what == "TaskChainError":
             # A failed login can leave the list of accounts visible on the device.
-            capture = bool(details.get("taskchain")) and not login_callback(details)
+            capture = self._thumbnail_epoch is not None and bool(details.get("taskchain")) and not login_callback(details)
             self._log_service.append(
                 f"任务出错: {task_name}",
                 color_key="ErrorLogBrush",
@@ -1024,25 +1032,28 @@ class OfficialMaaAdapter:
     def _schedule_thumbnail_capture(self, card_id: str) -> None:
         """Pin the generation so a delayed thumbnail never uses a new connection."""
         loop = self._loop
-        if loop is not None and loop.is_running():
+        if loop is not None and loop.is_running() and self._thumbnail_epoch is not None:
             asyncio.run_coroutine_threadsafe(
-                self._capture_and_attach_thumbnail(card_id, self._generation), loop
+                self._capture_and_attach_thumbnail(card_id, self._generation, self._thumbnail_epoch), loop
             )
 
-    async def _capture_and_attach_thumbnail(self, card_id: str, generation: object | None = None) -> None:
+    async def _capture_and_attach_thumbnail(self, card_id: str, generation: object | None = None,
+                                            epoch: object | None = None) -> None:
         """Capture a real screenshot and replace the placeholder on the given card."""
         if self._log_service is None or self._asst is None:
             return
         if generation is None:
             generation = self._generation
+        if epoch is None:
+            epoch = self._thumbnail_epoch
         try:
             await asyncio.sleep(LOG_THUMBNAIL_CAPTURE_DELAY)
-            if generation is not self._generation:
+            if generation is not self._generation or epoch is None or epoch is not self._thumbnail_epoch:
                 return
             image_data = await self.get_image()
             if image_data:
                 preview_image = await asyncio.to_thread(encode_log_preview, image_data)
-                if generation is self._generation and not self.uncertain_reason:
+                if generation is self._generation and epoch is self._thumbnail_epoch and not self.uncertain_reason:
                     self._log_service.attach_real_thumbnail(card_id, image_data, preview_image)
         except Exception:
             pass

@@ -15,6 +15,7 @@ from .execution_ledger import ExecutionLedger, profile_identity
 from .fight_targets import StockGoal, bind_stock_goals
 from .host_commands import arbitrary_shell_allowed, spawn_command, validate_command
 from .inventory import inventory_context, inventory_paused, inventory_plan, stock_with_dual_chips
+from .login_recovery import ChainReceipt, ScheduledLogin, daily_chain
 from .resource_paths import resolve_maa_root
 from .logs import MaaLogService
 from .mall_policy import bind_mall_reviews, has_daily_limit, mall_params
@@ -44,6 +45,7 @@ STARTUP_RETRY_PARAM_KEYS = {
 }
 STARTUP_RETRY_COMMAND_TIMEOUT_SECONDS = 60
 GAME_UPDATE_TIMEOUT_SECONDS = 30 * 60
+LOGIN_RECOVERY_TIMEOUT_SECONDS = 5 * 60
 
 
 @dataclass(frozen=True)
@@ -421,7 +423,12 @@ class MaaRunnerService:
                                calls, tasks=profile.tasks, source=source, schedule=schedule,
                                post_action=(reviewed_action or self._post_action).type != "none",
                                simulated=isinstance(self._adapter, DryRunMaaAdapter))
-            self._task = asyncio.create_task(self._run_profile(profile, plan, reviewed_action))
+            login = None
+            if (schedule is not None and not remote and manual is None and context_profile is None
+                    and confirmation is None and self.ledger and not isinstance(self._adapter, DryRunMaaAdapter)
+                    and callable(getattr(self._adapter, 'task_completed', None))):
+                login = ScheduledLogin.for_queue(profile, calls, plan.now)
+            self._task = asyncio.create_task(self._run_profile(profile, plan, reviewed_action, login=login))
         except BaseException:
             self._ownership.release()
             self._settle_execution()
@@ -619,7 +626,7 @@ class MaaRunnerService:
             await task
 
     async def _run_profile(self, profile: Profile, plan: CompiledQueue,
-                           reviewed_action: PostAction | None = None) -> None:
+                           reviewed_action: PostAction | None = None, *, login: ScheduledLogin | None = None) -> None:
         calls = plan.calls
         run_post_action = True
         try:
@@ -638,14 +645,14 @@ class MaaRunnerService:
             if self._task_timeout_minutes > 0:
                 try:
                     await asyncio.wait_for(
-                        self._run_calls_and_finish(profile, plan),
+                        self._run_calls_and_finish(profile, plan, login),
                         timeout=self._task_timeout_minutes * 60,
                     )
                 except asyncio.TimeoutError:
                     self._timed_out = True
                     await self._handle_timeout()
             else:
-                await self._run_calls_and_finish(profile, plan)
+                await self._run_calls_and_finish(profile, plan, login)
         except asyncio.CancelledError:
             self.guard.protect("cancelled")
             await self._cleanup_after_error()
@@ -666,6 +673,7 @@ class MaaRunnerService:
                 with suppress(ReviewRequired):
                     self.guard.check_adapter(self._adapter)
             if (run_post_action and not self.guard.blocked and not self._switching and not self._stop_tasks
+                    and not (login and login.interrupted)
                     and (self._appended_work or not (switching(calls) or plan.stock_goals
                                                       or any(c.type == "DepotMaintain" for c in calls)))
                     and allow_post_action(calls, self._status.state, stopped=self._stop_requested, errors=self._run_had_errors)):
@@ -699,7 +707,7 @@ class MaaRunnerService:
             return "storage_error"
         return "" if info["saved"] else "missing_receipt"
 
-    async def _run_calls_and_finish(self, profile: Profile, plan: CompiledQueue) -> None:
+    async def _run_calls_and_finish(self, profile: Profile, plan: CompiledQueue, login: ScheduledLogin | None) -> None:
         calls = plan.calls
         if not calls:
             raise RunStopped("No enabled tasks selected.")
@@ -722,7 +730,7 @@ class MaaRunnerService:
         for save in plan.before_dispatch:
             save()
         if self.ledger:
-            await self._run_tracked_calls(profile, remaining, plan.stock_goals)
+            await self._run_tracked_calls(profile, remaining, plan.stock_goals, login)
             return
         if any(call.type == "DepotMaintain" for call in remaining):
             raise RuntimeError("库存保持需要启用执行记录服务。")
@@ -738,7 +746,7 @@ class MaaRunnerService:
         await self._start_and_finish()
 
     async def _run_tracked_calls(self, profile: Profile, calls: list[AppendCall],
-                                 goals: dict[str, StockGoal]) -> None:
+                                 goals: dict[str, StockGoal], login: ScheduledLogin | None) -> None:
         assert self.ledger is not None
         userdata = {t.id: t for t in profile.tasks if t.enabled and t.type == "UserDataUpdate"}
         batch: list[AppendCall] = []
@@ -752,16 +760,25 @@ class MaaRunnerService:
         async def flush(*, final: bool = False) -> None:
             if not batch:
                 return
-            status = await self._run_batch(batch)
+            # Keep the original logical batch's ordinary partial-error policy.
+            # Only a login interruption may suspend it and insert a recovery.
+            failed = succeeded = False
+            for group in login.groups(batch) if login else (batch,):
+                if login and len(group) == 1 and daily_chain(group[0]):
+                    status = await self._run_daily_chain(group[0], login)
+                else:
+                    status = await self._run_batch(group)
+                failed |= status != 'Completed'
+                succeeded |= status == 'Completed' or getattr(self._adapter, 'completed_with_errors', False) is True
             batch.clear()
             # Require every compiled step, but not a successful enclosing queue.
             for source in batch_sources:
                 if all(self.ledger.task_succeeded(task_id) for task_id in userdata_steps[source]):
                     self.ledger.mark_userdata(source)
             batch_sources.clear()
-            if final and status == "Failed" and getattr(self._adapter, "completed_with_errors", False) is True:
+            if final and failed and succeeded:
                 self._run_had_errors = True
-            elif status != "Completed":
+            elif failed:
                 raise RuntimeError("任务队列执行失败，未启动后续动态任务。")
 
         for call in calls:
@@ -815,7 +832,77 @@ class MaaRunnerService:
     async def _run_segment(self, call: AppendCall) -> str:
         return await self._run_batch([call])
 
-    async def _run_batch(self, calls: list[AppendCall]) -> str:
+    def _check_login_context(self, login: ScheduledLogin) -> None:
+        assert self.ledger and self._profile
+        if self._stop_requested or self._timed_out:
+            raise RunStopped('任务已停止，取消登录恢复。')
+        self.guard.check_adapter(self._adapter)
+        self.guard.check_receipts(self.ledger.check)
+        adb = self._profile.adb
+        target = (adb.adb_path, adb.address, adb.client_type)
+        if (getattr(self._adapter, 'is_connected', False) is not True
+                or getattr(self._adapter, 'connection_target', None) != target
+                or not self.ledger.available or not self.ledger.account_verified
+                or not self.ledger.task_succeeded(login.wake.task_id)):
+            raise RuntimeError('当前连接或唤醒回执不匹配，未继续定时任务。')
+        if game_day(adb.client_type, datetime.now(timezone.utc)) != login.day:
+            raise RuntimeError('登录恢复时区服已换日，未重试旧计划。')
+
+    async def _run_daily_chain(self, call: AppendCall, login: ScheduledLogin) -> str:
+        """Run a single native chain, never re-submit a prefix or an entire schedule."""
+        assert self.ledger
+        receipt = ChainReceipt()
+        try:
+            status = await self._run_batch([call], receipt=receipt)
+        finally:
+            if receipt.offline:
+                login.interrupted = True  # Also suppress post-actions if stopped during the drain.
+        if not receipt.offline:
+            return status
+
+        self.reports.login_expired(call.task_id)
+        if login.used:
+            raise RuntimeError('本轮已尝试重新登录，再次出现登录失效，停止后续任务。')
+        if status != 'Failed' or not receipt.replayable:
+            raise RuntimeError('检测到登录失效，无法确认任务尚未操作，为避免重复消耗已停止。')
+        self._check_login_context(login)
+        login.used = True
+        message = '定时任务入口检测到登录失效，在当前连接上重新登录一次。'
+        self._logs.append(message, color_key='WarningLogBrush', split_mode='Before')
+        self._events.emit('runner.login_recovery', message, level='warning', detail={'type': call.type})
+        wake = ChainReceipt()
+        try:
+            status = await asyncio.wait_for(self._run_batch([login.wake], receipt=wake, recovery=login),
+                                            LOGIN_RECOVERY_TIMEOUT_SECONDS)
+        except TimeoutError as exc:
+            self.guard.protect('timeout')
+            raise RuntimeError('重新登录超时，已取消后续任务。') from exc
+        if status != 'Completed':
+            raise RuntimeError('重新登录失败，未重试原任务，已取消后续任务。')
+        if not wake.confirmed(10002) or not self.ledger.account_verified:
+            self.guard.protect('missing_receipt')
+            raise ReviewRequired('重新登录回执不完整，已暂停后续任务。')
+        self._check_login_context(login)
+        self._logs.append('重新登录成功，仅重试受阻的当前任务。', color_key='InfoLogBrush')
+        retry = ChainReceipt()
+        status = await self._run_batch([call], receipt=retry, recovery=login)
+        if retry.offline:
+            self.reports.login_expired(call.task_id)
+        if status != 'Completed' or retry.offline:
+            raise RuntimeError('重新登录后原任务仍未成功，已停止，不再重试。')
+        if not retry.confirmed(10002) or not self.ledger.task_succeeded(call.task_id):
+            self.guard.protect('missing_receipt')
+            raise ReviewRequired('重试回执不完整，已暂停后续任务。')
+        self.reports.login_recovered(call.task_id)
+        self._check_login_context(login)  # The retry itself may have crossed the 04:00 reset.
+        login.interrupted = False
+        message = '登录失效已恢复，受阻任务重试成功，继续未执行的任务。'
+        self._logs.append(message, color_key='InfoLogBrush')
+        self._events.emit('runner.login_recovered', message, detail={'type': call.type})
+        return status
+
+    async def _run_batch(self, calls: list[AppendCall], *, receipt: ChainReceipt | None = None,
+                         recovery: ScheduledLogin | None = None) -> str:
         tags = set()
         if self.ledger and self._profile and any(c.type == "Recruit" for c in calls):
             options = await asyncio.to_thread(recruit_tags, resolve_maa_root(adapter=self._adapter),
@@ -823,16 +910,28 @@ class MaaRunnerService:
             tags = {word for option in options for word in option.values()}
         if self._stop_requested:
             raise RunStopped("Run stopped.")
-        await self._append_tasks(calls)
+        await self._append_tasks(calls, receipt=receipt)
+        if recovery:
+            # Reading the tag dictionary or appending the task may span a reset.
+            # The task has not started yet; cleanup can still discard it safely.
+            self._check_login_context(recovery)
         if self.ledger:
             self.ledger.dispatch_batch(tags=tags)
         self._status.state = "Running"
-        status = await self._execute_native()
+        if receipt is None:
+            status = await self._execute_native()
+        else:
+            assert len(calls) == 1 and receipt.core_id is not None
+            with self._events.listening(receipt.observe):
+                status = await self._execute_native(require_task=receipt.core_id)
         if status == "Stopped":
             raise RunStopped("Run stopped.")
         if self.ledger and any(c.type == "Infrast" for c in calls):
             drained = status == "Completed" or (
                 status == "Failed" and getattr(self._adapter, "completed_with_errors", False) is True)
+            # A Stop can count as native success without ever reaching the base.
+            if receipt and receipt.offline:
+                drained = False
             self.ledger.finish_rotations(drained, require_receipts=not isinstance(self._adapter, DryRunMaaAdapter))
             self.guard.check_receipts(self.ledger.check)
         if self.ledger and any(c.type == "OperBox" for c in calls):
@@ -947,7 +1046,7 @@ class MaaRunnerService:
         if not connected:
             raise RuntimeError("MaaCore connect failed.")
 
-    async def _append_tasks(self, calls: list[AppendCall]) -> None:
+    async def _append_tasks(self, calls: list[AppendCall], *, receipt: ChainReceipt | None = None) -> None:
         if not calls:
             return
         self._status.state = "AppendingTasks"
@@ -957,12 +1056,12 @@ class MaaRunnerService:
             if self._stop_requested:
                 raise RunStopped("Run stopped before start.")
             self._status.current_task = call.task_id
-            task_id = await self._append_call(call)
+            task_id = await self._append_call(call, receipt=receipt)
             self._status.appended_tasks += 1
             detail = {"task_id": call.task_id, "maa_task_id": task_id, "type": call.type}
             self._events.publish(EventRecord.now("task.appended", f"Appended {call.type}.", detail=detail))
 
-    async def _append_call(self, call: AppendCall) -> int:
+    async def _append_call(self, call: AppendCall, *, receipt: ChainReceipt | None = None) -> int:
         self.guard.check_adapter(self._adapter)
         self.reports.appending(call)
         target = call
@@ -998,6 +1097,8 @@ class MaaRunnerService:
         if self.ledger and self._profile is not None:
             planned_rooms = self.ledger.bind(core_id, target)
         self.reports.bound(core_id, target, planned_rooms=planned_rooms)
+        if receipt:
+            receipt.bind(core_id, target)
         return core_id
 
     async def _start_and_finish(self) -> None:

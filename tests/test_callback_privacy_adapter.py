@@ -4,6 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 from app.callback_safety import CallbackBarrier
 from app.events import EventBus
@@ -12,6 +13,22 @@ from app.maa_adapter import OfficialMaaAdapter
 
 
 class AdapterCallbackPrivacyTest(unittest.IsolatedAsyncioTestCase):
+    async def test_delayed_error_thumbnail_cannot_cross_a_login_boundary(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        bus = EventBus()
+        adapter = OfficialMaaAdapter(root, root, python_dir=None, events=bus, log_service=MaaLogService(bus))
+        adapter._asst = object()
+        adapter.get_image = AsyncMock()
+        epoch = adapter._thumbnail_epoch
+        adapter._receipts = CallbackBarrier([17, 18])
+        chain = {'taskid':17, 'taskchain':'Recruit'}
+        adapter._handle_callback(20001, {**chain, 'subtask':'ProcessTask', 'details':{
+            'task':'Recruit@OfflineConfirm','action':'Stop'}})
+        adapter._handle_callback(10001, {'taskid':18, 'taskchain':'Award'})
+        with patch('app.maa_adapter.LOG_THUMBNAIL_CAPTURE_DELAY', 0):
+            await adapter._capture_and_attach_thumbnail('old', adapter._generation, epoch)
+        adapter.get_image.assert_not_awaited()
+
     async def test_login_never_reaches_history_subscribers_semantic_events_or_log_cards(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         bus = EventBus()
