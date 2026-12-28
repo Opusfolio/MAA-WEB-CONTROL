@@ -1,6 +1,6 @@
 # Linux / redroid 长期验收单
 
-**当前结论：隔离回归已执行，真实 Linux、redroid、MaaCore、账号、推送、远控和更新回滚均待授权。** 这份清单不启动任何服务，也不是上线许可。部署参考[宿主与容器手册](deployment-redroid-ubuntu.md)，操作限制见[使用指南](user-guide.md)，逐批证据见[开发记录](development-track.md)。
+**当前结论：隔离回归已执行，当前开发版在 Linux、redroid、MaaCore、账号、推送、远控和更新回滚上的实测均待授权。** 这份清单不启动任何服务，也不是上线许可。部署参考[宿主与容器手册](deployment-redroid-ubuntu.md)，操作限制见[使用指南](user-guide.md)，逐批证据见[开发记录](development-track.md)。[Beta 2–5 验收交接](beta-handoff.md)列有本批功能的专项检查、旧版单次实机证据的适用范围及联网和上线审批项。
 
 ## 1. 可独立复跑的隔离检查
 

@@ -2,7 +2,7 @@
 
 在浏览器中配置和运行 [MaaAssistantArknights](https://github.com/MaaAssistantArknights/MaaAssistantArknights)（MAA）任务。你可以在电脑上编排每日队列，在手机上查看执行状态，也可以让 Linux 主机按计划启动 redroid、等待 ADB 就绪并运行指定配置。
 
-[快速开始](#快速开始) · [界面预览](#界面预览) · [使用指南](docs/user-guide.md) · [部署手册](docs/deployment-redroid-ubuntu.md) · [开发与测试](#开发与测试)
+[快速开始](#快速开始) · [界面预览](#界面预览) · [使用指南](docs/user-guide.md) · [部署手册](docs/deployment-redroid-ubuntu.md) · [开发与测试](#开发与测试) · [Beta 2–5 验收交接](docs/beta-handoff.md)
 
 本仓库是 [KlN-4096/MAA-WEB-CONTROL](https://github.com/KlN-4096/MAA-WEB-CONTROL) 的独立维护分支，非 MAA 官方项目。可从 [GitHub Releases](https://github.com/Opusfolio/MAA-WEB-CONTROL/releases) 下载测试版。Web 与 MaaCore 分别编号；当前面向 **MaaCore v6.23.5** 开发，不代表已通过该版本的实机验收。
 
@@ -18,6 +18,9 @@
 | 定时调度 | 设置单次或每周计划，跟随配置或固定快照；[预览未来七天](docs/user-guide.md#预览未来七天)的冲突、队列和消耗。出现[掉线弹窗或确认退回标题页](docs/user-guide.md#定时任务遇到登录认证失效)时暂停后续任务，符合条件时原轮次重登一次，只重试受阻项 |
 | 手动队列 | 仅调整本轮的任务范围、次数和药石用量，可[按可用理智收紧次数](docs/user-guide.md#理智作战与剩余理智)，不改定时配置 |
 | 执行与战报 | 从执行日志打开[本轮摘要](docs/user-guide.md#本轮摘要)，查看重登与重试进度、基建房间、作战结算和下次定时候选；历史可按登录恢复结果筛选，并查看七日趋势 |
+| 每日核对 | [每日总览](docs/user-guide.md#每日总览)对照定时派发和运行结果，区分错过、未见触发与时间待核；可选[日报、异常与进展提醒](docs/user-guide.md#订阅日报与异常提醒)，默认关闭 |
+| 基建排班 | [对照房间耗时](docs/user-guide.md#基建耗时与换班信号)，[编辑排班副本](docs/user-guide.md#可视化编辑排班)，核对覆盖时段和跨房人员冲突，确认后才应用 |
+| 资源规划 | [试算自然恢复和分时整轮预算](docs/user-guide.md#理智规划与分时预算)，按用途分配同一份[材料库存](docs/user-guide.md#材料规划与库存缺口)，参考合格结算样本估算关卡理智与耗时；不会自动开战 |
 | 小工具 | 查看公招组合、仓库差异和培养记录，遇到执行结果不明时暂停并人工复核 |
 | 界面与部署 | 在桌面分栏和手机单列布局间自适应，支持深色、浅色、跟随系统主题及反向代理子路径 |
 
