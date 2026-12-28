@@ -30,6 +30,7 @@ from .scheduler import SchedulerConflict, SchedulerService
 from .storage import ProfileStore
 from .update_service import UpdateService
 from .version import WEB_VERSION
+from .web_lock import web_lease
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -58,6 +59,9 @@ def _schedule_process_restart() -> None:
     timer.start()
 
 
+# Acquire before loading the adapter or any writable state. Keep the handle
+# for this process's lifetime, including shutdown and pending background I/O.
+_instance_lease = web_lease(PROJECT_ROOT / "data", initialize=True)
 event_bus = EventBus()
 log_service = MaaLogService(event_bus)
 profile_store = ProfileStore(PROFILE_DIR)
