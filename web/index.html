@@ -36,6 +36,7 @@
     <link rel="stylesheet" href="styles/infrastReview.css" />
     <link rel="stylesheet" href="styles/runTrends.css" />
     <link rel="stylesheet" href="styles/runMonitor.css" />
+    <link rel="stylesheet" href="styles/dailyOverview.css" />
     <link rel="stylesheet" href="styles/fightStats.css" />
     <link rel="stylesheet" href="styles/recognitionReview.css" />
     <link rel="stylesheet" href="styles/copilot.css" />
@@ -154,8 +155,9 @@
                 <div><span>ADB</span><strong id="adbStatus">未配置</strong></div>
               </div>
               <div class="eventPanel">
-                <div class="panelHead">
+                <div class="panelHead executionHead">
                   <span>执行日志</span>
+                  <button id="dailyButton" type="button" aria-haspopup="dialog" aria-controls="dailyDialog" hidden>每日总览</button>
                   <button id="runMonitorButton" type="button" aria-haspopup="dialog" aria-controls="runMonitorDialog" hidden>本轮摘要</button>
                   <button id="clearLogsButton" type="button">清空</button>
                 </div>
@@ -225,6 +227,23 @@
         <button type="button" id="profileConflictCopy">另存并切换</button>
         <button type="button" id="profileConflictKeep">保留草稿，稍后处理</button>
         <button type="button" id="profileConflictReload">放弃草稿并重载</button>
+      </div>
+    </dialog>
+
+    <dialog id="dailyDialog" aria-labelledby="dailyTitle" aria-describedby="dailyHint">
+      <header>
+        <h2 id="dailyTitle">每日总览</h2>
+        <button type="button" id="dailyRefresh">刷新</button>
+        <button type="button" id="dailyClose" autofocus>关闭</button>
+      </header>
+      <div id="dailyBody" tabindex="0">
+        <div class="dailyTabs" role="group" aria-label="游戏日">
+          <button type="button" id="dailyToday" aria-pressed="true">今天</button>
+          <button type="button" id="dailyYesterday" aria-pressed="false">昨天</button>
+        </div>
+        <p id="dailyHint">区服 04:00 换日。仅统计留存的非模拟记录，不会补跑任务。</p>
+        <p id="dailyStatus" role="status"></p>
+        <div id="dailyContent"></div>
       </div>
     </dialog>
 
@@ -442,6 +461,7 @@
     <script src="views/tools/runTrends.js"></script>
     <script src="views/tools/runHistory.js"></script>
     <script src="views/basement/runMonitor.js"></script>
+    <script src="views/basement/dailyOverview.js"></script>
     <script src="views/tools/recognitionReview.js"></script>
     <script src="views/tools/records.js"></script>
     <script src="views/tools/routineReview.js"></script>

@@ -11,7 +11,7 @@
 #queuePreviewButton:hover, #manualQueueButton:hover { background: var(--blue-soft); }
 #queuePreviewButton span, #manualQueueButton span { color: var(--muted); font-size: var(--fs-xs); }
 
-#manualQueueDialog, #queuePreviewDialog, #runMonitorDialog {
+#manualQueueDialog, #queuePreviewDialog, #runMonitorDialog, #dailyDialog {
   width: min(620px, calc(100vw - 16px));
   max-width: calc(100vw - 16px);
   max-height: calc(100vh - 16px);
@@ -25,15 +25,15 @@
   overflow-wrap: anywhere;
 }
 
-#manualQueueDialog[open], #queuePreviewDialog[open], #runMonitorDialog[open] {
+#manualQueueDialog[open], #queuePreviewDialog[open], #runMonitorDialog[open], #dailyDialog[open] {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
 }
 
-#manualQueueDialog::backdrop, #queuePreviewDialog::backdrop, #runMonitorDialog::backdrop { background: rgba(0, 0, 0, 0.56); }
+#manualQueueDialog::backdrop, #queuePreviewDialog::backdrop, #runMonitorDialog::backdrop, #dailyDialog::backdrop { background: rgba(0, 0, 0, 0.56); }
 
-#manualQueueDialog header, #queuePreviewDialog header, #runMonitorDialog header {
+#manualQueueDialog header, #queuePreviewDialog header, #runMonitorDialog header, #dailyDialog header {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -43,9 +43,9 @@
   background: var(--bar);
 }
 
-#manualQueueTitle, #queuePreviewTitle, #runMonitorTitle { font-size: var(--fs-lg); }
+#manualQueueTitle, #queuePreviewTitle, #runMonitorTitle, #dailyTitle { font-size: var(--fs-lg); }
 #queuePreviewClose { padding-inline: 14px; }
-#manualBody, #queuePreviewBody, #runMonitorBody {
+#manualBody, #queuePreviewBody, #runMonitorBody, #dailyBody {
   min-height: 0;
   padding: 12px 14px;
   overflow: auto;

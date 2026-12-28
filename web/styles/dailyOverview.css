@@ -1,0 +1,26 @@
+.panelHead.executionHead { flex-wrap: wrap; gap: 5px; }
+.executionHead button { padding-inline: 7px; white-space: nowrap; }
+#dailyButton { margin-inline-start: auto; color: var(--info-fg); }
+#dailyButton:not([hidden]) + #runMonitorButton { margin-inline-start: 0; }
+#dailyTitle { flex: 1; margin: 0; }
+#dailyDialog { width: min(680px, calc(100vw - 16px)); }
+#dailyBody { line-height: 1.6; font-variant-numeric: tabular-nums; }
+#dailyBody p { margin: 6px 0; }
+#dailyBody h3 { font-size: var(--fs-md); margin: 0; }
+#dailyBody small, #dailyHint { color: var(--muted); }
+#dailyBody .dailyWarn { color: var(--warning-fg); }
+#dailyBody .dailyDone { color: var(--success-fg); }
+#dailyStatus { color: var(--info-fg); }
+.dailyTabs { display: flex; gap: 6px; }
+.dailyTabs button { padding-inline: 16px; }
+.dailyTabs [aria-pressed="true"] { color: var(--info-fg); background: var(--blue-soft); border-color: currentColor; }
+.dailyNumbers { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-block: 12px; }
+.dailyNumbers div { background: var(--card-bg); border: 1px solid var(--card-line); border-radius: var(--radius); padding: 8px 10px; }
+.dailyNumbers strong { display: block; font-size: var(--fs-lg); }
+#dailyBody section { padding-block: 10px; border-top: 1px solid var(--line-soft); }
+.dailySlot { display: flex; gap: 2px 10px; justify-content: space-between; align-items: baseline; flex-wrap: wrap; padding-block: 6px; border-bottom: 1px solid var(--line-soft); }
+@media (max-width: 480px) {
+  .dailyNumbers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #dailyBody { padding: 8px 10px; }
+  #dailyDialog header { padding-inline: 10px; }
+}

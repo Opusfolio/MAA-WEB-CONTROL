@@ -287,6 +287,13 @@ class ExecutionLedger:
         pending = self._recruits.pending_counts_source() if current else None
         return summarize_run(self._data['profiles'].get(identity, {}), run_id, pending)
 
+    def daily_receipts(self, identity: str) -> dict | None:
+        """Borrow only these two arrays for synchronous projections, never expose raw records."""
+        if not self.available or self._error or not identity:
+            return None
+        record = self._data['profiles'].get(identity, {})
+        return {key: record.get(key, []) for key in ('reports', 'recruit_receipts')}
+
     def missing_evidence(self, call: AppendCall) -> str:
         """Do not mistake the end of a recognition chain for its payload."""
         if call.task_id in self._publication_errors:

@@ -17,6 +17,7 @@ from .capabilities import build_capabilities
 from .copilot_files import CopilotFileError, save_upload
 from .copilot_resolver import CopilotResolveError, resolve as resolve_copilot
 from .copilot_review import CopilotChanged, review_copilot
+from .daily_overview import daily_overview
 from .default_profiles import BUILTIN_TASK_ORDER, complete_profile_tasks
 from .diagnostics import SupportPreviews, build_log_archive
 from .events import EventBus
@@ -69,6 +70,7 @@ from .notifications import NotificationService
 from .options import build_ui_options
 from .profile_import import ImportChanged, check_new_target, check_unbound, stage_import
 from .profile_portable import PortableError, export_template
+from .progress_service import ProgressService
 from .recruit_calc import calculate_recruit
 from .resource_paths import resolve_maa_root
 from .runner import MaaRunnerService
@@ -123,6 +125,7 @@ def create_api_router(
     notifications: NotificationService | None = None,
     update_service: UpdateService | None = None,
     remote: RemoteControlService | None = None,
+    progress: ProgressService | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api", route_class=PrivateValidationRoute)
     logs = log_service or runner.log_service
@@ -376,6 +379,24 @@ def create_api_router(
         return {"item_id": item_id, "count": reading.count if reading else None,
                 "scanned": reading.scanned if reading else None}
 
+    @router.get("/execution/daily")
+    async def daily_execution(profile_name: str, response: Response, identity: str = "",
+                              previous: bool = False, if_match: str | None = Header(default=None)):
+        response.headers["Cache-Control"] = "no-store"
+        if not if_match:
+            raise HTTPException(412, "请先载入当前配置版本。")
+        try:
+            profile, _ = store.load_versioned(profile_name, expected=if_match)
+            if profile.name != profile_name or identity != profile_identity(profile):
+                raise HTTPException(409, "配置来源已变化，请重新载入。")
+            return daily_overview(profile, runner, scheduler, datetime.now(timezone.utc), previous=previous)
+        except ProfileConflict as exc:
+            raise HTTPException(412, "配置版本已变化，请重新载入。") from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(404, "找不到配置。") from exc
+        except (OSError, ValueError, TypeError, KeyError, RecursionError, OverflowError) as exc:
+            raise HTTPException(400, "无法核对游戏日或当日记录。") from exc
+
     @router.get("/execution/latest")
     async def latest_execution(profile_name: str, response: Response, identity: str = "",
                                if_match: str | None = Header(default=None)):
@@ -394,8 +415,9 @@ def create_api_router(
             receipts = None
             if run and not run['simulated'] and runner.ledger:
                 receipts = runner.ledger.run_summary(identity, run['id'])
-            return {'identity': identity, 'as_of': datetime.now(timezone.utc).isoformat(),
-                    'run': run, 'receipts': receipts}
+            now = datetime.now(timezone.utc)
+            return {'identity': identity, 'as_of': now.isoformat(), 'run': run, 'receipts': receipts,
+                    'watch': progress.hint(identity, now, run, receipts) if progress else None}
         except ProfileConflict as exc:
             raise HTTPException(412, "配置版本已变化，请重新载入。") from exc
         except FileNotFoundError as exc:

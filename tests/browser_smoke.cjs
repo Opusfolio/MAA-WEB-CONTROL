@@ -311,13 +311,26 @@ function mockApi(url, request) {
     assert.ok(!headers['x-maa-start-token'] && !headers['x-maa-confirmation']);
     return {item_id:'30011',count:31,scanned:'2026-12-23T01:01:01+00:00'};
   }
-  if (query==='execution/state' || query==='execution/latest') {
+  if (query==='execution/state' || query==='execution/latest' || query==='execution/daily') {
     assert.equal(request.method,'GET');
     assert.ok(!request.postData && !Object.keys(request.headers).some(key=>/^x-maa-/i.test(key)));
     assert.equal(url.searchParams.get('identity'), 'simulation');
     assert.equal(url.searchParams.get('profile_name'), 'offline');
     assert.equal(Object.entries(request.headers).find(([key])=>key.toLowerCase()==='if-match')?.[1],profileTag());
     const stamp='2026-12-24T00:11:00+00:00', run_id='a'.repeat(32);
+    if (query==='execution/daily') {
+      const previous = url.searchParams.get('previous')==='true';
+      return {identity:'simulation',as_of:stamp,day:previous?'2026-12-23':'2026-12-24',
+        runs:{total:2,completed:1,review:1,duration_seconds:970,duration_samples:1,login_expired:1,login_recovered:1},
+        infrast:{completed:1},recruit:{confirm:3,truncated:false},causes:{disconnected:1},
+        fight:{sessions:1,rounds:1,battles:2,sanity:12,medicine:null,expiring_medicine:1,stone:0,unknown:['medicine'],
+          uncertain_rounds:true,drops:[{name:'固源岩',quantity:3}]},schedule:{enabled:true,blocked:true,warnings:0,
+          next:{at:'2026-12-24 22:05',slot:6,offset:'+08:00'},rows:previous?[]:[
+            {at:'2026-12-24 06:00',slot:1,offset:'+08:00',dispatch:'expired'},
+            {at:'2026-12-24 07:00',slot:2,offset:'+08:00',dispatch:'dispatched',outcome:'completed',recovered:true},
+            {at:'2026-12-24 07:00',slot:3,offset:'+08:00',dispatch:'conflict'},
+            {at:'2026-12-24 08:00',slot:4,offset:'+08:00',dispatch:'dispatched',outcome:'unconfirmed'}]}};
+    }
     const base = {order:2,kind:'Infrast',attempt:1,status:'completed',reason:'',started_at:'2026-12-24T00:01:20Z',ended_at:stamp,
       infrast:{plan_index:5,planned:{Reception:['roster'],Dorm:['auto','skip']},
         rooms:[{facility:'Reception',index:0,visits:2,elapsed_ms:34111,operators:1,confirms:2,issues:['staff'],swipes:4}],
@@ -513,6 +526,27 @@ async function exercise() {
   if(getComputedStyle(monitorBody).overflowY!=='auto' || Math.abs(monitorBody.scrollHeight-monitorBody.clientHeight-monitorBody.scrollTop)>2) issues.push('Monitor end unreachable');
   click('#runMonitorClose');
   if(monitor.open || runMonitor || !start.disabled || document.activeElement.id!=='runMonitorButton') throw Error('Monitor changed protection or focus');
+  const daily = document.querySelector('#dailyDialog'), dailyBody=document.querySelector('#dailyBody');
+  click('#dailyButton');
+  await until(()=>daily.querySelector('.dailySlot'));
+  for (const label of ['恢复后完成','已错过单次定时','同分钟冲突','已派发 · 结果待核对','固源岩 × 3','药剂 未知','源石 0',
+      '平均 16 分 10 秒','公招确认信号 3 次','有结算待核对','请先核对执行保护']) {
+    if (!daily.textContent.includes(label)) throw Error('Missing daily evidence: '+label);
+  }
+  await inspect('daily summary');
+  for(const el of [daily,dailyBody]) if(el.scrollWidth>el.clientWidth+1 || el.getBoundingClientRect().bottom>innerHeight+1) issues.push('Daily overflow '+el.id);
+  dailyBody.scrollTop = dailyBody.scrollHeight;
+  await frame();
+  if(Math.abs(dailyBody.scrollHeight-dailyBody.clientHeight-dailyBody.scrollTop)>2) issues.push('Daily end unreachable');
+  click('#dailyYesterday');
+  await until(()=>daily.querySelector('#dailyStatus').textContent.includes('2026-12-23'));
+  if (daily.querySelector('.dailySlot') || daily.textContent.includes('下一候选')) throw Error('Stale daily rows');
+  click('#dailyToday');
+  await until(()=>daily.querySelector('.dailySlot'));
+  click('#dailyRefresh');
+  await until(()=>daily.querySelector('.dailySlot'));
+  click('#dailyClose');
+  if (daily.open || dailyPanel || !start.disabled || document.activeElement.id!=='dailyButton') throw Error('Daily changed protection or focus');
   const quick = document.querySelector('#quickDialog');
   const shortcut = (el,key,opts={}) => el.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...opts}));
   const navStart = document.querySelector('#nav-basement');

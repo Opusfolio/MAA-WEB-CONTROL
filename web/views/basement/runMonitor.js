@@ -33,7 +33,18 @@ function monitorFights(receipts) {
     <small>${receipts.omitted ? "仅列最近 12 段。" : ""}仅为留存回执小计，未结算的消耗可能尚未入账。读数差不等于消耗。</small></section>`;
 }
 
-function monitorContent(run, asOf, linked, rawSteps = []) {
+function monitorQuiet(run, watch) {
+  if (run.simulated !== false || run.status !== "running" || !watch || !fightCount(watch.threshold_seconds) ||
+      !fightCount(watch.quiet_seconds) || watch.quiet_seconds < watch.threshold_seconds || watch.threshold_seconds < 300 ||
+      !fightCount(watch.samples)) return "";
+  const active = run.steps.filter(s => s.status === "running");
+  const step = active[0];
+  if (active.length !== 1 || step.order !== watch.order || step.attempt !== watch.attempt || step.kind !== watch.kind) return "";
+  const baseline = watch.samples >= 5 && fightCount(watch.p90_seconds) ? ` · 同类 ${watch.samples} 步 P90 为 ${watch.p90_seconds} 秒` : "";
+  return `<p class="monitorWarn">第 ${step.order} 步已连续 ${Math.floor(watch.quiet_seconds/60)} 分钟未见新进展（提示阈值 ${watch.threshold_seconds} 秒${baseline}）。不代表卡死，请核对画面；不会自动停止或重试。</p>`;
+}
+
+function monitorContent(run, asOf, linked, rawSteps = [], watch = null) {
   const real = run.simulated === false;
   const receipts = real && linked?.run_id === run.id ? linked : null;
   const label = real ? runStatuses[run.status] : run.simulated ? "模拟执行" : "未确认";
@@ -54,6 +65,7 @@ function monitorContent(run, asOf, linked, rawSteps = []) {
   return `<div class="monitorHeading"><strong>${label}${why(run)}</strong><span>${runDuration(run, asOf)}</span>
     <span>游戏日 ${run.day} · ${runSources[run.source] || "未知来源"}${schedule}</span></div>
     <small>轮次 ${run.id.slice(0, 8)} · ${run.started_at ? `开始 ${run.started_at.slice(11, 19)} UTC` : "未记录开始时间"}</small>
+    ${monitorQuiet(run, watch)}
     ${renderRunLogin(runLoginEvidence(run), run.status === "running" ? asOf : null)}
     ${steps || "<p>暂无任务步骤。</p>"}${run.omitted ? `<p>另有 ${run.omitted} 步未列出。</p>` : ""}
     ${evidence || `<p>${!real ? "不展示真实消耗或公招回执。" : receipts ? "暂无已关联的作战或公招回执。" : "执行账本不可用，不能据此判断消耗。"}</p>`}
@@ -154,7 +166,7 @@ function showMonitorRun(panel, run, data) {
   const opened = new Set(Array.from(content.querySelectorAll("details[open]"), el => el.dataset.monitorRoom));
   const focused = document.activeElement?.closest?.("[data-monitor-room]")?.dataset.monitorRoom;
   const scroll = body.scrollTop;
-  content.innerHTML = monitorContent(run, data.as_of, data.receipts, data.run.steps);
+  content.innerHTML = monitorContent(run, data.as_of, data.receipts, data.run.steps, data.watch);
   if (same) for (const el of content.querySelectorAll("[data-monitor-room]")) {
     el.open = opened.has(el.dataset.monitorRoom);
     if (focused === el.dataset.monitorRoom) el.querySelector("summary").focus({preventScroll:true});

@@ -5,12 +5,13 @@ import json
 import os
 import re
 import tempfile
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any, Callable
 
 from pydantic import AfterValidator, BaseModel, Field
 
+from .daily_schedule import daily_schedule
 from .events import EventBus
 from .host_commands import is_docker_command, spawn_command
 from .models import EmulatorLaunchConfig, EventRecord, Profile, SchedulerConfig, SnapshotChange, TimerSlot
@@ -89,6 +90,7 @@ class SchedulerService:
         self._load_source = profile_source(profile_store) if profile_store is not None else None
         self._snapshots: dict[str, dict] = {}
         self._edit_generation = 0
+        self._coverage: tuple[datetime, datetime] | None = None
         self._read_failed = False
         self._require_revision = False
         self._config = SchedulerConfig(revision=0)
@@ -117,6 +119,12 @@ class SchedulerService:
     def forecast(self, revision: int) -> dict:
         self._check_revision(revision)
         return forecast(self._config, datetime.now(), self._runtime.fired, blocked=self._guard.blocked)
+
+    def daily(self, profile: Profile, day: date, now: datetime, runs: list[dict] | None) -> dict:
+        self.check_readable()
+        return daily_schedule(name=profile.name, client=profile.adb.client_type, day=day, now=now,
+                              config=self._config, fired=self._runtime.fired, history=self.history,
+                              runs=runs, coverage=self._coverage, blocked=self._guard.blocked)
 
     def forecast_detail(self, revision: int, index: int, at: str, load: Source, preview: Callable) -> dict:
         instant = candidate_time(self.forecast(revision), index, at)
@@ -158,6 +166,7 @@ class SchedulerService:
         updated.revision = change.revision + 1
         self._save_config(updated, self._runtime, records=records)
         self._config, self._snapshots = updated, records
+        self._coverage = None
         self._edit_generation += 1
         self._events.publish(EventRecord.now("scheduler.binding.updated", f"定时 {index + 1} 已变更绑定并停用。"))
         return self.config
@@ -195,6 +204,7 @@ class SchedulerService:
         updated.revision = revision + 1
         self._save_config(updated, self._runtime)
         self._config = updated
+        self._coverage = None
         self._edit_generation += 1
         self._events.publish(EventRecord.now("scheduler.config.updated", "Scheduler config updated."))
         return self.config
@@ -202,6 +212,7 @@ class SchedulerService:
     def start(self) -> None:
         if self._task and not self._task.done():
             return
+        self._coverage = None
         self._task = asyncio.create_task(self._tick_loop())
         self._events.publish(EventRecord.now("scheduler.started", "Scheduler started."))
 
@@ -216,6 +227,7 @@ class SchedulerService:
         self._events.publish(EventRecord.now("scheduler.stopped", "Scheduler stopped."))
 
     def load_config(self) -> None:
+        self._coverage = None
         try:
             data = json.loads(self._config_path.read_text(encoding="utf-8"), object_pairs_hook=_unique)
             config = SchedulerConfig.model_validate(data)
@@ -285,6 +297,11 @@ class SchedulerService:
     def _tick(self, now: datetime) -> None:
         if self._read_failed or not self._config.enabled:
             return
+        # In-memory observation only. Never make a claim, replay, or disable a
+        # slot on the basis of this range. A backwards clock starts a new range.
+        minute = now.replace(second=0, microsecond=0)
+        first = self._coverage[0] if self._coverage and self._coverage[1] <= minute else minute
+        self._coverage = first, minute
         snapshot = self._config
         plan = plan_minute(snapshot.slots, now, self._runtime.fired)
         if not plan.claimed and not plan.disable:

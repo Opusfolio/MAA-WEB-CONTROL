@@ -13,6 +13,7 @@ function wireBasementView() {
   if (basementWired) return;
   if (typeof wireManualQueue === "function") wireManualQueue();
   if (typeof wireRunMonitor === "function") wireRunMonitor();
+  if (typeof wireDaily === "function") wireDaily();
   addListener(".modeTabs", "click", switchSettingMode);
   addListener("#profileList", "click", onProfileClick);
   addListener("#taskList", "click", onTaskClick);

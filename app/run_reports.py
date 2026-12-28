@@ -217,6 +217,15 @@ class RunReports:
                 if self.available and row['identity'] == identity]
         return {'history_available': self.available, 'runs': rows}
 
+    def active_identity(self) -> str | None:
+        return self._active['identity'] if self.available and self._active else None
+
+    def retained(self, identity: str) -> list[dict] | None:
+        """Borrow rows for synchronous internal projections only; never return them from an API."""
+        if not self.available:
+            return None
+        return [{k: v for k, v in row.items() if k != 'identity'} for row in self._rows if row['identity'] == identity]
+
     def latest(self, identity: str) -> dict | None:
         row = next((r for r in self._rows if r['identity'] == identity), None)
         if not self.available or row is None:

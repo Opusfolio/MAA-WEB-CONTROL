@@ -35,6 +35,7 @@ mall_policy mall_form_ui award_policy award_form_ui routine_receipts
 roguelike_policy roguelike_form_ui
 inventory_policy inventory_form_ui progression_policy progression_form_ui
 run_reports run_summary fight_stats_ui run_history_ui run_monitor_ui run_trends_ui recognition_review_ui
+daily_metrics run_watch daily_overview_ui
 support_bundle backup_review support_ui
 settings_search_ui quick_actions_ui
 copilot_files copilot_list_ui copilot_review_ui

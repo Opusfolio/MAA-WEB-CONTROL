@@ -18,6 +18,7 @@ from .logs import MaaLogService
 from .maa_adapter import _item_id_to_name_map, create_maa_adapter
 from .models import Profile
 from .notifications import NotificationService
+from .progress_service import ProgressService
 from .queue_preview import require_unattended_queue
 from .runner import MaaRunnerService
 from .run_guard import RunGuard
@@ -85,6 +86,7 @@ async def _scheduler_run_callback(profile: Profile, *, force_start: bool = False
 scheduler = SchedulerService(event_bus, SCHEDULER_CONFIG, run_callback=_scheduler_run_callback,
                              preflight=_scheduler_preflight, guard=runner.guard, profile_store=profile_store,
                              include_run_origin=True)
+progress = ProgressService(runner.reports, runner.ledger)
 remote_service = RemoteControlService(PROJECT_ROOT / "data" / "remote_control.json", profile_store, runner, event_bus)
 try:
     scheduler.check_readable()
@@ -109,12 +111,14 @@ app.include_router(create_api_router(
     notifications=notification_service,
     update_service=update_service,
     remote=remote_service,
+    progress=progress,
 ))
 
 
 @app.on_event("startup")
 async def on_startup() -> None:
     notification_service.start()
+    progress.start()
     scheduler.start()
     update_service.start()
     remote_service.start()
@@ -122,6 +126,7 @@ async def on_startup() -> None:
 
 @app.on_event("shutdown")
 async def on_shutdown() -> None:
+    await progress.stop()
     await remote_service.shutdown()
     await update_service.stop()
     await scheduler.stop()
