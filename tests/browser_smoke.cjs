@@ -44,6 +44,7 @@ const tasks = ['StartUp', 'Recruit', 'Infrast', 'Fight', 'Mall', 'Award', 'Rogue
   params:type === 'Fight' ? {stage:'', series:1, weekly_schedule:true, weekly_plan:{'0':['1-7']}, drops:{30011:3}} : {}
 }));
 const fixture = {name:'offline', adb:{address:'emulator.invalid:5555',client_type:'Official'}, tasks};
+const webVersion = '0.4.0-beta.2.dev123+gabc123456789.dirty';
 let offlineRevision = 1;
 const profileTag = () => `"${offlineRevision.toString(16).padStart(64, '0')}"`;
 let snapshotWrites = 0;
@@ -118,7 +119,7 @@ function mockApi(url, request) {
   }
   if (query==='logs/support' && request.method==='GET') {
     const groups={core:0,queue:0,connection:0,runner:0,scheduler:0,ledger:0,notification:0,update:0,remote:0,other:0};
-    return {preview_id:'c'.repeat(32),preview:{schema:1,web_version:'0.3.0',cards:5,events:3,
+    return {preview_id:'c'.repeat(32),preview:{schema:1,web_version:webVersion,cards:5,events:3,
       levels:{debug:0,info:1,warning:1,error:1,other:0},categories:{...groups,core:1,queue:1,ledger:1},
       errors:{...groups,ledger:1},advice:['check_queue','check_ledger']}};
   }
@@ -366,7 +367,7 @@ function mockApi(url, request) {
         {id:'tester',level:4,name:'模拟干员'},{id:'other',level:3,name:'模拟另一位'}]}]},
       depot:{items:[{itemId:'30011',itemName:'源岩',count:23}],
       synced_at:'2026-01-02',previous:{items:[{itemId:'30011',itemName:'源岩',count:19}],synced_at:'2026-01-01'}}},
-    version:{web_version:'0.3.0',core_version:'v6.23.3',resource_version:'offline',update:{rollback:{rollback_available:false},
+    version:{web_version:webVersion,core_version:'v6.23.3',resource_version:'offline',update:{rollback:{rollback_available:false},
       checked_at:'2026-12-24T12:00:00Z',core:{source:'MaaApi',current:'v6.23.3',latest:'v6.23.5',has_update:true}}},
     options:{resource:{default_client:'Official'},mall:{operators:['讯使','嘉维尔','坚雷']},
       recruit:{tags:[{value:'治疗',label:'治疗'},{value:'支援机械',label:'支援机械'}]}},
@@ -511,7 +512,10 @@ async function exercise() {
   const beforeAuth=[warn.hidden,logout.hidden];
   warn.hidden=true;logout.hidden=false;
   await inspect('compact signed-in titlebar');
-  if(document.querySelector('.titlebar').scrollWidth>innerWidth+1 || document.querySelector('#quickBadge').textContent!=='需复核') throw Error('Missing visible protection');
+  const bar = document.querySelector('.titlebar');
+  const badge = document.querySelector('#quickBadge');
+  if (bar.scrollWidth > innerWidth+1 || badge.textContent !== '需复核' || badge.hidden || badge.getBoundingClientRect().right > innerWidth+1)
+    throw Error(`Missing visible protection: ${innerWidth}/${bar.clientWidth}/${bar.scrollWidth}, review=${badge.textContent === '需复核'}, hidden=${badge.hidden}`);
   [warn.hidden,logout.hidden]=beforeAuth;
   shortcut(navStart,'/',{ctrlKey:true});
   if(!quick.open || !quick.querySelector('#quickStatus').textContent.includes('需复核') || !quick.contains(document.activeElement)) throw Error('Quick protection status');
@@ -871,6 +875,7 @@ async function exercise() {
     await inspect('settings-' + section.key);
   }
   if (!document.querySelector('[data-settings-action="coreRollback"]')?.disabled) throw Error('Missing or active rollback without backup');
+  if (!document.querySelector('.settingsVersionColumn')?.textContent.includes(SETTINGS_STATE.webVersion)) throw Error('Web version missing');
   for(const [field, expected] of [['loaded','v6.23.3'],['reference','版本号不同'],['candidate','候选 v6.23.5'],['rollback','无有效']]) {
     if(!document.querySelector(`[data-version-review="${field}"]`)?.textContent.includes(expected)) throw Error('Missing version boundary '+field);
   }
@@ -879,7 +884,8 @@ async function exercise() {
   await until(()=>support.open && !support.querySelector('#supportDownload').disabled);
   click('#supportRefresh');
   await until(()=>!support.querySelector('#supportDownload').disabled);
-  if(!support.querySelector('#supportSummary').textContent.includes('检查存储空间') ||
+  if(!support.querySelector('#supportSummary').textContent.includes(SETTINGS_STATE.webVersion) ||
+     !support.querySelector('#supportSummary').textContent.includes('检查存储空间') ||
      JSON.parse(support.querySelector('#supportJson pre').textContent).events!==3) throw Error('Support preview mismatch');
   click('#supportJson summary');
   await inspect('support JSON');
@@ -1477,7 +1483,7 @@ async function run() {
       await evaluate(`new Promise((resolve,reject)=>{
         const end = performance.now()+7000;
         function ready(){
-          if (document.querySelector('[data-task-select]') && !document.querySelector('#quickButton')?.disabled && typeof toolsIdentity !== 'undefined' && toolsIdentity && SETTINGS_STATE.webVersion === '0.3.0') resolve(true);
+          if (document.querySelector('[data-task-select]') && !document.querySelector('#quickButton')?.disabled && typeof toolsIdentity !== 'undefined' && toolsIdentity && SETTINGS_STATE.webVersion === ${JSON.stringify(webVersion)}) resolve(true);
           else if (performance.now()>end) reject(Error('Console did not boot'));
           else requestAnimationFrame(ready);
         } ready();

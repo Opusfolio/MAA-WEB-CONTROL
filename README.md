@@ -4,7 +4,7 @@
 
 [快速开始](#快速开始) · [界面预览](#界面预览) · [使用指南](docs/user-guide.md) · [部署手册](docs/deployment-redroid-ubuntu.md) · [开发与测试](#开发与测试)
 
-本仓库是 [KlN-4096/MAA-WEB-CONTROL](https://github.com/KlN-4096/MAA-WEB-CONTROL) 的独立维护分支，非 MAA 官方项目。当前包版本为 `0.3.0`，主分支面向 **MaaCore v6.23.5** 开发，尚未正式发布。离线验证不能替代真机验收。
+本仓库是 [KlN-4096/MAA-WEB-CONTROL](https://github.com/KlN-4096/MAA-WEB-CONTROL) 的独立维护分支，非 MAA 官方项目。可从 [GitHub Releases](https://github.com/Opusfolio/MAA-WEB-CONTROL/releases) 下载测试版。Web 与 MaaCore 分别编号；当前面向 **MaaCore v6.23.5** 开发，不代表已通过该版本的实机验收。
 
 > [!WARNING]
 > 启动脚本默认监听 `0.0.0.0:8000`。未设置 `MAA_WEB_ACCESS_TOKEN` 时，API 和 WebSocket 不要求登录。**不要直接暴露到公网。** 下方示例只监听本机。
@@ -52,6 +52,10 @@
 ## 快速开始
 
 ### 1. 获取源码
+
+**试用测试版**：下载发行页附件中的源码 ZIP，解压后进入包含启动脚本的目录。程序不包含 MaaCore、游戏资源或用户配置。升级前请先[备份](docs/user-guide.md#备份恢复与核心回滚)。
+
+**跟随开发**：克隆完整仓库，保留 Git 历史和标签。
 
 ```bash
 git clone https://github.com/Opusfolio/MAA-WEB-CONTROL.git
@@ -139,6 +143,18 @@ MAA_TEST_CHROME=/path/to/chrome node tests/browser_smoke.cjs
 ```
 
 浏览器测试使用临时配置和模拟接口，无需启动控制台。暂缺框架依赖时，可用 `python -B tests/offline.py` 运行选定的离线检查；它不能替代全量测试、真实 API 或设备验收。
+
+### Web 版本号
+
+在设置页查看 **Web 版本**，或在项目根目录运行 `python -m app.version`。版本由 Git 标签和提交自动生成，启动时读取一次。API、诊断和备份使用同一版本号。提交后重启服务即可看到新编号，不用手改版本文件。
+
+| 源码状态 | Web 版本示例 |
+| --- | --- |
+| 位于测试标签 `v0.4.0-beta.1` | `0.4.0-beta.1`（Python 包规范化为 `0.4.0b1`） |
+| 该标签后的第 3 个提交 | `0.4.0-beta.2.dev3+gabc123456789` |
+| 正式标签 `v0.4.0` 后的第 1 个提交 | `0.4.1-dev1+gabc123456789` |
+
+已跟踪文件有未提交改动时，开发号末尾带 `.dirty`。缺少标签历史时以提交哈希标识；既无 Git 也无归档或包元数据时显示 `0.0.0-dev0+unknown`。发行附件使用 `git archive` 导出，解压后无需 Git 也能识别版本。新提交只生成开发号，不自动发布或部署。发布时使用 `vX.Y.Z-beta.N`、`vX.Y.Z-rc.N` 或 `vX.Y.Z` 标签。
 
 ## 反馈与贡献
 

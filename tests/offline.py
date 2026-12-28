@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # integration tests just because a package happens to be available on the host.
 SUITES = """
 access activity_resources resource_overrides backup core_rollback daily_ledger game_update host_commands
-frontend_core_update version_review frontend_fight frontend_guards frontend_modern frontend_task_forms
+frontend_core_update version_review web_version frontend_fight frontend_guards frontend_modern frontend_task_forms
 frontend_task_list mobile_layout recruit_calc run_safety scheduler_frontend
 stronghold.StrongholdFrontendTest tools_state queue_preview queue_preview_ui
 profile_versions schedule_policy schedule_forecast post_action_revision run_guard callback_safety

@@ -26,6 +26,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  /* 长版本号和配置名应在标题内省略，不能撑宽网格、挤出复核按钮。 */
+  min-width: 0;
   height: 32px;
   padding: 0 10px;
   background: var(--bar);

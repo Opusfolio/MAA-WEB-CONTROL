@@ -58,6 +58,17 @@ class VersionReviewTest(unittest.TestCase):
           assert.deepEqual(calls, []);
         """)
 
+    def test_web_release_and_development_labels_do_not_change_core_review(self):
+        self.run_js("""
+          for (const web_version of ['0.4.0-beta.1', '0.4.0-beta.2.dev3+gabc123456789.dirty', '0.4.1-dev1+gabc123456789']) {
+            applyVersionInfo({...snapshot, web_version});
+            assert.equal(SETTINGS_STATE.webVersion, web_version);
+            assert.ok(renderUpdateSection().includes(web_version));
+            assert.match(row('loaded'), /v6.23.3/);
+          }
+          assert.deepEqual(calls, []);
+        """)
+
     def test_reference_is_not_a_certification_and_failed_read_drops_old_client(self):
         self.run_js("""
           applyVersionInfo({...snapshot,core_version:'6.23.5'});
