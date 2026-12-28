@@ -31,6 +31,7 @@ from .logs import MaaLogService
 from .mapper import TaskMappingError, task_to_append_call
 from .manual_queue import ManualQueueError, ManualSourceChanged, prepare_manual
 from .manual_review import ManualPlanChanged, ManualReview
+from .material_plan import material_items, material_stock
 from .inference import inference_config_error, read_inference_config, save_inference_config
 from .image_tools import pixel_paint, background_image
 from .tool_tasks import tool_append_call
@@ -99,6 +100,8 @@ class PrivateValidationRoute(APIRoute):
                     raise HTTPException(400, "诊断预览请求格式无效。") from exc
                 if self.path == "/api/profiles/{name}/infrast-preview":
                     raise HTTPException(status_code=400, detail="基建预览请求格式无效。") from exc
+                if self.path == "/api/profiles/{name}/material-stock":
+                    raise HTTPException(400, "请核对材料列表和配置来源。") from exc
                 if self.path.startswith("/api/profiles/{name}/task-copy/"):
                     raise HTTPException(status_code=400, detail="请核对任务、插入位置和目标版本。") from exc
                 if self.path.startswith("/api/copilot/"):
@@ -381,6 +384,31 @@ def create_api_router(
             raise HTTPException(status_code=400, detail="无法核对库存来源。") from exc
         return {"item_id": item_id, "count": reading.count if reading else None,
                 "scanned": reading.scanned if reading else None}
+
+    @router.post("/profiles/{name}/material-stock")
+    async def read_material_stock(name: str, request: dict[str, Any], response: Response,
+                                  if_match: str | None = Header(default=None)):
+        """Read a single scoped ledger snapshot, not a series of per-item reads."""
+        response.headers["Cache-Control"] = "no-store"
+        if not if_match:
+            raise HTTPException(412, "请先载入当前配置版本。")
+        try:
+            items = material_items(request)
+            profile = store.load(name, expected=if_match)
+            identity = profile_identity(profile)
+            if profile.name != name or identity != request['identity']:
+                raise HTTPException(409, "配置来源已变化，请重新载入。")
+            if runner.is_running() or runner.guard.start_token is None:
+                raise HTTPException(409, "执行中或待复核，暂不能核对库存。")
+            # No await or device/resource access between ownership check and projection.
+            counts, scanned = runner.ledger.confirmed_inventory(profile) if runner.ledger else (None, None)
+            return material_stock(identity, items, counts, scanned, datetime.now(timezone.utc))
+        except ProfileConflict as exc:
+            raise HTTPException(412, "配置版本已变化，请重新载入。") from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(404, "找不到配置。") from exc
+        except (OSError, ValueError, TypeError, KeyError, RecursionError, OverflowError) as exc:
+            raise HTTPException(400, "请核对材料列表和配置来源。") from exc
 
     @router.get("/execution/daily")
     async def daily_execution(profile_name: str, response: Response, identity: str = "",

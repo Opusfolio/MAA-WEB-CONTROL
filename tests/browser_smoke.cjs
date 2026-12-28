@@ -261,6 +261,15 @@ function mockApi(url, request) {
       activeReview = null;
       return {state:'Idle',review:null,start_token:'c'.repeat(32),appended_tasks:0,total_tasks:0};
     }
+    if (query === 'profiles/offline/material-stock') {
+      const headers = Object.fromEntries(Object.entries(request.headers).map(([key,v])=>[key.toLowerCase(),v]));
+      assert.equal(request.method,'POST');assert.equal(headers['if-match'],profileTag());
+      assert.ok(!headers['x-maa-start-token'] && !headers['x-maa-confirmation']);
+      assert.deepEqual(JSON.parse(request.postData),{identity:'simulation',items:['30011','30012','30013']});
+      assert.equal(url.search,'');
+      return {identity:'simulation',as_of:'2026-12-24T00:16:10Z',scanned_at:'2026-12-23T01:01:01+00:00',
+        rows:[{item_id:'30011',count:31},{item_id:'30012',count:null},{item_id:'30013',count:0}]};
+    }
     if (query === 'profiles/offline/inventory-preview') {
       const headers = Object.fromEntries(Object.entries(request.headers).map(([key,v])=>[key.toLowerCase(),v]));
       assert.equal(request.method, 'POST');
@@ -440,6 +449,7 @@ function mockApi(url, request) {
     version:{web_version:webVersion,core_version:'v6.23.3',resource_version:'offline',update:{rollback:{rollback_available:false},
       checked_at:'2026-12-24T12:00:00Z',core:{source:'MaaApi',current:'v6.23.3',latest:'v6.23.5',has_update:true}}},
     options:{resource:{default_client:'Official'},mall:{operators:['讯使','嘉维尔','坚雷']},
+      drops:[{value:'',label:'不选择'},{value:'30011',label:'源岩'},{value:'30012',label:'固源岩'}],
       recruit:{tags:[{value:'治疗',label:'治疗'},{value:'支援机械',label:'支援机械'}]}},
     capabilities:{}, 'update/config':{}, adapter:{}, inference:{}, remote:{}, notifications:{report_revision:'demo-revision'}
   };
@@ -520,7 +530,7 @@ async function exercise() {
   const inspect = async name => {
     await frame();
     checks++;
-    for (const e of document.querySelectorAll('html,body,.windowShell,.content,.view.active,.view.active .toolsPanel,.view.active .settingsContent,.view.active #taskEditor,.view.active #copilotViewRoot,.view.active .clRows,#copilotReviewDialog,.cpReviewBody,#infrastDialog,#shiftBody,#shiftDraft,.draftPage,#sanityDialog,#sanityBody,#sanitySlots')) {
+    for (const e of document.querySelectorAll('html,body,.windowShell,.content,.view.active,.view.active .toolsPanel,.view.active .settingsContent,.view.active #taskEditor,.view.active #copilotViewRoot,.view.active .clRows,#copilotReviewDialog,.cpReviewBody,#infrastDialog,#shiftBody,#shiftDraft,.draftPage,#sanityDialog,#sanityBody,#sanitySlots,#materialDialog,#materialBody,#materialOutput')) {
       if (e.clientWidth && e.scrollWidth > e.clientWidth + 2) {
         const beyond = [...e.querySelectorAll('*')].filter(x=>x.getBoundingClientRect().right>e.getBoundingClientRect().right+2);
         issues.push(`${name}: ${e.id || e.className || e.tagName} ${e.scrollWidth}/${e.clientWidth} ${beyond.slice(0,3).map(x=>x.id || x.className || x.tagName)}`);
@@ -879,6 +889,46 @@ async function exercise() {
       await inspect('recruit roster');
     }
     if (i===2 && !document.querySelector('.toolsContent').textContent.includes('+4')) throw Error('Missing saved depot diff');
+    if (i===2 || i===6) {
+      const before=JSON.stringify(state.profile), version=profileEditVersion, token=state.runnerStartToken;
+      const confirm=window.confirm, download=window.downloadTextFile, exports=[];
+      click('#toolsViewRoot [data-material-open]');
+      const elt=id=>document.querySelector('#material'+id), fill=(id,text)=>{
+        const input=elt(id);input.value=text;input.dispatchEvent(new Event('input',{bubbles:true}));
+      };
+      if(!elt('Dialog').open || elt('List').value || elt('Output').textContent || document.activeElement!==elt('Key')) throw Error('Material list reused another source');
+      try {
+        window.confirm=()=>false;window.downloadTextFile=(text,file)=>exports.push({text,file});
+        fill('Key','源岩');fill('Amount','20');fill('Purpose','甲 <img src="unexpected">');
+        click('#materialCheck');
+        if(!elt('Status').textContent.includes('未加入')) throw Error('Uncommitted demand ignored');
+        click('#materialAdd');
+        if(!elt('List').value.startsWith('30011:20')) throw Error('Material label not resolved: '+elt('Status').textContent);
+        const list=elt('List').value+'\n30011:15 乙\n30012:2\n30013:3';
+        fill('List',list);click('#materialCheck');
+        await until(()=>!elt('Check').disabled);
+        for(const text of ['账面够用 0 种 · 不足 2 种 · 未知 1 种','需要 35 · 账面 31','缺 4','需要 15 · 可分 11','需要 3 · 账面 0','缺口未知','甲 <img','2026-12-23T01:01:01']) {
+          if(!elt('Output').textContent.includes(text)) throw Error('Material projection missing '+text+': '+elt('Status').textContent);
+        }
+        if(elt('Output').querySelector('img') || elt('Output').textContent.includes('账面 23')) throw Error('Material result used an untrusted source');
+        await inspect('multi-material-'+i);
+        click('#materialDownload');click('#materialClose');
+        if(!elt('Dialog').open || exports.length) throw Error('Material confirmation cancelled ineffectively');
+        window.confirm=()=>true;click('#materialDownload');
+        if(exports.length!==1 || exports[0].text!==list || exports[0].file!=='materials-private.txt') throw Error('Material download leaked inventory');
+        click('[data-material-first="2"]');
+        if(!elt('List').value.startsWith('30011:15 乙\n30011:20') || elt('Output').textContent || document.activeElement!==elt('Check')) throw Error('Priority change not isolated');
+        click('#materialCheck');await until(()=>!elt('Check').disabled);
+        if(!elt('Output').textContent.includes('需要 15 · 可分 15') || !elt('Output').textContent.includes('需要 20 · 可分 16')) throw Error('Priority did not reallocate stock');
+        await inspect('material-priority-'+i);
+        fill('List',list+'\n30011:0');
+        if(elt('Output').textContent) throw Error('Material list edit left stale stock');
+        click('#materialCheck');if(!elt('Status').textContent.includes('第 5 行')) throw Error('Invalid material accepted');
+        click('#materialClose');
+        if(elt('Dialog').open || elt('Dialog').textContent || !document.activeElement.matches('[data-material-open]') ||
+           JSON.stringify(state.profile)!==before || profileEditVersion!==version || state.runnerStartToken!==token) throw Error('Material dialog changed execution state or kept inputs');
+      } finally {window.confirm=confirm;window.downloadTextFile=download;}
+    }
     if (i===6) {
       await until(()=>document.querySelector('.recruitHistory summary'));
       click('#toolsViewRoot [data-sanity-open]');

@@ -1,0 +1,17 @@
+#materialDialog { width: min(720px, calc(100vw - 16px)); }
+#materialTitle { margin: 0; }
+#materialBody { line-height: 1.55; font-variant-numeric: tabular-nums; }
+#materialBody p { margin: 6px 0; }
+#materialHint { color: var(--muted); }
+#materialBody h3 { font-size: var(--fs-md); margin: 12px 0 6px; }
+#materialDialog button, [data-material-open] { min-width: 44px; min-height: 44px; padding-inline: 12px; white-space: normal; }
+#materialBody input, #materialBody textarea { min-height: 44px; min-width: 0; width: 100%; }
+#materialBody textarea { line-height: 1.6; min-height: 9em; resize: vertical; }
+.materialFields { margin: 12px 0; display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; align-items: end; }
+#materialBody label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.materialActions, .materialRow { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; padding-block: 8px; }
+.materialRow { border-bottom: 1px solid var(--line-soft); }
+.materialRow strong { flex: 1 1 180px; }
+.materialRow b { margin-inline-start: auto; }
+#materialCheck, [data-material-open] { color: var(--info-fg); background: var(--blue-soft); }
+.materialWarn, #materialStatus { color: var(--warning-fg); }

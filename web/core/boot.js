@@ -149,6 +149,7 @@ function navigateToView(id) {
   if (state.currentView === "settings" && typeof clearReportPreview === "function") clearReportPreview();
   if (state.currentView === "basement" && typeof dismissInfrastSchedule === "function") dismissInfrastSchedule();
   if (typeof closeSanityPlanner === "function") closeSanityPlanner();
+  if (typeof closeMaterialPlanner === "function") closeMaterialPlanner();
   state.currentView = id;
   persistCurrentView();
   renderView();
@@ -195,6 +196,8 @@ function wireSettingsContentScroll() {
 }
 
 function onDocumentClick(event) {
+  const material = event.target.closest("[data-material-open]");
+  if (material) return openMaterialPlanner(material);
   const sanity = event.target.closest("[data-sanity-open]");
   if (sanity) return openSanityPlanner(sanity);
   const supportButton = event.target.closest("[data-support-open]");
@@ -275,6 +278,7 @@ function connectEvents() {
     if (eventSocket !== socket) return;
     eventSocket = null;
     state.eventsDisconnected = true;
+    if (typeof syncMaterialPlanner === "function") syncMaterialPlanner();
     if (typeof dismissInfrastSchedule === "function") dismissInfrastSchedule();
     if (typeof clearReportPreview === "function") clearReportPreview();
     if (typeof pauseDaily === "function") pauseDaily("事件连接已断开，重连后请刷新。");

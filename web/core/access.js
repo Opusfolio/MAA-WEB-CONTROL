@@ -7,6 +7,7 @@ function accessRequest(method, headers = {}) {
 }
 
 function promptForAccess() {
+  if (typeof closeMaterialPlanner === "function") closeMaterialPlanner();
   if (typeof closeSanityPlanner === "function") closeSanityPlanner();
   if (typeof dismissInfrastSchedule === "function") dismissInfrastSchedule();
   if (typeof clearReportPreview === "function") clearReportPreview();

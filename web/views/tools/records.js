@@ -89,6 +89,7 @@ function renderExecutionRecords() {
   return `<section class="toolsScroll">
     <div class="buttonRow"><button type="button" data-record-refresh>刷新记录</button>
       <button type="button" data-sanity-open aria-haspopup="dialog" aria-controls="sanityDialog">理智规划</button>
+      <button type="button" data-material-open aria-haspopup="dialog" aria-controls="materialDialog">材料规划</button>
       <button type="button" data-support-open aria-haspopup="dialog" aria-controls="supportDialog">诊断预览与离线备份</button></div>
     <p class="formNote">当前配置：${escapeHtml(state.profile?.name || "未选择")}。按游戏区服凌晨 04:00 换日；只统计已识别结算的普通作战和复刻连战，不估算未知理智。升级前没有采集的历史不会补算。</p>
     ${data ? "" : "<p>点击刷新读取后端保存的记录。</p>"}

@@ -301,7 +301,9 @@ function renderDepotTool() {
     <div class="toolsGrid resultTool">
       ${syncLine("上次同步时间", TOOLS_STATE.depotSyncTime)}
       <p class="toolsInfo centered">${escapeHtml(TOOLS_STATE.depotInfo)}</p>
-      <div class="toolsScroll">${renderDepotDiff(TOOLS_STATE.depotSnapshot)}${depotGrid}</div>
+      <div class="toolsScroll">
+        <button type="button" data-material-open aria-haspopup="dialog" aria-controls="materialDialog">材料规划</button>
+        ${renderDepotDiff(TOOLS_STATE.depotSnapshot)}${depotGrid}</div>
       <div class="toolButtonRow wide">
         <button class="toolBigButton" type="button" data-tools-action="exportArkplanner"${unavailableAttr("tools")}>导出至企鹅物流刷图规划</button>
         <button class="toolBigButton" type="button" data-tools-action="exportLolicon"${unavailableAttr("tools")}>导出至明日方舟工具箱</button>
@@ -740,6 +742,7 @@ async function loadToolsStateFromServer() {
   const scope = currentToolsScope();
   if (scope !== toolsScope) {
     ++toolsActionId;
+    if (typeof closeMaterialPlanner === "function") closeMaterialPlanner();
     if (typeof resetRecruitReview === "function") resetRecruitReview();
     if (typeof resetExecutionRecords === "function") resetExecutionRecords();
     toolsScope = scope;
@@ -758,6 +761,7 @@ async function loadToolsStateFromServer() {
     const headers = session?.tag ? {"If-Match":session.tag} : {};
     const data = await api(`/api/tools/state?profile_name=${encodeURIComponent(state.profile.name)}`, {headers});
     if (request !== toolsReadId || scope !== currentToolsScope() || !data?.identity) return;
+    if (toolsIdentity && toolsIdentity !== data.identity && typeof closeMaterialPlanner === "function") closeMaterialPlanner();
     toolsIdentity = data.identity;
     TOOLS_STATE.depotSnapshot = data.depot || null;
     TOOLS_STATE.depotItems = [];

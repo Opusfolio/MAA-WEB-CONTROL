@@ -218,6 +218,81 @@ class PreviewEndpointTest(unittest.TestCase):
         self.assertEqual(before,self.files())
         self.runner.adapter.connect.assert_not_awaited()
 
+    def test_material_projection_reads_once_filters_counts_and_does_not_publish(self):
+        self.open_app()
+        profile, tag = self.store.load_versioned('daily')
+        identity = profile_identity(profile)
+        ledger = self.runner.ledger
+        inventory = dict(trusted=True, updated_at='2020-12-31T00:20:00+08:00', unscanned_items=['30012'],
+                         items={'30011':31, '30012':12, '30013':0, '30014':True, '30015':43, '30016':-3})
+        ledger._data['profiles'][identity] = dict(inventory=inventory, reports=[{'name':'private'}])
+        ledger._data['profiles']['other'] = dict(inventory={**inventory, 'items':{'30011':112}})
+        body = dict(identity=identity, items=['30013', '30012', '30011', '30014', '30016', '30017'])
+        before = self.files(), repr(ledger._data), self.runner.guard.start_token
+        with patch.object(ledger, 'confirmed_inventory', wraps=ledger.confirmed_inventory) as lookup:
+            result = self.client.post('/api/profiles/daily/material-stock', json=body, headers={'If-Match':tag})
+            lookup.assert_called_once_with(profile)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.headers['cache-control'], 'no-store')
+        data = result.json()
+        self.assertTrue(data.pop('as_of').endswith('+00:00'))
+        expected = [dict(item_id=k, count=n) for k, n in zip(body['items'], [0, None, 31, None, None, None])]
+        self.assertEqual(data, dict(identity=identity, scanned_at='2020-12-30T16:20:00+00:00', rows=expected))
+        self.assertEqual(before, (self.files(), repr(ledger._data), self.runner.guard.start_token))
+        for name in ('append_task', 'start', 'stop', 'connect'):
+            getattr(self.runner.adapter, name).assert_not_awaited()
+
+    def test_material_rejects_stale_versions_source_mix_excess_and_unexpected_fields(self):
+        self.open_app()
+        profile, tag = self.store.load_versioned('daily')
+        identity = profile_identity(profile)
+        path = '/api/profiles/daily/material-stock'
+        body = dict(identity=identity, items=['30011'])
+        headers = {'If-Match':tag}
+        with patch.object(self.runner.ledger, 'confirmed_inventory', side_effect=AssertionError) as lookup:
+            for version in ({}, {'If-Match':'*'}, {'If-Match':'bad'}):
+                self.assertEqual(self.client.post(path, json=body, headers=version).status_code, 412)
+            self.assertEqual(self.client.post(path, json={**body, 'identity':'other'}, headers=headers).status_code, 409)
+            for bad in (['private'], {}, {'items':['30011']}, {**body, 'notes':'private'},
+                        *({**body, 'items':items} for items in ([], ['30011']*2, ['4002'], '30011', [30011],
+                            [['private']], [True], ['-1'], ['01'], ['1'*17], [str(80000+i) for i in range(51)]))):
+                response = self.client.post(path, json=bad, headers=headers)
+                self.assertEqual(response.status_code, 400, response.text)
+                self.assertNotIn('private', response.text)
+            with patch.object(self.runner, 'is_running', return_value=True):
+                self.assertEqual(self.client.post(path, json=body, headers=headers).status_code, 409)
+            self.runner.guard.protect('interrupted', persist=False)
+            self.assertEqual(self.client.post(path, json=body, headers=headers).status_code, 409)
+            self.assertTrue(self.runner.guard.blocked)
+            lookup.assert_not_called()
+
+    def test_material_unknown_for_future_damaged_unconfirmed_or_missing_stock(self):
+        self.open_app()
+        profile, tag = self.store.load_versioned('daily')
+        identity = profile_identity(profile)
+        ledger = self.runner.ledger
+        base = dict(trusted=True, updated_at='2020-12-31T00:20:00+00:00', items={'30011':88})
+
+        def unknown():
+            response = self.client.post('/api/profiles/daily/material-stock', headers={'If-Match':tag},
+                                        json=dict(identity=identity, items=['30011']))
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertIsNone(response.json()['scanned_at'])
+            self.assertEqual(response.json()['rows'], [dict(item_id='30011',count=None)])
+
+        unknown()
+        self.assertNotIn(identity, ledger._data['profiles'])
+        for patch_data in ({'trusted':False}, {'pending_batch':True}, {'uncertain_drops':True},
+                           {'updated_at':'9999-01-01T00:00:00Z'}, {'updated_at':'2020-01-01'},
+                           {'unscanned_items':['30011']}, {'items':{'30011':2147483648}}):
+            ledger._data['profiles'][identity] = dict(inventory={**base, **patch_data})
+            unknown()
+        ledger._data['profiles'][identity] = dict(inventory=base)
+        ledger._error = 'private'
+        unknown()
+        self.runner.ledger = None
+        unknown()
+
     def test_shift_preview_if_match_read_only_and_no_raw_metadata_in_response(self):
         self.profile.tasks = [TaskDefinition(id='base', type='Infrast', params={
             'mode':10000, 'facilities':['制造站'], 'filename':'missing.json', 'plan_mode':'period'})]
