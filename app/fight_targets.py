@@ -221,16 +221,18 @@ class FightReceipts:
                 mismatch = not progress.record(mission=False, stage=code) or mismatch
                 if not _confirmed_delta(detail):
                     self._failed = True
+                    # A provisional single needs a valid settlement, too.
+                    mismatch = mismatch or evidence == 'pending'
             elif what == "FightTimes" and evidence != 'limit':
-                mismatch = not progress.start_round()
+                mismatch = not progress.start_round() or mismatch
             elif what == "StageQueueMissionCompleted":
-                mismatch = not progress.record(mission=True, stage=detail.get("stage_code"))
+                mismatch = not progress.record(mission=True, stage=detail.get("stage_code")) or mismatch
         if message in (10000, 10002, 10004):
             self._pending.pop(core_id)
             # A normal stop can leave an open round without casting doubt on
             # earlier results. A completed chain must reconcile every boundary.
             if message == 10002:
-                mismatch = (progress.rounds not in (0, progress.settlements)
+                mismatch = (mismatch or progress.rounds not in (0, progress.settlements)
                             or progress.missions not in (0, progress.settlements))
             if message != 10002 or not progress.settlements:
                 self._failed = True

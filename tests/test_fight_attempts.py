@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 
 from app.events import EventBus
 from app.execution_ledger import ExecutionLedger
+from app.fight_attempts import FightAttempts
 from app.fight_targets import FightReceipts
 from test_fight_targets import Row, profile
 
@@ -45,6 +46,35 @@ TAIL = [*LOW, CLOSE, *LOW, CLOSE, *LOW, EXCEEDED, FINAL, process('Stop')]
 REPLAY = [*RETRY, *COMBAT, drops(), *TAIL]
 
 
+def pair(name):
+    return [process(name), process(name, 20002)]
+
+
+SELECTOR = [process('FightSeries-Open'), *pair('FightSeries-Opened'), process('FightSeries-Open', 20002),
+            process('Stop'), *pair('FightSeries-CloseList'), *pair('FightSeries-NotClosed'),
+            *pair('FightSeries-Close'), *pair('FightSeries-CloseList'), *pair('FightSeries-Closed'), process('Stop')]
+
+
+def plugin(name, event):
+    msg, payload = event if isinstance(event, tuple) else (event, {'details': {}})
+    return msg, dict(payload, subtask=name + 'Task')
+
+
+def single():
+    def intent(current, series, done, selector=()):
+        return [plugin('FightTimes', e) for e in (20001, reading(current))] + list(selector) + [
+            plugin('FightTimes', e) for e in (batch(series, done), 20002)]
+
+    drop = drops()
+    del drop[1]['details']['cur_times']
+    low = [*intent(2, 1, 1), *OPEN]
+    return [*intent(8, 10, 0, SELECTOR), *OPEN, CLOSE, *intent(8, 1, 0, SELECTOR),
+            *pair('StartButton1'), *pair('StartButton2'), *pair('StartButton2TryAgain'),
+            *pair('StartButton2WaitTime'), *pair('Animation'), process('EndOfAction'),
+            *(plugin('StageDrops', e) for e in (20001, drop, 20002)), process('EndOfAction', 20002),
+            *pair('Navigation'), *low, CLOSE, *low, CLOSE, *low, EXCEEDED, FINAL, process('Stop')]
+
+
 def confirmed(events, end=10002, **params):
     receipts = FightReceipts()
     receipts.expect(1, {'series': 0, **params})
@@ -72,6 +102,74 @@ class AttemptTests(unittest.TestCase):
         reading = reopened.stock_reading(target, '30012')
         self.assertEqual(ledger.earlier_fights_confirmed, reading is not None)
         return reopened.snapshot(target).get('reports', []), reading.count if reading else None
+
+    def test_selector_single_waits_for_independent_count_and_normal_completion(self):
+        events = single()
+        params = {'series': 0, 'stage': '1-7'}
+        attempts, receipts = FightAttempts(params), FightReceipts()
+        receipts.expect(1, params)
+        for msg, payload in [(10001, {}), *events, (10002, {})]:
+            outer = dict(payload, taskchain='Fight')
+            detail = outer.get('details', {})
+            attempts.observe(msg, outer, detail)
+            self.assertFalse(receipts.observe(1, msg, outer, detail))
+            self.assertEqual(receipts.confirmed, msg == 10002)
+        self.assertEqual(attempts.data, {'first': 8, 'last': 2, 'from': 10, 'to': 1, 'short': 3, 'exhausted': True})
+        (row,), stock = self.run_ledger(events)
+        self.assertFalse(row.get('uncertain_rounds'))
+        self.assertEqual((row['rounds'], row['battles'], row['sanity'], row['stars'], stock), (1, 1, 6, 3, 34))
+
+    def test_only_complete_ordered_selector_preserves_the_reading(self):
+        for pos in (1, len(RETRY) - 1):
+            def replay(selector):
+                return confirmed([*RETRY[:pos], *selector, *RETRY[pos:], drops()])
+            self.assertTrue(replay(SELECTOR))
+            for i, event in enumerate(SELECTOR):
+                for replacement in ([], [event, event], [process('FightSeries-Other')],
+                                    [(event[0], dict(event[1], subtask='Other'))]):
+                    with self.subTest(pos=pos, index=i, replacement=replacement):
+                        self.assertFalse(replay([*SELECTOR[:i], *replacement, *SELECTOR[i+1:]]))
+
+    def test_missing_single_count_needs_unique_ordered_battle_and_exhaustion(self):
+        events = single()
+        start = events.index(process('StartButton2'))
+        nxt = events.index(plugin('FightTimes', batch(1, 1)))
+        for i in [*range(start - 2, nxt + 1), events.index(EXCEEDED), events.index(FINAL)]:
+            for change in ([], [events[i], events[i]]):
+                with self.subTest(i=i, change=change):
+                    self.assertFalse(confirmed([*events[:i], *change, *events[i+1:]]))
+        self.assertFalse(confirmed(events, stage='different'))
+        self.assertFalse(confirmed([*pair('StartButton2'), *events]))
+        self.assertFalse(confirmed([*events[:start], *pair('EndOfAction'), *events[start:]]))
+        animation = events.index(process('Animation'))
+        self.assertFalse(confirmed([*events[:animation], *pair('OfflineConfirm'), *events[animation:]]))
+        for count in (True, 2):
+            altered = single()
+            altered[animation + 1][1]['details']['exec_times'] = count
+            self.assertFalse(confirmed(altered))
+        for pos in (events.index(SELECTOR[0]), start, events.index(process('EndOfAction'))):
+            altered = single()
+            # Copy before changing: selector entries are shared fixtures.
+            msg, payload = altered[pos]
+            altered[pos] = msg, dict(payload, details=dict(payload['details'], exec_times=2))
+            self.assertFalse(confirmed(altered))
+        for bad in (batch(1, 0), batch(1, 2), batch(2, 1), batch(1, True),
+                    extra('FightTimes', series=1, sanity_cost=5, times_finished=1)):
+            self.assertFalse(confirmed([*events[:nxt], plugin('FightTimes', bad), *events[nxt+1:]]))
+        for end in (10000, 10004):
+            self.assertFalse(confirmed(events, end))
+        for key in ('medicine', 'stone', 'medicine_expire_days', 'expiring_medicine', 'series'):
+            self.assertFalse(confirmed(events, **{key: 1}))
+        for injected in (process('StoneConfirm'), extra('UseMedicine', count=1), process('Stop')):
+            self.assertFalse(confirmed([*events[:start], injected, *events[start:]]))
+        for changes in ({'cur_times': None}, {'cur_times': True}, {'cur_times': 2}, {'stars': 2}, {'stats': []}):
+            altered = single()
+            next(p['details'] for _, p in altered if p.get('what') == 'StageDrops').update(changes)
+            self.assertFalse(confirmed(altered))
+        for incomplete in (events[:nxt], events[:nxt-2], [*events[:nxt-1], plugin('FightTimes', reading(1)), *events[nxt:]]):
+            (row,), stock = self.run_ledger(incomplete)
+            self.assertTrue(row['uncertain_rounds'])
+            self.assertIsNone(stock)
 
     def test_settled_only_once_and_scanned_stock_advances_once(self):
         for signals in (REPLAY, [*RETRY, drops()], [batch(2), drops(), *TAIL]):
