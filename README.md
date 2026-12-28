@@ -148,6 +148,8 @@ MAA_TEST_CHROME=/path/to/chrome node tests/browser_smoke.cjs
 
 在设置页查看 **Web 版本**，或在项目根目录运行 `python -m app.version`。版本由 Git 标签和提交自动生成，启动时读取一次。API、诊断和备份使用同一版本号。提交后重启服务即可看到新编号，不用手改版本文件。
 
+「设置 → 更新设置 → [检查 Web 版本](docs/user-guide.md#检查-web-版本)」经确认后，才由控制台主机直连本项目的 GitHub 发行列表。默认看稳定版，也可包含 Beta / RC。只显示版本和说明，不自动更新 Web，与下方的 MaaCore 和资源更新分开。
+
 | 源码状态 | Web 版本示例 |
 | --- | --- |
 | 位于测试标签 `v0.4.0-beta.1` | `0.4.0-beta.1`（Python 包规范化为 `0.4.0b1`） |

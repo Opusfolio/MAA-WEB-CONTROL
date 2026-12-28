@@ -73,8 +73,18 @@ function renderUpdateSection() {
   const isMirror = SETTINGS_STATE.updateSource === "MirrorChyan";
   const busy = Boolean(SETTINGS_STATE.updateBusy);
   const status = updateStatusText();
+  const web = typeof webReleaseResult === "function";
   return settingsColumn(`
-    <p class="settingsGlobalTip">此选项页为全局配置。核心与资源更新沿用原版 MAA 更新逻辑。</p>
+    <section class="webReleaseReview" aria-label="Web 版本检查">
+      <strong>Web 控制台 · ${escapeHtml(reviewVersion(SETTINGS_STATE.webVersion) || "版本未载入")}</strong>
+      <p>独立检查本项目的 GitHub 发行版。仅手动查询，不使用下方核心的更新渠道和代理。</p>
+      <div class="webReleaseActions"><label>查看范围 <select data-web-channel>
+        <option value="stable">仅稳定版</option>
+        <option value="preview"${web && webReleases.channel === "preview" ? " selected" : ""}>稳定版及 Beta / RC</option>
+      </select></label><button type="button" data-web-check${!web || webReleases.request ? " disabled" : ""}>检查 Web 版本</button></div>
+      <div data-web-result role="status">${web ? webReleaseResult() : "请刷新页面后重试。"}</div>
+    </section>
+    <p class="settingsGlobalTip">以下是 MaaCore 与资源更新设置，自动检查、下载和安装选项不适用于 Web。</p>
     <div class="settingsSplit settingsUpdateGrid">
       <div class="settingsColumn">
         ${checkLine("启动时检查更新", true, "", "startupUpdateCheck")}
@@ -108,7 +118,7 @@ function renderUpdateSection() {
         ${renderVersionReview()}
         <p class="settingsLineText updateStatusLine ${SETTINGS_STATE.updateStatusLevel || ""}" role="status">${escapeHtml(status)}</p>
         <div class="settingsInlinePair">
-          <button class="settingsButtonSmall" type="button" data-settings-action="checkUpdate"${busy ? " disabled" : ""}>检查更新</button>
+          <button class="settingsButtonSmall" type="button" data-settings-action="checkUpdate"${busy ? " disabled" : ""}>检查核心与资源</button>
           <button class="settingsButtonSmall" type="button" data-settings-action="coreUpdate"${busy ? " disabled" : ""}>核心更新</button>
         </div>
         <button class="settingsButtonSmall" type="button" data-settings-action="resourceUpdate"${busy ? " disabled" : ""}>资源更新</button>
@@ -321,7 +331,9 @@ function applyVersionInfo(data) {
   if (!data || typeof data !== "object") return;
   SETTINGS_STATE.rollbackAvailable = data.update?.rollback?.rollback_available === true;
   // 每次响应是完整快照；维护期间可能只有操作状态，不沿用前一客户端的版本。
+  const previous = SETTINGS_STATE.webVersion;
   SETTINGS_STATE.webVersion = reviewVersion(data.web_version) || "—";
+  if (previous !== SETTINGS_STATE.webVersion && typeof clearWebReleases === "function") clearWebReleases();
   SETTINGS_STATE.coreVersion = reviewVersion(data.core_version ?? data.maa_version) || "—";
   SETTINGS_STATE.maaVersion = SETTINGS_STATE.coreVersion;
   SETTINGS_STATE.resourceVersion = typeof data.resource_version === "string" && data.resource_version ? data.resource_version : "—";

@@ -46,6 +46,46 @@ class PreviewEndpointTest(unittest.TestCase):
     def files(self):
         return {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
 
+    def test_web_check_is_separate_strictly_confirmed_and_read_only(self):
+        self.open_app()
+        path = '/api/update/web/check'
+        body = {'confirm':'github-releases'}
+        before = self.files(),self.runner.guard.start_token
+        data = {'current':'0.4.0-beta.1','build':'release','stable':None,'preview':None,
+                'checked_at':'2026-12-25T18:00:00+00:00'}
+        with patch('app.web_releases.http.client.HTTPSConnection',side_effect=AssertionError), \
+                patch('app.api.WebReleaseChecks.check',return_value=data) as check:
+            self.assertEqual(self.client.get(path).status_code,405)
+            self.assertEqual(self.client.get('/api/update/state').status_code,200)
+            for params in ({'json':{}},{'json':{'confirm':True}},{'json':{**body,'url':'private'}},
+                           {'json':body,'params':{'source':'private'}},{'data':body},
+                           {'content':b'{"confirm":"private","confirm":"github-releases"}',
+                            'headers':{'Content-Type':'application/json'}},
+                           {'content':b'[]','headers':{'Content-Type':'text/plain'}},
+                           {'content':b'\xff','headers':{'Content-Type':'application/json'}},
+                           {'content':b' '*129,'headers':{'Content-Type':'application/json'}}):
+                response = self.client.post(path,**params)
+                self.assertEqual(response.status_code,400,response.text)
+                self.assertNotIn('private',response.text)
+            check.assert_not_called()
+            result = self.client.post(path,json=body,headers={'Authorization':'Bearer private','X-MAA-Start-Token':'private'})
+            self.assertEqual(result.status_code,200,result.text)
+            self.assertEqual(result.headers['cache-control'],'no-store')
+            self.assertEqual(result.json(),data)
+            check.assert_called_once_with()
+        self.assertEqual(before,(self.files(),self.runner.guard.start_token))
+        self.runner.adapter.connect.assert_not_awaited()
+
+    def test_web_check_failures_never_echo_transport_or_report_up_to_date(self):
+        from app.web_releases import ReleaseBusy, ReleaseError, ReleaseLimited
+        self.open_app()
+        for failure, expected in ((ReleaseBusy,429),(ReleaseError,502),(ReleaseLimited,503),(TimeoutError,504)):
+            with patch('app.api.WebReleaseChecks.check',side_effect=failure('private')):
+                result = self.client.post('/api/update/web/check',json={'confirm':'github-releases'})
+                self.assertEqual(result.status_code,expected)
+                self.assertNotIn('private',result.text)
+                self.assertNotIn('最新',result.text)
+
     def test_history_is_scoped_read_only_and_legacy_put_never_proves_ownership(self):
         self.open_app()
         identity = profile_identity(self.profile)

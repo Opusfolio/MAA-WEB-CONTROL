@@ -147,6 +147,7 @@ function navigateToView(id) {
     if (typeof resetRecognitionReview === "function") resetRecognitionReview();
   }
   if (state.currentView === "settings" && typeof clearReportPreview === "function") clearReportPreview();
+  if (state.currentView === "settings" && typeof clearWebReleases === "function") clearWebReleases();
   if (state.currentView === "basement" && typeof dismissInfrastSchedule === "function") dismissInfrastSchedule();
   if (typeof closeSanityPlanner === "function") closeSanityPlanner();
   if (typeof closeMaterialPlanner === "function") closeMaterialPlanner();
@@ -281,6 +282,7 @@ function connectEvents() {
     if (typeof syncMaterialPlanner === "function") syncMaterialPlanner();
     if (typeof dismissInfrastSchedule === "function") dismissInfrastSchedule();
     if (typeof clearReportPreview === "function") clearReportPreview();
+    if (typeof clearWebReleases === "function") clearWebReleases();
     if (typeof pauseDaily === "function") pauseDaily("事件连接已断开，重连后请刷新。");
     if (typeof disconnectRunMonitor === "function") disconnectRunMonitor();
     renderRunnerConnection();

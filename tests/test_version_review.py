@@ -10,15 +10,26 @@ ROOT = Path(__file__).resolve().parents[1]
 HARNESS = r"""
 const assert = require('node:assert/strict');
 const SETTINGS_STATE = { clientType: 'Official', updateSource: 'Github' };
-const calls = [], replies = [];
+const calls = [], replies = [], optionsSeen = [];
 const api = async (url, options) => {
+  optionsSeen.push(options);
   calls.push([url, options?.method || 'GET']);
   assert.ok(replies.length, `unexpected API request ${url}`);
   return replies.shift();
 };
 const renderSettingsView = () => {};
 const document = {querySelector: () => null};
-const setTimeout = fn => fn();
+const timers = new Map();
+const setTimeout = (fn, ms) => {
+  if (ms !== 18000) return fn();
+  timers.set(fn, ms);
+  return fn;
+};
+const clearTimeout = fn => timers.delete(fn);
+const state = {currentView:'settings'}, window = {confirm:()=>true};
+const button = {isConnected:true,disabled:false};
+const publication = {tag:'v0.4.0-beta.1',published_at:'2026-12-24T06:00:00Z',notes:'<svg onload="private">',truncated:false,comparison:'newer'};
+const feed = {current:'0.3.0',build:'release',checked_at:'2026-12-24T08:00:00.112233+00:00',stable:null,preview:publication};
 const escapeHtml = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;')
   .replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 const core = {current:'v6.23.3', latest:'v6.23.5', source:'MaaApi', has_update:true};
@@ -34,7 +45,7 @@ class VersionReviewTest(unittest.TestCase):
     def run_js(self, body):
         settings = ROOT / "web/views/settings"
         source = "\n".join((settings / path).read_text(encoding="utf-8")
-                           for path in ("helpers.js", "sections/update.js"))
+                           for path in ("helpers.js", "webReleases.js", "sections/update.js"))
         result = subprocess.run(
             ["node", "-"], cwd=ROOT, capture_output=True, encoding="utf-8", timeout=10,
             input=HARNESS + source + "\n(async () => {\n" + body + "\n})().then(() => console.log('done'));",
@@ -67,6 +78,109 @@ class VersionReviewTest(unittest.TestCase):
             assert.match(row('loaded'), /v6.23.3/);
           }
           assert.deepEqual(calls, []);
+        """)
+
+    def test_web_check_requires_confirmation_and_channel_is_local_only(self):
+        self.run_js(r"""
+          applyVersionInfo(snapshot);
+          const saved = JSON.stringify(SETTINGS_STATE);
+          window.confirm = () => false;
+          await checkWebReleases(button);
+          assert.deepEqual(calls, []);
+          window.confirm = text => text.includes('Opusfolio/MAA-WEB-CONTROL');
+          replies.push({...feed,preview:{...publication,url:'https://untrusted.invalid',truncated:true}});
+          await checkWebReleases(button);
+          assert.match(webReleaseResult(), /未找到公开稳定版/);
+          assert.doesNotMatch(webReleaseResult(), /beta|最新|<a /);
+          selectWebChannel('preview');
+          assert.match(webReleaseResult(), /有更高版本/);
+          assert.match(webReleaseResult(), /已截断/);
+          assert.match(webReleaseResult(), /&lt;svg/);
+          assert.doesNotMatch(webReleaseResult(), /<svg|untrusted/);
+          assert.match(webReleaseResult(), /releases\/tag\/v0\.4\.0-beta\.1" target="_blank" rel="noopener noreferrer"/);
+          assert.match(renderUpdateSection(), /value="preview" selected/);
+          selectWebChannel('stable');
+          assert.deepEqual(calls, [['/api/update/web/check','POST']]);
+          assert.deepEqual(JSON.parse(optionsSeen[0].body), {confirm:'github-releases'});
+          assert.equal(optionsSeen[0].redirect,'error');
+          assert.equal(optionsSeen[0].cache,'no-store');
+          assert.equal(JSON.stringify(SETTINGS_STATE),saved);
+          assert.equal(timers.size,0);
+        """)
+
+    def test_web_check_validates_version_order_channel_and_source_before_rendering(self):
+        self.run_js(r"""
+          const candidate = {...publication,tag:'v0.3.0',comparison:'same'};
+          const check = result => reviewedWebReleases({...feed,...result},feed.current);
+          assert.ok(check({stable:candidate}));
+          for (const patch of [{current:'v0.3.0'},{build:'unknown'},{checked_at:'2026-02-30T00:00:00Z'},
+              {stable:publication},{stable:candidate,preview:null},{preview:undefined},
+              {preview:candidate},{stable:{...candidate,tag:'v0.5.0',comparison:'newer'}},
+              {stable:candidate,preview:{...candidate,notes:'conflict'}}]) assert.equal(check(patch),null);
+          for (const patch of [{tag:'v0.4.0-rc.02'}, {tag:'v0.4.0-beta.1?url=private'}, {tag:'v0.4.0-beta.1.dev2+g0123456789ab'},
+              {tag:'v0.4.0-beta.1\n<img>'}, {comparison:'same'}, {published_at:'2026-12-24T09:00:00Z'},
+              {notes:'\u202e'}, {notes:[]}, {notes:'x'.repeat(4097)}, {truncated:1}]) {
+            assert.equal(check({preview:{...publication,...patch}}),null);
+          }
+          for (const [current,build,comparison] of [['0.4.0-beta.1','release','same'], ['0.4.0-beta.1.dev2+gabc123456789','development','newer'],
+              ['0.4.0-beta.2.dev9+gabc123456789','development','older'],['0.4.0-rc.1.dev3+gabc123456789','development','older'],
+              ['0.4.0-dev1+gabc123456789','development','newer'],['0.4.0-dev2+gabc123456789.dirty','dirty','unknown'],
+              ['0.0.0-dev0+gabc123456789','unknown','unknown'],['0.0.0-dev0+unknown','unknown','unknown']]) {
+            assert.ok(reviewedWebReleases({...feed,build,current,preview:{...publication,comparison}},current));
+          }
+        """)
+
+    def test_web_check_discards_late_results_timeout_and_changed_execution_environment(self):
+        self.run_js("""
+          applyVersionInfo(snapshot);
+          let old, fresh;
+          replies.push(new Promise(resolve => old=resolve),new Promise(resolve => fresh=resolve));
+          const first=checkWebReleases(button);
+          await checkWebReleases(button);
+          assert.equal(calls.length,1);
+          assert.match(renderUpdateSection(),/data-web-check disabled/);
+          selectWebChannel('preview');
+          clearWebReleases();
+          assert.ok(optionsSeen[0].signal.aborted);
+          const second=checkWebReleases(button);
+          old(feed); await first;
+          assert.equal(webReleases.snapshot,null);
+          assert.ok(webReleases.request);
+          fresh(feed);await second;
+          assert.match(webReleaseResult(),/v0.4.0-beta.1/);
+          let late;
+          replies.push(new Promise(resolve => late=resolve));
+          const third=checkWebReleases(button);
+          assert.doesNotMatch(webReleaseResult(),/v0.4.0/);
+          [...timers.keys()][0]();
+          late(feed);await third;
+          assert.match(webReleaseResult(),/超时/);
+          assert.equal(timers.size,0);
+          replies.push(feed);
+          const fourth = checkWebReleases(button);
+          applyVersionInfo({...snapshot, web_version:'0.4.0'});
+          applyVersionInfo(snapshot);
+          await fourth;
+          assert.equal(webReleases.snapshot,null);
+          state.eventsDisconnected=true;
+          await checkWebReleases(button);
+          assert.equal(calls.length,4);
+        """)
+
+    def test_failed_web_refresh_removes_notes_and_suppresses_response_details(self):
+        self.run_js("""
+          applyVersionInfo(snapshot); selectWebChannel('preview');
+          for(const status of [400,401,429,502,503,504,0]) {
+            replies.push(feed); await checkWebReleases(button);
+            assert.match(webReleaseResult(),/更新说明/);
+            replies.push(Promise.reject(Object.assign(new Error('private'),{status})));
+            await checkWebReleases(button);
+            assert.doesNotMatch(webReleaseResult(), /private|最新|更新说明|<a |beta/);
+            assert.equal(webReleases.snapshot,null);
+            assert.equal(webReleases.request,null);
+            assert.equal(timers.size,0);
+            assert.match(row('candidate'), /候选 v6.23.5/);
+          }
         """)
 
     def test_reference_is_not_a_certification_and_failed_read_drops_old_client(self):

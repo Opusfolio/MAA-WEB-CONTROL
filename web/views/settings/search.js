@@ -101,6 +101,7 @@ const SETTINGS_SEARCH_GROUPS = {
   ],
   update: [
     ["", "核心更新 资源更新 回滚 备份 rollback resource"],
+    ["[data-web-channel]", "Web 版本检查", "发行版 稳定版 更新说明 预发布 GitHub Releases Beta RC"],
     ["startupUpdateCheck", "启动时检查更新"],
     ["scheduledUpdateCheck", "定时检查更新"],
     ["autoDownloadUpdatePackage", "自动下载更新包"],

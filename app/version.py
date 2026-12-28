@@ -14,6 +14,40 @@ _TAG = rf"v({_NUM}\.{_NUM})\.({_NUM})(?:-(beta|rc)\.({_NUM}))?"
 _HASH = r"[0-9a-f]{7,64}"
 
 
+def release_key(tag: str) -> tuple[int, ...] | None:
+    """Order only public Web tags, not MaaCore labels or free-form SemVer."""
+    match = re.fullmatch(_TAG, tag) if isinstance(tag, str) else None
+    if not match:
+        return None
+    series, patch, channel, number = match.groups()
+    major, minor = map(int, series.split("."))
+    return major, minor, int(patch), {"beta": 1, "rc": 2, None: 3}[channel], int(number or 0), 1
+
+
+def web_build(label: str) -> tuple[str, tuple[int, ...] | None]:
+    """Order a local label against release keys only, never against another checkout."""
+    if not isinstance(label, str):
+        return "unknown", None
+    exact = release_key("v" + label)
+    if exact:
+        return "release", exact
+    match = re.fullmatch(rf"(.+)([.-])dev[0-9]{{1,9}}\+g{_HASH}(\.dirty)?", label)
+    if not match:
+        return "unknown", None
+    base, separator, dirty = match.groups()
+    target = release_key("v" + base)
+    if not target or separator != ("." if "-" in base else "-"):
+        return "unknown", None
+    if dirty:
+        return "dirty", None
+    if base == "0.0.0":
+        return "unknown", None
+    # A stable patch .dev precedes all its pre-releases. A beta/rc .dev
+    # precedes that numbered beta/rc, but follows the preceding release.
+    key = (*target[:3], 0, 0, 0) if separator == "-" else (*target[:-1], 0)
+    return "development", key
+
+
 def _describe_version(description: str) -> str:
     """Turn a release tag or git-describe output into a PEP 440 compatible Web label."""
     text = description.removesuffix("-dirty")

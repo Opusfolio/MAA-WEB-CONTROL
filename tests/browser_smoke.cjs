@@ -180,6 +180,15 @@ function mockApi(url, request) {
     return schedule;
   }
   if (request.method !== 'GET') {
+    if (query === 'update/web/check') {
+      const headers = Object.fromEntries(Object.entries(request.headers).map(([key,v])=>[key.toLowerCase(),v]));
+      assert.equal(url.search,'');assert.equal(request.method,'POST');
+      assert.ok(!headers['x-maa-start-token'] && !headers['x-maa-confirmation'] && !headers['if-match']);
+      assert.deepEqual(JSON.parse(request.postData),{confirm:'github-releases'});
+      return {current:webVersion,build:'dirty',checked_at:'2026-12-24T00:00:00+00:00',stable:null,
+        preview:{tag:'v0.4.0-beta.1',comparison:'unknown',published_at:'2026-12-21T15:00:00Z',truncated:true,
+          notes:'模拟说明 <img src="unexpected">\n[外部链接](https://private.invalid)\n'+'W'.repeat(2500)}};
+    }
     if (query.startsWith('profiles/offline/task-copy/')) {
       const headers = Object.fromEntries(Object.entries(request.headers).map(([key,v])=>[key.toLowerCase(),v]));
       assert.equal(request.method,'POST');
@@ -535,7 +544,7 @@ async function exercise() {
   const inspect = async name => {
     await frame();
     checks++;
-    for (const e of document.querySelectorAll('html,body,.windowShell,.content,.view.active,.view.active .toolsPanel,.view.active .settingsContent,.view.active #taskEditor,.view.active #copilotViewRoot,.view.active .clRows,#copilotReviewDialog,.cpReviewBody,#infrastDialog,#shiftBody,#shiftDraft,.draftPage,#sanityDialog,#sanityBody,#sanitySlots,#materialDialog,#materialBody,#materialOutput')) {
+    for (const e of document.querySelectorAll('html,body,.windowShell,.content,.view.active,.view.active .toolsPanel,.view.active .settingsContent,.view.active #taskEditor,.view.active #copilotViewRoot,.view.active .clRows,#copilotReviewDialog,.cpReviewBody,#infrastDialog,#shiftBody,#shiftDraft,.draftPage,#sanityDialog,#sanityBody,#sanitySlots,#materialDialog,#materialBody,#materialOutput,.webReleaseReview,.webReleaseReview pre')) {
       if (e.clientWidth && e.scrollWidth > e.clientWidth + 2) {
         const beyond = [...e.querySelectorAll('*')].filter(x=>x.getBoundingClientRect().right>e.getBoundingClientRect().right+2);
         issues.push(`${name}: ${e.id || e.className || e.tagName} ${e.scrollWidth}/${e.clientWidth} ${beyond.slice(0,3).map(x=>x.id || x.className || x.tagName)}`);
@@ -1131,6 +1140,30 @@ async function exercise() {
   if (!document.querySelector('.settingsVersionColumn')?.textContent.includes(SETTINGS_STATE.webVersion)) throw Error('Web version missing');
   for(const [field, expected] of [['loaded','v6.23.3'],['reference','版本号不同'],['candidate','候选 v6.23.5'],['rollback','无有效']]) {
     if(!document.querySelector(`[data-version-review="${field}"]`)?.textContent.includes(expected)) throw Error('Missing version boundary '+field);
+  }
+  {
+    const channel=document.querySelector('[data-web-channel]'),output=document.querySelector('[data-web-result]');
+    const previous=JSON.stringify(SETTINGS_STATE.updateState), token=state.runnerStartToken;
+    const choose=value=>{channel.value=value;channel.dispatchEvent(new Event('change',{bubbles:true}));};
+    if(!output.textContent.includes('尚未检查') || channel.value!=='stable') throw Error('Web release check ran without consent');
+    try {
+      window.confirm=()=>false;click('[data-web-check]');
+      if(webReleases.request || webReleases.snapshot) throw Error('Cancelled Web release check accepted');
+      window.confirm=msg=>msg.includes('api.github.com');click('[data-web-check]');
+      await until(()=>!webReleases.request);
+      if(!output.textContent.includes('未找到公开稳定版')) throw Error('Missing stable release state: '+output.textContent);
+      await inspect('web release stable');
+      choose('preview');click('[data-web-result] summary');
+      if(!output.textContent.includes('有未提交改动') || !output.textContent.includes('不判断是否更新') ||
+          !output.textContent.includes('已截断') || output.querySelector('img') || !output.querySelector('pre').textContent.includes('<img') ||
+          output.querySelectorAll('a').length!==1 || output.querySelector('a').href!=='https://github.com/Opusfolio/MAA-WEB-CONTROL/releases/tag/v0.4.0-beta.1' ||
+          output.querySelector('a').referrerPolicy!=='no-referrer') throw Error('Unsafe release details');
+      await inspect('web release beta notes');
+      choose('stable');
+      if(output.querySelector('a,pre') || !channel.isConnected || JSON.stringify(SETTINGS_STATE.updateState)!==previous || token!==state.runnerStartToken)
+        throw Error('Web check changed core or execution state');
+      clearWebReleases();
+    } finally {window.confirm=originalConfirm;}
   }
   const support = document.querySelector('#supportDialog');
   click('#settingsViewRoot [data-support-open]');

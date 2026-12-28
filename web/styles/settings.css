@@ -546,6 +546,28 @@
 .versionReview dt, .versionReview p { color: var(--muted); }
 .versionReview p { margin: 4px 0 0; font-size: var(--fs-xs); }
 
+.webReleaseReview {
+  width: min(100%, 620px);
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.webReleaseReview p { margin: 6px 0; }
+.webReleaseReview > p, .webReleaseReview [data-web-result] { color: var(--muted); }
+.webReleaseReview strong { color: var(--text); }
+.webReleaseReview .webReleaseWarning { color: var(--warning-fg); }
+.webReleaseActions, .webReleaseActions label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.webReleaseActions { margin-block: 10px; }
+.webReleaseActions :is(select,button) { max-width: 100%; min-width: 0; min-height: 44px; padding-inline: 10px; }
+.webReleaseActions button { color: var(--blue-fg); background: var(--blue-soft); }
+.webReleaseReview summary, .webReleaseReview a { min-height: 44px; cursor: pointer; padding-block: 10px; color: var(--info-fg); }
+.webReleaseReview a { display: inline-block; }
+.webReleaseReview pre { max-height: 16em; white-space: pre-wrap; overflow: auto; overflow-wrap: anywhere; color: var(--text); }
+
 .settingsLink {
   color: var(--blue-fg);
   text-decoration: none;

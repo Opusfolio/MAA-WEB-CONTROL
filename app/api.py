@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Header, HTTPException, Response, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Header, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 
@@ -86,6 +86,7 @@ from .storage import CopyTargetChanged, ProfileConflict, ProfileStore, _replace_
 from .task_copy import CopyError
 from .tools_state import read_completed_roster, read_tools_state, write_tools_state
 from .update_service import UpdateService
+from .web_releases import ReleaseBusy, ReleaseError, ReleaseLimited, WebReleaseChecks
 from .maa_versions import get_maa_version_info
 
 
@@ -137,6 +138,7 @@ def create_api_router(
     router = APIRouter(prefix="/api", route_class=PrivateValidationRoute)
     logs = log_service or runner.log_service
     support = SupportPreviews()
+    web_checks = WebReleaseChecks()
     if scheduler is not None:
         runner.set_post_action(scheduler.config.post_action)
 
@@ -1190,6 +1192,36 @@ def create_api_router(
         if update_service is None:
             return {}
         return update_service.state
+
+    @router.post("/update/web/check")
+    async def check_web_releases(request: Request, response: Response):
+        """Only this explicit opt-in may query public Web releases, never startup or core checks."""
+        response.headers['Cache-Control'] = 'no-store'
+        types = request.headers.getlist('content-type')
+        invalid = HTTPException(400, '请单独确认检查 Web 公开发行版本。')
+        if request.url.query or len(types) != 1 or types[0].split(';')[0].strip().lower() != 'application/json':
+            raise invalid
+        body = bytearray()
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > 128:
+                raise invalid
+            body.extend(chunk)
+        try:
+            # Keep duplicate fields visible; no URL, token, proxy or profile is accepted.
+            if json.loads(body.decode('utf-8'), object_pairs_hook=tuple) != (('confirm', 'github-releases'),):
+                raise invalid
+        except ValueError:
+            raise invalid from None
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(web_checks.check), timeout=15)
+        except ReleaseBusy:
+            raise HTTPException(429, '正在查询或距上次检查不足 15 秒。') from None
+        except ReleaseLimited:
+            raise HTTPException(503, 'GitHub 拒绝请求或已限流，请稍后再试。') from None
+        except TimeoutError:
+            raise HTTPException(504, '检查 Web 版本超时，未判断更新。') from None
+        except ReleaseError:
+            raise HTTPException(502, '未取得完整可信的公开发行列表，无法判断更新。') from None
 
     @router.post("/update/check")
     async def post_update_check(request: UpdateRequest | None = None):
