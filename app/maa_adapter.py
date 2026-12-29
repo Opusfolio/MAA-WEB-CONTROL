@@ -26,6 +26,7 @@ from .infrast_logs import append_assignment_log
 from .login_screen import is_wake_screen, wake_template
 from .logs import MaaLogService
 from .models import AppendCall, EventRecord, InferenceConfig, Profile, retired_connection
+from .progression_logs import append_progression_log
 from .recruit_recognition import parse_recruit_combinations as _parse_recruit_combinations
 from .resource_paths import normalize_client_type, resource_incremental_roots
 from .roguelike_logs import append_roguelike_log
@@ -783,12 +784,9 @@ class OfficialMaaAdapter:
         d = _sub_details(details)
         ls = self._log_service
 
-        if extra_what == "OperProgressDetail":
-            text = f"干员培养: {d.get('name', '')} — {d.get('result', '')} {d.get('result_detail', '')}".strip()
-            values = {key: d[key] for key in ("elite", "skill_level", "skill_mastery", "role") if key in d}
-            if values:
-                text += "\n" + json.dumps(values, ensure_ascii=False)
-            ls.append(text, color_key="ErrorLogBrush" if d.get("result") == "Failed" else "InfoLogBrush", raw=raw_detail)
+        if extra_what in ("OperProgressSummary", "OperProgressDetail"):
+            if isinstance(details, dict) and details.get("taskchain") in (None, "", "OperProgress"):
+                append_progression_log(ls, extra_what, d)
             return
         if extra_what.startswith(("MaterialSynthesis", "AutoRaisePotential")) and append_workshop_log(ls, extra_what, d, raw_detail):
             return

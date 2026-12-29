@@ -134,6 +134,8 @@
 
 ### 干员培养计划粘贴与复制
 
+执行日志已对齐[桌面端培养明细与汇总](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/a85c5aff0b965341724b39dbf2c84fedd67fd639/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/OperProgressTaskUserControlModel.cs#L349-L361)。按[核心操作计数](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/OperProgress/OperProgressProcessTask.cpp#L1298-L1308)展示成功、失败、跳过，忽略汇总中的干员数组。训练启动和前置专精单独提示。
+
 对照 [dev-v2 桌面端 ParsePlan](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/OperProgressTaskUserControlModel.cs) 和 [v6.23.5 的核心参数校验](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/Interface/OperProgressTask.cpp)，Web 支持粘贴 JSON 数组后预览、整体追加、复制计划。已过滤标记为不可用的译名，同名和重复目标须明确处理。Web 不会自动清理已完成行，也不会因粘贴而启用任务或豁免精二确认。
 
 ### 库存保持的目标列表
