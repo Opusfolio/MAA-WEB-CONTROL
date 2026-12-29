@@ -10,11 +10,39 @@ function progressionOperators() {
   return Array.isArray(operators) ? operators.filter(o => o?.name && o.role && progressionRole(o.role)) : [];
 }
 
-function progressionMatches(operators, query) {
-  const term = query.trim().toLowerCase();
-  return operators.filter(o => [o.name, progressionRole(o.role), ...Object.values(o.names || {})]
-    .some(value => typeof value === "string" && value.toLowerCase().includes(term))).slice(0, 8);
+// The desktop picker excludes these unverified forms, but saved plans and
+// clipboard imports still need the full catalogue for role validation.
+const PROGRESS_UNVERIFIED = new Set(["char_002_amiya", "char_1001_amiya2", "char_1037_amiya3"]);
+const progressionCollator = new Intl.Collator(undefined, {sensitivity:"accent"});
+const progressionRarity = op => Number.isInteger(op.rarity) && op.rarity >= 1 && op.rarity <= 6 ? op.rarity : 0;
+
+function progressionDisplay(op) {
+  const language = typeof SETTINGS_STATE !== "undefined" && SETTINGS_STATE.operatorLanguage;
+  const alias = language && op.names?.[language];
+  return typeof alias === "string" && alias.trim() ? alias : op.name;
 }
+
+function progressionCandidateLabel(op) {
+  const display = progressionDisplay(op), rarity = progressionRarity(op);
+  const name = display === op.name ? op.name : `${display}（${op.name}）`;
+  return `${rarity ? rarity + "★ " : ""}${name} · ${progressionRole(op.role)}`;
+}
+
+function progressionCandidates(operators, query = "") {
+  const term = query.trim().toLowerCase();
+  const matches = [];
+  for (const op of operators) {
+    if (PROGRESS_UNVERIFIED.has(op.id)) continue;
+    const terms = [op.name, op.id, progressionRole(op.role), ...Object.values(op.names || {})]
+      .filter(value => typeof value === "string").map(value => value.toLowerCase());
+    if (term && !terms.some(value => value.includes(term))) continue;
+    matches.push({op, display:progressionDisplay(op), exact:Number(!!term && terms.includes(term))});
+  }
+  return matches.sort((a,b) => b.exact - a.exact || progressionRarity(b.op) - progressionRarity(a.op) ||
+    progressionCollator.compare(a.display, b.display)).map(match => match.op);
+}
+
+const progressionMatches = (operators, query) => progressionCandidates(operators, query).slice(0, 8);
 
 // Never coerce a malformed legacy selector to the first option or silently truncate its array.
 function progressionFormatError(plan) {
@@ -172,7 +200,7 @@ function renderOperProgressGeneral(p, esc) {
     ${operators.length ? "" : '<small>当前客户端未加载干员目录，可手填中文名和职业，由核心核对。</small>'}
     ${unknown.length ? `<div class="progressionError">保留了不支持的旧字段：${esc(unknown.join("、"))}。运行前请核对原配置。</div>` : ""}
     ${"enable" in p && p.enable !== true ? `<div class="progressionError">${p.enable === false ? "旧档 enable 为 false，核心不会执行此项。" : "旧档 enable 不是布尔值，请核对原配置。"}</div>` : ""}
-    <datalist id="progressOperatorNames">${operators.map(o => `<option value="${esc(o.name)}" label="${esc(`${typeof operatorDisplayName === "function" ? operatorDisplayName(o.name) : o.name} · ${progressionRole(o.role)}`)}"></option>`).join("")}</datalist>
+    <datalist id="progressOperatorNames">${progressionCandidates(operators).map(o => `<option value="${esc(o.name)}" label="${esc(progressionCandidateLabel(o))}"></option>`).join("")}</datalist>
     ${invalidList ? '<div class="progressionError">旧档 plans 不是列表，已保留原值。确认清空后才能重新添加。</div>' : `<div data-progression-preview aria-live="polite">${progressionPreview(plans, operators, esc)}</div>`}
     <div class="progressionActions">
       ${progressionButton("add", "添加干员计划", -1, invalidList)}
@@ -247,7 +275,7 @@ function refreshProgressionPreview() {
   draft.querySelector('[data-progress-action="commit"]').disabled = !!error;
   const matches = progressionMatches(operators, plan.name);
   const results = draft.querySelector("[data-progress-matches]");
-  const markup = matches.map(o => progressionButton("pick", escapeHtml(`${o.name} · ${progressionRole(o.role)}`), operators.indexOf(o))).join("");
+  const markup = matches.map(o => progressionButton("pick", escapeHtml(progressionCandidateLabel(o)), operators.indexOf(o))).join("");
   // Blur can fire change between pointerdown and click; keep the candidate button alive.
   if (results.innerHTML !== markup) results.innerHTML = markup;
 }
@@ -280,7 +308,7 @@ function editProgressPlans(button) {
   }
   if (draft && action === "pick") {
     const operator = progressionOperators()[index];
-    if (!operator) return;
+    if (!operator || PROGRESS_UNVERIFIED.has(operator.id)) return;
     for (const field of ["name", "role"]) draft.querySelector(`[data-plan-field="${field}"]`).value = operator[field];
     refreshProgressionPreview();
     return;
@@ -296,7 +324,7 @@ function editProgressPlans(button) {
     }
     if (action === "import" && Array.isArray(plans)) {
       host.innerHTML = `<fieldset data-progress-draft="batch"><legend>批量追加培养计划</legend>
-        <label>粘贴桌面端格式的 JSON 数组<textarea rows="5" spellcheck="false" placeholder='[{"name":"阿米娅","role":"Caster","skill_level":7}]'></textarea></label>
+        <label>粘贴桌面端格式的 JSON 数组<textarea rows="5" spellcheck="false" placeholder='[{"name":"陈","role":"Warrior","skill_level":7}]'></textarea></label>
         <small>按当前区服目录匹配中文名和译名。同名须填职业。全部有效并确认后才追加，不覆盖已有计划。</small>
         <div data-progress-status aria-live="polite"></div>
         <div class="progressionActions">${progressionButton("append", "确认追加", -1, true)}${progressionButton("cancel", "取消")}</div></fieldset>`;
@@ -314,7 +342,7 @@ function editProgressPlans(button) {
         const replace = action === "edit";
         const source = action === "add" || progressionFormatError(plans[index]) ? { name: "" } : plans[index];
         host.innerHTML = `<fieldset data-progress-draft="${replace ? index : -1}"><legend>${replace ? `修改计划 ${index + 1}` : action === "copy" ? "复制计划 · 请更换干员" : "新增计划"}</legend>
-          <small>输入中文名、译名或职业检索，点击候选填入干员和职业。草稿确认前不保存。</small>
+          <small>输入中文名、译名、形态 ID 或职业检索，点击候选填入干员和职业。阿米娅三种形态的培养流程尚未验证，已从新版目录候选中隐藏。草稿确认前不保存。</small>
           <div class="progressionActions" data-progress-matches></div>${progressionFields(source, escapeHtml)}
           <div data-progress-status aria-live="polite"></div><div class="progressionActions">${progressionButton("commit", replace ? "确认替换" : "确认加入")}${progressionButton("cancel", "取消")}</div></fieldset>`;
         refreshProgressionPreview();

@@ -18,6 +18,16 @@ from app.storage import ProfileStore
 
 
 class ResourceOptionsTest(unittest.TestCase):
+    def test_only_valid_resource_stars_reach_the_ui_picker(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            chars = {f"char_{i}": {"name": str(i), "profession": "MEDIC", "rarity": value}
+                     for i, value in enumerate((1, 6, 0, 7, True, "5", None))}
+            self._write_json(root / "resource" / "battle_data.json", {"chars": chars})
+            rows = build_ui_options(root)["by_client"]["Official"]["operators"]
+            self.assertEqual([row.get("rarity") for row in rows], [1, 6, None, None, None, None, None])
+            self.assertTrue(all("rarity" not in row for row in operator_options(root, "Official", strict=True)))
+
     def test_ui_operator_roles_keep_form_ids_without_changing_task_options(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

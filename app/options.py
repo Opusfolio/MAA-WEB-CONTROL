@@ -171,6 +171,9 @@ def operator_options(source: Path, client_type: str, *, strict: bool = False,
             record = {"name": item["name"], "role": role, "names": names}
             if include_ids and isinstance(char_id, str) and char_id.startswith("char_"):
                 record["id"] = char_id
+                rarity = item.get("rarity")
+                if type(rarity) is int and 1 <= rarity <= 6:
+                    record["rarity"] = rarity
             result.append(record)
     return sorted(result, key=lambda item: (item["name"], item["role"]))
 

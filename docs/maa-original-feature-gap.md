@@ -96,6 +96,8 @@
 
 ### 干员识别与同名形态
 
+培养候选按[桌面端 OperatorNames](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/a85c5aff0b965341724b39dbf2c84fedd67fd639/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/OperProgressTaskUserControlModel.cs#L91-L102)读取目录星级和本地化显示名，排除桌面端暂未开放的三个形态 ID。Web 另支持形态 ID 搜索。旧目录没有编号时保留原候选，不按名字猜测形态。
+
 培养对照按[桌面端 FindOper](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/a85c5aff0b965341724b39dbf2c84fedd67fd639/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/OperProgressTaskUserControlModel.cs#L209-L227)的名称和职业定位干员，再核对当前客户端目录与已确认记录中的形态 ID。缺失形态不借用同名记录。没有 ID 的旧目录仍仅支持无歧义的名称对照。
 
 公招候选排序对照桌面端 UpdateRecruitResult，同星时只对保底四星以上组合和一星候选参考潜能。Web 保留全组潜能标注和关注功能，缺失或重复的干员编号不会当作未拥有。

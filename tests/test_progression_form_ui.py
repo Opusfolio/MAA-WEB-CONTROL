@@ -73,6 +73,37 @@ class ProgressionFormTest(unittest.TestCase):
         assert.equal(collectOperProgressParams().plans[0].skill_level,7);
         """)
 
+    def test_desktop_picker_orders_localized_names_and_keeps_saved_forms(self):
+        self.run_js(r"""
+        global.SETTINGS_STATE = {operatorLanguage:'en'};
+        const hidden = ['char_002_amiya','char_1001_amiya2','char_1037_amiya3'].map((id,i)=>({
+           id, name:'阿米娅',role:['Caster','Warrior','Medic'][i],rarity:5,names:{en:'Amiya'}}));
+        operators.push(...hidden);
+        Object.assign(operators[0],{rarity:4,id:'char_0'});
+        Object.assign(operators[1],{rarity:6,id:'char_1',names:{en:'Zeta'}});
+        Object.assign(operators[2],{rarity:6,id:'char_2',names:{en:'Beta'}});
+        const before=JSON.stringify(operators);
+        assert.deepEqual(progressionMatches(operators,''),[operators[2],operators[1],operators[0]]);
+        assert.deepEqual(progressionMatches(operators,'Amiya'),[]);
+        assert.deepEqual(progressionMatches(operators,' CHAR_1 '),[operators[1]]);
+        const html=renderOperProgressGeneral(task.params,escapeHtml);
+        assert.doesNotMatch(html,/阿米娅|Amiya/);
+        assert.ok(html.indexOf('6★ Beta（乙）')<html.indexOf('6★ Zeta（甲）'));
+        assert.equal(JSON.stringify(operators),before);
+        const saved={name:'阿米娅',role:'Medic',elite:1};
+        assert.deepEqual(parseProgressionBatch(JSON.stringify([saved]),[],operators),[saved]);
+        click('add');click('pick',3);assert.equal(readProgressionRow(draft).name,'');
+        click('pick',2);draft.querySelector('[data-plan-field="elite"]').value='1';click('commit');
+        assert.deepEqual(task.params.plans[1],{name:'乙',role:'Medic',elite:1});
+        operators[1].names.en='<img src=x>';
+        assert.doesNotMatch(renderOperProgressGeneral(task.params,escapeHtml),/<img/);
+        const more = Array.from({length:12},(_,i)=>({name:'Alpha'+i,role:'Medic',id:'char_0'+i,rarity:6}));
+        for(const term of ['alpha','char_0']){
+          const matches=progressionMatches([...more,...operators],term);
+          assert.equal(matches.length,8);assert.equal(matches[0],operators[0]);
+        }
+        """)
+
     def test_desktop_json_import_normalizes_names_short_mastery_and_omitted_fields(self):
         self.run_js(r"""
         const source = [{name:'  ALPHA ',role:'Unknown',elite:0,skill_level:7,skill_mastery:[0,3]},

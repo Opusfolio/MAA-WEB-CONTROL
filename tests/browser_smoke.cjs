@@ -2389,7 +2389,8 @@ async function exercise() {
   const originalClients = UI_OPTIONS.by_client;
   UI_OPTIONS.by_client = {Official:{operators:[{name:'阿米娅',role:'Caster',names:{en:'Amiya'}},
     {name:'阿米娅',role:'Warrior',names:{en:'Amiya'}},{name:'闪灵',role:'Medic',names:{en:'Shining'}},
-    {name:'能天使',role:'Sniper',names:{en:'Exusiai'}}]}};
+    {name:'能天使',role:'Sniper',id:'char_103_angel',rarity:6,names:{en:'Exusiai'}},
+    {name:'阿米娅',role:'Medic',id:'char_1037_amiya3',rarity:5,names:{en:'Amiya'}}]}};
   state.profile.tasks.push({id:'grow',name:'干员培养',type:'OperProgress',enabled:false,params:{plans:[]}},
     {id:'stock',name:'库存保持',type:'DepotMaintain',enabled:false,params:{targets:[]}});
   renderTasks();
@@ -2399,7 +2400,11 @@ async function exercise() {
   const progressButton = action => click(`[data-progress-action="${action}"]`);
   progressButton('add');
   const beforeGrow = profileEditVersion;
+  editPlan('name','CHAR_103_angel');
+  const suggestions = () => document.querySelector('[data-progress-matches]').textContent;
+  if (!suggestions().includes('6★') || !suggestions().includes('能天使')) throw Error('Missing operator ID match');
   editPlan('name','amiya');
+  if (suggestions().includes('医疗')) throw Error('Unverified form offered in picker');
   progressButton('pick');
   editPlan('elite','2');
   editPlan('skill_level','7');
