@@ -50,6 +50,8 @@
 
 图表折叠偏好由当前浏览器保存。由明细跳转时临时展开，不覆盖已保存的偏好，不写入配置或账本。
 
+报告明细可在关卡与材料视图间切换。材料卡片按当前区服物品排序号排列，按关卡累计来源数量，支持点选联动趋势。缺少排序号时按 ID 排在末尾，导出保留按数量排列的兼容格式。
+
 ### 第三方上报对齐
 
 对照 [dev-v2 第三方服务设置](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UserControl/Settings/ThirdPartyServiceSettingsUserControlModel.cs) 和 [公招任务](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/RecruitTaskUserControlModel.cs)，Web 支持在当前配置中批量修改作战与公招的上报开关和 ID。保留单项差异，关闭服务时不下发 ID。批量操作只影响当前已有任务，不覆盖之后新加的任务。尚未接入一图流干员数据 OpenAPI，本轮仅做离线参数验证。

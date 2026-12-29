@@ -6,8 +6,9 @@ let fightChartPreview = false;
 const fightPeriods = { day: "游戏日", week: "游戏周（周一开始）", month: "游戏月", year: "游戏年", all: "不分期" };
 const fightPeriodTitles = { day: "作战日报", week: "作战周报", month: "作战月报", year: "作战年报", all: "期间汇总" };
 const fightMetrics = { battles: "场次", rounds: "轮次", sanity: "理智", medicine: "药剂", expiring_medicine: "临期药", stone: "源石" };
-let fightFilter, fightItem, fightHeatYear, fightHeatReturn, fightPage;
+let fightFilter, fightItem, fightHeatYear, fightHeatReturn, fightPage, fightByItem;
 function resetFightStats() {
+  fightByItem = false;
   fightChartPreview = false;
   fightPage = 0;
   fightHeatYear = "";
@@ -247,6 +248,7 @@ function fightCharts(stats,sessions,today,offset,highlight) {
 
 function fightResults(sessions, today, offset, highlight) {
   if (!sessions.length) {
+    fightByItem = false;
     fightChartPreview = false;
     fightPage = 0;
     fightHeatYear = "";
@@ -278,7 +280,7 @@ function fightResults(sessions, today, offset, highlight) {
     ${actions}
     ${fightMaterialPanel(stats)}
     ${fightCharts(stats,sessions,today,offset,highlight)}
-    ${fightBreakdown(stats,sessions,offset)}
+    ${fightDetailsPanel(stats,sessions,offset)}
     ${fightTable("periods", fightPeriodTitles[period], [fightPeriods[period], ...columns], metrics(stats.periods))}
     ${fightTable("stages", "关卡汇总", ["关卡", ...columns], metrics(stats.stages))}
     ${fightTable("materials", "材料汇总", ["材料名称", "材料 ID", "掉落数量"], stats.materials.map(item => [marked(item.name, item), item.id, item.quantity]))}`;
@@ -329,7 +331,17 @@ function onFightStatsClick(event, reports, today, offset) {
   const button = event.target.closest("[data-fight-action]");
   if (!button) return false;
   const action = button.dataset.fightAction;
-  if (action === "toggleCharts") {
+  if (action === "groupStages" || action === "groupItems") {
+    const root = button.closest(".fightStats");
+    const next = action==="groupItems";
+    if (!next && fightByItem) {
+      fightItem = "";
+      fightChartPreview = false;
+    }
+    fightByItem = next;
+    root.querySelector("[data-fight-results]").innerHTML = fightResults(fightSessions(reports),today,offset);
+    root.querySelector(`[data-fight-action="${action}"]`)?.focus?.({preventScroll:true});
+  } else if (action === "toggleCharts") {
     const root = button.closest(".fightStats");
     fightChartCollapsed = !fightChartCollapsed || fightChartPreview;
     fightChartPreview = false;

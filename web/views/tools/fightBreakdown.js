@@ -105,6 +105,44 @@ function fightBreakdown(stats,sessions,offset) {
     ${controls}${page.map(group=>fightBreakdownCard(group,daily,offset,stats.focus)).join("")}</section>`;
 }
 
+function fightMaterialList(stats,sessions) {
+  const client = typeof activeClientType==="function" ? activeClientType() : "";
+  const ids = typeof UI_OPTIONS!=="undefined" ? UI_OPTIONS?.by_client?.[client]?.report_item_order : null;
+  const order = new Map((Array.isArray(ids) ? ids : []).map((id,index)=>[id,index]));
+  const priority = item=>order.get(item.id)??Infinity;
+  const sorted = [...stats.materials].sort((a,b)=>priority(a)-priority(b) || a.id.localeCompare(b.id));
+  const sources = new Map(sorted.map(m=>[m.id,new Map()]));
+  for (const entry of sessions) {
+    const {row,stage} = entry;
+    if (!fightMatches(entry,stats.filter) || !row.drops || typeof row.drops!=="object" || Array.isArray(row.drops)) continue;
+    for (const [id,drop] of Object.entries(row.drops)) {
+      const map = sources.get(id);
+      if (map && fightCount(drop?.quantity) && drop.quantity) map.set(stage,(map.get(stage)??0)+drop.quantity);
+    }
+  }
+  const cards = sorted.map(item=>{
+    const lines = [...sources.get(item.id)].sort(([a,x],[b,y])=>y-x || a.localeCompare(b))
+      .map(([stage,n])=>stage+" × "+n);
+    const label = item.name+" · "+item.id+" × "+item.quantity+(item.uncertain_rounds ? "（结算待核）" : "");
+    return `<button type="button" data-fight-action="inspectDrop" data-report-item="${escapeHtml(item.id)}"
+      aria-pressed="${stats.focus?.id===item.id}" title="${escapeHtml([label,...lines].join("\n"))}">
+      <strong>${escapeHtml(item.name)}</strong><span>${escapeHtml(item.id)} × ${item.quantity}${item.uncertain_rounds?"（结算待核）":""}</span>
+      <span>${lines.length} 个来源关卡</span></button>`;
+  });
+  return `<section class="fightBreakdown" aria-label="按材料查看"><h4>筛选内掉落（${cards.length} 种）</h4>
+    <p class="formNote">按区服资源顺序排列。点选材料查看来源和趋势，再点一次取消。</p>
+    <div class="fightMaterialList">${cards.join("")}</div></section>`;
+}
+
+function fightDetailsPanel(stats,sessions,offset) {
+  const items = stats.materials.length>0;
+  const byItem = fightByItem && items;
+  const controls = items ? `<div class="fightActions fightNav" role="group" aria-label="明细分组">
+    <button type="button" data-fight-action="groupStages" aria-pressed="${!byItem}">按关卡</button>
+    <button type="button" data-fight-action="groupItems" aria-pressed="${byItem}">按材料</button></div>` : "";
+  return controls + (byItem ? fightMaterialList(stats,sessions) : fightBreakdown(stats,sessions,offset));
+}
+
 function fightBreakdownAction(button,reports,today,offset) {
   const sessions = fightSessions(reports);
   const stats = buildFightStats(sessions);

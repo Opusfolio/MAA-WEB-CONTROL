@@ -126,12 +126,13 @@ def build_ui_options(
 def _build_client_options(source: Path, client_type: str, *, now_utc: datetime | None = None,
                           core_version: str = "") -> dict[str, Any]:
     resource_client = resource_client_type(client_type)
-    drops, report_material_ids = _drop_catalog(source, resource_client)
+    drops, report_material_ids, report_item_order = _drop_catalog(source, resource_client)
     return {
         **_load_stage_options(source, resource_client, now_utc=now_utc),
         "stage_tips": _load_stage_tips(source, resource_client, now_utc=now_utc, core_version=core_version),
         "drops": drops,
         "report_material_ids": report_material_ids,
+        "report_item_order": report_item_order,
         "copilot": {"files": _load_copilot_files(source)},
         "roguelike": {"operators": _load_roguelike_operators(source)},
         "infrast": {"custom_files": _load_custom_infrast_files(source)},
@@ -293,23 +294,27 @@ def _load_drop_options(source: Path, client_type: str) -> list[dict[str, str]]:
     return _drop_catalog(source, client_type)[0]
 
 
-def _drop_catalog(source: Path, client_type: str) -> tuple[list[dict[str, str]], list[str]]:
+def _drop_catalog(source: Path, client_type: str) -> tuple[list[dict[str, str]], list[str], list[str]]:
     directory = _client_resource_dir(source, client_type)
     local_index = resource_client_type(client_type) == "Official" or directory != source / "resource"
     data = _read_json(directory / "item_index.json")
     label_data = _read_json(source / "resource" / "item_index.json")
     if not isinstance(data, dict):
-        return [{"label": "不选择", "value": ""}], []
+        return [{"label": "不选择", "value": ""}], [], []
     if not isinstance(label_data, dict):
         label_data = data
 
     items: list[tuple[int, dict[str, str]]] = []
     materials = []
+    order = []
     for item_id, item in data.items():
         item_id = str(item_id)
         # Classification is scoped to the client, independent of the task target list.
-        if local_index and item_id.strip() and isinstance(item, dict) and item.get("classifyType") == "MATERIAL":
-            materials.append(item_id)
+        if local_index and item_id.strip() and isinstance(item, dict):
+            if item.get("classifyType") == "MATERIAL":
+                materials.append(item_id)
+            if type(item.get("sortId")) is int:
+                order.append((item["sortId"], item_id))
         if not item_id.isdigit() or item_id in EXCLUDED_DROP_IDS:
             continue
         label_item = label_data.get(item_id)
@@ -320,7 +325,8 @@ def _drop_catalog(source: Path, client_type: str) -> tuple[list[dict[str, str]],
             items.append((int(item_id), {"label": str(name), "value": item_id}))
 
     drops = [item for _, item in sorted(items)]
-    return [{"label": "不选择", "value": ""}, *_unique_options(drops)], sorted(materials)
+    choices = [{"label": "不选择", "value": ""}, *_unique_options(drops)]
+    return choices, sorted(materials), [item_id for _, item_id in sorted(order)]
 
 
 def _load_roguelike_operators(source: Path) -> dict[str, list[str]]:

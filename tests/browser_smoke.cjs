@@ -1385,6 +1385,15 @@ async function exercise() {
       if(!document.querySelector('.fightRank[open]')?.textContent.includes('未纳入排名：1-7')) throw Error('Ranking must omit partial sanity');
       UI_OPTIONS.by_client=previousCatalog;
       await inspect('monthly stats and drops');
+      click('[data-fight-action="groupItems"]');
+      const materialCard='.fightMaterialList [data-report-item="30011"]';
+      if(document.querySelector(materialCard)?.getAttribute('aria-pressed')!=='true' ||
+         !document.querySelector(materialCard).title.includes('1-7 × 2')) throw Error('Material grid missing scoped source');
+      await inspect('fight material list');
+      click('[data-fight-action="groupStages"]');
+      if(document.querySelector('[data-fight-filter="item"]').value || !document.querySelector('.fightBreakdown summary')) throw Error('Stage view did not clear material');
+      click('[data-fight-action="groupItems"]');
+      click(materialCard);
       const exported=[], oldDownload=window.downloadTextFile;
       try {
         window.downloadTextFile=(text,name)=>exported.push({text,name});

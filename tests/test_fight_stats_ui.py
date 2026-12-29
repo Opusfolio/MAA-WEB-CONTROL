@@ -446,6 +446,26 @@ globalThis.localStorage={setItem:()=>{throw Error('unavailable')}};
 click('toggleCharts');assert.doesNotMatch(results.innerHTML,/作战趋势图/);
 """)
 
+    def test_material_grid_is_sorted_by_client_resource_and_only_uses_visible_sources(self):
+        self.check_js(r"""
+const UI_OPTIONS={by_client:{Official:{report_item_order:['b','a']}}};
+function activeClientType() {return 'Official';}
+reports.push({...row,stage:'<img>',drops:{a:{name:'<script>',quantity:12}},uncertain_rounds:true});
+const before=snapshot();
+click('groupItems');
+const grid=()=>results.innerHTML.split('class="fightMaterialList">')[1].split('</section>')[0];
+assert.ok(grid().indexOf('data-report-item="b"')<grid().indexOf('data-report-item="a"'));
+assert.match(grid(),/&lt;img&gt; × 12\n1-7 × 10/);
+assert.doesNotMatch(grid(),/<img>|<script>/);
+assert.match(grid(),/结算待核/);
+assert.deepEqual(snapshot(),before);
+change('stage','1-7');assert.doesNotMatch(grid(),/img|CE-6|结算待核/);
+change('item','a');assert.match(grid(),/aria-pressed="true"/);
+click('groupStages');assert.equal(snapshot().focus,undefined);
+assert.match(results.innerHTML,/逐段结算/);
+click('groupItems');resetFightStats();assert.doesNotMatch(renderFightStats(reports),/fightMaterialList/);
+""")
+
     def test_empty_bad_rows_and_consumable_only(self):
         self.check_js(r"""
 for(const rows of [null,{},[null,{}, {...row,day:'2025-02-29'}, {...row,battles:-1}, {...row,rounds:'3'}]]) {
