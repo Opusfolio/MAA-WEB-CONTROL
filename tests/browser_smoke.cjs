@@ -950,13 +950,22 @@ async function exercise() {
     click('#copilotReviewDialog .cpMatch summary');
     const match=document.querySelector('#copilotReviewDialog .cpMatch');
     if (!match.open || !match.textContent.includes('可匹配 1 / 2') || !match.textContent.includes('存在未确认的干员') ||
+        !match.textContent.includes('暂不推测助战人选') || match.querySelector('.cpSupportPreview') ||
         !match.parentElement.textContent.includes('技能等级 10') || match.querySelector('img') || !document.querySelector('#cpStart').disabled)
       throw Error('Invalid candidate matching or implicit approval');
     await inspect('copilot match');
     click('#cpClose');
     if(!document.activeElement.matches('.copilotStartButton')) throw Error('Copilot focus not restored');
-    await openReview();click('#cpConfirm');click('#cpStart');
+    const missingCandidate = {name:'y'.repeat(62),own:false};
+    TOOLS_STATE.operNotOwnList.push(missingCandidate);
+    await openReview();click('#copilotReviewDialog .cpMatch summary');
+    const aid=document.querySelector('#copilotReviewDialog .cpSupportPreview');
+    if (!aid?.textContent.includes('助战补缺试排 · 2 名人选') || !aid.textContent.includes('已启用补缺') ||
+        aid.querySelector('img') || !document.querySelector('#cpStart').disabled) throw Error('Invalid support preview');
+    await inspect('copilot support candidates');
+    click('#cpConfirm');click('#cpStart');
     await until(()=>!copilotReview && document.querySelector('[data-copilot-action="stop"]:enabled'));
+    TOOLS_STATE.operNotOwnList = TOOLS_STATE.operNotOwnList.filter(op=>op!==missingCandidate);
     await inspect('copilot-running');
     click('[data-copilot-action="stop"]');
     await until(()=>cp.idle && !cp.stopping);

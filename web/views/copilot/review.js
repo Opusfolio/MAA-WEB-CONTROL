@@ -100,7 +100,7 @@ function copilotReviewMarkup(plan, job) {
       ${row.direct_inputs ? `<strong class="cpDanger">包含 ${row.direct_inputs} 个点击或滑动动作，请检查来源</strong>` : ""}
       ${row.set_locations ? `<p>设置单位坐标 ${row.set_locations} 次</p>` : ""}
       <div class="cpTags">${copilotOperators(row.operators, roster)}</div>
-      ${job.task_type === "Copilot" ? copilotLineup(row, roster) : ""}
+      ${job.task_type === "Copilot" ? copilotLineup(row, roster, job) : ""}
       ${row.choices.map(group => `<div class="cpTags">候选组 ${escapeHtml(group.name)}：${copilotOperators(group.operators, roster)}</div>`).join("")}</li>`;
   }).join("");
   const assistance = ["不借助战", "仅补缺", `补缺或指定 ${escapeHtml(job.support_unit_name || "")}`, "补缺或随机"][job.support_unit_usage || 0];

@@ -65,10 +65,54 @@ function copilotMatch(slots, allowed) {
   return selected;
 }
 
-function copilotLineup(row, roster) {
-  if (!roster?.size || !row.choices.length) return "";
+// Follow alternating paths from the one open slot. A support can cover a
+// different group if its current operator can be moved to fill the gap.
+function copilotSupportChoices(slots, roster, known) {
+  const missing = known.findIndex(op => !op);
+  if (missing < 0 || known.filter(op => !op).length !== 1) return [];
+  const assigned = new Map();
+  known.forEach((op,i) => { if (op) assigned.set(op.name,i); });
+  const plans = new Map(), queue = [missing], parent = new Map([[missing,null]]);
+  for (const slot of queue) {
+    for (const op of slots[slot].operators) {
+      const occupied = assigned.get(op.name);
+      if (occupied !== undefined && !parent.has(occupied)) {
+        parent.set(occupied,{slot,op});
+        queue.push(occupied);
+      }
+      if (roster.get(op.name) !== false || plans.has(op.name)) continue;
+      const path = [{slot,op}];
+      for (let step = parent.get(slot); step; step = parent.get(step.slot)) path.push(step);
+      plans.set(op.name,path);
+    }
+  }
+  return [...plans.values()];
+}
+
+function copilotSupportPreview(slots, roster, known, short, uncertain, job) {
+  if (short > 1) return '<p class="cpWarn">一名助战仍无法补齐全部位置。</p>';
+  if (known.every(Boolean)) return "";
+  if (uncertain) return "<p>有未确认的候选，暂不推测助战人选。</p>";
+  const choices = copilotSupportChoices(slots,roster,known);
+  if (!choices.length) return "<p>同名位置冲突，借一人也无法按名称补齐。</p>";
+  const enabled = job.formation && [1,2,3].includes(job.support_unit_usage);
+  const options = choices.slice(0,3).map(path => {
+    const steps = path.map(({slot,op},index) =>
+      `${index ? "改用" : "借"} <bdi>${escapeHtml(op.name)}</bdi>（${op.skill ? escapeHtml(op.skill)+" 技" : "默认技能"}）→ <bdi>${escapeHtml(slots[slot].name)}</bdi>`);
+    return `<li>${steps.join("，")}</li>`;
+  }).join("");
+  return `<div class="cpSupportPreview"><strong>助战补缺试排 · ${choices.length} 名人选</strong>
+    ${choices.length > 3 ? "（仅列前三名）" : ""}
+    <ul>${options}</ul>
+    ${enabled ? "已启用补缺，实际借到的干员以游戏为准。" : "本次未启用自动借助战。"}
+    </div>`;
+}
+
+function copilotLineup(row, roster, job = {}) {
+  if (!roster?.size || (!row.choices.length && !row.operators.length)) return "";
   const slots = [...row.operators.map(op => ({name:op.name, operators:[op]})), ...row.choices];
   const known = copilotMatch(slots, name => roster.get(name) === true);
+  if (!row.choices.length && known.every(Boolean)) return "";
   const possible = copilotMatch(slots, name => roster.get(name) !== false);
   const covered = known.filter(Boolean).length;
   const short = possible.filter(op => !op).length;
@@ -87,7 +131,8 @@ function copilotLineup(row, roster) {
     <summary>按名称试排 · 可匹配 ${covered} / ${slots.length} 个位置</summary>
     ${short ? `<p class="cpWarn">${uncertain ? "即使未知干员都可用，仍有" : "有"} ${short} 个位置无法同时匹配。</p>` : ""}
     ${groupRows}
-    <p>同名干员只占一个位置。仅按识别快照试排，未计入助战、追加干员和练度要求，不会修改编队。</p>
+    ${copilotSupportPreview(slots,roster,known,short,uncertain,job)}
+    <p>同名干员只占一个位置。仅按识别快照试排，匹配数不含助战，未计入追加干员和练度要求，不会修改编队。</p>
   </details>`;
 }
 

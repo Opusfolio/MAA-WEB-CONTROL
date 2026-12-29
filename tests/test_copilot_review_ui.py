@@ -340,6 +340,65 @@ class CopilotReviewTest(unittest.TestCase):
           assert.ok(!valid(0,[group(128),group(128),group(1)]));
         """)
 
+    def test_support_plan_moves_candidates_without_enabling_a_loan(self):
+        self.js(r"""
+          const op=(name,skill=0)=>({name,skill});
+          const roster=new Map([['甲',true],['乙',true],['丙',false],['<img>',false]]);
+          const team={...row,operators:[],groups:3,choices:[
+            {name:'前排',operators:[op('甲'),op('丙',3)]},
+            {name:'侧面',operators:[op('乙'),op('甲',1)]},
+            {name:'<img>',operators:[op('乙',2),op('<img>')]}]};
+          const cfg={formation:true,support_unit_usage:2,support_unit_name:'指定'};
+          const before=JSON.stringify([team,cfg]);
+          const html=copilotLineup(team,roster,cfg);
+          assert.match(html,/助战补缺试排 · 2 名人选/);
+          assert.match(html,/借 <bdi>&lt;img&gt;.*借 <bdi>丙.*3 技.*前排.*改用.*甲.*1 技.*侧面.*改用.*乙.*2 技/);
+          assert.doesNotMatch(html,/<img>|指定/);
+          assert.match(html,/已启用补缺/);
+          assert.match(copilotLineup(team,roster),/本次未启用自动借助战/);
+          assert.equal(JSON.stringify([team,cfg]),before);
+          roster.set('丙',null);
+          assert.doesNotMatch(copilotLineup(team,roster,cfg),/助战补缺试排/);
+          roster.set('甲',false);
+          assert.match(copilotLineup(row,roster,cfg),/借 <bdi>甲/);
+          assert.match(copilotLineup({...row,operators:[op('甲'),op('<img>')]},roster,cfg),/一名助战仍无法/);
+          assert.match(copilotLineup({...row,operators:[op('乙'),op('乙')]},roster,cfg),/同名位置冲突/);
+        """)
+
+    def test_all_small_complete_rosters_match_independent_support_enumeration(self):
+        self.js(r"""
+          const names=['A','B','C'];
+          function covers(slots,allowed,used=new Set()) {
+            if (used.size===slots.length) return true;
+            return slots[used.size].operators.some(op=>allowed.has(op.name)&&!used.has(op.name)&&
+              covers(slots,allowed,new Set([...used,op.name])));
+          }
+          let checked=0;
+          for(let pattern=0;pattern<343;pattern++){
+            const slots=names.map((name,i)=>({name,operators:names.filter((_,j)=>
+              (Math.floor(pattern/7**i)%7+1)&(1<<j)).map(name=>({name}))}));
+            for(let mask=0;mask<8;mask++){
+              const roster=new Map(names.map((name,i)=>[name,Boolean(mask&(1<<i))]));
+              const known=copilotMatch(slots,n=>roster.get(n));
+              if(known.filter(Boolean).length!==2) continue;
+              const owned=names.filter(n=>roster.get(n));
+              const expected=names.filter(n=>!roster.get(n)&&covers(slots,new Set([...owned,n])));
+              const paths=copilotSupportChoices(slots,roster,known);
+              assert.deepEqual(paths.map(path=>path[0].op.name).sort(),expected);
+              for(const path of paths){
+                const lineup=known.slice();
+                for(const {slot,op} of path){
+                  assert.ok(slots[slot].operators.includes(op));
+                  lineup[slot]=op;
+                }
+                assert.equal(new Set(lineup.map(op=>op.name)).size,3);
+              }
+              checked++;
+            }
+          }
+          assert.ok(checked>500);
+        """)
+
     def test_lineup_reassigns_shared_candidates_respects_fixed_and_reports_ambiguity(self):
         self.js(r"""
           const op=(name,skill=1)=>({name,skill});
