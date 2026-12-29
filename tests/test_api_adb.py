@@ -106,6 +106,7 @@ class AdbApiTest(unittest.TestCase):
 
     def test_adb_test_screenshot_includes_connection_benchmark(self):
         class ScreenshotAdapter:
+            connection_metrics = {"fps": 48, "cost": {"min": 2, "avg": 7, "max": 13, "fault_times": 1}}
             screenshot_benchmark = {
                 "kind": "screenshot",
                 "method": "RawBySocket",
@@ -131,6 +132,11 @@ class AdbApiTest(unittest.TestCase):
         self.assertEqual(payload["size"], 3)
         self.assertEqual(payload["benchmark"]["method"], "RawBySocket")
         self.assertEqual(payload["benchmark"]["alternatives"][0]["cost"], "931")
+        self.assertEqual(payload["metrics"], ScreenshotAdapter.connection_metrics)
+        runner.adapter.is_connected = False
+        failed = TestClient(app).post("/api/adb/test-screenshot").json()
+        self.assertFalse(failed["ok"])
+        self.assertNotIn("metrics", failed)
 
 
 if __name__ == "__main__":

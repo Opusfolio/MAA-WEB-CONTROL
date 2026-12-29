@@ -12,6 +12,7 @@ from typing import Any, Mapping
 
 from .callback_privacy import decode_callback_details, login_callback, offline_stop
 from .callback_safety import CallbackBarrier, require_native_bool
+from .connection_diagnostics import ConnectionDiagnostics, public_connection
 from .events import EventBus
 from .execution_ledger import profile_identity
 from .game_update import load_game_update
@@ -105,6 +106,7 @@ class OfficialMaaAdapter:
         self._poll_interval = poll_interval
         self._last_image_error: str | None = None
         self._screenshot_benchmark: dict[str, Any] | None = None
+        self._connection_diagnostics = ConnectionDiagnostics()
         self._connected = False
         self._update_requested = False
         self._update_connection = False
@@ -202,6 +204,10 @@ class OfficialMaaAdapter:
         return deepcopy(self._screenshot_benchmark)
 
     @property
+    def connection_metrics(self) -> dict[str, Any]:
+        return deepcopy(self._connection_diagnostics.metrics) if self.is_connected else {}
+
+    @property
     def last_image_error(self) -> str | None:
         return self._last_image_error
 
@@ -220,6 +226,8 @@ class OfficialMaaAdapter:
                 raise RuntimeError("请在重新连接前先确认 MaaCore 已停止。")
             self._loop = asyncio.get_running_loop()
             self._generation = object()
+            self._connection_diagnostics = ConnectionDiagnostics(normalize_client_type(profile.adb.client_type))
+            self._screenshot_benchmark = None
             self._thumbnail_epoch = object()
             self._receipts = CallbackBarrier()
             self._queued_ids.clear()
@@ -330,7 +338,9 @@ class OfficialMaaAdapter:
         buffer.  The buffer needs to cover high-DPI emulator frames too; 5 MB
         is not enough for some 4K PNG captures.
         """
-        return await self._read_image(self._require_asst())
+        generation = self._generation
+        image = await self._read_image(self._require_asst())
+        return image if generation is self._generation else None
 
     async def _read_image(self, asst: Any) -> bytes | None:
         get_img = getattr(asst, "get_image", None)
@@ -392,7 +402,6 @@ class OfficialMaaAdapter:
         self._tools_identity = profile_identity(profile)
         asst_cls = self._resolve_asst_cls()
         self._user_dir.mkdir(parents=True, exist_ok=True)
-        self._screenshot_benchmark = None
         try:
             if not self._load_resources(asst_cls, profile):
                 return False
@@ -559,6 +568,8 @@ class OfficialMaaAdapter:
         batch = self._receipts
         # This same object feeds callback history, subscribers, ledger and log cards.
         decoded_details = decode_callback_details(details)
+        if message == _MSG_CONNECTION_INFO:
+            decoded_details = public_connection(decoded_details)
         loop = self._loop
         try:
             current = asyncio.get_running_loop()
@@ -620,6 +631,13 @@ class OfficialMaaAdapter:
         if message == _MSG_CONNECTION_INFO:
             if sub_what == "FastestWayToScreencap":
                 self._record_screenshot_benchmark(details, detail)
+            elif isinstance(details, dict):
+                if sub_what in ("ConnectFailed", "Disconnect", "ResolutionChanged", "Reconnecting"):
+                    self._screenshot_benchmark = None
+                notice = self._connection_diagnostics.observe(details)
+                if notice and self._log_service is not None:
+                    text, color = notice
+                    self._log_service.append(text, color_key=color, raw=detail)
             return []
 
         # ── TaskChain events (10001 / 10002 / 10000 / 10004 / 3) ──────────────

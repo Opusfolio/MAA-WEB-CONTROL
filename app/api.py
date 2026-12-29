@@ -870,7 +870,11 @@ def create_api_router(
         if not callable(get_image):
             return {"ok": False, "message": "截图接口不可用（当前为 DryRun 模式或未连接）"}
         try:
+            if getattr(adapter, "is_connected", None) is False:
+                return {"ok": False, "message": "设备尚未连接，请先连接后再测试。"}
             image_data = await get_image()
+            if adapter is not runner.adapter or getattr(adapter, "is_connected", None) is False:
+                return {"ok": False, "message": "设备连接已变化，请重新测试。"}
             if image_data:
                 result = {
                     "ok": True,
@@ -880,6 +884,9 @@ def create_api_router(
                 benchmark = getattr(adapter, "screenshot_benchmark", None)
                 if isinstance(benchmark, dict):
                     result["benchmark"] = benchmark
+                metrics = getattr(adapter, "connection_metrics", None)
+                if isinstance(metrics, dict) and metrics:
+                    result["metrics"] = metrics
                 return result
             image_error = getattr(adapter, "last_image_error", None)
             if image_error:

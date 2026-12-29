@@ -1,0 +1,132 @@
+"""ConnectionInfo replay. No native calls or device I/O."""
+import asyncio
+import json
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock
+
+from app.connection_diagnostics import ConnectionDiagnostics
+from app.events import EventBus
+from app.logs import MaaLogService
+from app.maa_adapter import OfficialMaaAdapter
+from app.models import Profile
+
+
+class DiagnosticsTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.bus = EventBus()
+        self.logs = MaaLogService(self.bus)
+        self.adapter = OfficialMaaAdapter(Path(temp.name), Path(temp.name), python_dir=None,
+                                          events=self.bus, log_service=self.logs)
+        self.adapter._asst = object()
+        self.adapter._connected = True
+
+    def emit(self, what, **info):
+        self.adapter._handle_callback(2, json.dumps({
+            "what": what, "uuid": "HIDDEN", "why": "HIDDEN",
+            "details": {"adb": "HIDDEN", "address": "HIDDEN", "cmd": "HIDDEN", **info},
+        }).encode())
+
+    @property
+    def items(self):
+        return [i for c in self.logs.cards() for i in c["items"]]
+
+    def test_reconnection_numbers_fatality_and_privacy(self):
+        self.emit("FastestWayToScreencap", method="HIDDEN", cost=17, alternatives=[
+            {"method": "Encode", "cost": "???"}, {"method": "HIDDEN", "cost": "HIDDEN"}])
+        self.assertEqual(self.adapter.screenshot_benchmark["method"], "Unknown")
+        self.emit("ResolutionInfo", width=1920, height=1080)
+        self.emit("Reconnecting", times=0)
+        self.assertIn("第 1 次", self.items[-1]["content"])
+        self.assertIsNone(self.adapter.screenshot_benchmark)
+        self.assertEqual(self.adapter.connection_metrics, {})
+        self.emit("Reconnecting", times=True)
+        self.assertNotIn("第", self.items[-1]["content"])
+        self.emit("Reconnected")
+        self.assertTrue(self.adapter.is_connected)
+        self.assertEqual(self.items[-1]["color_key"], "SuccessLogBrush")
+        self.emit("Disconnect")
+        self.assertEqual(self.adapter.uncertain_reason, "disconnected")
+        self.assertFalse(self.adapter.is_connected)
+        self.assertNotIn("HIDDEN", repr((self.adapter.callback_events, self.bus.recent(), self.logs.cards())))
+
+    def test_cost_is_a_snapshot_without_log_spam(self):
+        self.emit("ScreencapCost", min=7, avg=15, max=32, fault_times=2)
+        self.assertEqual(self.adapter.connection_metrics["cost"]["fault_times"], 2)
+        self.emit("ScreencapCost", min=7, avg=12, max=32)
+        metrics = self.adapter.connection_metrics
+        self.assertEqual(metrics["cost"]["fault_times"], 0)
+        metrics["cost"]["avg"] = 9
+        for value in (True, -1, "17", None, 40):
+            self.emit("ScreencapCost", min=7, avg=value, max=32)
+        self.assertEqual(self.adapter.connection_metrics["cost"]["avg"], 12)
+        self.assertEqual(self.items, [])
+
+    def test_fps_transitions_and_resolution_failures(self):
+        self.adapter._connection_diagnostics = ConnectionDiagnostics("YoStarEN")
+        self.emit("ResolutionInfo", width=1920, height=1080)
+        self.emit("EmulatorFPS", fps=60)
+        self.assertEqual(self.items, [])
+        self.emit("ResolutionInfo", width=1280, height=720)
+        self.assertIn("YoStarEN", self.items[-1]["content"])
+        for fps in [0, 58, 30, 23, 60, 90, 120]:
+            self.emit("EmulatorFPS", fps=fps)
+        self.assertEqual([i["color_key"] for i in self.items[1:]],
+                         ["WarningLogBrush", "ErrorLogBrush", "WarningLogBrush"])
+        self.assertEqual(self.adapter.connection_metrics["fps"], 120)
+        self.emit("UnsupportedResolution", width=720, height=1280)
+        self.assertIn("16:9", self.items[-1]["content"])
+        for event in ("ScreencapFailed", "ResolutionError", "TouchModeNotAvailable", "ConnectFailed"):
+            self.emit(event)
+            self.assertEqual(self.items[-1]["color_key"], "ErrorLogBrush")
+            self.assertIsNone(self.adapter.uncertain_reason)
+        self.emit("ResolutionChanged", width=720, height=1280)
+        self.assertEqual(self.adapter.uncertain_reason, "disconnected")
+
+    async def test_new_handle_drops_old_metrics_frame_and_callbacks(self):
+        self.emit("EmulatorFPS", fps=60)
+        previous = self.adapter._generation
+        waiting = asyncio.Event()
+        started = asyncio.Event()
+
+        async def frame(_):
+            started.set()
+            await waiting.wait()
+            return b"old"
+
+        self.adapter._read_image = frame
+        pending = asyncio.create_task(self.adapter.get_image())
+        await asyncio.wait_for(started.wait(), timeout=2)
+        self.adapter._connect_with_retry = AsyncMock(return_value=True)
+        await self.adapter.connect(Profile(name="daily"))
+        waiting.set()
+        self.assertIsNone(await pending)
+        self.adapter._handle_callback(2, {"what": "EmulatorFPS", "details": {"fps": 50}}, generation=previous)
+        self.assertEqual(self.adapter.connection_metrics, {})
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js required")
+    def test_manual_test_summary_and_concurrent_clicks(self):
+        script = Path("web/views/settings/sections/connection.js").read_text(encoding="utf-8") + r"""
+const assert = require("node:assert/strict");
+const result = {getAttribute(k){return this[k]},setAttribute(k,v){this[k]=v},removeAttribute(k){delete this[k]}};
+const document = {getElementById: () => result};
+let calls = 0;
+const api = async () => (++calls === 1 ? {ok:true, metrics:{resolution:{width:1920,height:1080}, fps:34,
+  cost:{min:2,avg:4,max:6,fault_times:1}},benchmark:{method:"Encode",cost:3}} : {ok:false,message:"断开"});
+(async () => {
+  assert.deepEqual(formatConnectionMetrics(), []);
+  assert.deepEqual(formatConnectionMetrics({fps:-1,cost:{min:12,avg:8,max:9}}), []);
+  await Promise.all([runSettingsScreenshotTest(),runSettingsScreenshotTest()]);
+  assert.equal(calls,1);
+  for (let t of ["请求往返","Encode 3 ms","1920 × 1080","34 FPS","平均 4 ms","失败 1 次"])
+    assert.ok(result.textContent.includes(t),result.textContent);
+  await runSettingsScreenshotTest();
+  assert.equal(result.textContent,"截图失败: 断开");
+})().catch(e=>{ console.error(e); process.exitCode=1; });
+"""
+        subprocess.run(["node", "-e", script], check=True, encoding="utf-8")

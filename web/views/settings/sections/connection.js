@@ -16,27 +16,46 @@ function renderConnectionSection() {
     ${checkLine("连接失败后重启 ADB Server", true, "MaaCore 第一次连接失败时自动执行 adb kill-server 后重试。", "allowAdbRestart")}
     ${checkLine("连接失败后强制结束 ADB 进程", false, "Windows 上执行 taskkill /F /IM adb.exe，Linux 上执行 pkill -9 adb，作为最后的兜底。", "allowAdbHardRestart")}
     <button class="settingsButtonSmall" type="button" data-settings-action="screenshotTest">截图测试</button>
-    <p class="settingsLineText" id="screenshotTestResult">点击「截图测试」以验证当前 ADB 连接的截图能力。</p>
+    <p class="settingsLineText" id="screenshotTestResult" role="status">点击「截图测试」检查当前连接，查看核心最近回报的分辨率、帧率和截图耗时。</p>
   `);
 }
 
 async function runSettingsScreenshotTest() {
   if (typeof api !== "function") return;
   const resultEl = document.getElementById("screenshotTestResult");
+  if (resultEl?.getAttribute("aria-busy") === "true") return;
+  resultEl?.setAttribute("aria-busy", "true");
   if (resultEl) resultEl.textContent = "截图测试中……";
   try {
     const t0 = Date.now();
     const result = await api("/api/adb/test-screenshot", { method: "POST" });
     const elapsed = Date.now() - t0;
     if (resultEl) {
-      const benchmark = formatScreenshotBenchmark(result.benchmark);
       resultEl.textContent = result.ok
-        ? `截图成功 (${elapsed} ms)${benchmark ? " · " + benchmark : ""}`
+        ? [`截图成功（请求往返 ${elapsed} ms）`, formatScreenshotBenchmark(result.benchmark),
+           ...formatConnectionMetrics(result.metrics)].filter(Boolean).join(" · ")
         : `截图失败: ${result.message || "未知错误"}`;
     }
   } catch (error) {
     if (resultEl) resultEl.textContent = `截图失败: ${error.message || "请求错误"}`;
+  } finally {
+    resultEl?.removeAttribute("aria-busy");
   }
+}
+
+function formatConnectionMetrics(metrics) {
+  const { resolution, fps, cost } = metrics || {};
+  const lines = [];
+  const positive = value => Number.isSafeInteger(value) && value > 0;
+  if (positive(resolution?.width) && positive(resolution?.height)) {
+    lines.push(`分辨率 ${resolution.width} × ${resolution.height}`);
+  }
+  if (positive(fps)) lines.push(`设备帧率 ${fps} FPS${fps === 60 ? "" : "（建议 60 FPS）"}`);
+  if (cost && [cost.min, cost.avg, cost.max].every(positive) && cost.min <= cost.avg && cost.avg <= cost.max) {
+    lines.push(`近期截图平均 ${cost.avg} ms（${cost.min}–${cost.max} ms）`);
+    if (positive(cost.fault_times)) lines.push(`近期截图失败 ${cost.fault_times} 次`);
+  }
+  return lines;
 }
 
 function formatScreenshotBenchmark(benchmark) {

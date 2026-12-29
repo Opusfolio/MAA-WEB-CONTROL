@@ -189,7 +189,7 @@
 | `Depot` / `OperBox` / 公招识别 | 已覆盖 | 回调解析已按 MaaCore 真实字段重写，结果落盘 `data/tools_state.json` |
 | `Gacha` / `MiniGame` | 部分覆盖 | 常驻功能和分服动态活动共用菜单。限时条目从本地日历加载，启动前复核。卫戍协议等使用独立任务 |
 | `SingleStep` / `VideoRecognition` | 未覆盖 | 无 UI / API / mapper 白名单 |
-| 连接与实例选项 | 部分覆盖 | TouchMode/DeploymentWithPause/AdbLite/KillAdbOnExit/ClientType/ADB 重启均已实现，连接设置仅提供通用 ADB |
+| 连接与实例选项 | 部分覆盖 | TouchMode/DeploymentWithPause/AdbLite/KillAdbOnExit/ClientType/ADB 重启均已实现，连接设置仅提供通用 ADB。按 dev-v2 的 AsstProxy 与 v6.23.5 连接回调提示重连、错误和帧率异常。截图测试按连接展示测速和滚动统计，取决于核心回报，仅离线回放验证 |
 | 定时执行 / 后置动作 | 已覆盖 | 8 个槽位 + `run_command` 后置命令（`docker stop redroid` 场景） |
 | 外部通知 | 部分覆盖 | 通用 Webhook（POST/PUT + 自定义头）已实现；SMTP/ServerChan/Bark 等专用渠道未接入 |
 | 远程控制协议 | 暂未接入 | 只有占位 UI，无轮询/汇报执行器 |
