@@ -959,6 +959,33 @@ async function exercise() {
   for (let i=0;i<10;i++) {
     click(`[data-tools-tab="${i}"]`);
     await inspect('tools-' + i);
+    if (i===5) {
+      const original = UI_OPTIONS.by_client, client = activeClientType();
+      const shopPrefs = TOOLS_STATE.eventShopByClient;
+      TOOLS_STATE.eventShopByClient = {};
+      UI_OPTIONS.by_client = {[client]:{tools:{event_shop:{client_type:client, presets:[
+        {value:'instrument',label:'数据增补仪',keyword:'数据增补仪'},
+        {value:'stick',label:'数据增补条',keyword:'数据增补条'},
+        {value:'lmd',label:'龙门币',keyword:'龙门币'},
+        {value:'furniture',label:'家具',keyword:'家具'}]}}}};
+      renderToolsView();
+      const summary = () => document.querySelector('[data-shop-preview]').textContent;
+      click('[data-event-shop="preset"][value="lmd"]');
+      const words = document.querySelector('[data-event-shop="text"]');
+      words.value='测试；龙门币;测试\n<img>';
+      words.dispatchEvent(new Event('input',{bubbles:true}));
+      if (!summary().includes('3 个关键词') || document.querySelector('[data-shop-preview] img') ||
+          eventShopRequest().reviewed.join('|')!=='测试|龙门币|<img>') throw Error('Invalid event shop preview');
+      click('[data-event-shop="other"]');
+      if (!words.disabled || eventShopRequest().reviewed.join('|')!=='龙门币') throw Error('Custom exclusion opt-out lost presets');
+      click('[data-event-shop="other"]');
+      renderToolsView();
+      if (!summary().includes('3 个关键词') || !restoreToolsState().eventShopByClient[client].other) throw Error('Lost event shop controls');
+      await inspect('event shop exclusions');
+      UI_OPTIONS.by_client = original;
+      TOOLS_STATE.eventShopByClient = shopPrefs;
+      persistToolsState();
+    }
     if (i===0) {
       const results = () => document.querySelector('[data-rec-results]').textContent;
       if (!results().includes('潜能 4') || !results().includes('未拥有')) throw Error('Recognition did not match roster');

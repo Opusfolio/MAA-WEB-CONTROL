@@ -359,6 +359,16 @@
   padding-top: 8px;
 }
 
+.miniGameTool.eventShopTool { grid-template-rows: auto minmax(0, 1fr) auto; gap: 10px; }
+.eventShop { width: 100%; overflow-wrap: anywhere; line-height: 1.5; }
+.eventShop fieldset { margin: 0; padding: 8px; min-width: 0; border: 1px solid var(--line); }
+.eventShop legend { color: var(--info-fg); }
+.shopPresets { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 122px), 1fr)); }
+.eventShop label { display: flex; align-items: center; gap: 4px; min-height: 34px; }
+.eventShop textarea { display: block; width: 100%; min-height: 54px; resize: vertical; font: inherit; }
+.eventShop p { margin: 8px 0 0; }
+.eventShop small { display: block; color: var(--muted); margin-top: 8px; white-space: pre-line; }
+@media (pointer: coarse), (max-width: 720px) { .eventShop label { min-height: 44px; } }
 .miniCombo {
   position: relative;
   width: 100%;

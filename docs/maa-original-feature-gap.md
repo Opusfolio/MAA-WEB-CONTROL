@@ -93,6 +93,10 @@
 
 对照 [桌面端 FormattedTaskNames](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/CustomTaskUserControlModel.cs)，常规编辑支持中英文分隔符、JSON 数组与实时预览。修复高级 JSON 编辑后参数未保存的问题，保留数组内的分隔符。[dev-v2 CustomTask](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaCore/Task/Interface/CustomTask.cpp) 增加了顺序模式，[v6.23.5](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/Interface/CustomTask.cpp) 只支持候选匹配。Web 拦截不受支持的顺序模式和非字符串名称。实际节点能否识别仍由本机资源与核心判断。
 
+### 活动商店黑名单
+
+对照 [dev-v2 的 StartEventShop](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UI/ToolboxViewModel.cs) 和 [v6.23.5 CustomTask](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/Interface/CustomTask.cpp)。Web 按六个区服展示四种预设，先保留自填词再加入预设并去重。后端核对区服、识别身份和预览后，向 `SS@Store@Begin` 传递 `params.event_shop.blacklist`。仅在本地模拟验证参数与交互，未实测 OCR 与兑换。
+
 ### 关键接口变化
 
 - `GET/POST/DELETE /api/access`：检查、登录、注销；启用鉴权时用 Bearer 或有效会话。高风险执行另有 HTTP 428 一次性挑战，不能靠保存配置永久批准。

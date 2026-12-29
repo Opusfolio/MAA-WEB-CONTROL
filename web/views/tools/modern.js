@@ -8,6 +8,63 @@ function availableMiniGames() {
   return [...new Map([...base,...dynamic].map((item)=>[item.value,item])).values()];
 }
 
+function eventShopSettings() {
+  const client = activeClientType();
+  const options = activeClientOptions()?.tools?.event_shop;
+  if (!options || options.client_type !== client || !Array.isArray(options.presets) || !options.presets.length) {
+    throw Error("当前区服缺少活动商店预设，请重新载入配置。");
+  }
+  const saved = TOOLS_STATE.eventShopByClient[client] || {presets:[], other:true, text:""};
+  return {client, options, saved};
+}
+
+function eventShopRequest() {
+  const {client, options, saved} = eventShopSettings();
+  if (saved.presets.some(key => !options.presets.some(row => row.value === key))) {
+    throw Error("旧黑名单有无法识别的预设，请重新勾选。");
+  }
+  const selected = options.presets.filter(row => saved.presets.includes(row.value));
+  const custom = saved.other ? saved.text.split(/[;；\r\n]/).map(s => s.trim()).filter(Boolean) : [];
+  const reviewed = [...new Set([...custom, ...selected.map(row => row.keyword)])];
+  return {client_type:client, presets:selected.map(row => row.value), custom, reviewed};
+}
+
+function eventShopSummary() {
+  try {
+    const {reviewed} = eventShopRequest();
+    return reviewed.length ? `跳过 ${reviewed.length} 个关键词：${reviewed.join("、")}` : "未设置黑名单，可能购买所有可兑换的限量商品。";
+  } catch (error) { return error.message; }
+}
+
+function renderEventShopOptions(tip) {
+  let settings;
+  try { settings = eventShopSettings(); }
+  catch (error) { return `<p class="formNote">${escapeHtml(error.message)}</p>`; }
+  const {client, options, saved} = settings;
+  return `<div class="toolsScroll eventShop" data-shop-client="${escapeHtml(client)}">
+    <fieldset><legend>活动商店黑名单</legend>
+      <div class="shopPresets">${options.presets.map(row =>
+        `<label><input type="checkbox" data-event-shop="preset" value="${escapeHtml(row.value)}" ${saved.presets.includes(row.value) ? "checked" : ""}/>${escapeHtml(row.label)}</label>`).join("")}</div>
+      <label><input type="checkbox" data-event-shop="other" ${saved.other ? "checked" : ""}/>其他关键词</label>
+      <textarea data-event-shop="text" rows="2" aria-label="其他黑名单关键词" placeholder="填写游戏内关键词，用分号或换行分隔" ${saved.other ? "" : "disabled"}>${escapeHtml(saved.text)}</textarea>
+      <p role="status" data-shop-preview>${escapeHtml(eventShopSummary())}</p>
+    </fieldset>
+    <small>预设按游戏区服切换语言，自填词保持原文。设置按区服保存在本浏览器。${escapeHtml(tip || "")}</small>
+  </div>`;
+}
+
+function updateEventShop(target) {
+  const form = target.closest("[data-shop-client]");
+  if (!form || form.dataset.shopClient !== activeClientType() || TOOLS_STATE.miniGame !== "SS@Store@Begin") return;
+  const text = form.querySelector('[data-event-shop="text"]');
+  const other = form.querySelector('[data-event-shop="other"]').checked;
+  const presets = Array.from(form.querySelectorAll('[data-event-shop="preset"]:checked'), el => el.value);
+  TOOLS_STATE.eventShopByClient[form.dataset.shopClient] = {presets, text:text.value, other};
+  text.disabled = !other;
+  form.querySelector("[data-shop-preview]").textContent = eventShopSummary();
+  persistToolsState();
+}
+
 function renderStrongholdOptions() {
   const {mode, target, runs, attempts} = STRONGHOLD_STATE;
   return `<label class="titleSelect"><span>模式</span><select data-stronghold-field="mode">

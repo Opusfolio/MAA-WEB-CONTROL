@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from .event_shop import event_shop_options
 from .infrast_plans import list_resources
 from .inventory_presets import inventory_presets
 from .mall_policy import MALL_OPERATORS
@@ -133,7 +134,8 @@ def _build_client_options(source: Path, client_type: str, *, now_utc: datetime |
         "operators": operator_options(source, resource_client),
         "recruit": {"tags": recruit_tags(source, resource_client)},
         "fight": {"series_max": fight_series_max(source, resource_client)},
-        "tools": {"mini_games": _load_mini_games(source, resource_client, now_utc)},
+        "tools": {"mini_games": _load_mini_games(source, resource_client, now_utc),
+                  "event_shop": event_shop_options(client_type)},
     }
 
 

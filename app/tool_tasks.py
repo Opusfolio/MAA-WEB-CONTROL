@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from .custom_policy import custom_params
+from .event_shop import event_shop_params
 from .models import AppendCall, ToolRequest
 from .recruit_policy import recognition_params
 
@@ -13,6 +14,7 @@ TOOL_TASKS = {
     "gacha_once": ("Custom", {"task_names": ["GachaOnce"]}),
     "gacha_ten": ("Custom", {"task_names": ["GachaTenTimes"]}),
     "custom": ("Custom", {}),
+    "event_shop": ("Custom", {}),
     "material_synthesis": ("Custom", {"task_names": ["MiniGame@MaterialSynthesis@Begin"]}),
     "auto_potential": ("Custom", {"task_names": ["MiniGame@AutoRaisePotential@Begin"]}),
     "cursed_relic": ("Custom", {"task_names": ["MiniGame@CursedRelic@Begin"]}),
@@ -55,6 +57,8 @@ def tool_append_call(request: ToolRequest) -> AppendCall:
         params = recognition_params(request.params)
     if request.tool == "stronghold_protocol":
         params = _stronghold_params(request.params)
+    if request.tool == "event_shop":
+        params = event_shop_params(request.params)
     if request.tool == "auto_potential":
         params = {**defaults, "params": {"auto_raise_potential": {"use_normal_token": request.params.get("use_normal_token") is True}}}
     if request.tool in {"material_synthesis", "cursed_relic"}:

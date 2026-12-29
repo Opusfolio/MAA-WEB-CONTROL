@@ -76,7 +76,7 @@ from .profile_portable import PortableError, export_template
 from .progress_service import ProgressService
 from .recruit_calc import calculate_recruit
 from .report_text import daily_text
-from .resource_paths import resolve_maa_root
+from .resource_paths import normalize_client_type, resolve_maa_root
 from .runner import MaaRunnerService
 from .run_guard import ReviewRequired
 from .run_safety import ConfirmationRequired, check_scheduled_profile
@@ -927,6 +927,9 @@ def create_api_router(
             runner.guard.check_start(x_maa_start_token)
             call = tool_append_call(request)
             profile = _resolve_tool_profile(store, runner, request.profile_name)
+            if tool == "event_shop" and (not request.profile_name or not profile or not x_maa_tools_identity
+                    or normalize_client_type(profile.adb.client_type) != request.params["client_type"]):
+                raise HTTPException(status_code=409, detail="活动商店配置或区服已变化，请重新核对黑名单。")
             if x_maa_tools_identity is not None and (not profile or x_maa_tools_identity != profile_identity(profile)):
                 raise HTTPException(status_code=409, detail="识别配置已变化，请重新载入后再启动。")
             result = await runner.run_external(profile, call, confirmation=x_maa_confirmation)

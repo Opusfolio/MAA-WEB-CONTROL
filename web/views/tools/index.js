@@ -62,6 +62,7 @@ const TOOLS_PERSISTED_FIELDS = [
   "gachaDisclaimer",
   "fps",
   "miniGame",
+  "eventShopByClient",
   "secretEnding",
   "secretEvent"
 ];
@@ -83,6 +84,7 @@ const TOOLS_STATE = {
   peeping: false,
   fps: 20,
   miniGame: "SS@Store@Begin",
+  eventShopByClient: {},
   secretEnding: "A",
   secretEvent: "",
   miniRunning: false,
@@ -118,6 +120,17 @@ function restoreToolsState() {
   ["autoTime", "showPotential", "gachaDisclaimer"].forEach((field) => MaaStorage.copyBoolean(parsed, restored, field));
   ["operListTab", "miniGame", "secretEnding", "secretEvent"].forEach((field) => MaaStorage.copyString(parsed, restored, field));
   if (LEGACY_STRONGHOLD_GAMES.includes(restored.miniGame)) restored.miniGame = STRONGHOLD_GAME;
+  if (MaaStorage.isObject(parsed.eventShopByClient)) {
+    restored.eventShopByClient = {};
+    for (const client of ["Official","Bilibili","YoStarEN","YoStarJP","YoStarKR","txwy"]) {
+      const saved = parsed.eventShopByClient[client];
+      if (MaaStorage.isObject(saved) && Array.isArray(saved.presets) &&
+          saved.presets.every(value => typeof value === "string") && typeof saved.text === "string" &&
+          typeof saved.other === "boolean") {
+        restored.eventShopByClient[client] = {presets:saved.presets, text:saved.text, other:saved.other};
+      }
+    }
+  }
   if (Number.isFinite(Number(parsed.fps))) restored.fps = clampInt(parsed.fps, 1, PEEP_MAX_FPS);
   if (MaaStorage.isObject(parsed.levels)) {
     restored.levels = { 3: true, 4: true, 5: true, 6: true };
@@ -330,7 +343,7 @@ function renderPeepTool() {
 function renderMiniGameTool() {
   const selected = availableMiniGames().find((item) => item.value === TOOLS_STATE.miniGame);
   return `
-    <div class="miniGameTool">
+    <div class="miniGameTool${TOOLS_STATE.miniGame === "SS@Store@Begin" ? " eventShopTool" : ""}">
       <div class="miniCombo">
         <span class="miniComboTitle">小游戏名称</span>
         <button class="miniComboButton${TOOLS_STATE.miniDropdownOpen ? " open" : ""}" type="button" data-tools-action="toggleMiniDropdown">
@@ -339,8 +352,8 @@ function renderMiniGameTool() {
         ${TOOLS_STATE.miniDropdownOpen ? renderMiniDropdown() : ""}
       </div>
       ${TOOLS_STATE.miniGame === "MiniGame@SecretFront" ? renderSecretFrontOptions() : ""}
-      ${TOOLS_STATE.miniGame === "SS@Store@Begin" ? `<label>活动商店黑名单（分号分隔）<input data-tools-field="eventShopBlacklist" value="${escapeHtml(TOOLS_STATE.eventShopBlacklist || "")}"/></label>` : ""}
-      ${TOOLS_STATE.miniGame === STRONGHOLD_GAME ? renderStrongholdOptions() : `<p class="miniTip">${escapeHtml(selected?.tip || TOOL_TEXT.miniEmptyTip)}</p>`}
+      ${TOOLS_STATE.miniGame === "SS@Store@Begin" ? renderEventShopOptions(selected?.tip) :
+        TOOLS_STATE.miniGame === STRONGHOLD_GAME ? renderStrongholdOptions() : `<p class="miniTip">${escapeHtml(selected?.tip || TOOL_TEXT.miniEmptyTip)}</p>`}
       <button class="miniStart" type="button" data-tools-action="startMini"${!TOOLS_STATE.miniRunning && (!selected || selected.enabled === false) ? " disabled" : unavailableAttr("tools")}>${TOOLS_STATE.miniRunning ? "Stop!" : "Link Start!"}</button>
     </div>
   `;
@@ -409,6 +422,7 @@ function onToolsClick(event) {
 }
 
 function onToolsChange(event) {
+  if (event.target.dataset.eventShop !== undefined) return updateEventShop(event.target);
   if (event.target.dataset.operRarity !== undefined) return updateOperPage(event.target);
   if (typeof handleRecordControl === "function" && handleRecordControl(event, "change")) return;
   if (event.target.dataset.recView !== undefined) return changeRecruitFilter(event.target);
@@ -449,6 +463,7 @@ function onToolsChange(event) {
 }
 
 function onToolsInput(event) {
+  if (event.target.dataset.eventShop === "text") return updateEventShop(event.target);
   if (event.target.dataset.operFind !== undefined) return updateOperPage(event.target);
   const time = event.target.dataset.toolsTime;
   if (time) {
@@ -462,7 +477,6 @@ function onToolsInput(event) {
 }
 
 function updateToolsField(field, target) {
-  if (field === "eventShopBlacklist") TOOLS_STATE.eventShopBlacklist = target.value;
   if (field === "autoTime") TOOLS_STATE.autoTime = target.checked;
   if (field === "showPotential") TOOLS_STATE.showPotential = target.checked;
   if (field.startsWith("level")) TOOLS_STATE.levels[field.replace("level", "")] = target.checked;
@@ -953,12 +967,19 @@ function manageMiniGameTask() {
   }
   let request;
   try {
-    request = TOOLS_STATE.miniGame === STRONGHOLD_GAME
-      ? { tool: "stronghold_protocol", params: buildStrongholdParams() }
-      : { tool: "custom", params: {
-          task_names: [miniGameTaskName()],
-          ...(TOOLS_STATE.miniGame === "SS@Store@Begin" ? {params:{event_shop:{blacklist:(TOOLS_STATE.eventShopBlacklist || "").split(/[;\n]/).map((s)=>s.trim()).filter(Boolean)}}} : {})
-        } };
+    if (TOOLS_STATE.miniGame === "SS@Store@Begin") {
+      if (!toolsReady()) throw Error("请等待当前配置载入后再核对活动商店黑名单。");
+      request = {tool:"event_shop", params:eventShopRequest()};
+      const form = document.querySelector("[data-shop-client]");
+      if (form?.dataset.shopClient !== request.params.client_type ||
+          form.querySelector("[data-shop-preview]")?.textContent !== eventShopSummary()) {
+        throw Error("活动商店配置已变化，请重新核对黑名单。");
+      }
+    } else {
+      request = TOOLS_STATE.miniGame === STRONGHOLD_GAME
+        ? {tool:"stronghold_protocol", params:buildStrongholdParams()}
+        : {tool:"custom", params:{task_names:[miniGameTaskName()]}};
+    }
   } catch (error) {
     TOOLS_STATE.miniRunning = false;
     showError(error);
@@ -966,6 +987,7 @@ function manageMiniGameTask() {
   }
   api("/api/tools/run", {
     method: "POST",
+    headers: request.tool === "event_shop" ? {"X-MAA-Tools-Identity":toolsIdentity} : {},
     body: JSON.stringify({ ...request, profile_name: state.profile?.name || "" })
   }).then((result) => {
     if (result && result.ok) {
