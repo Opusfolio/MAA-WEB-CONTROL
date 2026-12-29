@@ -21,7 +21,7 @@ const TASK_NAMES = {
 };
 
 const NO_ADVANCED_TASKS = new Set(["Award", "OperProgress", "DepotMaintain", "SwitchTheme", "CloseDown", "UserDataUpdate"]);
-const REPLACE_COLLECTED_PARAM_TASKS = new Set(["CloseDown"]);
+const REPLACE_COLLECTED_PARAM_TASKS = new Set(["CloseDown", "Reclamation"]);
 const STARTUP_CLIENT_TYPES = [
   { label: "官服", value: "Official" },
   { label: "Bilibili服", value: "Bilibili" },
@@ -402,7 +402,7 @@ function collectParams(type, previous) {
   if (type === "Mall") return collectMallParams(previous);
   if (type === "Award") return collectAwardParams(previous);
   if (type === "Roguelike") return collectRoguelikeParams(previous);
-  if (type === "Reclamation") return collectReclamationParams();
+  if (type === "Reclamation") return collectReclamationParams(previous);
   if (type === "SwitchTheme") return { themes: valueOf("paramSwitchThemeNames", "").split(/\r?\n/).map((name) => name.trim()).filter(Boolean) };
   if (type === "OperProgress") return collectOperProgressParams(previous);
   if (type === "DepotMaintain") return collectDepotMaintainParams();

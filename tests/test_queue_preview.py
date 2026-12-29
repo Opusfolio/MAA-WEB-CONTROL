@@ -63,6 +63,28 @@ class ProjectionTest(unittest.TestCase):
         self.assertEqual(result["budget"], dict(medicine=2, stone=1, expiring=False, recruit=0,
                          expedited=False, shopping=True, unlimited=False, unknown=False))
 
+    def test_reclamation_shows_active_strategy_and_warns_without_item_names(self):
+        def preview(**params):
+            result = self.preview(profile(task("ra", "Reclamation")), [call("ra", "Reclamation", **params)])
+            self.assertTrue(result["budget"]["unknown"])
+            return result["rows"][0]["detail"], " ".join(result["warnings"])
+
+        detail, warnings = preview()
+        self.assertIn("不购买商店", detail)
+        self.assertIn("可能删除现有存档", warnings)
+        self.assertIn("结束后购买商店", preview(mode=0, clear_store=True)[0])
+        detail, warnings = preview(mode=1, tools_to_craft=["private-one", "private-two"], increment_mode=1,
+                                   num_craft_batches=3, clear_store=True)
+        self.assertIn("2 项支援道具 · 每项最多 3 轮 · 长按", detail)
+        self.assertNotIn("商店", detail)
+        self.assertNotIn("删除", warnings)
+        for params in ({"tools_to_craft": []}, {"tools_to_craft": ["private-one"], "num_craft_batches": 0}):
+            self.assertIn("可能不会组装", preview(mode=1, **params)[1])
+        for mode, stage in ((16, "RA-1"), (48, "RA-4"), (32, "RA-15")):
+            detail, warnings = preview(theme="RelaunchAnchor", mode=mode)
+            self.assertEqual(detail, "重启锚点 · " + stage)
+            self.assertNotIn("存档", warnings)
+
     def test_reporting_names_without_ids_and_only_for_effective_tasks(self):
         for kind in ("Fight", "Recruit"):
             for enabled in (True, False):

@@ -57,6 +57,10 @@
 
 对照 [官方工具箱导出选项](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UI/ToolboxViewModel.cs) 和 [干员字段定义](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Models/OperBoxData.cs)，Web 增加干员名单和库存的 CSV、Markdown 下载，以及干员 JSON 下载与复制。按本次快照导出，不根据资源表推断遗漏的角色，缺失练度留空。未包含一图流的技能与模组扩展字段。
 
+### 生息演算的策略与组装
+
+对照 [v6.23.5 的任务入口](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/Interface/ReclamationTask.cpp)、[dev-v2 的组装插件](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaCore/Task/Reclamation/ReclamationCraftTaskPlugin.cpp) 和 [桌面端表单](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UserControl/Toolbox/ReclamationUserControlModel.cs)，支持按顺序组装多种支援道具。原生 `mode`、`tools_to_craft`、`num_craft_batches` 优先于旧表单字段，保留空数组和零轮。Web 切回沙洲遗闻时选择有存档并关闭购买，显式清空道具后不自动补入荧光棒。预览显示无存档风险及有效的购买开关，未接入游戏内存档、材料与组装进度识别。
+
 ### 关键接口变化
 
 - `GET/POST/DELETE /api/access`：检查、登录、注销；启用鉴权时用 Bearer 或有效会话。高风险执行另有 HTTP 428 一次性挑战，不能靠保存配置永久批准。

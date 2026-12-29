@@ -96,16 +96,6 @@ function onTaskEditorChange(event) {
     files.value = Array.from(files.options).some(row => row.value === event.target.value) ? event.target.value : "";
   }
   if (event.target.hasAttribute?.("data-stock-total")) return;
-  const rerenderFields = new Set(["paramReclamationTheme", "paramReclamationStrategy"]);
-  if (rerenderFields.has(event.target.id)) {
-    collectTaskForm();
-    renderTasks();
-    renderEditor();
-    renderStageTips();
-    scheduleSave();
-    return;
-  }
-
   if (event.target.id !== "taskTypeInput") {
     if (selectedTask()?.type === "Award" && !confirmAwardChange(event.target)) {
       renderEditor();
@@ -123,9 +113,13 @@ function onTaskEditorChange(event) {
       taskFormRejected = true;
       // 严格校验失败时撤销本次输入，不能把无效/重复目标写入自动保存队列。
       if (fight && event.target.closest('[data-drop-row], #paramSeries, #paramTimes, [name="paramStagePlan"], [data-fight-stages]')) renderEditor();
-      if (["Recruit", "Infrast", "Mall", "Award", "Roguelike", "OperProgress", "DepotMaintain"].includes(selectedTask()?.type)) renderEditor();
+      if (["Recruit", "Infrast", "Mall", "Award", "Roguelike", "Reclamation", "OperProgress", "DepotMaintain"].includes(selectedTask()?.type)) renderEditor();
       showError(error);
       return;
+    }
+    if (["paramReclamationTheme","paramReclamationStrategy"].includes(event.target.id)) {
+      renderEditor();
+      $(event.target.id)?.focus({preventScroll:true});
     }
     if (selectedTask()?.type === "Recruit") {
       syncRecruitForm(selectedTask().params);

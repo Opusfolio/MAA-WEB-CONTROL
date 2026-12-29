@@ -250,7 +250,21 @@ def _describe(call: AppendCall, state: dict, day: str, root: Path, now: datetime
         warnings.append("培养可能消耗材料、作战记录和龙门币，之后使用库存目标前须重新识别仓库。")
         return "conditional", (f"顺序培养 {len(plans)} 项 · 精一 {e1} / 精二 {e2} · 技能升级 {skills} / 专精 {mastery} 槽"
                                + (" · 精二可能花费采购凭证并操作制造站" if e2 else ""))
-    if kind in {"Custom", "Copilot", "SSSCopilot", "Reclamation"}:
+    if kind == "Reclamation":
+        budget["unknown"] = True
+        if p.get("theme") == "RelaunchAnchor":
+            stage = {16: "RA-1", 32: "RA-15", 48: "RA-4"}.get(p.get("mode"), "请核对关卡")
+            return "conditional", f"重启锚点 · {stage}"
+        if p.get("mode", 0) == 0:
+            warnings.append("生息演算采用无存档策略，可能删除现有存档。请先核实游戏内存档状态。")
+            return "conditional", "沙洲遗闻 · 无存档 · " + ("结束后购买商店" if p.get("clear_store") else "不购买商店")
+        count = len(p.get("tools_to_craft", []))
+        batches = p.get("num_craft_batches", 16)
+        if not count or not batches:
+            warnings.append("生息演算道具列表为空或组装轮数为 0，本次可能不会组装。")
+        method = "长按" if p.get("increment_mode") == 1 else "连点"
+        return "conditional", f"沙洲遗闻 · 有存档 · {count} 项支援道具 · 每项最多 {batches} 轮 · {method}"
+    if kind in {"Custom", "Copilot", "SSSCopilot"}:
         budget["unknown"] = True
         return "conditional", "消耗由任务脚本或局内情况决定，未计入固定预算"
     return "ready", {"Depot": "识别仓库", "OperBox": "识别干员", "CloseDown": "关闭游戏"}.get(kind, "按所选参数执行")

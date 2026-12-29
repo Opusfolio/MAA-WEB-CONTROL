@@ -59,6 +59,26 @@ class Maa622ContractTest(unittest.TestCase):
             self.assertEqual(result[prefix + "core_char_list"], [{"name": "机械师", "use_support": False}])
             self.assertNotIn("blackflow_strategy", result)
 
+    def test_reclamation_ordered_tools_and_native_precedence(self):
+        result = mapped("Reclamation", theme="沙洲遗闻", strategy="有存档，通过组装支援道具刷生息点数",
+                        tool_to_craft=" 装置A；装置B; ;装置A ", increment_mode="长按", max_craft_count="2")
+        self.assertEqual(result, {"enable": True, "theme": "Tales", "mode": 1, "tools_to_craft": ["装置A", "装置B", "装置A"],
+                                  "increment_mode": 1, "num_craft_batches": 2})
+        for names in ([], ["A;B", "Glow Stick"]):
+            result = mapped("Reclamation", mode="有存档 (1)", strategy="无存档", tool_to_craft="old",
+                            tools_to_craft=names, num_craft_batches=0, max_craft_count=9, increment_mode="长按 (1)")
+            self.assertEqual(result, {"enable": True, "mode": 1, "tools_to_craft": names, "increment_mode": 1, "num_craft_batches": 0})
+        self.assertIs(mapped("Reclamation", mode=0, clear_store=0)["clear_store"], False)
+
+    def test_reclamation_does_not_coerce_invalid_strategy_or_shopping(self):
+        for params in ({"theme": []}, {"theme": "Unknown"}, {"mode": 2}, {"mode": True}, {"mode": "²"},
+                       {"mode": "0" * 5000}, {"strategy": "unknown"}, {"tools_to_craft": [False]},
+                       {"tools_to_craft": ["a\nb"]}, {"tool_to_craft": None}, {"num_craft_batches": 2**31},
+                       {"num_craft_batches": 2.5}, {"max_craft_count": -1}, {"increment_mode": False},
+                       {"increment_mode": 2}, {"increment_mode": [1]}, {"clear_store": "false"}, {"clear_store": 2}):
+            with self.subTest(params=params), self.assertRaises(TaskMappingError):
+                mapped("Reclamation", **params)
+
     def test_reclamation_anchor_strips_tales_configuration(self):
         result = mapped("Reclamation", theme="RelaunchAnchor", mode=48, tools_to_craft=["荧光棒"], num_craft_batches=16, clear_store=True)
         self.assertEqual(result["mode"], 48)

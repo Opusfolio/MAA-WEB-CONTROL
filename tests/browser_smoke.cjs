@@ -1955,6 +1955,33 @@ async function exercise() {
   setValue(document.querySelector('#paramRoguelikeTheme'),'萨米');
   if (rg().mode!==0 || !rg().blackflow_fast_pass || rg().blackflow_start_rewards!==64) throw Error('Lost dormant blackflow settings');
   await inspect('rogue reset strategy');
+  click('[data-task-select="7"]');
+  click('[data-setting-mode="general"]');
+  const ra = () => state.profile.tasks[7].params;
+  if (document.querySelector('#paramReclamationStrategy').value !== '0') throw Error('Wrong core no-save fallback');
+  setValue(document.querySelector('#paramReclamationTheme'),'重启锚点');
+  if (ra().mode !== 16) throw Error('Invalid initial anchor stage');
+  setValue(document.querySelector('#paramReclamationMode'),'48');
+  if (ra().mode !== 48) throw Error('Lost anchor stage');
+  setValue(document.querySelector('#paramReclamationTheme'),'沙洲遗闻');
+  if (ra().mode !== 1 || ra().clear_store) throw Error('Unsafe return from anchor');
+  click('[data-setting-mode="advanced"]');
+  setValue(document.querySelector('#paramReclamationTool'),'荧光棒；采集实习站');
+  setValue(document.querySelector('#paramReclamationIncrement'),'1');
+  setValue(document.querySelector('#paramReclamationCraftCount'),'3');
+  if (ra().tools_to_craft.join(';') !== '荧光棒;采集实习站' || ra().increment_mode !== 1 ||
+      ra().num_craft_batches !== 3 || 'tool_to_craft' in ra()) throw Error('Craft options lost');
+  await inspect('reclamation craft');
+  click('[data-setting-mode="general"]');
+  setValue(document.querySelector('#paramReclamationStrategy'),'0');
+  click('[data-setting-mode="advanced"]');
+  if (document.querySelector('#clear_store').checked || document.querySelector('#paramReclamationTool')) throw Error('Wrong no-save options');
+  click('#clear_store');
+  if (!ra().clear_store) throw Error('Shop preference lost');
+  await inspect('reclamation no save');
+  click('[data-setting-mode="general"]');
+  setValue(document.querySelector('#paramReclamationStrategy'),'1');
+  if (ra().clear_store || ra().tools_to_craft.length !== 2 || ra().num_craft_batches !== 3) throw Error('Invalid retained craft options');
   const originalClients = UI_OPTIONS.by_client;
   UI_OPTIONS.by_client = {Official:{operators:[{name:'阿米娅',role:'Caster',names:{en:'Amiya'}},
     {name:'阿米娅',role:'Warrior',names:{en:'Amiya'}}]}};

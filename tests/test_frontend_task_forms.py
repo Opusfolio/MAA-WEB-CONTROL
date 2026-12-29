@@ -34,7 +34,8 @@ const context = {
 vm.createContext(context);
 for (const file of ["web/core/storage.js", "web/core/state.js", "web/views/settings/state.js", "web/views/basement/profiles.js",
                     "web/tasks/index.js", "web/tasks/startup.js", "web/tasks/fight.js", "web/tasks/recruit.js", "web/tasks/mall.js", "web/tasks/award.js",
-                    "web/tasks/roguelike.js", "web/tasks/roguelike-modern.js", "web/tasks/progression.js", "web/tasks/inventory.js"]) {
+                    "web/tasks/roguelike.js", "web/tasks/roguelike-modern.js", "web/tasks/progression.js", "web/tasks/inventory.js",
+                    "web/tasks/reclamation.js"]) {
   vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: file });
 }
 vm.runInContext("state.profile = { adb: { client_type: 'Official' }, tasks: [] };", context);
@@ -88,6 +89,63 @@ class FrontendTaskFormTest(unittest.TestCase):
         self.assertEqual(tasks["roguelike"]["starts_count"], 1)
         self.assertEqual(tasks["roguelike"]["difficulty"], "不切换 (-1)")
         self.assertFalse(tasks["roguelike"]["investment_enabled"])
+
+    def test_reclamation_native_mode_and_theme_switch_do_not_enable_shopping(self):
+        general, advanced, anchor = run_collect({"paramReclamationTheme": "重启锚点", "paramReclamationStrategy": "0"}, """
+            const old = {theme:"Tales", mode:0, strategy:"有存档", clear_store:true};
+            [renderReclamationGeneral(old, escapeHtml), renderReclamationAdvanced(old, escapeHtml),
+             collectParams('Reclamation', old)]
+        """)
+        self.assertIn('value="0" selected', general)
+        self.assertIn("可能删除", general)
+        self.assertIn('id="clear_store"', advanced)
+        self.assertNotIn('paramReclamationTool', advanced)
+        self.assertEqual(anchor["mode"], 16)
+        self.assertFalse(anchor["clear_store"])
+        tales = run_collect({"paramReclamationTheme": "沙洲遗闻", "paramReclamationMode": "48"}, """
+            state.profile.adb.client_type = 'YoStarEN';
+            collectParams('Reclamation', {theme:"RelaunchAnchor", mode:48, clear_store:true})
+        """)
+        self.assertEqual(tales["mode"], 1)
+        self.assertFalse(tales["clear_store"])
+        self.assertEqual(tales["tool_to_craft"], "Glow Stick")
+
+    def test_reclamation_advanced_preserves_arrays_and_replaces_legacy_defaults(self):
+        html, params, empty, literal = run_collect({
+            "paramReclamationTool": "Glow Stick； Lamp ;Glow Stick", "paramReclamationIncrement": "1",
+            "paramReclamationCraftCount": "4",
+        }, """
+            const old = {theme:'Tales',mode:1, tool_to_craft:'old', tools_to_craft:['A;B'], max_craft_count:5,
+                         num_craft_batches:0, increment_mode:'长按 (1)', extra:20};
+            const html = renderReclamationAdvanced(old,escapeHtml);
+            const params = collectParams('Reclamation',old);
+            const field = $('paramReclamationTool');
+            field.value = '';
+            const empty = collectParams('Reclamation',old);
+            field.dataset = {raJson:'true'};
+            field.value = JSON.stringify(old.tools_to_craft);
+            [html, params, empty, collectParams('Reclamation',old)]
+        """)
+        self.assertIn('data-ra-json="true"', html)
+        self.assertIn('value="1" selected', html)
+        self.assertIn('value="0"', html)
+        self.assertEqual(params, {"theme": "Tales", "mode": 1, "tools_to_craft": ["Glow Stick", "Lamp", "Glow Stick"],
+                                  "increment_mode": 1, "num_craft_batches": 4, "extra": 20})
+        self.assertEqual(empty["tools_to_craft"], [])
+        self.assertEqual(literal["tools_to_craft"], ["A;B"])
+
+    def test_reclamation_invalid_form_does_not_replace_previous_values(self):
+        rejected = run_collect({"paramReclamationTool": "Glow Stick", "paramReclamationIncrement": "1",
+                                "paramReclamationCraftCount": "0"}, """
+            const old = {mode:1,num_craft_batches:2};
+            const invalid = value => {
+              $('paramReclamationCraftCount').value = value;
+              try { collectParams('Reclamation',old); return false; }
+              catch { return old.num_craft_batches === 2; }
+            };
+            [invalid(''),invalid('2.5'),invalid('-1'),invalid('2147483648'),invalid('0')]
+        """)
+        self.assertEqual(rejected, [True, True, True, True, False])
 
     def test_startup_uses_the_same_account_as_the_ledger_and_clears_both_aliases(self):
         rendered, edited = run_collect({"paramAccount": ""}, """

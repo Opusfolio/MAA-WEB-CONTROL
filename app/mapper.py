@@ -286,7 +286,7 @@ def profile_to_append_calls(
         if task.enabled and task.type == "Mall" and task.params.get("exclude_operators"):
             task = task.model_copy(deep=True)
             task.params["client_type"] = profile.adb.client_type
-        if task.enabled and task.type == "Reclamation" and task.params.get("theme") in {"重启锚点", "RelaunchAnchor"} and profile.adb.client_type == "txwy":
+        if task.enabled and task.type == "Reclamation" and task.params.get("theme") in ("重启锚点", "RelaunchAnchor") and profile.adb.client_type == "txwy":
             raise TaskMappingError("重启锚点尚未适配繁中服。")
         if task.enabled and task.type == "Infrast":
             try:
@@ -467,9 +467,11 @@ def _map_reclamation(params: dict[str, Any]) -> None:
         params["theme"] = RECLAMATION_THEME_VALUES.get(theme, theme)
     if params.get("theme") == "Fire":
         raise TaskMappingError("沙中之火已关闭，请改用沙洲遗闻或重启锚点。")
+    if params.get("theme", "Tales") not in {"Tales", "RelaunchAnchor"}:
+        raise TaskMappingError("请选择沙洲遗闻或重启锚点。")
     if params.get("theme") == "RelaunchAnchor":
         mode = _normalize_int_choice(params.get("mode", 16))
-        if mode not in {16, 32, 48}:
+        if type(mode) is not int or mode not in {16, 32, 48}:
             raise TaskMappingError("重启锚点仅支持 RA-1、RA-15、RA-4。")
         params["mode"] = mode
         for key in ("tools_to_craft", "tool_to_craft", "increment_mode", "num_craft_batches", "max_craft_count", "clear_store", "strategy"):
@@ -479,20 +481,34 @@ def _map_reclamation(params: dict[str, Any]) -> None:
         params["mode"] = _normalize_int_choice(params.get("mode"))
     elif "strategy" in params:
         mode = _mode_from_prefix(params.get("strategy"), RECLAMATION_STRATEGY_MODE_VALUES)
-        if mode is not None:
-            params["mode"] = mode
-    if "tools_to_craft" in params:
-        params["tools_to_craft"] = _normalize_string_list(params.get("tools_to_craft"))
-    elif "tool_to_craft" in params:
-        params["tools_to_craft"] = _normalize_string_list(params.get("tool_to_craft"))
-    if "num_craft_batches" in params:
-        params["num_craft_batches"] = _int_or_default(params.get("num_craft_batches"), 0)
-    elif "max_craft_count" in params:
-        params["num_craft_batches"] = _int_or_default(params.get("max_craft_count"), 0)
+        if mode is None:
+            raise TaskMappingError("请核对沙洲遗闻的存档策略。")
+        params["mode"] = mode
+    _require_int(params.get("mode", 0), 0, 1, "沙洲遗闻策略")
+    if "tools_to_craft" in params or "tool_to_craft" in params:
+        tools = params.get("tools_to_craft", params.get("tool_to_craft"))
+        if isinstance(tools, str):
+            tools = re.split(r"[;；\r\n]", tools)
+        if not isinstance(tools, list) or any(not isinstance(item, str) for item in tools):
+            raise TaskMappingError("支援道具应为分号分隔的名称或字符串列表。")
+        names = [item.strip() for item in tools if item.strip()]
+        if any(not name.isprintable() for name in names):
+            raise TaskMappingError("支援道具名称含无效字符。")
+        params["tools_to_craft"] = names
+    if "num_craft_batches" in params or "max_craft_count" in params:
+        batches = params.get("num_craft_batches", params.get("max_craft_count"))
+        if isinstance(batches, str) and re.fullmatch(r"[0-9]{1,10}", batches.strip()):
+            batches = int(batches)
+        params["num_craft_batches"] = _require_int(batches, 0, 2**31 - 1, "单次最大组装轮数")
     if "increment_mode" in params:
-        params["increment_mode"] = _normalize_increment_mode(params.get("increment_mode"))
+        params["increment_mode"] = _require_int(_normalize_increment_mode(params["increment_mode"]), 0, 1, "增加方式")
     if "clear_store" in params:
-        params["clear_store"] = bool(params.get("clear_store", True))
+        value = params["clear_store"]
+        if type(value) not in (bool, int) or value not in (0, 1):
+            raise TaskMappingError("生息演算清商店开关须为布尔值。")
+        params["clear_store"] = bool(value)
+    for legacy in ("tool_to_craft", "max_craft_count", "strategy"):
+        params.pop(legacy, None)
     if params.get("mode") == 1:
         params.setdefault("tools_to_craft", [])
         params.setdefault("increment_mode", 0)
@@ -530,18 +546,10 @@ def _normalize_client_type(value: Any) -> str:
 
 
 def _normalize_int_choice(value: Any) -> Any:
-    if isinstance(value, int):
+    if not isinstance(value, str):
         return value
-    text = str(value).strip()
-    if text.lstrip("-").isdigit():
-        return int(text)
-    start = text.rfind("(")
-    end = text.rfind(")")
-    if start != -1 and end > start:
-        inner = text[start + 1 : end].strip()
-        if inner.lstrip("-").isdigit():
-            return int(inner)
-    return value
+    match = re.fullmatch(r"(?:([0-9]{1,10})|.*\(\s*([0-9]{1,10})\s*\))", value.strip())
+    return int(match[1] or match[2]) if match else value
 
 
 def _mode_from_prefix(value: Any, mapping: dict[str, int]) -> int | None:
