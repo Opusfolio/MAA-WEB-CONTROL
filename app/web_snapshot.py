@@ -66,7 +66,8 @@ _REQUIRED = PROGRAM_ROOT | {"web/index.html", "web/core/boot.js", "app/__init__.
                             "app/execution_ledger.py", "app/scheduler.py", "app/notifications.py", "app/update_service.py",
                             "app/remote_control.py"}
 DATA_ROOT = {*backup._FIXED, backup._TOOLS, "adapter.json", "runner_config.json", "update_config.json", "web_update.json",
-             "inference.json", "remote_control.json", "run_guard.json", "report_claims.json", "userdata_state.json"}
+             "inference.json", "remote_control.json", "run_guard.json", "report_claims.json", "userdata_state.json",
+             "daily_rock_quota.json"}
 EXCLUDED = {"runtime", "update_cache", "copilot_cache", "copilot_upload", "copilot_runs", "resource_overrides"}
 MAX_COUNT = 2048
 MAX_BYTES = 160 * 1024 * 1024

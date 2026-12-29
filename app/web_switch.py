@@ -16,6 +16,7 @@ from uuid import uuid4
 from . import backup, web_package, web_recovery as recovery, web_upgrade as upgrade
 from .version import release_key
 from .web_lock import LOCK_NAME, check_lease, web_lease
+from .web_postflight import verify_data
 from .web_snapshot import (MAX_BYTES, MAX_COUNT, PROGRAM_ROOT, SnapshotError, check_name, digest, disjoint,
                            local, program_version, read_file, read_source, require)
 
@@ -179,6 +180,7 @@ class _Transaction:
     meta: dict
     before: dict
     after: dict
+    data_hashes: dict[str, str]
 
     @property
     def marker(self):
@@ -242,20 +244,25 @@ class _Transaction:
         self.verify_unit(src, name, previous, staged=not previous and not undo)
         _rename(src / name, dst / name)
 
-    def retire(self, lease, *, commit=False, alive=None):
+    def retire(self, lease, *, commit=False, alive=None, restart=False):
         require(self.position(lease) == (_END if commit else 0), "切换尚未完成。")
+        if commit or restart:
+            # On automatic recovery, restore the old image FIRST. If claims or
+            # receipts changed, retain the intent so a supervisor restart cannot
+            # silently run either scheduler with unverified state.
+            verify_data(self.root, self.data_hashes, initialized=True)
         self.guard(lease)
         if alive is not None:
             require(alive(), "新进程已在最终校验期间退出。")
         _rename(self.marker, self.folder / ("committed" if commit else "rolled-back"))
 
-    def undo(self, lease):
+    def undo(self, lease, *, restart=False):
         for step in reversed(range(self.position(lease))):
             self.move(step, lease, undo=True)
-        self.retire(lease)
+        self.retire(lease, restart=restart)
 
 
-def _open(root: Path, workspace: Path) -> _Transaction:
+def _intent(root: Path, workspace: Path) -> tuple[Path, dict]:
     marker = local(workspace / "switch")
     pin = read_file(marker / "pin", 128)
     match = re.fullmatch(rb"(backup-[a-f0-9]{32}) ([a-f0-9]{64})\n", pin)
@@ -267,10 +274,26 @@ def _open(root: Path, workspace: Path) -> _Transaction:
     require(meta.keys() == {"format", "instance", "storage", "tag", "package_sha256", "checkpoint_sha256", "old", "new"}
             and meta["format"] == _FORMAT and raw == recovery._json(meta) and meta["instance"] == _instance(root, workspace)
             and meta["storage"] == _storage(folder, marker), "切换事务不属于原安装，拒绝跨实例操作。")
+    return folder, meta
+
+
+def candidate_data(root: Path, workspace: Path, version: str) -> dict[str, str]:
+    """Worker-side check before importing the live application, including under a v1 supervisor."""
+    folder, meta = _intent(root, workspace)
+    require(meta["tag"] == "v" + version, "候选 Web 版本与切换目标不符。")
+    saved = recovery.load_checkpoint(folder / "checkpoint", meta["checkpoint_sha256"], root=root)
+    expected = recovery._hashes(saved, data_only=True)
+    del saved
+    verify_data(root, expected)
+    return expected
+
+
+def _open(root: Path, workspace: Path) -> _Transaction:
+    folder, meta = _intent(root, workspace)
     saved = recovery.load_checkpoint(folder / "checkpoint", meta["checkpoint_sha256"], root=root)
     package = read_file(folder / "package.zip", web_package.MAX_PACKAGE)
     before, after = _review(saved, package, meta["tag"], meta["package_sha256"])
-    return _Transaction(root, folder, meta, _tree(before), _tree(after))
+    return _Transaction(root, folder, meta, _tree(before), _tree(after), recovery._hashes(saved, data_only=True))
 
 
 def pending(workspace: Path) -> bool:
@@ -297,7 +320,7 @@ def install(root: Path, workspace: Path, package: bytes, tag: str, sha256: str) 
         recovery._write(folder / "package.zip", package)
         meta = {"format": _FORMAT, "instance": instance, "storage": _storage(folder, ready), "tag": tag,
                 "package_sha256": sha256, "checkpoint_sha256": sha, "old": _units(root), "new": _units(folder / "new")}
-        tx = _Transaction(root, folder, meta, _tree(before), incoming)
+        tx = _Transaction(root, folder, meta, _tree(before), incoming, recovery._hashes(files, data_only=True))
         recovery._write(folder / "manifest.json", recovery._json(meta))
         recovery._write(ready / "pin", tx.pin)
         for path in (ready, folder, workspace):
@@ -312,23 +335,23 @@ def install(root: Path, workspace: Path, package: bytes, tag: str, sha256: str) 
             for step in range(_END):
                 tx.move(step, lease)
             require(tx.position(lease) == _END)
-            read_source(root, program=False, expected=recovery._hashes(files, data_only=True))
+            verify_data(root, tx.data_hashes)
             check_lease(root / "data", lease)
         except BaseException:
             # Also handles an interruption immediately AFTER an atomic rename.
             # If undo itself fails, keep the durable intent for the next supervisor.
             if pending(workspace):
-                tx.undo(lease)
+                tx.undo(lease, restart=True)
             raise
 
 
-def rollback(root: Path, workspace: Path) -> None:
-    """Undo a pending switch only. New receipts/guards are never inspected or replaced."""
+def rollback(root: Path, workspace: Path, *, restart=False) -> None:
+    """Undo program moves only. Automatic restart also requires intact business data."""
     _roots(root, workspace)
     if pending(workspace):
         require(backup._stat(root / "data" / LOCK_NAME), "原实例锁不存在。")
         with web_lease(root / "data") as lease:
-            _open(root, workspace).undo(lease)
+            _open(root, workspace).undo(lease, restart=restart)
 
 
 def commit(root: Path, workspace: Path, *, alive=None, activate=None) -> None:

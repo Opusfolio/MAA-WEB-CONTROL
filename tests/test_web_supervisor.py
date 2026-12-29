@@ -3,11 +3,23 @@ import json
 import os
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from app import web_supervisor as control
+from app import web_recovery as recovery, web_supervisor as control, web_worker as worker
+from app.default_profiles import build_default_profiles
+from app.events import EventBus
+from app.execution_ledger import ExecutionLedger
+from app.notice_claims import NoticeClaims
+from app.run_guard import RunGuard
+from app.run_reports import RunReports
+from app.schedule_policy import UNARMED_REVIEW
+from app.scheduler import SchedulerService
+from app.storage import ProfileStore
+from app.web_lock import web_lease
 from app.web_managed import HANDOFF, Managed, save
+from app.web_snapshot import SnapshotError, read_source
 from app.web_worker import StartupGate
 
 
@@ -112,7 +124,57 @@ class Supervisor(unittest.TestCase):
         self.assertEqual(len(set(boots)),4)
         consume.assert_called_once_with('0.4.1')
         install.assert_called_once_with(self.root,self.area,b'zip','v0.4.2','sha')
-        undo.assert_called_once_with(self.root,self.area)
+        undo.assert_called_once_with(self.root,self.area,restart=True)
+
+    def test_changed_owner_at_final_check_cannot_receive_activation(self):
+        def commit(root, workspace, *, alive, activate):
+            save(workspace / 'owner.json', {'instance': 'production'})
+            if alive():
+                activate()
+        with patch.object(control, '_wait'), patch.object(control.web_switch, 'commit', side_effect=commit), \
+                self.assertRaises(SnapshotError):
+            control._start(self.managed, 5555, '0.4.2', 'updated')
+        self.process.stdin.write.assert_called_once_with(b'u')
+        self.process.stdin.close.assert_called_once()
+
+    def test_real_swap_reverts_program_and_keeps_gate_closed_when_claims_disappear_after_ready(self):
+        from app import web_package
+        from app.web_snapshot import digest
+        from test_web_switch import OLD, TAG, distribution, program
+
+        original = program(distribution(OLD))
+        for name, content in original.items():
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        data = self.root / 'data'
+        (data / 'profiles').mkdir()
+        save(data / 'profiles/sample.json', dict(name='sample', tasks=[]))
+        scheduler = data / 'scheduler.json'
+        save(scheduler, {'_runtime': {'fired': {'2026-06-01 10:00': [1]}}})
+        raw = web_package.encode(distribution(TAG), TAG[1:])
+        self.process.wait.return_value = HANDOFF
+        candidate = Mock()
+        candidate.poll.return_value = None
+        candidate.stdin.write.return_value = 1
+        self.launch.side_effect = [self.process, candidate]
+
+        def ready(process, predicate):
+            if process is candidate and process.stdin.write.called:
+                save(scheduler, {'_runtime': {'fired': {}}})
+
+        with patch.object(control, '_wait', ready), patch.object(Managed, 'consume', return_value=(raw, TAG, digest(raw))):
+            with self.assertRaises(SnapshotError):
+                control._run(self.root, 'test', 5555)
+            # Even a fresh service-manager retry cannot start the old scheduler.
+            with self.assertRaises(SnapshotError):
+                control._run(self.root, 'test', 5555)
+        candidate.stdin.write.assert_called_once_with(b'u')
+        candidate.stdin.close.assert_called_once()
+        self.assertEqual(self.launch.call_count, 2)
+        self.assertTrue(control.web_switch.pending(self.area))
+        self.assertEqual(read_source(self.root, data=False), original)
+        self.assertEqual(json.loads(scheduler.read_bytes()), {'_runtime': {'fired': {}}})
 
     def test_pending_transaction_must_recover_before_reading_app_and_never_start_on_recovery_failure(self):
         (self.area/'switch').mkdir()
@@ -123,6 +185,104 @@ class Supervisor(unittest.TestCase):
         with patch.dict(os.environ, MAA_WEB_ACCESS_TOKEN='fake'), patch.object(control,'_TRUSTED',self.root), self.assertRaises(ValueError):
             control.supervise(self.root,'test',5555)
         self.launch.assert_not_called()
+
+
+class WorkerPostflight(unittest.TestCase):
+    """Real read-only service loaders over synthetic files; no app.main, server or jobs."""
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / 'test'
+        self.data = data = root / 'data'
+        data.mkdir(parents=True)
+        self.managed = Managed(root, 'test', 'b' * 32)
+        self.managed.verify(initialize=True)
+        self.enterContext(patch.object(worker, 'WEB_VERSION', '0.4.2'))
+        self.store = ProfileStore(data / 'profiles')
+        save(data / 'profiles/sample.json', dict(name='sample', tasks=[]))
+        save(data / 'run_guard.json', dict(version=1, phase='idle'))
+        save(data / 'execution_ledger.json', dict(profiles={'local': {}}))
+        self.minute = '2026-06-01 10:00'
+        entry = dict(scheduled_at=self.minute, slot_index=0, profile_name='sample')
+        save(data / 'scheduler.json', dict(
+            enabled=True, slots=[dict(profile_name='sample')], _require_revision=True,
+            _runtime=dict(fired={'2026-06-01 09:00': [1]}, history=[
+                dict(entry, status='interrupted'), dict(entry, slot_index=1, status='expired'),
+                dict(entry, slot_index=2, status='review', message=UNARMED_REVIEW),
+            ])))
+        self.expected = recovery._hashes(read_source(root, program=False))
+        events = EventBus()
+        self.guard = RunGuard(data / 'run_guard.json')
+        self.scheduler = SchedulerService(events, data / 'scheduler.json', guard=self.guard, profile_store=self.store)
+        self.ledger = ExecutionLedger(data / 'execution_ledger.json', events)
+        runner = SimpleNamespace(guard=self.guard, is_running=lambda: False, ledger=self.ledger,
+                                 reports=RunReports(data / 'run_history.json', events))
+        self.main = SimpleNamespace(
+            PROJECT_ROOT=root, WEB_DIR=root / 'web', WEB_VERSION='0.4.2', app=SimpleNamespace(version='0.4.2'),
+            _instance_lease=self.enterContext(web_lease(data)), profile_store=self.store, runner=runner,
+            scheduler=self.scheduler, remote_service=SimpleNamespace(path=data / 'remote_control.json',
+                                                                     state={'last_error': ''}),
+            report_delivery=SimpleNamespace(_claims=NoticeClaims(data / 'report_claims.json')),
+            web_update=SimpleNamespace(_file=data / 'web_update.json', outcome=Mock()), start_services=Mock())
+
+    def initialize(self):
+        worker._initialize(self.main, self.managed, 'updated', self.expected)
+
+    def test_legacy_protocol_accepts_seeded_defaults_and_history_derived_claims(self):
+        self.main.start_services.side_effect = lambda: self.store.ensure_defaults(build_default_profiles())
+        self.initialize()
+        self.main.start_services.assert_called_once_with()
+        self.assertIn('daily-shoucai', self.store.list_names())
+        self.assertEqual(self.scheduler._runtime.fired, {'2026-06-01 09:00': {1}, self.minute: {0}})
+        self.assertEqual((self.data / 'run_guard.json').read_bytes(), b'{"phase": "idle", "version": 1}\n')
+
+    def test_wrong_version_directory_blocked_guard_or_disabled_ledger_stop_before_seeding(self):
+        for obj, key, changed in (
+            (self.main.app, 'version', '0.4.1'), (self.main, 'WEB_VERSION', '0.4.1'),
+            (self.main, 'PROJECT_ROOT', self.data), (self.store, 'root', self.data / 'other'),
+            (self.scheduler, '_config_path', self.data / 'another.json'),
+            (self.guard, '_review', {'reason': 'storage_error'}), (self.ledger, 'available', False),
+            (self.ledger, 'path', self.data / 'another.json'), (self.main.runner, 'ledger', None),
+            (self.main.runner.reports, 'available', False),
+        ):
+            with self.subTest(field=key), patch.object(obj, key, changed), self.assertRaises(SnapshotError):
+                self.initialize()
+        self.main.start_services.assert_not_called()
+
+    def test_runtime_cannot_silently_fall_back_or_lose_claims_even_if_disk_is_intact(self):
+        for obj, key, changed in (
+            (self.scheduler._runtime, 'fired', {self.minute: {0}}),
+            (self.scheduler._runtime, 'fired', {'2026-06-01 09:00': {1}}),
+            (self.scheduler._runtime, 'history', []), (self.scheduler, '_require_revision', False),
+            (self.scheduler._config, 'enabled', False), (self.scheduler, '_snapshots', {'unknown': {}}),
+            (self.ledger, '_data', {'profiles': {}}),
+        ):
+            with self.subTest(field=key), patch.object(obj, key, changed), self.assertRaises(SnapshotError):
+                self.initialize()
+        with patch.object(self.store, 'load_versioned', side_effect=ValueError), self.assertRaises(ValueError):
+            self.initialize()
+
+    def test_no_recreation_of_missing_files_or_rewind_of_late_receipts(self):
+        source = self.data / 'profiles/sample.json'
+        original = source.read_bytes()
+        source.unlink()
+        with self.assertRaises(SnapshotError):
+            self.initialize()
+        self.main.start_services.assert_not_called()
+        source.write_bytes(original)
+        path = self.data / 'execution_ledger.json'
+        self.main.start_services.side_effect = lambda: path.write_bytes(b'{"profiles":{"new":{}}}')
+        with self.assertRaises(SnapshotError):
+            self.initialize()
+        self.assertEqual(path.read_bytes(), b'{"profiles":{"new":{}}}')
+
+    def test_only_update_phase_uses_pending_switch(self):
+        with self.assertRaises(SnapshotError):
+            worker._initialize(self.main, self.managed, 'updated', None)
+        with self.assertRaises(SnapshotError):
+            worker._initialize(self.main, self.managed, 'idle', self.expected)
+        self.main.start_services.assert_not_called()
+        with patch.object(self.guard, '_review', {'reason': 'unknown'}):
+            worker._initialize(self.main, self.managed, 'rolled_back', None)
+        self.main.start_services.assert_called_once_with()
 
 
 class WorkerGate(unittest.IsolatedAsyncioTestCase):

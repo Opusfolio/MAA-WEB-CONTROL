@@ -1,6 +1,9 @@
 // 不写入 SETTINGS_STATE、核心设置或浏览器存储。手动查询结果本身没有安装权限。
 const webReleases = {channel:"stable", snapshot:null, request:null, error:""};
-const webUpdate = {local:null, draft:null, request:null, notice:"", poll:null, polls:0};
+const webUpdate = {local:null, draft:null, request:null, notice:"", poll:null, polls:0, checkDenied:false};
+// 下载在主机后台执行（总预算 1200 秒）。另给交接及重启留出时间，不延长提交请求或手动查版的等待时间。
+const WEB_POLL_INTERVAL = 3000;
+const WEB_POLL_LIMIT = (1200 + 120) * 1000 / WEB_POLL_INTERVAL;
 const WEB_PHASES = {
   idle:"", downloading:"正在下载并校验安装包", restarting:"正在重启，重连后核对结果",
   updated:"Web 已更新", rolled_back:"Web 已回滚，请核对当前版本", failed:"Web 更新失败"
@@ -79,8 +82,9 @@ function webReleaseResult() {
   const url = `https://github.com/Opusfolio/MAA-WEB-CONTROL/releases/tag/${item.tag}`;
   const asset = item.asset ? `<p>安装包 ${item.asset.size} 字节 · SHA256 <code>${item.asset.sha256}</code></p>`
     : "<p>未提供可校验的 Web 安装包。</p>";
+  const retry = webUpdate.local?.phase === "failed" && webCanInstall() ? "重试" : "";
   const install = item.asset && item.comparison === "newer" ? `<div class="webReleaseActions">
-    <button type="button" data-web-action="install"${webCanInstall() ? "" : " disabled"}>下载并安装 Web ${item.tag}</button></div>` : "";
+    <button type="button" data-web-action="install"${webCanInstall() ? "" : " disabled"}>${retry}下载并安装 Web ${item.tag}</button></div>` : "";
   return title + `<p><strong>${snapshot.current} → ${item.tag} · ${comparison[item.comparison]}</strong></p>
     <p>发布于 ${time(item.published)} · ${item.key[3] === 3 ? "稳定版" : "预发布版"}</p>
     <details><summary>查看此版本的更新说明${item.truncated ? "（已截断）" : ""}</summary>
@@ -88,6 +92,35 @@ function webReleaseResult() {
     </details>
     <a href="${url}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">打开 GitHub 发行页（外部）</a>
     ${asset}${install}<p>检查不代表已安装或已验证兼容性。更新前请另行备份重要数据。</p>`;
+}
+
+function reviewedWebPreflight(data) {
+  if (data === undefined) return null; // 旧服务仍以 can_install 为准。
+  const invalid = {allowed:false, invalid:true};
+  if (typeof data?.allowed !== "boolean" || !Array.isArray(data.checks) || data.checks.length > 20 ||
+      !Number.isInteger(data.budget_minutes) || data.budget_minutes < 1 || data.budget_minutes > 1440) return invalid;
+  const {next_dispatch, budget_minutes} = data;
+  if (next_dispatch !== null && (typeof next_dispatch !== "string" || !/^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(next_dispatch) ||
+      !webUtc(next_dispatch.replace(" ", "T") + ":00Z"))) return invalid;
+  const checks = [];
+  for (const row of data.checks) {
+    if (![true,false,null].includes(row?.ok) || !updateMessage(row.label) || row.label.length > 40 ||
+        typeof row.message !== "string" || (row.message && !updateMessage(row.message))) return invalid;
+    checks.push({label:row.label, ok:row.ok, message:row.message});
+  }
+  return {checks, next_dispatch, budget_minutes, allowed:data.allowed && !next_dispatch && !checks.some(row => row.ok === false)};
+}
+
+function webPreflightText(preflight) {
+  if (!preflight) return "";
+  if (preflight.invalid) return '<p class="webReleaseWarning">无法核对安装条件，请刷新本地状态。</p>';
+  const {checks, next_dispatch, budget_minutes, allowed} = preflight;
+  const blockers = checks.filter(row => row.ok === false).map(row => row.label);
+  const summary = allowed ? "通过" : `未通过${blockers.length ? " · " + blockers.join("、") : ""}`;
+  const rows = checks.map(({label, ok, message}) => `<li${ok === false ? ' class="webReleaseWarning"' : ""}>
+    <strong>${escapeHtml(label)}</strong> · ${ok === true ? "通过" : ok === false ? "受限" : "不适用"}　${escapeHtml(message)}</li>`);
+  return `<details class="webPreflight"><summary>安装预检：${escapeHtml(summary)}（${budget_minutes} 分钟窗口）</summary>
+    <ul>${rows.join("")}</ul></details>${next_dispatch ? `<p class="webReleaseWarning">窗口内下次派发：${next_dispatch}（主机时间），请避开此时段。</p>` : ""}`;
 }
 
 function reviewedWebUpdateState(data) {
@@ -100,7 +133,10 @@ function reviewedWebUpdateState(data) {
       ["reason", "message", "checked_reason"].some(key => typeof data[key] !== "string" || data[key].length > 1024)) return null;
   const snapshot = reviewedWebReleases(data.snapshot, data.current);
   const {startup, scheduled, channel, auto_install} = config;
-  return {...data, config:{startup, scheduled, channel, auto_install}, snapshot, invalidSnapshot:data.snapshot !== null && !snapshot};
+  const {current, revision, instance, phase, managed, allow_preview, can_configure, can_install, checking, reason, message, checked_reason} = data;
+  return {current, revision, instance, phase, managed, allow_preview, can_configure, can_install, checking, reason, message, checked_reason,
+    can_check:data.can_check === undefined || data.can_check === true, preflight:reviewedWebPreflight(data.preflight),
+    config:{startup, scheduled, channel, auto_install}, snapshot, invalidSnapshot:data.snapshot !== null && !snapshot};
 }
 
 function webUpdateVisible() {
@@ -117,8 +153,12 @@ function webMaintenance() {
   return webUpdate.local?.checking || ["downloading", "restarting"].includes(webUpdate.local?.phase);
 }
 
-function webCheckBlocked() {
+function webStateBusy() {
   return webRequestBusy() || webMaintenance() || Boolean(webUpdate.local && webUpdate.local.current !== SETTINGS_STATE.webVersion);
+}
+
+function webCheckBlocked() {
+  return webStateBusy() || webUpdate.local?.can_check === false || webUpdate.checkDenied;
 }
 
 function webConfigDirty() {
@@ -135,7 +175,7 @@ function webConfigProblem() {
 }
 
 function webCanEdit() {
-  return webUpdate.local?.can_configure && !webCheckBlocked() && !webReleases.error && !SETTINGS_STATE.updateBusy &&
+  return webUpdate.local?.can_configure && !webStateBusy() && !webReleases.error && !SETTINGS_STATE.updateBusy &&
     !(typeof isSettingsEditingLocked === "function" && isSettingsEditingLocked());
 }
 
@@ -151,7 +191,7 @@ function webCanInstall() {
   const {local} = webUpdate;
   const {snapshot, channel} = webReleases;
   const item = snapshot?.[channel];
-  return webCanEdit() && local.managed && local.can_install && !webConfigDirty() && !webConfigProblem() &&
+  return webCanEdit() && local.managed && local.can_install && local.preflight?.allowed !== false && !webConfigDirty() && !webConfigProblem() &&
     local.snapshot === snapshot && local.config.channel === channel && item?.comparison === "newer" && Boolean(item.asset) &&
     (item.key[3] === 3 || local.allow_preview);
 }
@@ -171,20 +211,30 @@ function webUpdateStatus() {
   if (state.eventsDisconnected) return "连接已断开。重连后仅读取本地状态，不会重发安装或保存请求。";
   const progress = {state:"正在读取本地状态…", config:"正在保存 Web 设置…", install:"正在提交安装请求，请勿重复操作…"};
   const lines = [notice, progress[request?.kind]];
+  let guidance = "";
   if (local) {
     const source = {startup:"启动检查", scheduled:"定时检查", manual:"手动检查"};
     lines.push(`${WEB_INSTANCES[local.instance]} · ${local.managed ? "托管" : "未托管"}`);
-    if (webReleases.error) return escapeHtml([...lines, "请刷新本地状态后再保存或安装。"].filter(Boolean).join(" · "));
-    lines.push(WEB_PHASES[local.phase], local.message, local.reason, local.checking ? "主机正在检查 Web 版本" :
-      Object.hasOwn(source, local.checked_reason) ? source[local.checked_reason] : local.checked_reason);
+    if (!local.can_check) lines.push("主机不允许手动检查 Web 版本。");
+    if (!local.can_configure) lines.push(`${local.can_check ? "可手动检查版本" : "仅可查看"}，不能保存设置或安装。`);
+    if (webReleases.error) lines.push("请刷新本地状态后再保存或安装。");
+    else {
+      lines.push(WEB_PHASES[local.phase], local.message, local.reason, local.checking ? "主机正在检查 Web 版本" :
+        Object.hasOwn(source, local.checked_reason) ? source[local.checked_reason] : local.checked_reason);
+      if (local.phase === "downloading") lines.push("下载最多等待 20 分钟，请勿重复提交。");
+      if (local.phase === "failed" && local.managed) lines.push("本页不会自动重试。请核对原因和版本后手动重试。");
+    }
     if (local.current !== SETTINGS_STATE.webVersion) lines.push(`主机当前版本为 ${local.current}，请刷新页面后再操作。`);
     if (local.invalidSnapshot) lines.push("上次检查结果与当前版本或来源不符，请重新检查。");
-    if (!local.can_configure) lines.push("当前仅可查看，不能保存或安装。");
-    else if (webConfigProblem()) lines.push(webConfigProblem());
-    else if (webConfigDirty()) lines.push("Web 设置未保存，保存后才能安装。");
-    else if (!local.can_install && !local.reason && local.snapshot?.[webReleases.channel]?.asset) lines.push("当前不满足安装条件。");
+    if (local.can_configure && webConfigProblem()) lines.push(webConfigProblem());
+    else if (local.can_configure && webConfigDirty()) lines.push("Web 设置未保存，保存后才能安装。");
+    else if (!local.can_install && !local.reason && !local.preflight && local.snapshot?.[webReleases.channel]?.asset) lines.push("当前不满足安装条件。");
+    if (!local.managed || !local.can_configure) {
+      guidance = `<p>${!local.managed ? "未托管实例不能在线安装，需手动维护。" : "也可由管理员手动维护。"}请先备份数据、停服，核对发行包与 SHA256 后按部署说明升级。
+        <a href="https://github.com/Opusfolio/MAA-WEB-CONTROL/releases" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">项目发行页（外部）</a></p>`;
+    }
   }
-  return escapeHtml(lines.filter(Boolean).join(" · "));
+  return escapeHtml(lines.filter(Boolean).join(" · ")) + (webReleases.error ? "" : webPreflightText(local?.preflight)) + guidance;
 }
 
 function syncWebUpdateButtons() {
@@ -233,10 +283,12 @@ function editWebUpdateOption(target) {
 }
 
 function clearWebReleases(error = "") {
+  if (!error && typeof clearUpdateHistory === "function") clearUpdateHistory();
   const pending = [webReleases.request, webUpdate.request];
   clearTimeout(webUpdate.poll);
   if (webUpdate.local) webReleases.channel = "stable";
-  Object.assign(webUpdate, {local:null, draft:null, notice:"", request:null, poll:null, polls:0});
+  Object.assign(webUpdate, {local:null, draft:null, notice:"", request:null, poll:null, polls:0,
+    checkDenied:Boolean(error && webUpdate.checkDenied)});
   Object.assign(webReleases, {snapshot:null, request:null, error});
   for (const request of pending) {
     if (!request) continue;
@@ -264,7 +316,7 @@ function runWebUpdateAction(button) {
       if (!webCanSave()) return;
       const config = {...draft};
       const times = [config.startup && "服务启动时", config.scheduled && "每天北京时间 04:00、22:00"].filter(Boolean);
-      const check = times.length ? `${times.join("及")}由主机直连 api.github.com 检查本项目的公开发行版。` : "不自动检查。";
+      const check = times.length ? `${times.join("及")}由主机访问 api.github.com 检查本项目的公开发行版，可使用 Web 专用代理。` : "不自动检查。";
       const install = config.auto_install ? "仅对主机已按版本和 SHA256 预授权的更新自动下载、校验、备份、安装并重启服务。" : "不自动安装。";
       if (!window.confirm(`保存${WEB_INSTANCES[local.instance]}的 Web 设置？\n渠道：${config.channel === "stable" ? "仅稳定版" : "稳定版及 Beta / RC"}\n${check}\n${install}`)) return;
       if (!ready() || !webCanSave() || Object.keys(config).some(key => draft[key] !== config[key])) return;
@@ -309,6 +361,7 @@ async function requestWebUpdate(kind, payload, manual = null) {
     });
     if (webUpdate.request !== request) return;
     if (!webUpdateVisible()) return clearWebReleases();
+    if (data?.can_check !== undefined && data.can_check !== true) webUpdate.checkDenied = true;
     const local = reviewedWebUpdateState(data);
     if (!local || (payload && local.instance !== previous.instance) ||
         (kind === "config" && Object.keys(local.config).some(key => local.config[key] !== payload.config[key]))) {
@@ -318,6 +371,7 @@ async function requestWebUpdate(kind, payload, manual = null) {
     const keep = manual && previous.instance === local.instance && Object.keys(local.config).every(key => local.config[key] === previous.config[key]);
     if (!keep) webUpdate.draft = {...local.config};
     webUpdate.local = local;
+    webUpdate.checkDenied = !local.can_check;
     if (kind === "config") webUpdate.notice = "Web 设置已保存";
     // 旧端可能没有缓存这次检查，仍可阅读说明，但不能用手动结果取得安装权限。
     const snapshot = manual && (!local.snapshot || Date.parse(manual.checked) > Date.parse(local.snapshot.checked)) ? manual : local.snapshot;
@@ -332,8 +386,12 @@ async function requestWebUpdate(kind, payload, manual = null) {
       webUpdate.request = null;
       // 维护期间只轮询本地 GET；断线、离开、失败、达到上限均停止，写入永不重放。
       if (!webMaintenance()) webUpdate.polls = 0;
-      else if (++webUpdate.polls <= 120) webUpdate.poll = setTimeout(() => requestWebUpdate("state"), 3000);
-      else webUpdate.notice = "等待超时，请稍后刷新本地状态。";
+      else if (++webUpdate.polls <= (webUpdate.local.checking ? 120 : WEB_POLL_LIMIT)) {
+        const timer = setTimeout(() => {
+          if (webUpdate.poll === timer) return requestWebUpdate("state");
+        }, WEB_POLL_INTERVAL);
+        webUpdate.poll = timer;
+      } else webUpdate.notice = "等待超时，请稍后刷新本地状态。";
       refreshWebReleaseResult({options:true});
     }
   }
@@ -341,12 +399,14 @@ async function requestWebUpdate(kind, payload, manual = null) {
 
 async function checkWebReleases(button) {
   const current = SETTINGS_STATE.webVersion;
+  const local = webUpdate.local;
   const ready = () => !webCheckBlocked() && !button.disabled && button.isConnected && state.currentView === "settings" &&
-    SETTINGS_STATE.expanded?.update !== false && current === SETTINGS_STATE.webVersion;
+    SETTINGS_STATE.expanded?.update !== false && current === SETTINGS_STATE.webVersion && local === webUpdate.local &&
+    !document.querySelector("#accessDialog[open]");
   if (state.eventsDisconnected) return clearWebReleases();
   if (!ready()) return;
   if (!reviewVersion(current)) return clearWebReleases("当前 Web 版本未载入，未发起检查。请刷新后重试。");
-  if (!window.confirm("允许控制台主机直接连接 api.github.com，读取 Opusfolio/MAA-WEB-CONTROL 的公开发行列表？\n不使用核心更新代理或凭据，不上传配置，不下载或安装。")) return;
+  if (!window.confirm("允许控制台主机访问 api.github.com，读取 Opusfolio/MAA-WEB-CONTROL 的公开发行列表？\n可使用 Web 专用代理，不使用核心更新代理或凭据，不上传配置，不下载或安装。")) return;
   if (!ready()) return;
   const request = {controller:new AbortController()};
   Object.assign(webReleases, {request, error:"", snapshot:null});
@@ -362,7 +422,9 @@ async function checkWebReleases(button) {
     if (!webReleases.snapshot) webReleases.error = "Web 版本、渠道或来源不符，无法判断更新。请刷新后重试。";
   } catch (error) {
     if (webReleases.request !== request) return;
-    webReleases.error = ({429:"正在检查或检查过于频繁，请间隔 15 秒。", 503:"GitHub 拒绝请求或已限流，请稍后再试。",
+    webReleases.error = ({401:"请先完成访问验证，再手动检查。", 403:"主机不允许手动检查，请联系管理员。",
+      429:"正在检查或检查过于频繁，请间隔 15 秒。", 502:"未取得完整的公开发行列表，请核对主机网络和 Web 专用代理。",
+      503:"GitHub 拒绝请求或已限流，请稍后再试。",
       504:"检查 Web 版本超时，请稍后重试。"})[error?.status] || "未取得完整的公开发行列表，无法判断更新。";
   } finally {
     clearTimeout(request.timer);

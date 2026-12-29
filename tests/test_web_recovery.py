@@ -310,9 +310,16 @@ class WebRecovery(unittest.TestCase):
             self.create()
         self.assertFalse(self.checkpoint.exists())
 
+    def test_legacy_quota_is_preserved_in_checkpoint_but_not_reenabled_in_clone(self):
+        self.put('daily_rock_quota.json', {'enabled': True, 'daily_target': 4})
+        files = snapshot.read_source(self.root)
+        self.assertIn('data/daily_rock_quota.json', files)
+        recovery._review(files)
+        self.assertNotIn('data/daily_rock_quota.json', recovery._protect(files))
+
     def test_release_layout_and_snapshot_integrity_are_not_inferred_from_folder_names(self):
         for name, raw in ((".git_archival.txt",b'v0.4.0-beta.1-3-gabcdef123456\n'+b'a'*40+b'\n'),
-                          (".git_archival.txt",b'v0.4.1\n'+b'a'*40+b'\n'), (".git_archival.txt",b'v0.4.0\n'+b'a'*41+b'\n'),
+                          (".git_archival.txt",b'v0.4.3\n'+b'a'*40+b'\n'), (".git_archival.txt",b'v0.4.0\n'+b'a'*41+b'\n'),
                           (".git_archival.txt",b'\n'+b'a'*40+b'\n'), ("pyproject.toml",b'[project]\nname="other"'),
                           ("app/runner.py", b'from .missing import Service'), ("web/index.html",b'<script src="private"></script>')):
             path = self.root / name

@@ -112,15 +112,24 @@ class SchedulerService:
             raise SchedulerConflict("定时配置、快照或运行记录损坏，已暂停定时且禁止覆盖。请保留原件并离线核查。")
 
     def blocks_web_restart(self, now: datetime) -> bool:
-        # Never interrupt an in-flight dispatch (including emulator launch),
-        # or deliberately stop across an imminent host-local timer minute.
-        if self._read_failed or self._dispatches:
-            return True
-        # Use the very same legacy time, weekday, once-only and claim rules as _tick.
-        return self._config.enabled and any(
-            plan_minute(self._config.slots, now + timedelta(minutes=i), self._runtime.fired).dispatch is not None
-            for i in range(4)
-        )
+        return self.maintenance_window(now, minutes=3)["blocked"]
+
+    def maintenance_window(self, now: datetime, minutes: int = 10) -> dict:
+        """Check the current host minute through +minutes, inclusive, without claiming slots."""
+        if minutes < 0:
+            raise ValueError("维护时长不能为负数。")
+        if self._read_failed:
+            return dict(blocked=True, next_dispatch=None)
+        if self._config.enabled:
+            # Keep this local state read bounded by the maintenance budget. Use the
+            # same weekday, legacy time, one-shot and claim rules as a live tick.
+            for offset in range(minutes + 1):
+                at = now + timedelta(minutes=offset)
+                plan = plan_minute(self._config.slots, at, self._runtime.fired)
+                if plan.dispatch is not None:
+                    return dict(blocked=True, next_dispatch=plan.minute)
+        # A dispatch can still be launching an emulator even after the slot was disabled.
+        return dict(blocked=bool(self._dispatches), next_dispatch=None)
 
     def _check_revision(self, revision: int) -> None:
         self.check_readable()

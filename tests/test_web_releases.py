@@ -31,6 +31,7 @@ class Page(BytesIO):
 class PublicWebReleases(unittest.TestCase):
     def setUp(self):
         # Includes failure, fallback and malformed-input cases; no path can open a socket.
+        self.enterContext(patch.dict(os.environ, {'MAA_WEB_UPDATE_PROXY': ''}))
         self.connect = self.enterContext(patch('app.web_releases.http.client.HTTPSConnection'))
         self.connection = self.connect.return_value
         clock = self.enterContext(patch('app.web_releases.datetime', wraps=datetime))

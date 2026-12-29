@@ -100,8 +100,8 @@ const SETTINGS_SEARCH_GROUPS = {
     ["notification.webhook.body_template", "Webhook JSON 模板"]
   ],
   update: [
-    ["", "核心更新 资源更新 回滚 备份 rollback resource"],
-    ["[data-web-channel]", "Web 版本检查", "自更新 启动 定时 自动安装 发行版 稳定版 更新说明 预发布 GitHub Releases Beta RC SHA256"],
+    ["", "核心更新 资源更新 回滚 备份 更新历史 维护记录 脱敏导出 诊断 rollback resource history"],
+    ["[data-web-channel]", "Web 版本检查", "自更新 安装预检 维护窗口 托管 启动 定时 自动安装 发行版 稳定版 更新说明 预发布 GitHub Releases Beta RC SHA256"],
     ["startupUpdateCheck", "启动时检查更新"],
     ["scheduledUpdateCheck", "定时检查更新"],
     ["autoDownloadUpdatePackage", "自动下载更新包"],

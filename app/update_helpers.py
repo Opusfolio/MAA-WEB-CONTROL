@@ -13,14 +13,14 @@ from pathlib import Path, PureWindowsPath
 from typing import Any, Callable
 from uuid import uuid4
 
-from .core_rollback import FULL_PACKAGE_KEEP, install_package
+from .core_rollback import FULL_PACKAGE_KEEP, _entries, install_package
 
 
 MAA_API_BASE = "https://api.maa.plus/MaaAssistantArknights/api"
 MAA_API_FALLBACK_BASE = "https://api2.maa.plus/MaaAssistantArknights/api"
 MIRROR_CHYAN_CORE = "https://mirrorchyan.com/api/resources/MAA/latest"
 MIRROR_CHYAN_RESOURCE = "https://mirrorchyan.com/api/resources/MaaResource/latest"
-GITHUB_RESOURCE_ZIP = "https://github.com/MaaAssistantArknights/MaaResource/archive/refs/heads/main.zip"
+GITHUB_RESOURCE_ZIP = "https://codeload.github.com/MaaAssistantArknights/MaaResource/zip/refs/heads/main"
 GUI_STAGE_ACTIVITY_API = "gui/StageActivityV2.json"
 GUI_STAGE_ACTIVITY_URLS = (
     f"{MAA_API_BASE}/{GUI_STAGE_ACTIVITY_API}",
@@ -242,11 +242,37 @@ def merge_dir(source: Path, target: Path) -> None:
             continue
         relative = item.relative_to(source)
         destination = target / relative
+        if relative.parts[0].casefold() == 'custom_infrast' and destination.is_file():
+            continue
         if item.is_dir():
             destination.mkdir(parents=True, exist_ok=True)
         else:
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(item, destination)
+
+
+def install_resources(source: Path, core: Path, allowed: Callable[[], bool]) -> bool:
+    """Prepare the overlay off-line. A failed copy must not publish a new version stamp."""
+    live = core / 'resource'
+    staged = core / ('.staged-' + uuid4().hex)
+    previous = core / ('.previous-' + uuid4().hex)
+    for _ in _entries(live, keep=False):
+        pass
+    try:
+        shutil.copytree(live, staged)
+        merge_dir(source, staged)
+        if not allowed():
+            return False
+        live.rename(previous)
+        try:
+            staged.rename(live)
+        except BaseException:
+            previous.rename(live)
+            raise
+        shutil.rmtree(previous, ignore_errors=True)
+        return True
+    finally:
+        shutil.rmtree(staged, ignore_errors=True)
 
 
 def extract_zip(zip_path: Path, extract_dir: Path) -> None:

@@ -61,7 +61,7 @@ def _inspect(pair: Upgrade, root: Path | None = None) -> tuple[dict, dict, dict]
     current = recovery._review(saved)["web_version"]
     previous = _program(saved)
     commit = previous[".git_archival.txt"].decode("ascii").splitlines()[1]
-    require(release_key("v" + current) < release_key(pair.target) <= release_key("v0.4.0") and info["commit"] != commit,
+    require(release_key("v" + current) < release_key(pair.target) <= recovery.REVIEWED_THROUGH and info["commit"] != commit,
             "只支持同系列、不同提交的更高发行版本。")
     require(_dependencies(previous) == _dependencies(candidate), "依赖或构建声明已变化，请另行核对运行环境，不能自动试装。")
 

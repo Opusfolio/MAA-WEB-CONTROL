@@ -61,7 +61,6 @@ const SETTINGS_PERSISTED_FIELDS = [
   "updateChannel",
   "forceGithubGlobalSource",
   "proxyType",
-  "proxyAddress",
   "achievementPopupDisabled",
   "achievementPopupAutoClose",
   "logThumbnailMax",
@@ -230,7 +229,7 @@ function restoreSettingsState() {
     "achievementPopupDisabled",
     "achievementPopupAutoClose"
   ].forEach((field) => MaaStorage.copyBoolean(parsed, restored, field));
-  ["clientType", "connectConfig", "adbAddress", "adbPath", "touchMode", "updateChannel", "updateSource", "proxyType", "proxyAddress", "maaAdapterType", "maaCoreDir", "ldExtrasPath"].forEach((field) => MaaStorage.copyString(parsed, restored, field));
+  ["clientType", "connectConfig", "adbAddress", "adbPath", "touchMode", "updateChannel", "updateSource", "proxyType", "maaAdapterType", "maaCoreDir", "ldExtrasPath"].forEach((field) => MaaStorage.copyString(parsed, restored, field));
   if (Number.isInteger(parsed.ldExtrasIndex)) restored.ldExtrasIndex = Math.max(0, parsed.ldExtrasIndex);
   if (parsed?.logThumbnailMax !== undefined) restored.logThumbnailMax = clampNumber(parsed.logThumbnailMax, 1, 9999, SETTINGS_STATE.logThumbnailMax);
   if (Array.isArray(parsed.timers)) restored.timers = restoreTimers(parsed.timers);
@@ -255,15 +254,17 @@ function restoreSettingsState() {
 
 function readSettingsStorage() {
   const parsed = MaaStorage.readObject(SETTINGS_STORAGE_KEY, null);
-  if (parsed && "notification" in parsed) {
+  if (parsed && ("notification" in parsed || "proxyAddress" in parsed || "mirrorChyanCdk" in parsed)) {
     delete parsed.notification;
+    delete parsed.proxyAddress;
+    delete parsed.mirrorChyanCdk;
     MaaStorage.writeObject(SETTINGS_STORAGE_KEY, parsed);
   }
   return parsed;
 }
 
 function persistSettingsState() {
-  // 凭据（Mirror酱 CDK、Webhook 请求头）只保存在服务端，不写浏览器本地存储。
+  // 凭据（代理地址、Mirror酱 CDK、Webhook 请求头）只保存在服务端，不写浏览器本地存储。
   const payload = MaaStorage.pick(SETTINGS_STATE, SETTINGS_PERSISTED_FIELDS);
   MaaStorage.writeObject(SETTINGS_STORAGE_KEY, payload);
 }

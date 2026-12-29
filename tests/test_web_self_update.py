@@ -17,9 +17,10 @@ from app.events import EventBus
 from app.runner import DryRunMaaAdapter, MaaRunnerService
 from app.scheduler import SchedulerService
 from app.storage import ProfileStore
+from app.update_history import UpdateHistory
 from app.web_managed import DEFAULTS, Managed, compatible, document, save
 from app.web_recovery import _protect
-from app.web_releases import ReleaseError
+from app.web_releases import ReleaseBusy, ReleaseError, ReleaseLimited, ReleaseProxyError
 from app.web_self_update import WebConflict, WebSelfUpdate, scheduled_slot
 from app.web_snapshot import digest
 
@@ -34,6 +35,9 @@ SLOT = datetime(2026, 12, 28, 20, 0, 15, tzinfo=timezone.utc)
 
 
 class Setup:
+    def service_options(self):
+        return {}
+
     def setUp(self):
         self.enterContext(patch.dict(os.environ, MAA_WEB_ACCESS_TOKEN='local-fixture'))
         self.enterContext(patch('app.web_self_update.WEB_VERSION', '0.4.1'))
@@ -44,7 +48,7 @@ class Setup:
         self.events = EventBus()
         self.runner = MaaRunnerService(DryRunMaaAdapter(), self.events)
         self.busy = Mock(return_value=False)
-        self.service = WebSelfUpdate(self.root, self.runner, busy=self.busy)
+        self.service = WebSelfUpdate(self.root, self.runner, busy=self.busy, **self.service_options())
         self.check = self.enterContext(patch.object(self.service._checks, 'check', return_value=RESULT))
         self.download = self.enterContext(patch('app.web_assets.download_release', return_value=RAW))
         self.restart = Mock()
@@ -251,6 +255,198 @@ class WebTimers(Setup, unittest.IsolatedAsyncioTestCase):
             self.assertFalse(scheduler._runtime.fired)
             scheduler._runtime.fired = {'2026-12-29 04:00':{0}, '2026-12-29 04:01':{0}}
             self.assertFalse(scheduler.blocks_web_restart(now))
+
+
+class WebMaintenance(Setup, unittest.IsolatedAsyncioTestCase):
+    def service_options(self):
+        self.path = self.data / 'runtime' / 'update_history.json'
+        self.history = UpdateHistory(self.path)
+        self.window = Mock(return_value=dict(blocked=False, next_dispatch=None))
+        return dict(history=self.history, window=self.window)
+
+    @property
+    def entries(self):
+        return self.history.snapshot()['entries']
+
+    async def test_manual_discovery_stays_available_but_does_not_authorize_writes_or_timers(self):
+        self.configure(startup=True, scheduled=True)
+        with patch.dict(os.environ, MAA_WEB_ACCESS_TOKEN=''):
+            service = WebSelfUpdate(self.root, self.runner, history=self.history)
+        self.assertTrue(service.state()['can_check'])
+        with patch.object(service._checks, 'check', return_value=RESULT) as check:
+            await service.tick(SLOT, startup=True)
+            check.assert_not_called()
+            self.assertEqual(await service.check(), RESULT)
+        state = service.state()
+        self.assertFalse(state['can_configure'] or state['can_install'] or state['preflight']['allowed'])
+        with self.assertRaises(WebConflict):
+            service.configure(state['revision'], DEFAULTS)
+        with self.assertRaises(WebConflict):
+            service.install(state['revision'], TAG, SHA)
+        self.assertEqual([(row['action'], row['trigger']) for row in self.entries], [('check', 'manual')])
+
+    async def test_preflight_is_read_only_and_checks_live_permissions_binding_and_git(self):
+        self.attach()
+        self.assertFalse(self.path.exists())
+        self.assertFalse(self.service.state()['can_install'])
+        self.assertFalse(self.path.exists())
+        await self.service.check()
+        saved = self.path.read_bytes()
+        with patch('app.web_managed.save', side_effect=AssertionError):
+            state = self.service.state()
+        self.assertTrue(state['preflight']['allowed'] and state['can_install'])
+        self.assertEqual(state['preflight']['budget_minutes'], 10)
+        self.assertIsNone(state['preflight']['next_dispatch'])
+        for check in state['preflight']['checks']:
+            self.assertEqual(set(check), {'ok', 'label', 'message'})
+            self.assertIs(check['ok'], True)
+        self.assertEqual(self.path.read_bytes(), saved)
+        with patch('app.web_preflight.os.access', return_value=False):
+            self.assertFalse(self.service.state()['preflight']['allowed'])
+            with self.assertRaises(WebConflict):
+                self.service.install(state['revision'], TAG, SHA)
+        owner = document(self.area / 'owner.json')
+        save(self.area / 'owner.json', {**owner, 'instance': 'private-path'})
+        self.assertFalse(self.service.state()['can_install'])
+        save(self.area / 'owner.json', owner)
+        (self.root / '.git').write_bytes(b'gitdir: private-path')
+        state = self.service.state()
+        self.assertFalse(state['can_install'])
+        self.assertIn('Git', state['reason'])
+        with self.assertRaises(WebConflict):
+            self.service.install(state['revision'], TAG, SHA)
+        self.download.assert_not_called()
+        for value in ('private-path', 'local-fixture', str(self.root), self.manager.boot):
+            self.assertNotIn(value, str((state, self.entries)))
+
+    async def test_window_blocks_before_download_and_is_rechecked_before_preparing_handoff(self):
+        self.attach()
+        await self.service.check()
+        revision = self.service.state()['revision']
+        blocked = dict(blocked=True, next_dispatch='2026-12-30 00:09')
+        self.window.return_value = blocked
+        state = self.service.state()
+        self.assertEqual(state['preflight']['next_dispatch'], blocked['next_dispatch'])
+        self.assertFalse(state['preflight']['allowed'] or state['can_install'])
+        with self.assertRaises(WebConflict):
+            self.service.install(revision, TAG, SHA)
+        self.download.assert_not_called()
+        self.window.return_value = dict(blocked=False, next_dispatch=None)
+        self.service.install(revision, TAG, SHA)
+        self.window.return_value = blocked
+        await self.service._download
+        self.download.assert_called_once_with(TAG, ASSET)
+        self.assertEqual(self.service.state()['phase'], 'failed')
+        self.assertEqual(self.entries[0]['status'], 'blocked')
+        self.assertEqual(self.entries[0]['reason'], 'busy')
+        self.assertFalse((self.area / 'request.json').exists())
+        self.assertFalse(self.runner.is_running())
+        self.restart.assert_not_called()
+
+    async def test_uncertain_window_and_a_change_during_preparation_never_restart(self):
+        self.attach()
+        await self.service.check()
+        for result in (ValueError('private-path'), {'blocked': True, 'next_dispatch': 'private-path'},
+                       {'blocked': 'no', 'next_dispatch': None}):
+            self.window.side_effect = result if isinstance(result, Exception) else None
+            self.window.return_value = result
+            state = self.service.state()
+            self.assertFalse(state['preflight']['allowed'])
+            self.assertNotIn('private-path', str(state))
+        self.window.return_value = dict(blocked=False, next_dispatch=None)
+
+        def prepare(*_):
+            self.window.return_value = dict(blocked=True, next_dispatch=None)
+
+        with patch.object(Managed, 'prepare', side_effect=prepare) as stage:
+            self.service.install(state['revision'], TAG, SHA)
+            await self.service._download
+        stage.assert_called_once()
+        self.assertFalse(self.runner.is_running())
+        self.restart.assert_not_called()
+
+    async def test_history_records_one_handoff_and_waits_for_the_supervisor_commit(self):
+        self.attach()
+        await self.service.check()
+        revision = self.service.state()['revision']
+        self.service.install(revision, TAG, SHA)
+        with self.assertRaises(WebConflict):
+            self.service.install(revision, TAG, SHA)
+        with self.assertRaises(ReleaseBusy):
+            await self.service.check()
+        await self.service._download
+        self.assertEqual([(r['action'], r['status'], r['stage'], r['target']) for r in self.entries], [
+            ('install', 'pending_restart', 'handoff', TAG), ('check', 'ok', 'check', TAG)])
+        self.assertEqual(self.entries[0]['current'], '0.4.1')
+        for phase, version, expected in [('updated', '0.4.2', 'ok'), ('rolled_back', '0.4.1', 'rolled_back'),
+                                         ('failed', '0.4.1', 'failed')]:
+            path = self.data / f'{phase}.json'
+            path.write_bytes(self.path.read_bytes())
+            history = UpdateHistory(path)
+            worker = WebSelfUpdate(self.root, self.runner, history=history)
+            with patch('app.web_self_update.WEB_VERSION', version):
+                worker.outcome(phase)
+                self.assertEqual(path.read_bytes(), self.path.read_bytes())
+                await asyncio.sleep(0)  # The worker's startup gate has yielded.
+            self.assertEqual(UpdateHistory(path).snapshot()['entries'][0]['status'], expected)
+
+    async def test_automatic_approval_and_check_errors_use_restricted_history_codes(self):
+        self.attach()
+        self.configure(scheduled=True, startup=True, auto_install=True)
+        await self.service.tick(SLOT)
+        self.assertEqual([(r['action'], r['trigger'], r['reason']) for r in self.entries], [
+            ('install', 'automatic', 'approval'), ('check', 'scheduled', '')])
+        for error, reason in [(ReleaseLimited, 'rate_limited'), (TimeoutError, 'timeout'),
+                              (ReleaseError, 'invalid_response'), (ReleaseBusy, 'busy'), (ReleaseProxyError, 'policy')]:
+            self.check.side_effect = error('private-path')
+            await self.service.tick(SLOT, startup=True)
+            row = self.entries[0]
+            self.assertEqual((row['trigger'], row['stage'], row['reason']), ('startup', 'check', reason))
+            self.assertNotIn('private-path', str((row, self.service.state())))
+        self.assertIn('MAA_WEB_UPDATE_PROXY', self.service.state()['message'])
+        self.download.assert_not_called()
+
+    async def test_download_budget_diagnostics_and_history_are_bounded_and_redacted(self):
+        self.attach()
+        await self.service.check()
+        for source, category, reason, hint in [
+            ('api', 'limited', 'rate_limited', '限流'), ('redirect', 'invalid', 'invalid_response', '重定向'),
+            ('cdn', 'http', 'http', 'HTTP 503'), ('cdn', 'tls', 'network', 'TLS'),
+            ('cdn', 'deadline', 'timeout', '总时限'), ('verify', 'verify', 'invalid_package', '摘要'),
+            ('input', 'proxy', 'policy', 'MAA_WEB_UPDATE_PROXY'), ('private-path', 'private-path', 'unknown', '失败'),
+        ]:
+            exc = ReleaseError('private-path')
+            exc.stage, exc.category = source, category
+            exc.status = 503 if category == 'http' else 'private-path'
+            exc.attempts = 2 if category == 'http' else 99999
+            self.download.side_effect = exc
+            with patch('app.web_assets.DOWNLOAD_TIMEOUT', 601), patch('asyncio.wait_for', wraps=asyncio.wait_for) as wait:
+                self.service.install(self.service.state()['revision'], TAG, SHA)
+                await self.service._download
+            self.assertEqual(wait.await_args.args[1], 611)
+            state, row = self.service.state(), self.entries[0]
+            self.assertEqual((state['phase'], row['status'], row['reason']), ('failed', 'failed', reason))
+            self.assertEqual(row['stage'], 'verify' if source == 'verify' else 'download')
+            self.assertEqual((row['http_status'], row['attempts']), (503, 2) if category == 'http' else (None, None))
+            self.assertIn(hint, state['message'])
+            self.assertNotIn('private-path', str((state, row)))
+            self.assertNotIn('99999', state['message'])
+        self.restart.assert_not_called()
+
+    async def test_handoff_error_releases_only_our_reservation_and_shutdown_closes_queued_entry(self):
+        self.attach()
+        await self.service.check()
+        self.restart.side_effect = PermissionError('private-path')
+        self.service.install(self.service.state()['revision'], TAG, SHA)
+        await self.service._download
+        self.assertFalse(self.runner.is_running())
+        self.assertEqual(self.entries[0]['reason'], 'permission')
+        self.assertNotIn('private-path', str(self.service.state()))
+        self.service.install(self.service.state()['revision'], TAG, SHA)
+        await self.service.stop()
+        self.assertEqual(self.entries[0]['status'], 'interrupted')
+        self.assertEqual(self.entries[0]['reason'], 'cancelled')
+        self.download.assert_called_once_with(TAG, ASSET)
 
 
 class WebEndpoints(Setup, unittest.TestCase):

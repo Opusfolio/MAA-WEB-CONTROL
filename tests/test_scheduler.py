@@ -1,7 +1,9 @@
 import tempfile
 import unittest
 import json
+from datetime import datetime
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -11,6 +13,7 @@ from app.backup import create_backup, restore_backup
 from app.events import EventBus
 from app.models import Profile
 from app.runner import DryRunMaaAdapter, MaaRunnerService
+from app.schedule_policy import plan_minute
 from app.scheduler import SchedulerService
 from app.storage import ProfileStore
 
@@ -29,6 +32,45 @@ class SchedulerServiceTest(unittest.IsolatedAsyncioTestCase):
 
             self.assertTrue(task.done())
             self.assertIsNone(scheduler._task)
+
+
+class MaintenanceWindowTest(unittest.TestCase):
+    def setUp(self):
+        self.path = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'scheduler.json'
+        self.now = datetime(2026, 12, 29, 23, 59, 55)  # Tuesday
+
+    def test_inclusive_host_window_uses_real_claims_and_one_shots_without_side_effects(self):
+        slots = [dict(enabled=True, profile_name='daily', **rule) for rule in (
+            dict(time='0:9', weekdays=[2], once=True, once_at='2026-12-30 00:09'),
+            dict(time='23:59', weekdays=[1]),
+            dict(time='0', weekdays=[1]),  # Wrong weekday after midnight.
+            dict(time='0:1', weekdays=[2], once=True),  # Unarmed legacy slot.
+            dict(time='00:10', weekdays=[2]),  # Outside the ten-minute budget.
+        )]
+        original = json.dumps(dict(enabled=True, slots=slots))
+        self.path.write_text(original, encoding='utf-8')
+        service = SchedulerService(EventBus(), self.path)
+        self.assertEqual(service.maintenance_window(self.now), dict(blocked=True, next_dispatch='2026-12-29 23:59'))
+        self.assertEqual(service._runtime.fired, {})
+        service._runtime.fired['2026-12-29 23:59'] = {1}
+        self.assertFalse(service.maintenance_window(self.now, minutes=9)['blocked'])
+        self.assertEqual(service.maintenance_window(self.now), dict(blocked=True, next_dispatch='2026-12-30 00:09'))
+        service._runtime.fired['2026-12-30 00:09'] = {99}  # A previous slot already won this minute.
+        with patch('app.scheduler.plan_minute', wraps=plan_minute) as plan:
+            self.assertEqual(service.maintenance_window(self.now), dict(blocked=False, next_dispatch=None))
+            self.assertEqual(plan.call_count, 11)
+        self.assertTrue(all(slot.enabled for slot in service.config.slots))
+        self.assertEqual(service.history, [])
+        self.assertEqual(self.path.read_text(encoding='utf-8'), original)
+
+    def test_unreadable_config_and_inflight_dispatch_fail_closed_even_with_timers_disabled(self):
+        service = SchedulerService(EventBus(), self.path)
+        self.assertEqual(service.maintenance_window(self.now), dict(blocked=False, next_dispatch=None))
+        service._dispatches[object()] = object()
+        self.assertEqual(service.maintenance_window(self.now), dict(blocked=True, next_dispatch=None))
+        self.path.write_bytes(b'{')
+        service = SchedulerService(EventBus(), self.path)
+        self.assertEqual(service.maintenance_window(self.now), dict(blocked=True, next_dispatch=None))
 
 
 class SchedulerApiConfigTest(unittest.TestCase):

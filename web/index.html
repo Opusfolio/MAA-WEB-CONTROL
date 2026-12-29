@@ -74,6 +74,7 @@
         </div>
         <div class="windowTools">
           <span id="accessWarning" role="status" title="未配置 MAA_WEB_ACCESS_TOKEN，任何能连接到服务的人都可以操作控制台。" hidden>未启用鉴权 · 仅限可信网络</span>
+          <span id="accessPortal" role="status" title="使用门户登录和双向证书，退出请返回门户。" hidden>门户已认证</span>
           <button id="accessLogout" type="button" hidden>退出登录</button>
           <button id="quickButton" type="button" aria-haspopup="dialog" aria-controls="quickDialog" aria-keyshortcuts="Control+/ Meta+/" title="快捷操作（Ctrl + / 或 ⌘ + /）" disabled>
             <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
@@ -513,6 +514,7 @@
     <script src="views/settings/sections/notification.js"></script>
     <script src="views/settings/webReleases.js"></script>
     <script src="views/settings/sections/update.js"></script>
+    <script src="views/settings/updateHistory.js"></script>
     <script src="views/settings/sections/issue.js"></script>
     <script src="views/settings/sections/about.js"></script>
     <script src="views/settings/search.js"></script>

@@ -5,9 +5,11 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from app import web_package, web_recovery as recovery, web_switch as switch
+from app.default_profiles import build_default_profiles
+from app.storage import ProfileStore
 from app.version import _describe_version
 from app.web_lock import LOCK_NAME, WebLeaseError, web_lease
 from app.web_snapshot import PROGRAM_ROOT, SnapshotError, digest, read_source
@@ -110,7 +112,8 @@ class WebSwitch(unittest.TestCase):
             self.assertEqual((self.root / "run.sh").stat().st_mode & 0o777, 0o700)
         with self.assertRaises(SnapshotError):
             self.install()
-        (self.data / "run_guard.json").write_bytes(b'{"phase":"review"}')
+        ProfileStore(self.data / 'profiles').ensure_defaults(build_default_profiles())
+        (self.data / 'runtime/update_history.json').write_bytes(b'not business data')
         live = inventory(self.root)
         with web_lease(self.data), patch.object(switch, "web_lease", side_effect=AssertionError):
             switch.commit(self.root, self.work)
@@ -119,6 +122,78 @@ class WebSwitch(unittest.TestCase):
         self.assertEqual(inventory(self.root), live)
         self.assertTrue((folder / "committed").is_dir())
         self.assertUnrelatedIntact()
+
+    def test_worker_checks_original_v1_intent_before_initializing_and_rejects_drift(self):
+        self.install()
+        with self.assertRaises(SnapshotError):
+            switch.candidate_data(self.root, self.work, OLD[1:])
+        expected = switch.candidate_data(self.root, self.work, TAG[1:])
+        self.assertEqual(expected, recovery._hashes(read_source(self.root, program=False)))
+        (self.data / 'profiles/local.json').unlink()
+        with self.assertRaises(SnapshotError):
+            switch.candidate_data(self.root, self.work, TAG[1:])
+        self.assertTrue(switch.pending(self.work))
+
+    def test_commit_rechecks_business_data_even_for_valid_json_and_never_signals_on_drift(self):
+        self.install()
+        activate = Mock()
+        for name, raw in (
+            ('scheduler.json', b'{"enabled":true,"slots":[],"_runtime":{"fired":{"2026-01-01 00:00":[0]}}}'),
+            ('profiles/local.json', None), ('profiles/local.json', b'{"name":"local","tasks":[]}'),
+            ('profiles/extra.json', b'{"name":"extra","tasks":[]}'),
+            ('profiles/daily-shoucai.json', b'{"name":"daily-shoucai","tasks":[]}'),
+            ('run_guard.json', b'{"phase":"review"}'), ('execution_ledger.json', b'{"profiles":{}}'),
+            ('remote_control.json', b'{"config":{},"records":{}}'), ('report_claims.json', b'{}'),
+            ('update_config.json', b'{}'), ('web_update.json', None),
+        ):
+            with self.subTest(name=name):
+                path = self.data / name
+                previous = path.read_bytes() if path.exists() else None
+                if raw is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(raw)
+                live = inventory(self.data)
+                with self.assertRaises(SnapshotError):
+                    switch.commit(self.root, self.work, activate=activate)
+                activate.assert_not_called()
+                self.assertTrue(switch.pending(self.work))
+                self.assertEqual(inventory(self.data), live)
+                if previous is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(previous)
+
+    def test_reject_rebinding_missing_source_but_allow_normal_tools_lock_creation(self):
+        (self.data / 'tools_state.lock').unlink()
+        (self.data / 'scheduler.json').write_bytes(b'{"slots":[{"profile_name":"DAILY-SHOUCAI"}]}')
+        self.install()
+        (self.data / 'tools_state.lock').touch()
+        store = ProfileStore(self.data / 'profiles')
+        store.ensure_defaults(build_default_profiles())
+        with self.assertRaises(SnapshotError):
+            switch.commit(self.root, self.work)
+        (self.data / 'profiles/daily-shoucai.json').unlink()
+        switch.commit(self.root, self.work)
+        self.assertFalse(switch.pending(self.work))
+
+    def test_drift_during_swap_restores_program_but_blocks_unattended_restart(self):
+        rename = switch._rename
+        receipt = b'{"profiles":{"private-id":{"daily":{"today":1}}}}'
+
+        def inject(src, dst):
+            rename(src, dst)
+            if dst == self.root / 'app' and src.parent.name == 'new':
+                (self.data / 'execution_ledger.json').write_bytes(receipt)
+
+        with patch.object(switch, '_rename', inject), self.assertRaises(SnapshotError):
+            self.install()
+        self.assertEqual(read_source(self.root, data=False), self.old)
+        self.assertTrue(switch.pending(self.work))
+        with self.assertRaises(SnapshotError):
+            switch.rollback(self.root, self.work, restart=True)
+        self.assertTrue(switch.pending(self.work))
+        self.assertEqual((self.data / 'execution_ledger.json').read_bytes(), receipt)
 
     def test_worker_exit_during_final_check_or_failed_activation_preserves_rollback(self):
         self.install()

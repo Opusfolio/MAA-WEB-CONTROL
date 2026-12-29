@@ -108,6 +108,19 @@ class CoreRollbackTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             rollback_core(self.core)
 
+    def test_custom_schedule_survives_new_core_and_rollback_but_stale_tasks_do_not(self):
+        for name in ('local.json', 'shared.json'):
+            write(self.core / 'resource/custom_infrast' / name, 'local')
+        write(self.payload / 'resource/custom_infrast/shared.json', 'different')
+        write(self.payload / 'resource/custom_infrast/added.json', 'new')
+        install_full_package(self.payload, self.core)
+        for name in ('local.json', 'shared.json'):
+            self.assertEqual((self.core / 'resource/custom_infrast' / name).read_text(), 'local')
+        self.assertFalse((self.core / 'resource/stale.json').exists())
+        self.assertTrue((self.core / 'resource/custom_infrast/added.json').is_file())
+        self.assertTrue(rollback_core(self.core)['ok'])
+        self.assertEqual((self.core / 'resource/custom_infrast/shared.json').read_text(), 'local')
+
     def test_second_update_replaces_pointer_only_after_success(self):
         install_full_package(self.payload, self.core)
         first = self.backup()

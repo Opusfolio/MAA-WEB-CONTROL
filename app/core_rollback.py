@@ -190,6 +190,21 @@ def _new_directory(store: Path) -> Path:
     return path
 
 
+def _preserve_plans(previous: Path, candidate: Path) -> None:
+    # Local custom schedules can be referenced by enabled jobs even if no task
+    # is running right now. Never borrow an old task table to fix a bad package.
+    plans = previous / 'resource' / 'custom_infrast'
+    if not plans.is_dir():
+        return
+    for plan in _entries(plans, keep=False):
+        if plan.is_file() and plan.suffix.lower() == '.json':
+            target = candidate / 'resource' / 'custom_infrast' / plan.relative_to(plans)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if not target.is_file() and os.path.lexists(target):
+                raise RuntimeError('自定义排班与新版资源目录冲突。')
+            shutil.copy2(plan, target)
+
+
 def _discard(path: Path) -> None:
     # Never remove a partially recovered tree still holding user state.
     try:
@@ -237,6 +252,7 @@ def install_package(
                 digest = _digest(core)
             else:
                 raise RuntimeError("未提供核心更新来源。")
+            _preserve_plans(backup if snapshot else core, candidate)
             validate_core_package(candidate)
             _switch(core, candidate, displaced, lambda: _publish(store, backup, digest))
         except Exception:

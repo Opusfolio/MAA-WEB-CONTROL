@@ -32,6 +32,7 @@ from .storage import ProfileStore
 from .update_service import UpdateService
 from .version import WEB_VERSION
 from .web_lock import web_lease
+from .web_preflight import BUDGET_MINUTES
 from .web_self_update import WebSelfUpdate
 
 
@@ -98,7 +99,14 @@ progress = ProgressService(runner.reports, runner.ledger)
 report_delivery = ReportDelivery(notification_service, NoticeClaims(PROJECT_ROOT / 'data' / 'report_claims.json'),
                                  profile_store, runner, scheduler, progress, event_bus)
 remote_service = RemoteControlService(PROJECT_ROOT / "data" / "remote_control.json", profile_store, runner, event_bus)
-update_service = UpdateService(UPDATE_CONFIG, UPDATE_CACHE, runner, event_bus, restart_callback=_schedule_process_restart)
+
+
+def _maintenance_window() -> dict:
+    return scheduler.maintenance_window(datetime.now(), minutes=BUDGET_MINUTES)
+
+
+update_service = UpdateService(UPDATE_CONFIG, UPDATE_CACHE, runner, event_bus, restart_callback=_schedule_process_restart,
+                               window=_maintenance_window)
 
 
 def _web_busy() -> bool:
@@ -107,7 +115,8 @@ def _web_busy() -> bool:
                 or scheduler.blocks_web_restart(datetime.now()))
 
 
-web_update = WebSelfUpdate(PROJECT_ROOT, runner, busy=_web_busy, core_checking=lambda: update_service.checking)
+web_update = WebSelfUpdate(PROJECT_ROOT, runner, busy=_web_busy, core_checking=lambda: update_service.checking,
+                           history=update_service.history, window=_maintenance_window)
 app = FastAPI(title="MAA Web Control", version=WEB_VERSION)
 app.add_middleware(AccessMiddleware)
 app.include_router(create_api_router(
@@ -147,7 +156,7 @@ def start_services() -> None:
     progress.start()
     report_delivery.start()
     scheduler.start()
-    update_service.start()
+    update_service.start(skip_startup=web_update.managed and os.environ.pop('MAA_WEB_SKIP_CORE_STARTUP', '') == '1')
     remote_service.start()
     web_update.start()
 

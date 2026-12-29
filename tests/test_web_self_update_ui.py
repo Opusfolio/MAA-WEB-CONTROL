@@ -45,6 +45,13 @@ function control(selector, dataset={}, match=selector) {
   nodes.set(selector,node); return node;
 }
 const output = control('[data-web-result]'), statusLine = control('[data-web-status]');
+const historyPanel = control('[data-update-history-panel]'), exportsSeen = [];
+const saveSupportBlob = (blob,name) => exportsSeen.push({blob,name});
+const historyClick = (key, preview=true) => {
+  const target = control(`[data-update-history="${key}"]`, {updateHistory:key}, '[data-update-history]');
+  target.closest = s => s==='[data-update-history]' || (preview && s==='details[open]') ? target : null;
+  return onSettingsClick({target});
+};
 const channel = control('[data-web-channel]'), check = control('[data-web-check]');
 control('[data-web-options]');
 const actions = {}, flags = {};
@@ -79,7 +86,7 @@ const load = async (data=local) => { replies.push(data); await ensureWebUpdateSt
 class WebSelfUpdateUI(unittest.TestCase):
     def node(self, body):
         scripts = ("../../core/api.js", "helpers.js", "state.js", "events.js", "webReleases.js",
-                   "sections/update.js", "search.js", "index.js")
+                   "sections/update.js", "updateHistory.js", "search.js", "index.js")
         source = "\n".join((SETTINGS / path).read_text(encoding="utf-8") for path in scripts)
         before = """
         window.renderUpdateSection = renderUpdateSection;
@@ -98,7 +105,9 @@ class WebSelfUpdateUI(unittest.TestCase):
             assert.equal(call.cache, 'no-store'); assert.equal(call.redirect, 'error');
             assert.deepEqual(call.headers, {'Content-Type':'application/json'});
             assert.doesNotMatch(JSON.stringify(call), /must-not-leak|core-secret|private-proxy/);
-            if(call.method==='GET') { assert.equal(call.path, '/api/update/web/state'); assert.equal(call.body, undefined); }
+            if(call.method==='GET') {
+              assert.ok(['/api/update/web/state','/api/update/history'].includes(call.path)); assert.equal(call.body, undefined);
+            }
           }
         })().then(()=>console.log('ok'));
         """
@@ -271,4 +280,149 @@ class WebSelfUpdateUI(unittest.TestCase):
           finish({...local,phase:'downloading'}); await write;
           assert.match(statusLine.innerHTML,/更新失败/); assert.equal(webReleases.snapshot,null);
           assert.equal(calls.filter(c=>c.method==='POST').length,1);
+        """)
+
+    def test_check_permission_is_independent_of_save_and_install(self):
+        self.node(r"""
+          const standalone = {...local,managed:false,instance:'standalone',can_check:true,can_configure:false,can_install:false,
+            reason:'请启用访问令牌。',snapshot:null};
+          await load(standalone);
+          assert.match(statusLine.innerHTML,/独立实例.*可手动检查版本.*不能保存.*访问令牌.*手动维护/s);
+          assert.match(statusLine.innerHTML,/https:\/\/github\.com\/Opusfolio\/MAA-WEB-CONTROL\/releases"/);
+          assert.equal(check.disabled,false); await click('check');
+          assert.equal(calls.length,1); assert.equal(confirmations.length,1);
+          approve=true; replies.push(feed,{...standalone,snapshot:feed}); await click('check');
+          assert.match(output.innerHTML,/有更高版本/);
+          assert.ok(actions.install.disabled && actions.save.disabled && flags.startup.disabled);
+          actions.install.disabled=false; await click('install');
+          assert.deepEqual(paths(),['GET /api/update/web/state','POST /api/update/web/check','GET /api/update/web/state']);
+          for (const can_check of [false,'true',1,null]) {
+            replies.push({...standalone,can_check}); await click('refresh'); assert.ok(check.disabled);
+            assert.match(statusLine.innerHTML,/不允许手动检查/);
+            check.disabled=false; await click('check');
+          }
+          assert.equal(confirmations.length,2); assert.equal(calls.length,7);
+        """)
+
+    def test_proxy_address_and_cdk_are_not_in_browser_storage_or_history(self):
+        self.node(r"""
+          let saved={proxyAddress:'private-proxy',mirrorChyanCdk:'core-secret',proxyType:'http',selected:2};
+          MaaStorage.readObject=()=>({...saved});
+          MaaStorage.writeObject=(_,value)=>{saved=value;};
+          MaaStorage.pick=(obj,keys)=>Object.fromEntries(keys.map(k=>[k,obj[k]]));
+          assert.deepEqual(readSettingsStorage(), {proxyType:'http',selected:2});
+          assert.deepEqual(saved,{proxyType:'http',selected:2});
+          persistSettingsState();
+          assert.doesNotMatch(JSON.stringify(saved),/proxyAddress|mirrorChyanCdk|private-proxy|core-secret/);
+          assert.equal(updateConfigPayload().proxy,'private-proxy');
+          assert.equal(updateConfigPayload().mirror_chyan_cdk,'core-secret');
+          assert.deepEqual(calls,[]);
+        """)
+
+    def test_preflight_preserves_neutral_checks_and_denials_block_install(self):
+        self.node(r"""
+          approve=true;
+          const checks = [{label:'目录绑定与权限',ok:true,message:'目录可用。'},
+            {label:'维护窗口',ok:null,message:'未接入调度。'}];
+          const preflight = {allowed:true,checks,budget_minutes:10,next_dispatch:null};
+          await load({...local,preflight});
+          assert.match(statusLine.innerHTML,/安装预检：通过.*10 分钟.*目录绑定与权限.*不适用/s);
+          assert.equal(actions.install.disabled,false);
+          const blocked = {...preflight,allowed:false,next_dispatch:'2026-12-29 23:10',
+            checks:[...checks,{label:'任务冲突',ok:false,message:'请稍后再试。'}]};
+          replies.push({...local,preflight:blocked});await click('refresh');
+          assert.match(statusLine.innerHTML,/未通过.*任务冲突.*请稍后再试.*23:10.*主机时间/s);
+          for(const patch of [{...blocked,allowed:true},{...preflight,allowed:false},{...preflight,allowed:'false'},
+              {...preflight,next_dispatch:'<script>private'}, {...preflight,checks:[{label:'私密',ok:true,message:'https://private'}]}]) {
+            replies.push({...local,preflight:patch});await click('refresh');assert.ok(actions.install.disabled);
+            actions.install.disabled=false; await click('install');
+            assert.doesNotMatch(statusLine.innerHTML,/private|<script>/);
+          }
+          assert.ok(calls.every(call=>call.method==='GET'));assert.deepEqual(confirmations,[]);
+        """)
+
+    def test_long_download_has_time_to_finish_and_retry_requires_new_confirmation(self):
+        self.node(r"""
+          await load({...local,phase:'downloading',can_install:false});
+          assert.match(statusLine.innerHTML,/下载最多等待 20 分钟/);
+          for(let i=0;i<200;i++) {
+            replies.push({...local,phase:'downloading',can_install:false}); await tick(3000);
+          }
+          replies.push({...local,phase:'failed',message:'下载超时，未切换程序。'});await tick(3000);
+          assert.equal(timers.size,0); assert.ok(calls.every(c=>c.method==='GET'));
+          assert.match(statusLine.innerHTML,/更新失败.*下载超时.*手动重试/s);
+          assert.match(output.innerHTML,/重试下载并安装/);
+          await click('install'); assert.equal(calls.length,202);
+          approve=true; replies.push({...local,phase:'downloading',can_install:false}); await click('install');
+          assert.equal(calls.filter(call=>call.method==='POST').length,1);assert.equal(confirmations.length,2);
+          clearWebReleases();
+        """)
+
+    def test_stale_web_poll_and_state_timeout_do_not_restore_check_authority(self):
+        self.node(r"""
+          await load({...local,phase:'downloading',can_install:false});
+          const oldPoll = webUpdate.poll;
+          clearWebReleases(); await load({...local,can_check:false});
+          await oldPoll(); assert.equal(calls.length,2);
+          let finish; replies.push(new Promise(resolve=>finish=resolve));
+          const refresh=click('refresh'); tick(18000);
+          finish({...local,can_check:true}); await refresh;
+          assert.ok(check.disabled);check.disabled=false;approve=true;await click('check');
+          assert.deepEqual(confirmations,[]);assert.equal(calls.length,3);
+          replies.push({...local,can_check:true});await click('refresh');assert.equal(check.disabled,false);
+          assert.ok(calls.every(c=>c.method==='GET'));
+        """)
+
+    def test_history_is_lazy_and_exports_only_the_reviewed_projection(self):
+        self.node(r"""
+          await load();renderSettingsView();assert.equal(calls.length,1);
+          const item = {component:'core',action:'install',status:'failed',trigger:'scheduled',started_at:'2026-12-24T00:30:20Z',
+            finished_at:'2026-12-24T00:31:00+00:00',current:'v6.23.4',target:'v6.23.5-beta.1+build.1',stage:'download',
+            reason:'http',http_status:403,attempts:2,token:'private',message:'<img src=x>',url:'https://private'};
+          const entries = [item,{component:'resource',status:'ok',action:'check',current:'2026-12-12 13:14:15.111'},
+            {component:'web',action:'install',trigger:'__proto__',status:'pending_restart',current:'v1.2.3',target:'v1.2.4-rc.1'},
+            {...item,stage:'private',reason:'private',http_status:'403',attempts:100,current:'v1.2.3-private',target:'v1.2.3+private',
+             started_at:'2026-02-30T00:00:00Z',finished_at:'private',status:'interrupted'},
+            {...item,status:'toString'}, {...item,component:'constructor'}, {...item,action:'private'},null];
+          replies.push({available:true,entries,secret:'private'});await historyClick('read');
+          assert.deepEqual(paths(),['GET /api/update/web/state','GET /api/update/history']);
+          const html=historyPanel.innerHTML;
+          assert.match(html,/最近成功：资源检查.*最近失败：核心安装.*HTTP 403.*尝试 2 次.*待重启核对.*已中断/s);
+          assert.doesNotMatch(html,/private|secret|__proto__|constructor|<img|2026-02-30|must-not-leak/);
+          await historyClick('export',false); assert.equal(exportsSeen.length,0);
+          await historyClick('export'); assert.equal(exportsSeen.length,1);
+          const text = await exportsSeen[0].blob.text();
+          assert.ok(html.includes(escapeHtml(text)));
+          const rows=JSON.parse(text).entries;
+          assert.equal(rows.length,4); assert.equal(rows[0].target,'v6.23.5-beta.1+build.1');
+          assert.equal(rows[1].current,'2026-12-12 13:14:15.111'); assert.equal(rows[2].target,'v1.2.4-rc.1');
+          assert.equal(rows[3].http_status,null); assert.equal(rows[3].attempts,null);
+          assert.doesNotMatch(text,/url|message|private|token|secret|__proto__|<img|2026-02-30/);
+          renderSettingsView();assert.equal(calls.length,2);await historyClick('close');
+          await historyClick('export'); assert.equal(exportsSeen.length,1);
+          assert.doesNotMatch(historyPanel.innerHTML,/HTTP 403/);
+        """)
+
+    def test_history_late_reads_and_errors_do_not_repopulate_or_poll(self):
+        self.node(r"""
+          await load();
+          const entry = {component:'web',action:'download',status:'ok',target:'v1.2.3'};
+          let finish;
+          replies.push(new Promise(resolve=>finish=resolve));
+          const read=historyClick('read'); await historyClick('read');assert.equal(calls.length,2);
+          setSettingsFoldExpanded('update',false); assert.ok(calls[1].signal.aborted);
+          replies.push(local); setSettingsFoldExpanded('update',true);await flush();
+          replies.push({available:true,entries:[]});await historyClick('read');
+          finish({available:true,entries:[entry]});await read;
+          assert.match(historyPanel.innerHTML,/暂无更新记录/);
+          for(const data of [{available:false,entries:[entry]}, {available:true,entries:Array(61).fill(entry)},error(503)]) {
+            replies.push(data); await historyClick('read');
+            assert.match(historyPanel.innerHTML,/不可用|无法读取/);
+            assert.doesNotMatch(historyPanel.innerHTML,/v1\.2\.3|private|导出这份/);
+          }
+          replies.push(new Promise(resolve=>finish=resolve));const slow=historyClick('read');
+          tick(18000); assert.ok(calls.at(-1).signal.aborted);
+          finish({available:true,entries:[entry]}); await slow;
+          assert.match(historyPanel.innerHTML,/超时/);assert.doesNotMatch(historyPanel.innerHTML,/v1\.2\.3/);
+          assert.ok(calls.every(c=>c.method==='GET'));assert.equal(exportsSeen.length,0);
         """)

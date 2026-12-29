@@ -274,6 +274,76 @@ class VersionReviewTest(unittest.TestCase):
           assert.deepEqual(calls,[['/api/update/check','POST'],['/api/version?client_type=Official','GET']]);
         """)
 
+    def test_partial_results_are_independent_and_followup_cannot_hide_a_failure(self):
+        self.run_js(r"""
+          const failed = {...core,ok:false,stage:'check',reason:'http',http_status:502,attempts:3,
+            message:'请求被更新源拒绝，请稍后再试。',url:'https://private.invalid/?cdk=secret'};
+          const resource = {ok:true,source:'Github',current:snapshot.resource_time,latest:'2026-09-08 10:45:30.001',
+            has_update:true,release_note:'private',url:'private'};
+          replies.push({core:failed,resource},snapshot);
+          await checkUpdateNow();
+          assert.match(row('candidate'), /检查失败.*Maa API.*更新源拒绝.*HTTP 502.*尝试 3 次/);
+          assert.doesNotMatch(row('candidate'), /候选|最新|未发现/);
+          assert.match(row('resource'), /新资源.*10:45:30.001.*GitHub/);
+          assert.match(updateStatusText(), /核心检查失败/);
+          assert.doesNotMatch(renderUpdateSection(), /secret|private/);
+          const denied = {...resource,ok:false,has_update:false,reason:'requires_cdk',source:'MirrorChyan'};
+          applyVersionInfo({...snapshot,update:{core,resource:denied}});
+          assert.match(row('candidate'), /候选 v6\.23\.5/);
+          assert.match(row('resource'), /检查失败.*Mirror酱.*CDK/);
+          assert.doesNotMatch(row('resource'), /最新|未发现/);
+          for (const bad of [{ok:'true'}, {current:''}, {latest:'2026-02-30 12:00:00'}, {latest:'private'},
+               {current:'2025-12-01 12:00:00'}, {ok:false,message:'资源已是最新',reason:'no_update'}]) {
+            applyVersionInfo({...snapshot,update:{resource:{...resource,...bad}}});
+            assert.doesNotMatch(row('resource'), /最新|未发现|新资源|private/);
+          }
+          applyVersionInfo({...snapshot,update:{resource:{...resource,ok:undefined,has_update:false,latest:resource.current}}});
+          assert.match(row('resource'), /未发现资源更新/);
+          assert.equal(calls.length,2);
+        """)
+
+    def test_failed_check_and_update_actions_never_echo_transport_errors(self):
+        self.run_js(r"""
+          applyVersionInfo(snapshot);
+          const bad = () => Promise.reject(Object.assign(new Error('secret-path'),{status:502}));
+          replies.push(bad()); await checkUpdateNow();
+          assert.match(updateStatusText(), /检查失败.*HTTP 502/);
+          assert.doesNotMatch(renderUpdateSection(), /secret|候选 v6\.23\.5|未发现更新/);
+          replies.push({accepted:true,state:'running'},{...snapshot,update:{core_action:{state:'completed',ok:false,
+            message:'核心更新失败（HTTPError）',stage:'download',http_status:403,reason:'http',attempts:2}}});
+          await updateCoreNow();
+          assert.match(row('action'), /失败.*网络.*下载.*HTTP 403.*尝试 2 次/);
+          assert.doesNotMatch(renderUpdateSection(), /HTTPError|secret/);
+          assert.equal(SETTINGS_STATE.updateStatusLevel,'err');
+          replies.push({state:'failed',message:'拒绝 https://private.invalid/?cdk=secret',reason:'permission'});
+          await updateResourceNow();
+          assert.match(row('resource-action'), /权限不足/);
+          assert.doesNotMatch(renderUpdateSection(), /private|secret/);
+          for (const operation of [updateResourceNow,updateCoreNow,saveUpdateConfig]) {
+            replies.push(bad()); await operation();
+            assert.equal(SETTINGS_STATE.updateStatusLevel,'err');
+            assert.doesNotMatch(updateStatusText(), /secret/);
+          }
+          assert.equal(calls.length,7);
+        """)
+
+    def test_superseded_background_polls_stop_and_do_not_replay(self):
+        self.run_js(r"""
+          const job = {job_id:'original',state:'running',ok:true};
+          let finish;
+          for (const kind of ['core','resource']) {
+            replies.push(new Promise(resolve => finish=resolve));
+            const poll = kind==='core' ? waitForCoreUpdate('v6.23.3') : followResourceUpdate(job);
+            await new Promise(resolve => setImmediate(resolve));
+            replies.push({...snapshot,core_version:'v6.25.0'}); await loadVersionInfo();
+            finish(kind==='core' ? snapshot : {resource_action:{...job,state:'completed',message:'old job'}});
+            if (kind==='core') await assert.rejects(poll,/已变化/); else await poll;
+            assert.equal(SETTINGS_STATE.coreVersion,'v6.25.0');
+            assert.doesNotMatch(updateStatusText(), /old job/);
+          }
+          assert.equal(calls.length,4); assert.ok(calls.every(([,method])=>method==='GET'));
+        """)
+
     def test_poll_skips_invalid_tags_and_never_calls_a_target_loaded(self):
         self.run_js("""
           replies.push({core_version:'error v7.0.0'}, {core_version:'—'},

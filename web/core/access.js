@@ -28,9 +28,10 @@ async function checkAccess() {
     return false;
   }
   if (!response.ok) throw new Error("无法检查访问权限，请刷新页面重试。");
-  const { enabled } = await response.json();
-  $("accessLogout").hidden = !enabled;
+  const { enabled, portal } = await response.json();
+  $("accessLogout").hidden = !enabled || portal === true;
   $("accessWarning").hidden = enabled;
+  if (enabled && portal === true && $("accessPortal")) $("accessPortal").hidden = false;
   return true;
 }
 

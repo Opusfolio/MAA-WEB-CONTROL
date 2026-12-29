@@ -1,11 +1,13 @@
-"""Explicit, read-only Web release discovery. No shared updater transport or credentials."""
+"""Read-only Web release discovery. No MaaCore transport, ambient proxies or credentials."""
 from __future__ import annotations
 
 from collections import Counter
 from datetime import datetime, timezone
 import http.client
 import json
+import os
 import re
+import socket
 from threading import Lock
 from time import monotonic
 import unicodedata
@@ -27,6 +29,10 @@ class ReleaseLimited(ReleaseError):
     pass
 
 
+class ReleaseProxyError(ReleaseError):
+    """Invalid administrator configuration. Never fall back to a direct connection."""
+
+
 class ReleaseBusy(ReleaseError):
     pass
 
@@ -42,15 +48,32 @@ def _invalid(value):
     raise ReleaseError
 
 
-def _remaining(deadline: float) -> float:
+def _remaining(deadline: float, cap: float = 5.0) -> float:
     left = deadline - monotonic()
     if left <= 0:
         raise TimeoutError
-    return min(5.0, left)
+    return min(cap, left)
 
 
-def _read_body(response: http.client.HTTPResponse, connection: http.client.HTTPSConnection,
-               remaining: int, deadline: float, media_types: tuple[str, ...], *, exact=False) -> bytearray:
+def _connection(host: str, deadline: float) -> http.client.HTTPSConnection:
+    # Only this process setting can opt in. Do not normalize arbitrary proxy URLs
+    # or inherit OS, core, request or credential settings.
+    endpoint = os.environ.get('MAA_WEB_UPDATE_PROXY')
+    if not endpoint:
+        return http.client.HTTPSConnection(host, timeout=_remaining(deadline))
+    match = re.fullmatch(r'http://127\.0\.0\.1:([1-9][0-9]{0,4})', endpoint)
+    if not match or int(match[1]) > 65535:
+        raise ReleaseProxyError
+    connection = http.client.HTTPSConnection('127.0.0.1', port=int(match[1]), timeout=_remaining(deadline))
+    # HTTPSConnection sends CONNECT first, then uses the tunnel target for TLS
+    # SNI and certificate verification. No target paths or credentials in CONNECT.
+    connection.set_tunnel(host, port=443)
+    return connection
+
+
+def _read_body(response: http.client.HTTPResponse, sock: socket.socket | None,
+               remaining: int, deadline: float, media_types: tuple[str, ...], *, exact=False,
+               read_timeout: float = 5.0) -> bytearray:
     if response.status in (403, 429):
         raise ReleaseLimited
     media_type = response.getheader('Content-Type', '').split(';')[0].strip().lower()
@@ -68,9 +91,10 @@ def _read_body(response: http.client.HTTPResponse, connection: http.client.HTTPS
         raise ReleaseError
     raw = bytearray()
     while True:
-        timeout = _remaining(deadline)
-        if connection.sock is not None:
-            connection.sock.settimeout(timeout)
+        timeout = _remaining(deadline, read_timeout)
+        # HTTPResponse can close the last socket reference on the final nonempty read.
+        if sock is not None and sock.fileno() != -1:
+            sock.settimeout(timeout)
         chunk = response.read1(min(65536, remaining + 1 - len(raw)))
         if not chunk:
             break
@@ -83,16 +107,15 @@ def _read_body(response: http.client.HTTPResponse, connection: http.client.HTTPS
 
 
 def _page(number: int, remaining: int, deadline: float) -> tuple[list, bool, int]:
-    # HTTPSConnection never follows redirects, consults proxy settings or
-    # merges a netrc, cookies or the inbound request's headers into this GET.
-    connection = http.client.HTTPSConnection('api.github.com', timeout=_remaining(deadline))
+    # Never follow redirects or merge a netrc, cookies or the inbound request's headers.
+    connection = _connection('api.github.com', deadline)
     try:
         connection.request('GET', f'/repos/{_REPO}/releases?per_page={_PAGE_SIZE}&page={number}', headers={
             'User-Agent': 'MAA-WEB-CONTROL', 'Accept': 'application/vnd.github+json',
             'Accept-Encoding': 'identity', 'X-GitHub-Api-Version': '2022-11-28',
         })
         with connection.getresponse() as response:
-            raw = _read_body(response, connection, remaining, deadline, ('application/json', 'application/vnd.github+json'))
+            raw = _read_body(response, connection.sock, remaining, deadline, ('application/json', 'application/vnd.github+json'))
             # Only recognize GitHub's relation markers. Never follow a Link URL.
             links = response.getheader('Link', '')
             relations = set()
@@ -252,8 +275,10 @@ class WebReleaseChecks:
                 advertised = more
             raise ReleaseError  # No partial page sets or stale "latest" fallback.
         except TimeoutError:
-            raise TimeoutError from None
+            error = TimeoutError
         except (OSError, ValueError, TypeError, OverflowError, RecursionError, http.client.HTTPException):
-            raise ReleaseError from None
+            error = ReleaseError
         finally:
             self._lock.release()
+        # A CONNECT failure can include the proxy's entire untrusted reason phrase.
+        raise error from None

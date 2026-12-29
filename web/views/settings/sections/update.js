@@ -1,10 +1,75 @@
 const CORE_UPDATE_POLL_INTERVAL_MS = 2000;
-const CORE_UPDATE_POLL_LIMIT = 300;
+const CORE_UPDATE_POLL_LIMIT = 690;
 const RESOURCE_UPDATE_POLL_INTERVAL_MS = 3000;
+const RESOURCE_UPDATE_POLL_LIMIT = 480;
 // Source-level reference for this Web branch, not a minimum or release feed.
 const CORE_REFERENCE = "6.23.5";
 let lastResourceJobId = "";
 let versionRequest = 0;
+
+const UPDATE_STAGES = {
+  check:"检查", download:"下载", verify:"校验", extract:"解压", backup:"备份", install:"安装",
+  rollback:"回滚", restart:"重启", handoff:"交接", health:"健康检查"
+};
+const UPDATE_REASONS = {
+  busy:"任务或维护占用中", stopping:"服务正在停止", policy:"受策略限制", unavailable:"不可用",
+  no_update:"未发现更新", no_package:"没有可用的安装包", requires_cdk:"需配置 Mirror酱 CDK",
+  timeout:"请求超时", network:"网络连接异常", http:"更新源请求失败", rate_limited:"请求受限，请稍后重试",
+  invalid_response:"响应无效", invalid_package:"安装包不符合要求", permission:"权限不足", storage:"存储异常",
+  approval:"缺少安装授权", conflict:"当前状态冲突", cancelled:"已取消", interrupted:"操作中断", unknown:"原因未知"
+};
+
+function updateCode(labels, key) {
+  return typeof key === "string" && Object.hasOwn(labels, key) ? labels[key] : "";
+}
+
+function updateDiagnostic(item, message = "") {
+  const {stage, reason, http_status, attempts} = item;
+  return [updateCode(UPDATE_STAGES, stage), message || (item.ok === false && reason === "no_update") ? "" : updateCode(UPDATE_REASONS, reason),
+    Number.isInteger(http_status) && http_status >= 100 && http_status <= 599 ? `HTTP ${http_status}` : "",
+    Number.isInteger(attempts) && attempts > 0 && attempts <= 99 ? `尝试 ${attempts} 次` : ""
+  ].filter(part => part && !message.includes(part)).join(" · ");
+}
+
+function updateSourceName(source) {
+  return updateCode({MaaApi:"Maa API", MirrorChyan:"Mirror酱", Github:"GitHub"}, source) || "来源未知";
+}
+
+// 新服务只返回安全文案。旧端可能带下载地址、凭据、本机路径或原始异常，不能把它们当操作提示。
+function updateMessage(value) {
+  if (typeof value !== "string" || value.length > 300 || /[\\/@=<>\p{C}]|(?:token|password|secret|authorization|bearer)\b/iu.test(value)) return "";
+  if (/HTTPError/i.test(value)) return "更新源请求失败，请检查网络、代理和更新源后重试";
+  return value.trim();
+}
+
+function updateFailureText(item, fallback) {
+  const message = updateMessage(item.message);
+  const hint = /已是最新|未发现更新|没有更新版本/.test(message) ? "" : message;
+  return [hint || fallback, updateDiagnostic(item, hint)].filter(Boolean).join(" · ");
+}
+
+function updateRequestError(error) {
+  if (error instanceof UpdateActionError) return error.message;
+  const status = error?.status;
+  if (status === 401 || status === 403) return "无权操作，请核对访问权限";
+  if (status === 409) return "维护状态已变化，请刷新确认";
+  return Number.isInteger(status) && status >= 400 && status <= 599
+    ? `请求失败（HTTP ${status}），请刷新确认` : "请求结果未确认，请检查连接并刷新";
+}
+
+class UpdateActionError extends Error {}
+
+function resourceStamp(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d{1,6})?$/.test(value)) return "";
+  const iso = value.slice(0, 19).replace(" ", "T");
+  const time = Date.parse(iso + "Z");
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 19) === iso ? value : "";
+}
+
+function updateCheckFailed(item) {
+  if (!item) return false;
+  return item.ok !== undefined ? item.ok !== true : Number.isInteger(item.http_status) && item.http_status >= 400;
+}
 
 // 只展示完整版本标签，不从错误文本、包名或资源名里截取数字。
 function reviewVersion(value) {
@@ -19,12 +84,26 @@ function coreCandidateText(core, loaded) {
   if (!core) return "尚无记录，可手动检查更新";
   const current = reviewVersion(core.current);
   const latest = reviewVersion(core.latest);
-  const source = core.source === "MaaApi" ? "Maa API" : core.source === "MirrorChyan" ? "Mirror酱" : "来源未知";
+  const source = updateSourceName(core.source);
+  if (updateCheckFailed(core)) return `检查失败（${source}）· ${updateFailureText(core, "无法判断，请稍后重试")}`;
   if (!current || !latest || typeof core.has_update !== "boolean") return `版本信息不足，无法判断（${source}）`;
   if (!loaded || current.replace(/^v/, "") !== loaded.replace(/^v/, "")) return `基于 ${current}，请重新检查（${source}）`;
   if (core.has_update && current.replace(/^v/, "") === latest.replace(/^v/, "")) return "检查结果冲突，请重新检查";
   const status = core.has_update ? "候选" : "未发现更新，源版本";
-  return `${status} ${latest}（${source}）`;
+  return `${status} ${latest}（${source}）${core.requires_cdk ? " · 需配置 CDK" : ""}`;
+}
+
+function resourceCandidateText(resource) {
+  if (!resource) return "尚无记录，可手动检查更新";
+  const source = updateSourceName(resource.source);
+  if (updateCheckFailed(resource)) return `检查失败（${source}）· ${updateFailureText(resource, "无法判断，请稍后重试")}`;
+  const current = resourceStamp(resource.current), latest = resourceStamp(resource.latest);
+  const loaded = resourceStamp(SETTINGS_STATE.resourceTime);
+  if (!current || !latest || typeof resource.has_update !== "boolean") return `版本信息不足，无法判断（${source}）`;
+  if (loaded && loaded !== current) return `基于 ${current}，请重新检查（${source}）`;
+  // 本地版本是主机时间，上游版本是 UTC，不能按字符串比较先后。
+  const result = resource.has_update ? "新资源" : "未发现资源更新，源版本";
+  return `${result} ${latest} UTC（${source}）${resource.requires_cdk ? " · 需配置 CDK" : ""}`;
 }
 
 function coreActionText(action) {
@@ -32,14 +111,15 @@ function coreActionText(action) {
   const name = action.rollback === true ? "回滚" : "更新";
   const target = reviewVersion(action.version);
   const prefix = target ? `${name}目标 ${target}` : name;
-  if (action.state === "failed" || action.ok === false) return `${prefix} · 失败，请核对本机状态`;
+  if (action.state === "failed" || action.ok === false) return `${prefix}失败 · ${updateFailureText(action, "请核对本机状态")}`;
   if (action.updater_started === true) return `${prefix} · 核心更新器已启动，请停服，确认安装完成后再启动 Web`;
   if (action.restart_required === true || action.state === "restarting") {
     const scheduled = action.restart_scheduled === true || action.state === "restarting";
     return `${prefix} · ${scheduled ? "等待服务重启" : "需手动重启服务"}，重启后核对加载版本`;
   }
   if (action.state === "running") return `${prefix} · 进行中`;
-  if (action.package) return `${prefix} · 已下载，未确认安装版本`;
+  if (action.reason === "no_update") return "未发现更新，未安装新版本";
+  if (action.downloaded === true || action.package) return `${prefix} · 已下载，未确认安装版本`;
   return `${prefix} · 未确认安装版本`;
 }
 
@@ -47,6 +127,8 @@ function renderVersionReview() {
   const update = SETTINGS_STATE.updateState;
   const loaded = reviewVersion(SETTINGS_STATE.coreVersion);
   const action = coreActionText(update?.core_action);
+  const resource = update?.resource_action;
+  const resourceFailed = resource?.state === "failed" || resource?.ok === false;
   const pointer = update?.rollback?.rollback_available;
   const report = loaded ? `${loaded} · 核心上次报告${pointer == null ? "（可能为缓存）" : ""}` : "未知，未获取可靠版本";
   const match = !loaded ? "无法比较" : loaded.replace(/^v/, "") === CORE_REFERENCE
@@ -60,12 +142,14 @@ function renderVersionReview() {
     <dl>
       <dt>核心报告</dt><dd data-version-review="loaded">${escapeHtml(report)}</dd>
       <dt>开发基线</dt><dd data-version-review="reference">MaaCore v${CORE_REFERENCE} · ${match}</dd>
-      <dt>上次检查</dt><dd data-version-review="candidate">${escapeHtml(coreCandidateText(update?.core, loaded) + checked)}</dd>
-      ${action ? `<dt>核心操作</dt><dd data-version-review="action">${escapeHtml(action)}</dd>` : ""}
+      <dt>核心检查</dt><dd${updateCheckFailed(update?.core) ? ' class="err"' : ""} data-version-review="candidate">${escapeHtml(coreCandidateText(update?.core, loaded) + (update?.core ? checked : ""))}</dd>
+      <dt>资源检查</dt><dd${updateCheckFailed(update?.resource) ? ' class="err"' : ""} data-version-review="resource">${escapeHtml(resourceCandidateText(update?.resource) + (update?.resource ? checked : ""))}</dd>
+      ${action ? `<dt>核心操作</dt><dd${update?.core_action?.state === "failed" ? ' class="err"' : ""} data-version-review="action">${escapeHtml(action)}</dd>` : ""}
+      ${resourceFailed ? `<dt>资源操作</dt><dd class="err" data-version-review="resource-action">失败 · ${escapeHtml(updateFailureText(resource, "请核对本机状态"))}</dd>` : ""}
       <dt>本地回滚</dt><dd data-version-review="rollback">${rollback}</dd>
     </dl>
     <p>未独立核验磁盘版本。候选不代表已安装或已验证兼容，切换渠道或来源后请重新检查。</p>
-    <p>资源可单独更新。回滚会一并恢复上一版核心和资源，需重启服务。</p>
+    <p>资源可单独更新。核心安装可能重启服务并带回包内的旧资源，建议先更新核心，重启后再检查资源。回滚会一并恢复核心和资源。请先备份并避开定时任务。</p>
   </section>`;
 }
 
@@ -106,19 +190,19 @@ function renderUpdateSection() {
           { label: "GitHub", value: "Github" },
           { label: "Mirror酱", value: "MirrorChyan" }
         ], SETTINGS_STATE.updateSource, "updateSource", "settingsControlL"))}
-        ${isMirror ? fieldRow("Mirror酱 CDK", textBox(SETTINGS_STATE.mirrorChyanCdk, "settingsControlL", "mirrorChyanCdk", ' type="password" autocomplete="off"'), "CDK 只保存在服务端 data/update.json，不写入浏览器本地存储。") : ""}
+        ${isMirror ? fieldRow("Mirror酱 CDK", textBox(SETTINGS_STATE.mirrorChyanCdk, "settingsControlL", "mirrorChyanCdk", ' type="password" autocomplete="off"'), "CDK 保存在服务端，不写入浏览器本地存储。") : ""}
         ${fieldRow("Proxy 类型", selectBox([
-          { label: "不使用", value: "" },
+          { label: SETTINGS_STATE.updateState?.host_proxy ? "使用主机代理" : "不使用", value: "" },
           { label: "HTTP Proxy", value: "http" },
           { label: "SOCKS5 Proxy", value: "socks5" }
         ], SETTINGS_STATE.proxyType, "proxyType"))}
-        ${SETTINGS_STATE.proxyType ? fieldRow("Proxy 地址", textBox(SETTINGS_STATE.proxyAddress, "settingsControlL", "proxyAddress")) : ""}
+        ${SETTINGS_STATE.proxyType ? fieldRow("Proxy 地址", textBox(SETTINGS_STATE.proxyAddress, "settingsControlL", "proxyAddress", ' autocomplete="off" spellcheck="false"'), "代理地址只保存在服务端，不用于 Web 版本检查。") : ""}
       </div>
       <div class="settingsColumn settingsVersionColumn">
         ${badgeRow("Web 版本", SETTINGS_STATE.webVersion)}
         ${badgeRow("核心版本", SETTINGS_STATE.coreVersion || SETTINGS_STATE.maaVersion)}
         ${badgeRow("资源版本", SETTINGS_STATE.resourceVersion)}
-        ${SETTINGS_STATE.resourceTime ? `<p class="settingsLineText">资源时间：${escapeHtml(SETTINGS_STATE.resourceTime)}</p>` : ""}
+        ${SETTINGS_STATE.resourceTime ? `<p class="settingsLineText">资源时间（主机）：${escapeHtml(SETTINGS_STATE.resourceTime)}</p>` : ""}
         ${renderVersionReview()}
         <p class="settingsLineText updateStatusLine ${SETTINGS_STATE.updateStatusLevel || ""}" role="status">${escapeHtml(status)}</p>
         <div class="settingsInlinePair">
@@ -129,17 +213,21 @@ function renderUpdateSection() {
         <button class="settingsButtonSmall" type="button" data-settings-action="coreRollback"${busy || !SETTINGS_STATE.rollbackAvailable ? " disabled" : ""}>回滚上一版核心</button>
       </div>
     </div>
+    ${typeof renderUpdateHistory === "function" ? `<section class="webReleaseReview updateHistory" aria-label="更新历史" data-update-history-panel>${renderUpdateHistory()}</section>` : ""}
   `);
 }
 
-async function loadVersionInfo() {
+async function loadVersionInfo(manual = null) {
   if (typeof api !== "function") return;
   const request = ++versionRequest;
   const client = updateClientType();
   try {
-    const data = await api(`/api/version?client_type=${encodeURIComponent(client)}`);
-    if (request !== versionRequest || client !== updateClientType() || !data) return;
+    const data = await api(`/api/version?client_type=${encodeURIComponent(client)}`, {cache:"no-store", redirect:"error"});
+    if (request !== versionRequest || client !== updateClientType()) return;
+    if (!data || typeof data !== "object") throw new Error();
     applyVersionInfo(data);
+    // 本地版本读取不是新检查，不可把手动检查的局部失败替换成旧快照。
+    if (manual && !(Date.parse(data.update?.checked_at) > Date.parse(manual.checked_at))) applyUpdateResult("check", manual);
     const resource = data.update?.resource_action;
     if (!SETTINGS_STATE.updateBusy && resource?.job_id && resource.job_id !== lastResourceJobId) {
       void followResourceUpdate(resource);
@@ -149,6 +237,7 @@ async function loadVersionInfo() {
     if (request !== versionRequest || client !== updateClientType()) return;
     // Do not keep a previous client's candidate or rollback pointer on screen.
     applyVersionInfo({});
+    if (manual) applyUpdateResult("check", manual);
     renderSettingsView();
   }
 }
@@ -166,16 +255,15 @@ async function saveUpdateConfig() {
   if (typeof api !== "function") return;
   try {
     const result = await api("/api/update/config", {
-      method: "PUT",
+      method: "PUT", redirect:"error",
       body: JSON.stringify(updateConfigPayload())
     });
     applyUpdateConfig(result);
     SETTINGS_STATE.updateStatus = "更新设置已保存";
     SETTINGS_STATE.updateStatusLevel = "ok";
   } catch (e) {
-    SETTINGS_STATE.updateStatus = `更新设置保存失败：${e.message || "请求错误"}`;
+    SETTINGS_STATE.updateStatus = `更新设置保存失败：${updateRequestError(e)}`;
     SETTINGS_STATE.updateStatusLevel = "err";
-    showError(e);
   }
   // 只刷状态行：整页重渲染会销毁正在输入的 CDK / Proxy 输入框。
   refreshUpdateStatusLine();
@@ -203,14 +291,23 @@ async function checkUpdateNow() {
   renderSettingsView();
   try {
     const result = await api("/api/update/check", {
-      method: "POST",
+      method: "POST", redirect:"error", cache:"no-store",
       body: JSON.stringify({ client_type: client })
     });
-    if (request === versionRequest && client === updateClientType()) applyUpdateResult("check", result);
-    else SETTINGS_STATE.updateStatus = "";
-    await loadVersionInfo();
+    if (request !== versionRequest || client !== updateClientType()) {
+      SETTINGS_STATE.updateStatus = "";
+      return;
+    }
+    if (!result?.checking && !result?.core && !result?.resource) throw new UpdateActionError("未取得有效检查结果");
+    applyUpdateResult("check", result);
+    await loadVersionInfo(result);
   } catch (e) {
-    SETTINGS_STATE.updateStatus = `检查失败：${e.message || "请求错误"}`;
+    if (request !== versionRequest || client !== updateClientType()) {
+      SETTINGS_STATE.updateStatus = "";
+      return;
+    }
+    applyUpdateResult("check", {});
+    SETTINGS_STATE.updateStatus = `检查失败：${updateRequestError(e)}`;
     SETTINGS_STATE.updateStatusLevel = "err";
   } finally {
     SETTINGS_STATE.updateBusy = "";
@@ -221,7 +318,8 @@ async function checkUpdateNow() {
 async function updateCoreNow(rollback = false) {
   if (typeof api !== "function" || SETTINGS_STATE.updateBusy) return;
   if (rollback && (!SETTINGS_STATE.rollbackAvailable || !window.confirm("将用上次本地备份替换当前核心和资源，需重启服务后生效。确认回滚？"))) return;
-  ++versionRequest;
+  const request = ++versionRequest;
+  const client = updateClientType();
   const previousVersion = SETTINGS_STATE.coreVersion;
   SETTINGS_STATE.updateBusy = "core";
   SETTINGS_STATE.updateStatus = rollback ? "正在核验并回滚上一版核心……" : "正在启动核心更新……";
@@ -229,14 +327,17 @@ async function updateCoreNow(rollback = false) {
   renderSettingsView();
   try {
     const result = await api(rollback ? "/api/update/core/rollback" : "/api/update/core", {
-      method: "POST",
-      body: JSON.stringify(rollback ? { confirm: true } : { client_type: updateClientType() })
+      method: "POST", redirect:"error",
+      body: JSON.stringify(rollback ? { confirm: true } : { client_type: client })
     });
-    if (result?.accepted === false) throw new Error(result.message || "无法启动核心更新");
+    if (request !== versionRequest || client !== updateClientType()) throw new UpdateActionError("状态已变化，请刷新确认操作结果");
+    if (!result || result.accepted === false || result.ok === false || result.state === "failed") {
+      throw new UpdateActionError(updateFailureText(result || {}, "无法启动核心更新"));
+    }
     applyUpdateResult("core", result);
     await waitForCoreUpdate(previousVersion);
   } catch (e) {
-    SETTINGS_STATE.updateStatus = `更新失败：${e.message || "请求错误"}`;
+    SETTINGS_STATE.updateStatus = `${rollback ? "回滚" : "核心更新"}失败：${updateRequestError(e)}`;
     SETTINGS_STATE.updateStatusLevel = "err";
   }
   SETTINGS_STATE.updateBusy = "";
@@ -249,7 +350,11 @@ async function updateResourceNow() {
 
 async function followResourceUpdate(action) {
   if (typeof api !== "function" || SETTINGS_STATE.updateBusy) return;
-  ++versionRequest;
+  const request = ++versionRequest;
+  const client = updateClientType();
+  const verify = () => {
+    if (request !== versionRequest || client !== updateClientType()) throw new UpdateActionError("资源状态已变化，请刷新确认结果");
+  };
   const versionAlreadyLoaded = action?.state === "completed";
   SETTINGS_STATE.updateBusy = "resource";
   SETTINGS_STATE.updateStatus = "资源正在后台更新……";
@@ -258,30 +363,33 @@ async function followResourceUpdate(action) {
   try {
     if (!action) {
       action = await api("/api/update/resource", {
-        method: "POST",
-        body: JSON.stringify({ client_type: updateClientType() })
+        method: "POST", redirect:"error",
+        body: JSON.stringify({ client_type: client })
       });
     }
-    const jobId = action.job_id;
-    while (action.state === "running") {
+    verify();
+    const jobId = action?.job_id;
+    for (let poll = 0; action?.state === "running"; poll++) {
+      if (!jobId || poll >= RESOURCE_UPDATE_POLL_LIMIT) throw new UpdateActionError("无法确认资源更新进度，请稍后刷新");
       await new Promise((resolve) => setTimeout(resolve, RESOURCE_UPDATE_POLL_INTERVAL_MS));
-      const result = await api("/api/update/state");
+      verify();
+      const result = await api("/api/update/state", {cache:"no-store", redirect:"error"});
+      verify();
       action = result?.resource_action;
-      if (!jobId || action?.job_id !== jobId) {
-        throw new Error("资源更新任务已变化，请刷新确认结果");
-      }
+      if (action?.job_id !== jobId) throw new UpdateActionError("资源更新任务已变化，请刷新确认结果");
     }
     if (jobId) lastResourceJobId = jobId;
-    if (action.state !== "completed" || !action.ok) {
-      throw new Error(action.message || "资源更新未完成");
+    if (action?.state !== "completed" || action.ok !== true) {
+      if (action) SETTINGS_STATE.updateState = {...SETTINGS_STATE.updateState, resource_action:action};
+      throw new UpdateActionError(updateFailureText(action || {}, "资源更新未完成"));
     }
-    SETTINGS_STATE.updateStatus = action.message || "资源已更新";
-    SETTINGS_STATE.updateStatusLevel = "ok";
+    SETTINGS_STATE.updateStatus = updateMessage(action.message) || "资源已更新";
+    SETTINGS_STATE.updateStatusLevel = SETTINGS_STATE.updateStatus.includes("同步失败") ? "err" : "ok";
     if (!versionAlreadyLoaded) await loadVersionInfo();
     if (typeof loadOptions === "function") await loadOptions();
     if (typeof renderAll === "function") renderAll();
   } catch (e) {
-    SETTINGS_STATE.updateStatus = e.message || "无法获取资源更新结果，请刷新确认";
+    SETTINGS_STATE.updateStatus = updateRequestError(e);
     SETTINGS_STATE.updateStatusLevel = "err";
   } finally {
     SETTINGS_STATE.updateBusy = "";
@@ -290,27 +398,33 @@ async function followResourceUpdate(action) {
 }
 
 async function waitForCoreUpdate(previousVersion) {
+  const request = ++versionRequest;
+  const client = updateClientType();
+  const verify = () => {
+    if (request !== versionRequest || client !== updateClientType()) throw new UpdateActionError("核心状态已变化，请刷新确认结果");
+  };
   for (let attempt = 0; attempt < CORE_UPDATE_POLL_LIMIT; attempt += 1) {
     await new Promise((resolve) => setTimeout(resolve, CORE_UPDATE_POLL_INTERVAL_MS));
     let data;
-    const request = ++versionRequest;
-    const client = updateClientType();
+    verify();
     try {
-      data = await api(`/api/version?client_type=${encodeURIComponent(client)}`);
+      data = await api(`/api/version?client_type=${encodeURIComponent(client)}`, {cache:"no-store", redirect:"error"});
     } catch (e) {
-      if (request !== versionRequest || client !== updateClientType()) continue;
+      verify();
+      if (e?.status === 401 || e?.status === 403) throw e;
       SETTINGS_STATE.updateStatus = "暂时无法读取版本，等待服务响应……";
       refreshUpdateStatusLine();
       continue;
     }
-    if (request !== versionRequest || client !== updateClientType() || !data) continue;
+    verify();
+    if (!data) continue;
     applyVersionInfo(data);
     const action = data.update?.core_action;
-    if (action?.state === "failed") {
-      throw new Error(action.message || "核心更新失败");
+    if (action?.state === "failed" || action?.ok === false) {
+      throw new UpdateActionError(updateFailureText(action, "核心更新失败"));
     }
     if (action?.state === "completed") {
-      SETTINGS_STATE.updateStatus = action.restart_required ? coreActionText(action) : action.message || "核心更新完成";
+      SETTINGS_STATE.updateStatus = action.restart_required ? coreActionText(action) : updateMessage(action.message) || coreActionText(action);
       SETTINGS_STATE.updateStatusLevel = "ok";
       return;
     }
@@ -328,7 +442,7 @@ async function waitForCoreUpdate(previousVersion) {
       : "核心正在后台更新……";
     refreshUpdateStatusLine();
   }
-  throw new Error("等待核心更新结果超时");
+  throw new UpdateActionError("等待核心更新结果超时，请刷新确认");
 }
 
 function applyVersionInfo(data) {
@@ -389,16 +503,13 @@ function applyUpdateResult(kind, result) {
     return;
   }
   if (result && typeof result === "object") {
-    SETTINGS_STATE.updateStatus = result.message || "更新请求已完成";
+    SETTINGS_STATE.updateStatus = updateMessage(result.message) || "已提交更新请求";
   }
 }
 
 function updateCheckSummary(result) {
-  const resource = result?.resource;
-  if (!resource) return "";
-  if (resource.has_update === true) return `上次检查发现新资源：${resource.release_note || resource.latest || "版本未知"}`;
-  return resource.has_update === false && resource.current && /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+$/.test(resource.latest)
-    ? "上次检查未发现资源更新" : "资源版本信息不足";
+  const failed = [updateCheckFailed(result?.core) && "核心", updateCheckFailed(result?.resource) && "资源"].filter(Boolean);
+  return failed.length ? `${failed.join("、")}检查失败，请核对上方原因后重试。` : "";
 }
 
 function updateStatusText() {

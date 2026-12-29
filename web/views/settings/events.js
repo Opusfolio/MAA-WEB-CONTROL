@@ -3,6 +3,8 @@ function onSettingsClick(event) {
   if (webCheck) return checkWebReleases(webCheck);
   const webAction = event.target.closest("[data-web-action]");
   if (webAction) return runWebUpdateAction(webAction);
+  const historyAction = event.target.closest("[data-update-history]");
+  if (historyAction) return runUpdateHistoryAction(historyAction);
   if (event.target.closest("[data-settings-search]")) return openSettingsSearch();
   if (event.target.closest("[data-timer-forecast]")) return openTimerForecast();
   const snapshot = event.target.closest("[data-timer-snapshot]");

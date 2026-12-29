@@ -7,7 +7,10 @@ from pathlib import Path
 import sys
 import threading
 
+from . import web_postflight, web_switch
+from .version import WEB_VERSION
 from .web_managed import HANDOFF, Managed, save
+from .web_snapshot import read_source, require
 
 
 class StartupGate:
@@ -37,6 +40,18 @@ class StartupGate:
         await send({'type': 'http.response.body', 'body': b''})
 
 
+def _initialize(main, managed: Managed, phase: str, expected: dict[str, str] | None) -> None:
+    require((phase == 'updated') == (expected is not None), '托管启动阶段与切换记录不符。')
+    main.web_update.outcome(phase)
+    if expected is not None:
+        web_postflight.check_bindings(main, managed, WEB_VERSION)
+        # Do not let default seeding mask a profile lost during HTTP probing.
+        read_source(managed.root, program=False, expected=expected)
+    main.start_services()
+    if expected is not None:
+        web_postflight.check_initialized(main, managed, WEB_VERSION, expected)
+
+
 async def _serve() -> int:
     import uvicorn
     root = Path(__file__).resolve().parents[1]
@@ -44,10 +59,21 @@ async def _serve() -> int:
     proof = os.environ.pop('MAA_WORKER_PROOF')
     port = int(os.environ.pop('MAA_WORKER_PORT'))
     managed.verify()
+    try:
+        # An older supervisor still gets these checks: a candidate that fails
+        # never sends readiness. Keep the original pipe codes and ready schema.
+        expected = (web_switch.candidate_data(root, managed.workspace, WEB_VERSION)
+                    if web_switch.pending(managed.workspace) else None)
+    except Exception:
+        return 1  # Do not print validation inputs from private configuration.
     from . import main
     gate = StartupGate(main.app, managed.boot, proof)
-    server = uvicorn.Server(uvicorn.Config(gate, host='127.0.0.1', port=port, workers=1, lifespan='on',
-                                           access_log=False, server_header=False, timeout_keep_alive=2))
+    if os.environ.get('MAA_WEB_PORTAL_PORT'):
+        from .web_portal import portal_server
+        server = portal_server(gate, port)
+    else:
+        server = uvicorn.Server(uvicorn.Config(gate, host='127.0.0.1', port=port, workers=1, lifespan='on',
+                                               access_log=False, server_header=False, timeout_keep_alive=2))
     loop = asyncio.get_running_loop()
     committed = threading.Event()
 
@@ -57,15 +83,16 @@ async def _serve() -> int:
 
     def arm(phase):
         try:
-            main.web_update.outcome(phase)
             # Register the real jobs, including the scheduler, synchronously on
             # this turn. Do not yield to *any* task before the parent's commit.
-            main.start_services()
+            _initialize(main, managed, phase, expected)
             save(managed.workspace / 'ready.json', {'boot': managed.boot, 'proof': proof})
             # Rechecking the checkpoint may take longer than a fixed timeout.
             # The control thread exits the worker on parent death or pipe failure.
             committed.wait()
             gate.live = True
+            if hasattr(server, 'close_probe'):
+                server.close_probe()
         except BaseException:
             os._exit(1)
 

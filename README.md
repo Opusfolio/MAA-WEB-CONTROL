@@ -2,7 +2,7 @@
 
 在浏览器中配置和运行 [MaaAssistantArknights](https://github.com/MaaAssistantArknights/MaaAssistantArknights)（MAA）任务。你可以在电脑上编排每日队列，在手机上查看执行状态，也可以让 Linux 主机按计划启动 redroid、等待 ADB 就绪并运行指定配置。
 
-[快速开始](#快速开始) · [0.4.0 发行说明](docs/release-040.md) · [使用指南](docs/user-guide.md) · [部署手册](docs/deployment-redroid-ubuntu.md) · [Web 自更新](docs/web-update.md) · [开发与测试](#开发与测试)
+[快速开始](#快速开始) · [0.4.2 发行说明](docs/release-042.md) · [使用指南](docs/user-guide.md) · [部署手册](docs/deployment-redroid-ubuntu.md) · [Web 自更新](docs/web-update.md) · [开发与测试](#开发与测试)
 
 本仓库是 [KlN-4096/MAA-WEB-CONTROL](https://github.com/KlN-4096/MAA-WEB-CONTROL) 的独立维护分支，非 MAA 官方项目。可从 [GitHub Releases](https://github.com/Opusfolio/MAA-WEB-CONTROL/releases/latest) 下载稳定版。Web 与 MaaCore 分别编号；当前面向 **MaaCore v6.23.5** 开发，不代表已通过该版本的实机验收。
 
@@ -21,6 +21,7 @@
 | 每日核对 | [每日总览](docs/user-guide.md#每日总览)对照定时派发和运行结果，区分错过、未见触发与时间待核；可选[日报、异常与进展提醒](docs/user-guide.md#订阅日报与异常提醒)，默认关闭 |
 | 基建排班 | [对照房间耗时](docs/user-guide.md#基建耗时与换班信号)，[编辑排班副本](docs/user-guide.md#可视化编辑排班)，核对覆盖时段和跨房人员冲突，确认后才应用 |
 | 资源规划 | [试算自然恢复和分时整轮预算](docs/user-guide.md#理智规划与分时预算)，按用途分配同一份[材料库存](docs/user-guide.md#材料规划与库存缺口)，参考合格结算样本估算关卡理智与耗时；不会自动开战 |
+| 更新与维护 | 分别查看 Web、核心和资源的检查结果，预览并导出脱敏更新历史；[托管安装](docs/web-update.md)前核对权限、任务冲突和 10 分钟派发窗口 |
 | 小工具 | 查看公招组合、仓库差异和培养记录，遇到执行结果不明时暂停并人工复核 |
 | 界面与部署 | 在桌面分栏和手机单列布局间自适应，支持深色、浅色、跟随系统主题及反向代理子路径 |
 
@@ -56,12 +57,12 @@
 
 ### 1. 获取源码
 
-**安装稳定版**：下载发行页的 `MAA-WEB-CONTROL-0.4.0.zip`，按[发行说明](docs/release-040.md)核对摘要，解压到新目录，进入包含启动脚本的目录。程序不包含 MaaCore、游戏资源或用户配置。从 0.3 或 Beta 1 首次迁移需停服和完整备份，不能直接覆盖旧目录。
+**安装稳定版**：从发行页下载标准附件 `MAA-WEB-CONTROL-0.4.2.zip`，按[发行说明](docs/release-042.md)核对摘要，解压到新目录，进入包含启动脚本的目录。程序不包含 MaaCore、游戏资源或用户配置。从 0.3 或 Beta 1 首次迁移需停服和完整备份，不能直接覆盖旧目录。
 
 **从 Git 获取同一版源码**：指定发行标签并保留完整历史。Git 工作树不能在线替换程序。
 
 ```bash
-git clone --branch v0.4.0 https://github.com/Opusfolio/MAA-WEB-CONTROL.git
+git clone --branch v0.4.2 https://github.com/Opusfolio/MAA-WEB-CONTROL.git
 cd MAA-WEB-CONTROL
 ```
 
@@ -107,9 +108,11 @@ $env:MAA_WEB_PORT = '8000'
 | `MAA_WEB_VENV` | `.venv` | 启动脚本使用的虚拟环境目录 |
 | `MAA_WEB_ACCESS_TOKEN` | 未设置，不要求登录 | 通过密钥管理或受限环境文件注入随机长令牌，勿写入 URL、日志或仓库 |
 | `MAA_WEB_ADB_PATH` | 未指定 | 使用非系统路径的 ADB 时指定可执行文件路径 |
-| `MAA_UPDATE_PROXY` | 未设置 | 更新设置未填写代理时使用，不写回配置 |
+| `MAA_UPDATE_PROXY` | 未设置 | 核心与资源更新设置未填写代理时使用，不写回配置 |
+| `MAA_WEB_UPDATE_PROXY` | 未设置，Web 更新直连 | 仅供管理员指定 Web 查版与下载的本机 HTTP CONNECT 代理，格式限 `http://127.0.0.1:<端口>` |
 
 - **网络访问**：令牌授予整个控制台的操作权限，不提供多用户隔离。远程访问建议使用 SSH 隧道或受控的 HTTPS 反向代理，正确转发 Host、协议及 WebSocket。使用子路径时以 `/maa/` 这类带尾斜杠的地址访问。
+- **管理员门户**：独立托管可选[专用 mTLS 门户](docs/web-update.md#管理员门户模式)。通过网关的请求有完整控制台权限，包括批准安装；只应向授权管理员开放。普通反向代理不会获得此权限。
 - **进程与权限**：同一套数据和核心只运行一个服务进程、一个 worker。服务和 Web 维护工具对同一数据目录使用排他锁，不能替代停服或旧版本检查。Docker 权限很高，请勿为方便而开启任意 Shell 命令。
 - **升级与迁移**：迁移配置用[离线数据备份](docs/user-guide.md#备份恢复与核心回滚)；更换 Web 发行版前先停服，另建[程序和数据检查点](docs/user-guide.md#web-更新前检查点与回退)，再做[候选预检与回退演练](docs/user-guide.md#web-候选预检与回退演练)。备份和检查点都可能含明文凭据，都不替你备份核心、作业和本地资源补丁。
 

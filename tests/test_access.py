@@ -74,6 +74,50 @@ class AccessTest(unittest.IsolatedAsyncioTestCase):
         await self.request("", kind="lifespan")
         self.assertIn("lifespan", self.calls)
 
+    async def test_portal_certificate_mapping_is_not_a_header_or_a_login_cookie(self):
+        from app.web_portal import AdminPortal, ProbeOnly
+        from app.web_worker import StartupGate
+        spoof = [(b'maa.portal_mtls', b'true'), (b'x-forwarded-proto', b'https'), (b'x-ssl-client-verify', b'SUCCESS')]
+        self.assertEqual((await self.http('/api/access', headers=spoof))[0], 401)
+        gate = StartupGate(self.app, 'boot', 'proof')
+        self.app = AdminPortal(gate, _ORIGIN[1])
+        self.assertEqual((await self.http('/api/access'))[0], 403)
+        gate.live = True
+        status, headers, body = await self.http('/api/access')
+        self.assertEqual((status, json.loads(body)), (200, {'enabled': True, 'portal': True}))
+        self.assertNotIn(b'set-cookie', headers)
+        self.assertEqual((await self.http('/api/access', method='POST', headers=[_ORIGIN]))[0], 403)
+        for invalid in ([], [_ORIGIN, _ORIGIN], [(b'origin', b'https://other.test')],
+                        [_ORIGIN, (b'sec-fetch-site', b'cross-site')], spoof):
+            self.assertEqual((await self.http('/api/update/web/install', method='POST', headers=invalid))[0], 403)
+        self.assertEqual((await self.http('/api/status', scheme='http', headers=spoof))[0], 403)
+        self.assertEqual((await self.http('/api/update/web/install', method='POST', headers=[_ORIGIN]))[0], 200)
+        self.assertEqual((await self.request('/api/events', kind='websocket'))[0]['type'], 'websocket.close')
+        self.assertEqual((await self.request('/api/events', kind='websocket', headers=[_ORIGIN]))[0]['type'], 'websocket.accept')
+        self.app = ProbeOnly(gate)
+        with patch.dict(os.environ, MAA_WEB_ACCESS_TOKEN=_TOKEN):
+            for active in (True, False):
+                gate.live = active
+                for path in ('/api/status', '/api/update/web/state', '/'):
+                    self.assertEqual((await self.http(path, headers=[_BEARER]))[0], 403)
+                good = [(b'x-web-probe', b'boot')]
+                self.assertEqual((await self.http('/api/update/web/state', method='POST', headers=good))[0], 403)
+                s, headers, _ = await self.http('/api/update/web/state', headers=good)
+                self.assertEqual(s, 403 if active else 200)
+                if not active:
+                    self.assertEqual(headers[b'x-web-portal'], b'mtls')
+
+    async def test_portal_startup_rejects_port_collision_and_missing_credentials(self):
+        from app.web_portal import portal_settings
+        with patch.dict(os.environ, MAA_WEB_PORTAL_PORT='12000', MAA_WEB_PORTAL_ORIGIN='https://console.test',
+                        CREDENTIALS_DIRECTORY='.'):
+            for probe in (12000, 12001):
+                with self.assertRaises(ValueError):
+                    portal_settings(probe)
+            os.environ['MAA_WEB_PORTAL_ORIGIN'] = 'http://console.test'
+            with self.assertRaises(ValueError):
+                portal_settings(12001)
+
     async def test_protects_api_prefix_all_methods_and_rejects_query_tokens(self):
         for path, method in (("/api", "GET"), ("/api/", "HEAD"), ("/api/access", "GET"), ("/api/access", "POST"),
                              ("/api/run", "POST"), ("/api/logs/archive", "GET"), ("/api/scheduler", "PUT"),

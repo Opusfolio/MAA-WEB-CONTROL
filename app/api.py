@@ -86,7 +86,7 @@ from .storage import CopyTargetChanged, ProfileConflict, ProfileStore, _replace_
 from .task_copy import CopyError
 from .tools_state import read_completed_roster, read_tools_state, write_tools_state
 from .update_service import UpdateService
-from .web_releases import ReleaseBusy, ReleaseError, ReleaseLimited, WebReleaseChecks
+from .web_releases import ReleaseBusy, ReleaseError, ReleaseLimited, ReleaseProxyError, WebReleaseChecks
 from .web_self_update import WebConflict, WebSelfUpdate
 from .maa_versions import get_maa_version_info
 
@@ -1187,7 +1187,17 @@ def create_api_router(
     async def put_update_config(config: UpdateConfig):
         if update_service is None:
             raise HTTPException(status_code=501, detail="Update service not initialized")
-        return update_service.update_config(config)
+        try:
+            return update_service.update_config(config)
+        except ValueError:
+            raise HTTPException(409, '更新设置暂时无法保存，请等待当前检查或维护结束。') from None
+
+    @router.get('/update/history')
+    async def get_update_history(response: Response):
+        response.headers['Cache-Control'] = 'no-store'
+        if update_service is None:
+            return {'available': False, 'entries': []}
+        return await asyncio.to_thread(update_service.history.snapshot)
 
     @router.get("/update/state")
     async def get_update_state():
@@ -1262,6 +1272,8 @@ def create_api_router(
             raise HTTPException(429, '正在查询或距上次检查不足 15 秒。') from None
         except ReleaseLimited:
             raise HTTPException(503, 'GitHub 拒绝请求或已限流，请稍后再试。') from None
+        except ReleaseProxyError:
+            raise HTTPException(502, 'Web 更新专用代理无效，请管理员核对本机出口配置。') from None
         except TimeoutError:
             raise HTTPException(504, '检查 Web 版本超时，未判断更新。') from None
         except ReleaseError:

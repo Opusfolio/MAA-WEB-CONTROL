@@ -3,12 +3,16 @@ from __future__ import annotations
 
 import http.client
 import re
+import ssl
 
 from . import web_package, web_releases
 from .version import release_key
 from .web_releases import ReleaseError, ReleaseLimited, _asset_path, _read_body, _remaining, _valid_asset
 
 
+DOWNLOAD_TIMEOUT = 1200  # One monotonic budget for both attempts, redirects and verification.
+_READ_TIMEOUT = 30.0
+_RETRY_HTTP = (408, 500, 502, 503, 504)
 _CDN = {
     'release-assets.githubusercontent.com': 'github-production-release-asset',
     'objects.githubusercontent.com': 'github-production-release-asset-2e65be',
@@ -30,47 +34,103 @@ def _redirect(location: str) -> tuple[str, str]:
     return host, '/' + target
 
 
-def _fetch(asset_id: int, size: int, deadline: float) -> bytes:
-    host, target = 'api.github.com', _asset_path(asset_id)
-    for hop in range(2):
-        headers = {'User-Agent': 'MAA-WEB-CONTROL', 'Accept': 'application/octet-stream', 'Accept-Encoding': 'identity'}
-        if not hop:
-            headers['X-GitHub-Api-Version'] = '2022-11-28'
-        # Direct TLS only. No proxy, cookies, authorization or automatic redirects.
-        connection = http.client.HTTPSConnection(host, timeout=_remaining(deadline))
-        try:
-            connection.request('GET', target, headers=headers)
-            if connection.sock is not None:
-                connection.sock.settimeout(_remaining(deadline))
-            with connection.getresponse() as response:
-                if not hop and response.status == 302:
-                    host, target = _redirect(response.getheader('Location'))
-                    continue
-                return bytes(_read_body(response, connection, size, deadline, _MEDIA, exact=True))
-        finally:
-            connection.close()
-    raise ReleaseError
+class _Attempt:
+    # Only these local labels and a validated HTTP status can leave the request scope.
+    stage = 'api'
+    status: int | None = None
+
+    def fetch(self, asset_id: int, size: int, deadline: float) -> bytes:
+        host, target = 'api.github.com', _asset_path(asset_id)
+        for hop in range(2):
+            self.stage = 'cdn' if hop else 'api'
+            headers = {'User-Agent': 'MAA-WEB-CONTROL', 'Accept': 'application/octet-stream', 'Accept-Encoding': 'identity'}
+            if not hop:
+                headers['X-GitHub-Api-Version'] = '2022-11-28'
+            # Same TLS policy as discovery; no cookies, authorization or automatic redirects.
+            connection = web_releases._connection(host, deadline)
+            try:
+                connection.request('GET', target, headers=headers)
+                # getresponse() can detach the socket for a Connection: close body.
+                sock = connection.sock
+                if sock is not None:
+                    sock.settimeout(_remaining(deadline, _READ_TIMEOUT))
+                with connection.getresponse() as response:
+                    _remaining(deadline)
+                    if type(response.status) is not int or not 100 <= response.status <= 599:
+                        raise ReleaseError
+                    if response.status == 302:
+                        self.stage = 'redirect'
+                        if hop:
+                            self.status = 302
+                            raise ReleaseError
+                        host, target = _redirect(response.getheader('Location'))
+                        continue
+                    if response.status != 200:
+                        self.status = response.status
+                        if self.status in _RETRY_HTTP and (
+                                response.getheader('Retry-After') is not None
+                                or response.getheader('X-RateLimit-Remaining') == '0'):
+                            raise ReleaseLimited
+                    return bytes(_read_body(response, sock, size, deadline, _MEDIA, exact=True, read_timeout=_READ_TIMEOUT))
+            finally:
+                connection.close()
+        raise ReleaseError
+
+    def classify(self, exc: Exception, deadline: float) -> tuple[str, bool]:
+        if web_releases.monotonic() >= deadline:
+            return 'deadline', False
+        if self.stage == 'verify':
+            return 'verify', False
+        if self.stage == 'redirect':
+            return 'invalid', False
+        if isinstance(exc, web_releases.ReleaseProxyError):
+            return 'proxy', False
+        if isinstance(exc, ReleaseLimited):
+            return 'limited', False
+        if self.status is not None:
+            return 'http', self.status in _RETRY_HTTP
+        if isinstance(exc, TimeoutError):
+            return 'timeout', True
+        if isinstance(exc, ssl.SSLError):
+            return 'tls', isinstance(exc, ssl.SSLEOFError)
+        # http.client also reports invalid chunk-size syntax as IncompleteRead.
+        if isinstance(exc, http.client.IncompleteRead) and isinstance(exc.__context__, ValueError):
+            return 'response', False
+        if isinstance(exc, (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, http.client.IncompleteRead)):
+            return 'network', True
+        return ('network' if isinstance(exc, OSError) else 'response'), False
+
+
+def _failure(stage: str, category: str, attempts: int, status: int | None = None):
+    # Preserve the public exception types, never a remote message, cause or traceback.
+    error = (TimeoutError() if category in ('deadline', 'timeout') else
+             ReleaseLimited() if category == 'limited' else ReleaseError())
+    error.stage, error.category, error.attempts, error.status = stage, category, attempts, status
+    return error
 
 
 def download_release(tag: str, asset: dict) -> bytes:
     """Use only the server-side tag and asset projection from WebReleaseChecks.check()."""
     if not release_key(tag) or not _valid_asset(asset):
-        raise ReleaseError
-    deadline = web_releases.monotonic() + 60
-    sha256 = asset['sha256']
-    try:
-        raw = _fetch(asset['id'], asset['size'], deadline)
-        _remaining(deadline)
-        # decode verifies the pinned digest before opening the ZIP and enforces canonical layout.
-        info, _ = web_package.decode(raw, sha256)
-        _remaining(deadline)
-        if info['kind'] != 'release' or info['web_version'] != tag[1:]:
-            raise ReleaseError
-        return raw
-    except ReleaseLimited:
-        raise ReleaseLimited from None
-    except TimeoutError:
-        raise TimeoutError from None
-    except Exception:
-        # HTTP, ZIP and static parsers can include signed URLs or remote content in diagnostics.
-        raise ReleaseError from None
+        raise _failure('input', 'invalid', 0)
+    deadline = web_releases.monotonic() + DOWNLOAD_TIMEOUT
+    asset_id, size, sha256 = asset['id'], asset['size'], asset['sha256']
+    for number in (1, 2):
+        # Never retry a signed URL or stitch bytes from different responses together.
+        attempt = _Attempt()
+        try:
+            raw = attempt.fetch(asset_id, size, deadline)
+            _remaining(deadline)
+            attempt.stage = 'verify'
+            # decode verifies the pinned digest before opening the ZIP and enforces canonical layout.
+            info, _ = web_package.decode(raw, sha256)
+            _remaining(deadline)
+            if info['kind'] != 'release' or info['web_version'] != tag[1:]:
+                raise ReleaseError
+            return raw
+        except Exception as exc:
+            category, retry = attempt.classify(exc, deadline)
+            if retry and number == 1:
+                continue
+        # Raise outside the handler so even __context__ cannot expose a signed URL.
+        raise _failure(attempt.stage, category, number, attempt.status) from None

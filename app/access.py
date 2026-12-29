@@ -131,7 +131,16 @@ class AccessMiddleware:
         if self._token:
             header = _header(scope, b"authorization")
             session = None
-            if header is not None:
+            # This is a process-local ASGI property set only by the dedicated
+            # server with mandatory TLS client verification, never a header.
+            portal = scope.get('maa.portal_mtls') is True and scope.get('scheme') in ('https', 'wss')
+            if portal:
+                if access:
+                    if method != 'GET':
+                        return await _respond(send, {'detail': '请使用门户管理登录会话。'}, status=403)
+                    return await _respond(send, {'enabled': True, 'portal': True})
+                authorized = True
+            elif header is not None:
                 scheme, _, value = header.partition(b" ")
                 authorized = scheme.lower() == b"bearer" and secrets.compare_digest(value, self._token)
             else:

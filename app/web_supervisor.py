@@ -5,6 +5,7 @@ import argparse
 import http.client
 import os
 from pathlib import Path
+import secrets
 import subprocess
 import sys
 import time
@@ -31,6 +32,8 @@ def _probe(port: int, managed: Managed, proof: str, expected: str) -> bool:
             with client.getresponse() as response:
                 if response.status != 200 or response.getheader('X-Web-Worker') != proof:
                     return False
+                if os.environ.get('MAA_WEB_PORTAL_PORT') and response.getheader('X-Web-Portal') != 'mtls':
+                    return False  # Never accept an older worker that silently serves plain HTTP.
                 raw = response.read(1024 * 1024 + 1)
                 if not raw or len(raw) > 1024 * 1024:
                     return False
@@ -86,7 +89,11 @@ def _start(managed: Managed, port: int, expected: str, phase: str):
                 raise BrokenPipeError('启动授权未送达。')
 
         if phase == 'updated':
-            web_switch.commit(managed.root, managed.workspace, alive=lambda: process.poll() is None, activate=activate)
+            def alive():
+                managed.verify()
+                return process.poll() is None
+
+            web_switch.commit(managed.root, managed.workspace, alive=alive, activate=activate)
         else:
             activate()
         return process
@@ -97,7 +104,7 @@ def _start(managed: Managed, port: int, expected: str, phase: str):
 
 def _recover(managed: Managed) -> str:
     if web_switch.pending(managed.workspace):
-        web_switch.rollback(managed.root, managed.workspace)
+        web_switch.rollback(managed.root, managed.workspace, restart=True)
         return 'rolled_back'
     return 'failed'
 
@@ -121,6 +128,9 @@ def _run(root: Path, instance: str, port: int) -> int:
             result = process.wait()
         finally:
             _stop(process)
+        # A maintenance restart is not a cold boot. Do not undo a core rollback
+        # or start an unrelated installation immediately after a Web switch.
+        os.environ['MAA_WEB_SKIP_CORE_STARTUP'] = '1'
         if result == 75:  # existing MaaCore restart contract; never consumes a Web request
             phase = 'idle'
         elif result == HANDOFF:
@@ -136,6 +146,12 @@ def _run(root: Path, instance: str, port: int) -> int:
 
 
 def supervise(root: Path, instance: str, port: int) -> int:
+    if os.environ.get('MAA_WEB_PORTAL_PORT'):
+        from .web_portal import portal_settings
+        portal_settings(port)
+        require(not os.environ.get('MAA_WEB_ACCESS_TOKEN', '').strip(), '门户模式不能替换已配置的独立登录令牌。')
+        # The control probe needs an internal credential, never issued to a browser.
+        os.environ['MAA_WEB_ACCESS_TOKEN'] = secrets.token_urlsafe(48)
     require(os.environ.get('MAA_WEB_ACCESS_TOKEN', '').strip(), '托管模式必须配置内置访问令牌。')
     require(1024 <= port <= 65535)
     # Validate the supplied path *before* resolving it; then use the same on-disk

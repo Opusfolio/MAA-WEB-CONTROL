@@ -58,7 +58,7 @@ const imported = new Map();
 let lastImport, importPreviews = 0, exportsRead = 0;
 let taskCopyPreviews = 0, taskCopyWrites = 0;
 const copyTag = '"'+'b'.repeat(64)+'"';
-let forecastReads = 0, forecastDetails = 0;
+let forecastReads = 0, forecastDetails = 0, updateHistoryReads = 0;
 const schedule = {revision:4,enabled:true,emulator_launch:{enabled:true,command:'docker start simulated-only',wait_seconds:60},slots:[
   {enabled:true,once:true,profile_name:'offline',time:'07:00',once_at:'2026-12-25 07:00',snapshot_id:null},
   {enabled:false,once:false,profile_name:'offline',time:'18:00',once_at:null,snapshot_id:'a'.repeat(32)},
@@ -73,6 +73,15 @@ const timerView = {client_type:'Official',game_day:'2026-12-24',post_action:'无
   budget:{medicine:2,stone:0,recruit:3,expiring:false,expedited:false,shopping:true,unlimited:true,unknown:true}};
 function mockApi(url, request) {
   const query = url.pathname.slice(5);
+  if (query==='update/history') {
+    assert.equal(request.method,'GET');assert.equal(url.search,'');assert.ok(!request.postData);
+    updateHistoryReads++;
+    return {available:true,entries:[
+      {component:'core',action:'download',trigger:'manual',status:'failed',started_at:'2026-12-24T12:00:00Z',
+       stage:'download',reason:'http',http_status:502,attempts:3,message:'private-history',url:'https://private.invalid'},
+      {component:'resource',action:'check',trigger:'scheduled',status:'ok',started_at:'2026-12-23T12:00:00Z'}
+    ]};
+  }
   if (query==='notifications/preview' || query==='notifications' && request.method==='PUT') {
     const headers=Object.fromEntries(Object.entries(request.headers).map(([k,v])=>[k.toLowerCase(),v]));
     assert.equal(headers['if-match'],profileTag());
@@ -461,11 +470,14 @@ function mockApi(url, request) {
       depot:{items:[{itemId:'30011',itemName:'源岩',count:23}],
       synced_at:'2026-01-02',previous:{items:[{itemId:'30011',itemName:'源岩',count:19}],synced_at:'2026-01-01'}}},
     version:{web_version:webVersion,core_version:'v6.23.3',resource_version:'offline',update:{rollback:{rollback_available:false},
+      resource:{ok:false,source:'Github',stage:'check',reason:'http',http_status:403,attempts:1,message:'请求被拒绝，请核对更新源。'},
       checked_at:'2026-12-24T12:00:00Z',core:{source:'MaaApi',current:'v6.23.3',latest:'v6.23.5',has_update:true}}},
     options:{resource:{default_client:'Official'},mall:{operators:['讯使','嘉维尔','坚雷']},
       drops:[{value:'',label:'不选择'},{value:'30011',label:'源岩'},{value:'30012',label:'固源岩'}],
       recruit:{tags:[{value:'治疗',label:'治疗'},{value:'支援机械',label:'支援机械'}]}},
-    'update/web/state':{current:webVersion,instance:'standalone',managed:false,allow_preview:true,can_configure:true,
+    'update/web/state':{current:webVersion,instance:'standalone',managed:false,allow_preview:true,can_configure:false,can_check:true,
+      preflight:{checks:[{label:'独立托管',ok:false,message:'未托管。'},{label:'访问令牌',ok:false,message:'请启用内置鉴权。'},
+        {label:'维护窗口',ok:false,message:'临近定时派发。'}],budget_minutes:10,next_dispatch:'2026-12-25 07:00',allowed:false},
       config:{startup:false,scheduled:false,channel:'stable',auto_install:false},revision:'a'.repeat(32),reason:'未托管',
       snapshot:null,checking:false,phase:'idle',message:'',can_install:false,checked_reason:''},
     capabilities:{}, 'update/config':{}, adapter:{}, inference:{}, remote:{}, notifications:{report_revision:'demo-revision'}
@@ -1141,13 +1153,27 @@ async function exercise() {
   await loadNotificationConfig(); // Restore the disabled fixture for the next viewport.
   if (!document.querySelector('[data-settings-action="coreRollback"]')?.disabled) throw Error('Missing or active rollback without backup');
   if (!document.querySelector('.settingsVersionColumn')?.textContent.includes(SETTINGS_STATE.webVersion)) throw Error('Web version missing');
-  for(const [field, expected] of [['loaded','v6.23.3'],['reference','版本号不同'],['candidate','候选 v6.23.5'],['rollback','无有效']]) {
+  for(const [field, expected] of [['loaded','v6.23.3'],['reference','版本号不同'],['candidate','候选 v6.23.5'],['resource','HTTP 403'],['rollback','无有效']]) {
     if(!document.querySelector(`[data-version-review="${field}"]`)?.textContent.includes(expected)) throw Error('Missing version boundary '+field);
   }
   {
     const channel=document.querySelector('[data-web-channel]'),output=document.querySelector('[data-web-result]');
     const previous=JSON.stringify(SETTINGS_STATE.updateState), token=state.runnerStartToken;
     const choose=value=>{channel.value=value;channel.dispatchEvent(new Event('change',{bubbles:true}));};
+    await until(()=>!!document.querySelector('.webPreflight summary'));
+    click('.webPreflight summary');
+    if(!document.querySelector('[data-web-status]').textContent.includes('可手动检查版本') ||
+       !document.querySelector('[data-web-status]').textContent.includes('主机时间') ||
+       !document.querySelector('[data-web-action="save"]').disabled) throw Error('Missing Web preflight');
+    await inspect('standalone update preflight');
+    click('[data-update-history="read"]');
+    await until(()=>!!document.querySelector('.updateHistory summary'));
+    click('.updateHistory summary');
+    const history=document.querySelector('.updateHistory');
+    if(!history.textContent.includes('HTTP 502') || !history.textContent.includes('最近成功') ||
+       history.textContent.includes('private')) throw Error('Bad update history projection');
+    await inspect('sanitized update history');
+    click('[data-update-history="close"]');
     if(!output.textContent.includes('尚未检查') || channel.value!=='stable') throw Error('Web release check ran without consent');
     try {
       window.confirm=()=>false;click('[data-web-check]');
@@ -1861,6 +1887,7 @@ async function run() {
   assert.equal(monitorReads,2*screens.length);
   assert.equal(forecastReads,3*screens.length);
   assert.equal(forecastDetails,screens.length);
+  assert.equal(updateHistoryReads,screens.length);
   assert.equal(snapshotWrites,screens.length);
   assert.equal(manualPreviews,screens.length);
   assert.equal(manualStarts,screens.length);
