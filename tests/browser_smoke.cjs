@@ -1190,6 +1190,14 @@ async function exercise() {
       stars.value='6';stars.dispatchEvent(new Event('change',{bubbles:true}));
       if(!panel().textContent.includes('没有匹配')) throw Error('Roster rarity');
       click('[data-oper-page="clear"]');
+      const catalogue=UI_OPTIONS.by_client;
+      UI_OPTIONS.by_client={[activeClientType()]:{operators:[{id:'char_206',name:'干员206',role:'Medic',names:{en:'Healer'}}]}};
+      const role=panel().querySelector('[data-oper-role]');
+      role.value='Medic';role.dispatchEvent(new Event('change',{bubbles:true}));
+      if(!result().includes('医疗') || !result().includes('干员206') || !panel().textContent.includes('1–1 / 1')) throw Error('Roster role by ID');
+      click('[data-oper-page="clear"]');
+      if(role.value!=='' || !panel().textContent.includes('1–40 / 207')) throw Error('Roster role reset');
+      UI_OPTIONS.by_client=catalogue;
       await inspect('oper-browser');
       click('[data-tools-oper-tab="notHave"]');
       if(!result().includes('模拟另一位')) throw Error('Missing operators');

@@ -18,6 +18,20 @@ from app.storage import ProfileStore
 
 
 class ResourceOptionsTest(unittest.TestCase):
+    def test_ui_operator_roles_keep_form_ids_without_changing_task_options(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._write_json(root / "resource" / "battle_data.json", {"chars": {
+                "char_002_amiya": {"name": "阿米娅", "profession": "CASTER"},
+                "char_1001_amiya2": {"name": "阿米娅", "profession": "WARRIOR", "name_en_unavailable": True},
+                "trap_627_xb2amy": {"name": "阿米娅", "profession": "TRAP"},
+            }})
+            clients = build_ui_options(root)["by_client"]
+            self.assertEqual([(r["id"], r["role"]) for r in clients["Official"]["operators"]],
+                             [("char_002_amiya", "Caster"), ("char_1001_amiya2", "Warrior")])
+            self.assertEqual([r["id"] for r in clients["YoStarEN"]["operators"]], ["char_002_amiya"])
+            self.assertTrue(all("id" not in r for r in operator_options(root, "Official", strict=True)))
+
     def test_operator_names_only_include_available_translations(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

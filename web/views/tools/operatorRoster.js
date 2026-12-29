@@ -2,27 +2,57 @@
 const OPER_PAGE_SIZE = 40;
 
 function operBrowse() {
-  return TOOLS_STATE.operBrowse ??= {text:"", rarity:0, page:0};
+  return TOOLS_STATE.operBrowse ??= {text:"", rarity:0, role:"", page:0};
 }
 
-function operLabel(op) {
+// OperBox reports an ID even for forms sharing a name. Do not resolve
+// profession using a name, another client's catalogue, or a cached profile.
+function operCatalogue() {
+  const client = typeof activeClientType==="function" ? activeClientType() : "";
+  const entries = typeof UI_OPTIONS!=="undefined" ? UI_OPTIONS?.by_client?.[client]?.operators : null;
+  const index = new Map();
+  for (const item of Array.isArray(entries) ? entries : []) {
+    if (typeof item?.id!=="string" || !item.id.startsWith("char_")) continue;
+    index.set(item.id,index.has(item.id) ? null : item);
+  }
+  return index;
+}
+
+function operMetadata(op,index) {
+  const match = index.get(op?.id);
+  return match && match.name===op.name && typeof op.name==="string" && op.name.trim() ? match : null;
+}
+
+function operRole(op,index) {
+  const role = operMetadata(op,index)?.role;
+  return role && typeof progressionRole==="function" && progressionRole(role) ? role : "unknown";
+}
+
+function operLabel(op,index=operCatalogue()) {
   const name = typeof op?.name === "string" ? op.name : "";
+  const language = typeof SETTINGS_STATE!=="undefined" ? SETTINGS_STATE.operatorLanguage : null;
+  const alias = operMetadata(op,index)?.names?.[language];
+  if (typeof alias==="string" && alias.trim()) return alias;
   return typeof operatorDisplayName === "function" ? operatorDisplayName(name) : name;
 }
 
-function visibleOperators() {
+function visibleOperators(index=operCatalogue()) {
   const s = TOOLS_STATE, filter = operBrowse();
   const list = s.operListTab === "notHave" ? s.operNotOwnList : s.operOwnList;
   const normalize = value => String(value ?? "").normalize("NFKC").trim().toLowerCase();
   const query = normalize(filter.text);
   return list.filter(op => {
     if (!op || (filter.rarity && op.rarity !== filter.rarity)) return false;
-    return !query || [op.name, op.id, operLabel(op)].some(name => typeof name === "string" && normalize(name).includes(query));
+    if (filter.role && operRole(op,index)!==filter.role) return false;
+    const aliases = operMetadata(op,index)?.names;
+    return !query || [op.name, op.id, operLabel(op,index), ...Object.values(aliases || {})]
+      .some(name => typeof name === "string" && normalize(name).includes(query));
   });
 }
 
 function operPage() {
-  const items = visibleOperators();
+  const index = operCatalogue();
+  const items = visibleOperators(index);
   const pages = Math.max(1, Math.ceil(items.length / OPER_PAGE_SIZE));
   const page = Math.max(0, Math.min(operBrowse().page, pages - 1));
   const start = page * OPER_PAGE_SIZE;
@@ -33,11 +63,13 @@ function operPage() {
     const elite = own && valid(op.elite,0,2) ? "精" + op.elite : "";
     const level = own && valid(op.level,1,90) ? "Lv" + op.level : "";
     const potential = own && valid(op.potential,1,6) ? "潜能 " + op.potential : "";
-    const name = operLabel(op) || "未知干员";
+    const name = operLabel(op,index) || "未知干员";
+    const role = operRole(op,index);
+    const profession = role==="unknown" ? "职业未核实" : progressionRole(role);
     const id = typeof op.id === "string" ? op.id : "";
     return `<div class="operRow"><span class="operName"><bdi>${escapeHtml(name)}</bdi>
       ${id ? `<small>${escapeHtml(id)}</small>` : ""}</span>
-      <span class="operMeta">${[rarity, elite, level, potential].filter(Boolean).join(" ")}</span></div>`;
+      <span class="operMeta">${[profession, rarity, elite, level, potential].filter(Boolean).join(" ")}</span></div>`;
   }).join("");
   const count = items.length;
   const status = count ? `${start + 1}–${Math.min(start + OPER_PAGE_SIZE, count)} / ${count} 人` : "没有匹配的干员";
@@ -59,6 +91,9 @@ function renderOperTabs() {
       <input data-oper-find type="search" aria-label="搜索干员名或 ID" placeholder="干员名或 ID" maxlength="128" value="${escapeHtml(f.text)}">
       <select data-oper-rarity aria-label="干员星级"><option value="0">全部星级</option>
         ${[6,5,4,3,2,1].map(n=>`<option value="${n}"${f.rarity === n ? " selected" : ""}>${n} 星</option>`).join("")}</select>
+      <select data-oper-role aria-label="干员职业">${option("", "全部职业",f.role)}
+        ${(typeof OPER_ROLES==="undefined" ? [] : OPER_ROLES).filter(r=>r.value).map(r=>option(r.value,r.label,f.role)).join("")}
+        ${option("unknown","职业未核实",f.role)}</select>
       <button type="button" data-oper-page="clear">清除</button>
     </div>
     <div class="operNav"><button type="button" data-oper-page="prev"${result.page ? "" : " disabled"}>上一页</button>
@@ -73,14 +108,17 @@ function updateOperPage(control) {
   if (!panel || !control.isConnected || control.disabled || TOOLS_STATE.tab !== 1 || !toolsReady()) return;
   const filter = operBrowse();
   const find = panel.querySelector("[data-oper-find]"), rarity = panel.querySelector("[data-oper-rarity]");
+  const role = panel.querySelector("[data-oper-role]");
   const nav = control.dataset.operPage;
   if (nav === "clear") {
     find.value = "";
     rarity.value = "0";
+    role.value = "";
     find.focus();
   }
   filter.text = find.value;
   filter.rarity = Number(rarity.value);
+  filter.role = role.value;
   filter.page = nav === "next" ? filter.page + 1 : nav === "prev" ? filter.page - 1 : 0;
   const result = operPage();
   filter.page = result.page;

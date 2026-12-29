@@ -10,7 +10,7 @@ BOOT = r"""
 const fs = require('node:fs'), vm = require('node:vm');
 const ctx = vm.createContext({assert:require('node:assert/strict'), window:{}, URLSearchParams,
   document:{getElementById:()=>null, querySelector:()=>null, querySelectorAll:()=>[]}});
-for (const file of ['core/storage','core/state','views/tools/index','views/tools/operatorRoster','views/tools/recruitCalc',
+for (const file of ['core/storage','core/state','tasks/progression','views/tools/index','views/tools/operatorRoster','views/tools/recruitCalc',
                     'views/tools/recruitReview','views/tools/records','views/tools/depotDiff','views/tools/snapshotExport']) {
   vm.runInContext(fs.readFileSync('web/'+file+'.js','utf8'), ctx, {filename:file});
 }
@@ -94,6 +94,32 @@ class RecruitReviewTest(unittest.TestCase):
         btn.isConnected=false;await exportToolSnapshot(btn);btn.isConnected=true;
         login.account='other';await exportToolSnapshot(btn);
         assert.equal(downloads.length,1);assert.equal(pending.length,0);
+        """)
+
+    def test_roster_role_and_aliases_require_unique_exact_form_in_current_client(self):
+        self.check_js(r"""
+        const entries=[
+          {id:'char_1',name:'甲',role:'Medic',names:{en:'Doctor',jp:'メディック'}},
+          {id:'char_2',name:'甲',role:'Caster',names:{en:'Mage'}},
+          {id:'char_3',name:'旧名',role:'Medic'},
+          {id:'char_4',name:'丙',role:'Medic'},{id:'char_4',name:'丙',role:'Caster'},
+          {id:'char_5',name:'丁',role:'<img>'}];
+        globalThis.UI_OPTIONS={by_client:{Bilibili:{operators:entries}}};
+        globalThis.SETTINGS_STATE={operatorLanguage:'en'};
+        const s=TOOLS_STATE, f=operBrowse();
+        s.operOwnList=['甲','甲','乙','丙','丁'].map((name,i)=>({name,id:'char_'+(i+1),rarity:5,own:true}));
+        const snapshot=JSON.stringify(s.operOwnList);
+        assert.match(renderOperTabs(),/全部职业/);assert.doesNotMatch(operPage().rows,/<img>/);
+        f.role='Medic';f.text='メディック';assert.equal(operPage().count,1);
+        assert.match(operPage().rows,/Doctor/);assert.match(operPage().rows,/医疗/);
+        f.role='Caster';assert.equal(operPage().count,0);
+        f.text='ＭＡＧＥ';assert.match(operPage().rows,/术师/);
+        let copied='';globalThis.exportToolText=text=>{copied=text};
+        runToolAction('copyOper');assert.equal(copied,'Mage');
+        f.text='';f.role='unknown';assert.equal(operPage().count,3);
+        f.rarity=6;assert.equal(operPage().count,0);
+        f.rarity=0;state.profile.adb.client_type='YoStarJP';assert.equal(operPage().count,5);
+        assert.equal(JSON.stringify(s.operOwnList),snapshot);
         """)
 
     def test_roster_paging_search_and_copy_include_matches_beyond_first_200(self):

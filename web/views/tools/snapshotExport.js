@@ -23,6 +23,7 @@ function operExportList() {
     throw Error("请先完成一次干员识别。");
   }
   const seen = new Set(), ownedNames = new Set(), rows = [];
+  const catalogue = operCatalogue();
   for (const [list, own] of [[s.operOwnList,true], [s.operNotOwnList,false]]) {
     for (const op of list) {
       if (!snapshotText(op?.id) || !snapshotText(op.name) || op.own !== own || seen.has(op.id)) {
@@ -31,7 +32,7 @@ function operExportList() {
       seen.add(op.id);
       if (own) ownedNames.add(op.name);
       else if (ownedNames.has(op.name)) continue;
-      const display = operLabel(op);
+      const display = operLabel(op,catalogue);
       const row = {id:op.id, name:snapshotText(display) ? display : op.name, own};
       for (const [key, low, high] of [["rarity",1,6],["elite",0,2],["level",1,90],["potential",1,6]]) {
         const value = op[key];

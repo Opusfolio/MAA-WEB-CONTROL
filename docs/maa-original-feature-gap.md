@@ -88,6 +88,8 @@
 
 ### 干员识别与同名形态
 
+对照 [dev-v2 工具箱的职业查询](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/a85c5aff0b965341724b39dbf2c84fedd67fd639/src/MaaWpfGui/ViewModels/UI/ToolboxViewModel.cs)，Web 用当前区服的干员 ID 和原名补齐职业显示、职业筛选及多语言别名搜索。展示信息不回写快照，不作为培养任务的职业判据。
+
 [稳定版 v6.23.5](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/Miscellaneous/OperBoxRecognitionTask.cpp) 和 [dev-v2](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaCore/Task/Miscellaneous/OperBoxRecognitionTask.cpp) 都按名称标记总表的拥有状态。对照 [桌面端工具箱](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UI/ToolboxViewModel.cs)，Web 使用实际识别到的形态 ID，允许总表额外标记同名形态。仍拒绝缺失原 ID、名称不符或无对应识别记录的其他干员。名单支持分页、搜索和星级筛选，未引入一图流练度同步。
 
 ### 工具箱导出

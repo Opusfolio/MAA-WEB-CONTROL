@@ -515,7 +515,7 @@ function onToolsClick(event) {
 
 function onToolsChange(event) {
   if (event.target.dataset.eventShop !== undefined) return updateEventShop(event.target);
-  if (event.target.dataset.operRarity !== undefined) return updateOperPage(event.target);
+  if (event.target.dataset.operRarity !== undefined || event.target.dataset.operRole !== undefined) return updateOperPage(event.target);
   if (typeof handleRecordControl === "function" && handleRecordControl(event, "change")) return;
   if (event.target.dataset.recView !== undefined) return changeRecruitFilter(event.target);
   if (event.target.dataset.toolsTime) {
@@ -620,9 +620,10 @@ function runToolAction(action) {
   if (action === "startDepot") TOOLS_STATE.depotInfo = "正在识别……";
   if (action === "copyOper") {
     if (!toolsReady()) return showNotice("请先载入当前配置的干员快照。", "warning");
-    const list = visibleOperators();
+    const catalogue = operCatalogue();
+    const list = visibleOperators(catalogue);
     if (!list.length) return showNotice("没有可复制的匹配项。", "warning");
-    const text = list.map(operLabel).filter(Boolean).join(chr10());
+    const text = list.map(op=>operLabel(op,catalogue)).filter(Boolean).join(chr10());
     exportToolText(text, "干员列表", "operbox.txt", (message) => { TOOLS_STATE.operInfo = message; });
   }
   if (action === "exportArkplanner") {
