@@ -7,7 +7,7 @@ from pathlib import Path
 
 HARNESS = r'''
 const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
-for (const file of ['tasks/index', 'tasks/inventory', 'tasks/progression', 'views/tools/recognitionReview']) {
+for (const file of ['tasks/index', 'tasks/inventory', 'tasks/progression', 'views/tools/operatorRoster', 'views/tools/recognitionReview']) {
   vm.runInThisContext(fs.readFileSync(`web/${file}.js`, 'utf8'), {filename:file});
 }
 const escapeHtml = escapeHtmlFallback;
@@ -65,6 +65,34 @@ class RecognitionReviewTest(unittest.TestCase):
         assert.match(html,/干员未识别/);assert.doesNotMatch(html,/回执 7|识别 2/);
         data.progress['Caster:<甲>'].result='Success';data.progress['Caster:<甲>'].role='Medic';
         renderToolsView();assert.doesNotMatch(html,/回执 7/);
+        ''')
+
+    def test_plan_matches_confirmed_form_only(self):
+        self.js(r'''
+        const roles = ['Caster','Warrior','Medic'];
+        plans.splice(0,plans.length,...roles.map(role=>({name:'阿米娅',role,elite:2})));
+        const catalog = UI_OPTIONS.by_client.Official.operators = roles.map((role,i)=>({
+          name:'阿米娅',role,id:['char_002_amiya','char_1001_amiya2','char_1037_amiya3'][i]}));
+        data.operbox.own = [1,0].map(i=>({id:catalog[i].id,name:'阿米娅',own:true,elite:2-i}));
+        data.operbox.not_own = [];
+        renderToolsView();
+        assert.match(html,/术师[^\n]*已拥有\n精英化：识别 2，已达到/);
+        assert.match(html,/近卫[^\n]*已拥有\n精英化：识别 1，仍需复核/);
+        assert.match(html,/医疗[^\n]*归属未知\n精英化：未知/);
+        click('export');assert.doesNotMatch(await blob.text(),/阿米娅|Caster|Warrior/);
+        plans.length=1;
+        delete plans[0].role;renderToolsView();assert.match(html,/同名干员，请指定职业/);
+        plans[0].role='Caster';
+        state.profile.adb={client_type:'YoStarEN'};renderToolsView();assert.match(html,/术师[^\n]*归属未知/);
+        delete state.profile.adb;
+        for(const extra of [{...catalog[0],role:'Medic'}, {...catalog[0],id:'char_other'}]){
+          catalog.push(extra);renderToolsView();assert.match(html,/术师[^\n]*归属未知/);catalog.pop();
+        }
+        catalog.length=1;data.operbox.own.shift();
+        data.operbox.own[0].name='其他';renderToolsView();assert.match(html,/术师[^\n]*归属未知/);
+        data.operbox.own[0].name='阿米娅';data.operbox.own[0].id='char_other';
+        renderToolsView();assert.match(html,/术师[^\n]*归属未知/);
+        data.operbox.own=null;renderToolsView();assert.match(html,/术师[^\n]*未识别/);
         ''')
 
     def test_fail_closed(self):

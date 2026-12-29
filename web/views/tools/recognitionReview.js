@@ -41,7 +41,7 @@ function reviewInventory(inv) {
 }
 
 function reviewRoster(box) {
-  const operators = new Map(), names = new Map();
+  const operators = new Map(), names = new Map(), nameById = new Map();
   const empty = {operators: new Map(), names: new Map(), note: "干员未识别或记录不完整"};
   const time = reviewTime(box?.synced_at);
   if (!time || !Array.isArray(box.own) || !box.own.length || !Array.isArray(box.not_own) ||
@@ -55,11 +55,12 @@ function reviewRoster(box) {
         if ((own || key === "rarity") && reviewNumber(op[key], ...range)) row[key] = op[key];
       }
       operators.set(op.id, row);
-      // Roster has no profession. A duplicate name cannot establish either ownership or absence.
+      // Keep identity checks separate from the fields allowed in anonymous exports.
+      nameById.set(op.id, op.name);
       names.set(op.name, names.has(op.name) ? null : row);
     }
   }
-  return {operators, names, note:`干员识别于 ${time}`};
+  return {operators, names, nameById, note:`干员识别于 ${time}`};
 }
 
 function reviewStockTarget(row, convert, items, labels) {
@@ -75,15 +76,26 @@ function reviewStockTarget(row, convert, items, labels) {
   return `${labels.get(id) || id} · 目标 ${row.quantity} · ${status}`;
 }
 
-function reviewPlan(plan, plans, operators, roster, progress) {
+function reviewPlan(plan, plans, operators, roster, progress, forms) {
   const issue = progressionError(plan, plans.filter(other => other !== plan), operators);
   if (issue) return `培养目标仍需复核：${issue}`;
   const name = plan.name.trim();
   const catalog = operators.filter(op => op.name === name);
   const role = plan.role || (catalog.length === 1 ? catalog[0].role : "");
-  const ambiguous = catalog.length > 1 || (plan.role && !catalog.length) ||
-    plans.some(other => other !== plan && typeof other?.name === "string" && other.name.trim() === name);
-  const op = ambiguous ? null : roster.names.get(name);
+  let op;
+  if (forms) {
+    // One exact form in this client's resources and in the confirmed scan.
+    // An unscanned form cannot inherit a different form's level or ownership.
+    const matches = catalog.filter(entry => entry.role === role);
+    const form = matches[0];
+    if (matches.length === 1 && forms.get(form.id) === form && roster.nameById?.get(form.id) === name) {
+      op = roster.operators.get(form.id);
+    }
+  } else {
+    const ambiguous = catalog.length > 1 || (plan.role && !catalog.length) ||
+      plans.some(other => other !== plan && typeof other?.name === "string" && other.name.trim() === name);
+    if (!ambiguous) op = roster.names.get(name);
+  }
   const ownership = !roster.operators.size ? "未识别" : !op ? "归属未知" : op.own ? "已拥有" : "未拥有";
   const receipts = progress.filter(r => r?.name === name && (!role || r.role === role) &&
     r.role && progressionRole(r.role) && reviewTime(r.updated_at));
@@ -112,6 +124,7 @@ function reviewPlan(plan, plans, operators, roster, progress) {
 function reviewTargets(data, roster, stock) {
   const rows = [];
   const operators = progressionOperators();
+  const forms = operators.some(o => Object.hasOwn(o, "id")) ? operCatalogue() : null;
   const progress = reviewObject(data.progress) ? Object.values(data.progress) : [];
   const labels = new Map(dropOptions().map(normalizeOption).map(o => [o.value, o.label]));
   for (const task of state.profile.tasks || []) {
@@ -124,7 +137,7 @@ function reviewTargets(data, roster, stock) {
       if (targets !== undefined) rows.push("目标列表异常，仍需复核");
       continue;
     }
-    for (const target of targets) rows.push(prefix + (plans ? reviewPlan(target, targets, operators, roster, progress) :
+    for (const target of targets) rows.push(prefix + (plans ? reviewPlan(target, targets, operators, roster, progress, forms) :
       reviewStockTarget(target, params.count_dual_chips, stock.items, labels)));
   }
   return rows.length ? `<ul>${rows.map(text => `<li>${escapeHtml(text)}</li>`).join("")}</ul>` : "<p>暂无已保存的培养或库存保持目标。</p>";
