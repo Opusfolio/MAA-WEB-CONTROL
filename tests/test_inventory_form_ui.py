@@ -77,6 +77,41 @@ class InventoryFormTests(unittest.TestCase):
         assert.equal(p.update_depot,true);assert.equal(p.max_times,6);
         ''')
 
+    def test_activity_preset_cannot_commit_late_or_changed_responses(self):
+        self.run_js(r'''
+        const preset={key:'event',label:'<img>',targets:[{stage:'EA-7',item_id:'30011',quantity:200}]};
+        const data={client_type:'Official',presets:[preset]};
+        const activities={replaceChildren(){this.innerHTML='';},querySelector:()=>({focus(){}})};
+        const review={replaceChildren(){this.innerHTML='';},querySelector:()=>({focus(){}})};
+        const oldQuery=form.querySelector;
+        form.querySelector=s=>s==='[data-inventory-activities]'?activities:
+          s==='[data-inventory-preset-review]'?review:oldQuery(s);
+        let finish,notice='';
+        global.showNotice=msg=>notice=msg;
+        global.api=path=>{assert.equal(path,'/api/options/inventory-activities?client_type=Official');
+          return new Promise(resolve=>finish=resolve)};
+        const go=action=>editInventoryTargets({isConnected:true,dataset:{inventoryAction:action,activity:'true',presetIndex:'0'}});
+        let work=go('activities');
+        profileEditVersion++;finish(data);await work;
+        assert.equal(activities.snapshot,undefined);
+        work=go('activities');lock=true;finish(data);await work;lock=false;
+        assert.equal(activities.snapshot,undefined);
+        work=go('activities');finish(data);await work;
+        assert.match(activities.innerHTML,/&lt;img&gt;/);
+        await go('preset');
+        assert.match(review.innerHTML,/EA-7/);
+        work=go('applyPreset');
+        await go('cancelPreset');
+        finish(data);await work;
+        assert.equal(saves,0);
+        await go('preset');
+        work=go('applyPreset');
+        finish({...data,presets:[]});await work;
+        assert.match(notice,/已结束/);
+        assert.equal(saves,0);assert.deepEqual(task.params.targets,[]);
+        assert.equal(err,'');
+        ''')
+
     def test_inventory_presets_preserve_existing_targets_and_validate_new_ones(self):
         self.run_js(r'''
         const current = [{item_id:"3261",stage:"PR-A-1",quantity:55,medicine:2,use_medicine:true}];

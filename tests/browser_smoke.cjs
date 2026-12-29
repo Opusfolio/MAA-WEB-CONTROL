@@ -73,6 +73,13 @@ const timerView = {client_type:'Official',game_day:'2026-12-24',post_action:'无
   budget:{medicine:2,stone:0,recruit:3,expiring:false,expedited:false,shopping:true,unlimited:true,unknown:true}};
 function mockApi(url, request) {
   const query = url.pathname.slice(5);
+  if (query==='options/inventory-activities') {
+    assert.equal(request.method,'GET');
+    assert.equal(url.search,'?client_type=Official');
+    assert.ok(!request.postData);
+    return {client_type:'Official',presets:[{key:'act',label:'本期 <img>',targets:[
+      {stage:'EA-7',item_id:'30013',quantity:200},{stage:'EA-8',item_id:'3261',quantity:200}]}]};
+  }
   if (query==='update/history') {
     assert.equal(request.method,'GET');assert.equal(url.search,'');assert.ok(!request.postData);
     updateHistoryReads++;
@@ -2133,6 +2140,19 @@ async function exercise() {
   click('[data-inventory-action="preset"][data-preset-index="1"]');
   inventoryButton('applyPreset');
   if (stockRows().length!==4 || stockRows()[3].item_id!=='3231' || stockRows()[1].quantity!==5000000) throw Error('Lost chip or LMD target');
+  click('#stockActivity');
+  const beforeActivity = profileEditVersion;
+  inventoryButton('activities');
+  await until(()=>document.querySelector('[data-inventory-activities] button'));
+  click('[data-inventory-activities] button');
+  if (!presetReview().includes('活动期间跳过') || !presetReview().includes('重复') ||
+      document.querySelector('[data-inventory-activities] img,[data-inventory-preset-review] img') ||
+      beforeActivity!==profileEditVersion) throw Error('Incorrect activity inventory preview');
+  await inspect('activity inventory preset');
+  inventoryButton('applyPreset');
+  await until(()=>stockRows().length===5);
+  if (stockRows()[4].quantity!==200 || stockRows()[4].stage!=='EA-7' || stockRows()[2].quantity!==20 ||
+      !document.querySelector('#stockActivity').checked) throw Error('Activity preset overwrote existing settings');
   UI_OPTIONS.inventory_presets = originalPresets;
   click('[data-task-select="6"]');
   UI_OPTIONS.by_client = originalClients;

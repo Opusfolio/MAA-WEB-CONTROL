@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -10,12 +11,60 @@ from typing import Any
 from .fight_targets import valid_item
 from .inventory_presets import inventory_quantity_limit
 from .options import (
-    _activity_is_open, _load_activity_stages, _read_json, _stage_client_data, stage_availability,
+    _activity_is_open, _load_activity_stages, _load_drop_options, _read_json, _stage_client_data, stage_availability,
 )
-from .resource_paths import resource_client_type
+from .resource_paths import CLIENT_OPTIONS, normalize_client_type, resource_client_type
 
 
 CORE_UNLIMITED_TIMES = 2147483647
+
+
+def _material_stage(stage: dict) -> bool:
+    value = stage.get("OrundumEfficiency", stage.get("orundumEfficiency"))
+    if value is None or value == "":
+        return True
+    try:
+        efficiency = Decimal(str(value))
+        return efficiency.is_finite() and efficiency <= 0
+    except InvalidOperation:
+        return False
+
+
+def activity_inventory_presets(source: Path, client: str, *, now_utc: datetime | None = None) -> dict:
+    """Read the current local calendar and item list, without starting any tasks."""
+    client = normalize_client_type(client)
+    if client not in {option["value"] for option in CLIENT_OPTIONS}:
+        raise ValueError("当前客户端无法识别，请先核对区服。")
+    now = (now_utc or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    groups = _stage_client_data(source, client).get("sideStoryStage")
+    result = {"client_type": client, "presets": []}
+    if not isinstance(groups, dict):
+        return result
+    known = {row["value"] for row in _load_drop_options(source, client) if valid_item(row["value"])}
+    for key, group in groups.items():
+        if not isinstance(group, dict) or not isinstance(group.get("Stages"), list):
+            continue
+        window = group.get("Activity") or group.get("activity")
+        if not _activity_is_open(window, now):
+            continue
+        targets = []
+        for stage in group["Stages"]:
+            if not isinstance(stage, dict) or not _material_stage(stage):
+                continue
+            if not _activity_is_open(stage.get("Activity") or stage.get("activity") or window, now):
+                continue
+            drop = str(stage.get("Drop", "")).strip()
+            value = stage.get("Value")
+            if drop not in known or not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+", value):
+                continue
+            if value.casefold().startswith("ssreopen"):
+                continue
+            targets.append({"item_id": drop, "stage": value, "quantity": 200})
+        if targets:
+            label = window.get("StageName")
+            result["presets"].append({"key": key, "label": label.strip() if isinstance(label, str) and label.strip() else key,
+                                      "targets": targets})
+    return result
 
 
 def inventory_context(source: Path, client: str) -> dict[str, Any]:

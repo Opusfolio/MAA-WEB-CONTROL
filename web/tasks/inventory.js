@@ -62,12 +62,41 @@ function inventoryPresetTargets(preset, current) {
 
 function inventoryPresetButtons(p, esc) {
   const presets = inventoryPresets();
-  if (!presets.length) return "";
   const disabled = (p.targets !== undefined && !Array.isArray(p.targets)) || p.targets?.length >= 100;
   return `<fieldset><legend>快速添加目标</legend><div class="inventoryActions">
     ${presets.map((preset, i) => `<button type="button" data-inventory-action="preset" data-preset-index="${i}"
       ${disabled ? "disabled" : ""}>${esc(preset.label)}</button>`).join("")}
-    </div><div data-inventory-preset-review role="status"></div></fieldset>`;
+    <button type="button" data-inventory-action="activities" ${disabled ? "disabled" : ""}>查询活动预设</button>
+    </div><div data-inventory-activities role="status"></div>
+    <div data-inventory-preset-review role="status"></div></fieldset>`;
+}
+
+async function readInventoryActivities(form, task, button, request) {
+  const client = activeClientType(), profile = state.profile, version = profileEditVersion;
+  const values = taskFormValues();
+  const current = () => form.inventoryRequest === request && button.isConnected && form === $("inventoryForm") &&
+    !isProfileEditingLocked() && state.currentView === "basement" && state.profile === profile &&
+    selectedTask() === task && activeClientType() === client && version === profileEditVersion &&
+    values === taskFormValues();
+  try {
+    const data = await api(`/api/options/inventory-activities?client_type=${encodeURIComponent(client)}`, {cache:"no-store"});
+    if (!current()) return null;
+    if (data?.client_type !== client || !Array.isArray(data.presets) || data.presets.some(p =>
+        typeof p?.key !== "string" || typeof p.label !== "string" || !Array.isArray(p.targets))) {
+      throw Error("活动预设与当前区服不符，请重新查询。");
+    }
+    return data;
+  } catch (error) {
+    if (current()) throw error;
+    return null;
+  }
+}
+
+function displayInventoryActivities(host, data) {
+  host.snapshot = data;
+  host.innerHTML = data.presets.length ? `<div class="inventoryActions">${data.presets.map((p, i) =>
+    `<button type="button" data-inventory-action="preset" data-activity="true" data-preset-index="${i}">${escapeHtmlFallback(p.label)}</button>`
+  ).join("")}</div>` : "<small>当前区服没有可用的活动材料预设，请核对本地活动日历和物品资源。</small>";
 }
 
 function reviewInventoryPreset(host, index, preset, params, changes) {
@@ -75,13 +104,15 @@ function reviewInventoryPreset(host, index, preset, params, changes) {
   const names = new Map(dropOptions().map(normalizeOption).map(o => [o.value, o.label]));
   const name = id => escapeHtmlFallback(names.get(id) || id);
   const esc = escapeHtmlFallback;
+  const activity = typeof preset.key === "string";
   host.reviewed = JSON.stringify([index, preset, params, changes]);
   host.innerHTML = `<strong>${esc(preset.label)} · 待追加 ${additions.length} 项</strong>
+    ${activity && params.skip_during_activity ? '<p class="inventoryConflict">已开启活动期间跳过，当前活动期间不会执行这些目标。请核对该开关。</p>' : ""}
     ${additions.length ? `<ol>${additions.map(row => `<li>${name(row.item_id)} · ${esc(row.stage)} · 目标 ${row.quantity}</li>`).join("")}</ol>` : ""}
     ${skipped.length ? `<p>略过重复材料，保留原目标。${skipped.map(name).join("、")}</p>` : ""}
     <small>新增目标不开普通药剂和源石，沿用每项场次上限${params.max_times === 2147483647 ? "（不限次数）" : ` ${params.max_times} 次`}。${params.use_expiring_medicine ? "全局临期药剂已开启，仍可能消耗临期药剂。" : ""}</small>
-    <div class="inventoryActions"><button type="button" data-inventory-action="applyPreset" data-preset-index="${index}" ${additions.length ? "" : "disabled"}>确认追加</button>
-      <button type="button" data-inventory-action="cancelPreset" data-preset-index="${index}">取消</button></div>`;
+    <div class="inventoryActions"><button type="button" data-inventory-action="applyPreset" data-activity="${activity}" data-preset-index="${index}" ${additions.length ? "" : "disabled"}>确认追加</button>
+      <button type="button" data-inventory-action="cancelPreset" data-activity="${activity}" data-preset-index="${index}">取消</button></div>`;
   host.querySelector("button:not(:disabled)")?.focus();
 }
 
@@ -286,7 +317,9 @@ async function editInventoryTargets(button) {
   const task = selectedTask();
   if (task?.type !== "DepotMaintain" || isProfileEditingLocked() || button.disabled || !button.isConnected || state.currentView !== "basement") return;
   const action = button.dataset.inventoryAction;
-  const draft = $("inventoryForm").querySelector("[data-inventory-draft]");
+  const form = $("inventoryForm");
+  const request = form.inventoryRequest = Symbol();
+  const draft = form.querySelector("[data-inventory-draft]");
   try {
     if (action === "cancel") {
       draft?.remove();
@@ -294,17 +327,41 @@ async function editInventoryTargets(button) {
       return;
     }
     if (draft && action !== "confirm" && action !== "add") throw new Error("请先确认添加或取消新目标。");
-    const review = $("inventoryForm").querySelector("[data-inventory-preset-review]");
+    const review = form.querySelector("[data-inventory-preset-review]");
+    const activities = form.querySelector("[data-inventory-activities]");
+    const activity = button.dataset.activity === "true";
+    if (action === "activities") {
+      review.replaceChildren();
+      delete review.reviewed;
+      activities.replaceChildren();
+      delete activities.snapshot;
+      const data = await readInventoryActivities(form, task, button, request);
+      if (data) displayInventoryActivities(activities, data);
+      return;
+    }
     if (action === "cancelPreset" && review) {
       review.replaceChildren();
       delete review.reviewed;
-      $("inventoryForm").querySelector(`[data-inventory-action="preset"][data-preset-index="${Number(button.dataset.presetIndex)}"]`)?.focus();
+      (activity ? activities : form).querySelector(`[data-inventory-action="preset"][data-preset-index="${Number(button.dataset.presetIndex)}"]`)?.focus();
       return;
     }
     if (action === "preset" || action === "applyPreset") {
       const index = Number(button.dataset.presetIndex);
-      const preset = inventoryPresets()[index];
+      const preset = activity ? activities.snapshot?.presets[index] : inventoryPresets()[index];
       if (!review || !preset || !Number.isInteger(index)) return;
+      if (activity && activities.snapshot.client_type !== activeClientType()) throw Error("区服已变化，请重新查询活动。");
+      if (activity && action === "applyPreset") {
+        const data = await readInventoryActivities(form, task, button, request);
+        if (!data) return;
+        const fresh = data.presets.find(p => p.key === preset.key);
+        if (JSON.stringify(fresh) !== JSON.stringify(preset)) {
+          review.replaceChildren();
+          delete review.reviewed;
+          displayInventoryActivities(activities, data);
+          showNotice("活动已结束或关卡掉落有变化，未追加，请重新选择。", "warning");
+          return;
+        }
+      }
       const params = collectDepotMaintainParams();
       const changes = inventoryPresetTargets(preset, params.targets);
       if (action === "preset" || review.reviewed !== JSON.stringify([index, preset, params, changes])) {
@@ -357,8 +414,8 @@ async function editInventoryTargets(button) {
     renderEditor();
     renderTasks();
     scheduleSave();
-    const form = $("inventoryForm");
-    (form.querySelector(`[data-inventory-row="${Math.min(index, rows.length - 1)}"] input`) || form.querySelector('[data-inventory-action="add"]')).focus();
+    const updated = $("inventoryForm");
+    (updated.querySelector(`[data-inventory-row="${Math.min(index, rows.length - 1)}"] input`) || updated.querySelector('[data-inventory-action="add"]')).focus();
   } catch (error) {
     if (draft) draft.querySelector("[data-inventory-error]").textContent = error.message;
     else showError(error);

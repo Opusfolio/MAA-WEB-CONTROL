@@ -3,12 +3,14 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api import create_api_router
 from app.events import EventBus
+from app.inventory import activity_inventory_presets
 from app.options import build_ui_options, operator_options
 from app.resource_paths import resolve_maa_root
 from app.runner import DryRunMaaAdapter, MaaRunnerService
@@ -107,6 +109,41 @@ class ResourceOptionsTest(unittest.TestCase):
             ]),
         )
 
+    def test_activity_inventory_presets_filter_by_server_window_and_material(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._write_resource_fixture(root)
+            path = root / "cache/gui/StageActivityV2.json"
+            data = json.loads(path.read_text(encoding="utf-8"))
+            group = data["Official"]["sideStoryStage"]["Act"]
+            group["Stages"] = [
+                {"Value": "EA-1", "Drop": "30011"},
+                {"Value": "EA-2", "Drop": "30011", "OrundumEfficiency": "0.25"},
+                {"Value": "EA-3", "Drop": "30011", "orundumEfficiency": 1},
+                {"Value": "EA-4", "Drop": "31103", "OrundumEfficiency": 0},
+                {"Value": "EA-5", "Drop": "3213"}, {"Value": "EA-6", "Drop": "12345"},
+                {"Value": "EA-7", "Drop": "30011", "Activity": {**group["Activity"], "UtcStartTime": "2026/05/11 07:00:00"}},
+                {"Value": "EA-8;EA-7", "Drop": "30011"}, {"Value": "SSReopen-AS", "Drop": "30011"},
+                None, {"Display": "EA-9", "Drop": "30011"}, {"Value": "EA-10"},
+            ]
+            data["YoStarEN"] = data["Official"]
+            self._write_json(path, data)
+            now = datetime(2026, 5, 6, tzinfo=timezone.utc)
+            rows = activity_inventory_presets(root, "Bilibili", now_utc=now)
+            self.assertEqual(rows["client_type"], "Bilibili")
+            self.assertEqual([p["label"] for p in rows["presets"]], ["Act", "相变临界"])
+            self.assertEqual(rows["presets"][0]["targets"], [
+                {"stage": "EA-1", "item_id": "30011", "quantity": 200},
+                {"stage": "EA-4", "item_id": "31103", "quantity": 200},
+            ])
+            en = activity_inventory_presets(root, "YoStarEN", now_utc=now)
+            self.assertEqual([p["key"] for p in en["presets"]], ["Act"])
+            self.assertEqual(len(en["presets"][0]["targets"]), 1)
+            for when in (now.replace(month=4), now.replace(day=15)):
+                self.assertEqual(activity_inventory_presets(root, "Official", now_utc=when)["presets"], [])
+            with self.assertRaises(ValueError):
+                activity_inventory_presets(root, "../Official", now_utc=now)
+
     def test_api_options_uses_project_adapter_config_path(self):
         with tempfile.TemporaryDirectory() as directory:
             project_root = Path(directory)
@@ -125,9 +162,18 @@ class ResourceOptionsTest(unittest.TestCase):
 
             with TestClient(app) as client:
                 response = client.get("/api/options")
+                with patch("app.inventory.datetime") as clock:
+                    clock.now.return_value = datetime(2026, 5, 6, tzinfo=timezone.utc)
+                    activity = client.get("/api/options/inventory-activities?client_type=Bilibili")
+                    self.assertEqual(activity.status_code, 200)
+                    self.assertEqual(activity.headers["cache-control"], "no-store")
+                    self.assertEqual(activity.json()["presets"][0]["label"], "相变临界")
+                    self.assertNotIn(str(core), str(activity.json()))
+                    self.assertEqual(client.get("/api/options/inventory-activities?client_type=bad").status_code, 400)
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["resource"]["root"], str(core))
+        self.assertEqual(len(response.json()["inventory_presets"]), 5)
 
     def _write_resource_fixture(self, core: Path) -> None:
         self._write_json(core / "resource" / "item_index.json", {

@@ -27,7 +27,7 @@ from .fight_targets import valid_item
 from .host_commands import validate_adb_path, validate_command
 from .image_codec import encode_peep_frame
 from .infrast_preview import preview_shifts
-from .inventory import inventory_context, inventory_paused, inventory_plan
+from .inventory import activity_inventory_presets, inventory_context, inventory_paused, inventory_plan
 from .logs import MaaLogService
 from .mapper import TaskMappingError, task_to_append_call
 from .manual_queue import ManualQueueError, ManualSourceChanged, prepare_manual
@@ -564,6 +564,15 @@ def create_api_router(
             adapter=runner.adapter,
             project_root=project_root,
         )
+
+    @router.get("/options/inventory-activities")
+    async def get_inventory_activities(response: Response, client_type: str = "Official"):
+        response.headers["Cache-Control"] = "no-store"
+        root = resolve_maa_root(adapter=runner.adapter, project_root=project_root)
+        try:
+            return await asyncio.to_thread(activity_inventory_presets, root, client_type)
+        except ValueError as exc:
+            raise HTTPException(400, "请核对当前区服及活动资源。") from exc
 
     @router.get("/capabilities")
     async def get_capabilities():

@@ -77,6 +77,10 @@
 
 按照 [dev-v2 桌面端 PresetData](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/DepotMaintainTaskUserControlModel.cs) 接入 5 组常用预设，共 19 种材料。核对 [v6.23.5 Fight](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/Interface/FightTask.cpp) 的整数掉落参数，库存保持与模板中的龙门币目标支持 500 万。沿用 Web 的同材料唯一规则，先预览再追加。已模拟验证现有库存抵扣、药石开关和场次上限，关卡掉落仍待实机验证。
 
+### 活动库存预设
+
+对照 [活动预设筛选](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/DepotMaintainTaskUserControlModel.cs) 和 [SideStoryActivity 字段](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Models/MaaApi/SideStoryActivity.cs)，新增只读接口 `GET /api/options/inventory-activities`。采用本地活动日历、分服物品目录和 Web 的单材料规则，每项默认 200。确认时重新检查，过期、切服、取消或掉落改变时不追加。没有联网更新资源，活动可用性仍取决于本机日历。
+
 ### 关键接口变化
 
 - `GET/POST/DELETE /api/access`：检查、登录、注销；启用鉴权时用 Bearer 或有效会话。高风险执行另有 HTTP 428 一次性挑战，不能靠保存配置永久批准。
