@@ -36,6 +36,8 @@
 
 ### 肉鸽进度与结算
 
+萨米按核心回报的 prev → cur 展示坍缩范式变化，另有下一层密文板预见。界园的常乐目标、八类节点、通宝识别失败与交换意向分开提示。月度小队与深入调查只按专用回调提示全部完成。均为日志展示，未据此改变任务队列。
+
 黑流树海对照 [dev-v2 的肉鸽回调处理](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/a85c5aff0b965341724b39dbf2c84fedd67fd639/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/RoguelikeTaskUserControlModel.cs) 和 [v6.23.5 策略](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/resource/roguelike/BlackFlow/strategy.json)。已核对 11 种策略标识和 37 个阶段目标的中文名称。显示开局、路线规划、警告、阶段目标、零件箱清理与部分策略结束原因，未知代码使用概括提示。核心决定是否回报具体路径，Web 不会修改路线或重试交易。
 
 按 dev-v2 的 RoguelikeTaskUserControlModel 和 v6.23.5 的投资、事件、结算插件显示探索、节点、事件选项和选择依据、投资上限与结算明细。以本次追加的任务编号确定主题难度上限。日志依赖核心识别，缺少结算回调时不会从战斗成功推算通关。未同步桌面成就。

@@ -94,6 +94,41 @@ class RogueLogTest(unittest.IsolatedAsyncioTestCase):
         subprocess.run(["node","-"],input=script,encoding="utf-8",check=True,timeout=15,
                        cwd=Path(__file__).resolve().parents[1])
 
+    def test_sami_reports_previous_to_current_even_when_deepening(self):
+        for direction, old, new, message in (
+            (1, "", "甲", "获得坍缩范式 · 甲"), ("1", "甲", "乙", "坍缩范式加深 · 甲 → 乙"),
+            (-1, "乙", "甲", "坍缩范式减弱 · 乙 → 甲"), ("-1", "甲", "", "坍缩范式消退 · 甲"),
+        ):
+            self.data("RoguelikeCollapsalParadigms", deepen_or_weaken=direction, prev=old, cur=new)
+            self.assertEqual(self.items[-1]["content"],message)
+        for direction in (True, 0, "-2", 1.0, None, []):
+            self.data("RoguelikeCollapsalParadigms", deepen_or_weaken=direction, prev="甲", cur="乙")
+        self.data("RoguelikeCollapsalParadigms", deepen_or_weaken=-1, prev="乙")
+        self.assertEqual(len(self.items),4)
+        self.data("FoldartalGainOcrNextLevel",foldartal="远见")
+        self.assertIn("预见 · 远见",self.items[-1]["content"])
+
+    def test_jie_garden_node_is_distinct_from_target_and_trade_is_an_intent(self):
+        self.data("BoskyPassageNode",node_type="Playtime")
+        self.assertEqual(self.items[-1]["content"],"界园节点 · 常乐")
+        for key, target in (("Ling","令"),("Shu","黍"),("Nian","年")):
+            self.data("RoguelikeJieGardenTargetFound",target_subtype=key)
+            self.assertEqual(self.items[-1]["content"],"发现目标常乐节点 · "+target)
+        self.data("RoguelikeJieGardenTargetFound",target_subtype="other")
+        self.assertEqual(self.items[-1]["color_key"],"WarningLogBrush")
+        self.data("RoguelikeCoppersExchangeInfo",to_discard="甲 (2,3)",to_pickup="乙")
+        self.assertEqual(self.items[-1]["content"],"准备交换通宝 · 甲 (2,3) → 乙")
+        self.data("RoguelikeCoppersRecognitionError",recognized_name="丙")
+        self.assertEqual(self.items[-1]["color_key"],"ErrorLogBrush")
+
+    def test_collection_completion_is_not_process_start(self):
+        self.process("MonthlySquadCompleted")
+        self.process("DeepExplorationCompleted")
+        self.assertEqual(self.items,[])
+        self.data("MonthlySquadCompleted")
+        self.data("DeepExplorationCompleted")
+        self.assertEqual([i["content"] for i in self.items],["月度小队已全部完成","深入调查已全部完成"])
+
     def test_nodes_completion_and_abort_are_distinct_and_chain_scoped(self):
         self.process("StartExplore")
         self.process("MissionCompletedFlag", 20002)

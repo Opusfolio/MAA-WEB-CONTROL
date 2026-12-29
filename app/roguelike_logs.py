@@ -21,6 +21,11 @@ _FLAGS = {
     "StageTraderSpecialShoppingAfterRefresh": ("行商刷新后购买特殊商品", "RareOperatorLogBrush"),
     "DeepExplorationNotUnlockedComplain": ("深入调查尚未解锁", "WarningLogBrush"),
 }
+_BOSKY = {
+    "Omissions": "拾遗", "Legend": "传说", "OldShop": "故肆", "YiTrader": "易与",
+    "Scheme": "筹谋", "Playtime": "常乐", "Doubts": "杂疑", "Disaster": "灾祸",
+}
+_TARGETS = {"Ling": "令", "Shu": "黍", "Nian": "年"}
 
 
 def _number(n: object) -> bool:
@@ -29,6 +34,19 @@ def _number(n: object) -> bool:
 
 def _text(value: object) -> str:
     return " ".join(value.split())[:120] if isinstance(value, str) else ""
+
+
+def _paradigm(values: dict) -> str:
+    direction = values.get("deepen_or_weaken")
+    before, after = values.get("prev"), values.get("cur")
+    if not isinstance(before, str) or not isinstance(after, str) or type(direction) not in (str, int):
+        return ""
+    before, after = _text(before), _text(after)
+    if direction in (1, "1") and after:
+        return f"坍缩范式加深 · {before} → {after}" if before else f"获得坍缩范式 · {after}"
+    if direction in (-1, "-1") and before:
+        return f"坍缩范式减弱 · {before} → {after}" if after else f"坍缩范式消退 · {before}"
+    return ""
 
 
 def _settlement(data: dict, theme: str) -> str:
@@ -128,6 +146,34 @@ def append_roguelike_log(log: MaaLogService, message: int, outer: dict, raw: dic
             elif fallback is False and (reason := _text(values.get("rule_description"))):
                 text += "\n选择依据：" + reason
     elif what == "EncounterOcrError":
-        text, color = "事件选项识别失败，请检查当前画面。", "WarningLogBrush"
+        text, color = "事件选项识别失败，请检查当前画面。", "ErrorLogBrush"
+    elif what == "BoskyPassageNode":
+        node = _text(values.get("node_type"))
+        text = "界园节点 · " + _BOSKY.get(node, "未识别")
+        if node == "Disaster":
+            color = "WarningLogBrush"
+    elif what == "RoguelikeJieGardenTargetFound":
+        target = _TARGETS.get(_text(values.get("target_subtype")))
+        if target:
+            text, color = f"发现目标常乐节点 · {target}", "SuccessLogBrush"
+        else:
+            text, color = "常乐节点目标待核对", "WarningLogBrush"
+    elif what == "RoguelikeCoppersRecognitionError":
+        name = _text(values.get("recognized_name"))
+        text, color = "通宝识别失败" + (f" · {name}" if name else ""), "ErrorLogBrush"
+    elif what == "RoguelikeCoppersExchangeInfo":
+        # The core emits this before clicking to confirm the exchange.
+        old, new = _text(values.get("to_discard")), _text(values.get("to_pickup"))
+        if old and new:
+            text = f"准备交换通宝 · {old} → {new}"
+    elif what == "RoguelikeCollapsalParadigms":
+        text = _paradigm(values)
+    elif what == "FoldartalGainOcrNextLevel":
+        if slab := _text(values.get("foldartal")):
+            text = f"下一层密文板预见 · {slab}"
+    elif what == "MonthlySquadCompleted":
+        text, color = "月度小队已全部完成", "RareOperatorLogBrush"
+    elif what == "DeepExplorationCompleted":
+        text, color = "深入调查已全部完成", "RareOperatorLogBrush"
     if text:
         log.append(text, color_key=color, split_mode="Before" if split else "None", raw=raw)
