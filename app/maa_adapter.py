@@ -27,6 +27,7 @@ from .logs import MaaLogService
 from .models import AppendCall, EventRecord, InferenceConfig, Profile, retired_connection
 from .recruit_recognition import parse_recruit_combinations as _parse_recruit_combinations
 from .resource_paths import normalize_client_type, resource_incremental_roots
+from .roguelike_logs import append_roguelike_log
 from .runner import DryRunMaaAdapter, MaaAdapter
 from .stronghold import stronghold_progress
 from .workshop_logs import append_workshop_log
@@ -120,6 +121,7 @@ class OfficialMaaAdapter:
         self._queued_ids: set[int] = set()
         self._queued_switches: set[int] = set()
         self._ignore_requirements_ids: set[int] = set()
+        self._roguelike_themes: dict[int, str] = {}
         self._last_task_id = 0
         self.connection_target: tuple[str, str, str] | None = None
         self.resources_loaded = False
@@ -238,6 +240,7 @@ class OfficialMaaAdapter:
             self._queued_ids.clear()
             self._queued_switches.clear()
             self._ignore_requirements_ids.clear()
+            self._roguelike_themes.clear()
             self._last_task_id = 0
             self._capture_results.clear()
             self._capture_result_changed.set()
@@ -288,6 +291,9 @@ class OfficialMaaAdapter:
         self._last_task_id = task_id
         if not self._queued_ids:
             self._ignore_requirements_ids.clear()
+            self._roguelike_themes.clear()
+        if call.type == "Roguelike" and isinstance(call.params.get("theme"), str):
+            self._roguelike_themes[task_id] = call.params["theme"]
         if call.type == "Copilot" and call.params.get("ignore_requirements") is True:
             self._ignore_requirements_ids.add(task_id)
         self._queued_ids.add(task_id)
@@ -648,6 +654,10 @@ class OfficialMaaAdapter:
                 self._fight_log = FightLog()
             elif message in (20001, 20003):
                 self._fight_log.observe(self._log_service, message, details, detail)
+            if details.get("taskchain") == "Roguelike" and message in (20001, 20002, 20003):
+                task_id = details.get("taskid")
+                theme = self._roguelike_themes.get(task_id, "") if type(task_id) is int else ""
+                append_roguelike_log(self._log_service, message, details, detail, theme)
 
         # ── ConnectionInfo (msg=2): screencap method, connection state, etc. ──
         if message == _MSG_CONNECTION_INFO:

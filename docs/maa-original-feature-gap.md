@@ -34,6 +34,10 @@
 
 对照 [dev-v2 第三方服务设置](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UserControl/Settings/ThirdPartyServiceSettingsUserControlModel.cs) 和 [公招任务](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/RecruitTaskUserControlModel.cs)，Web 支持在当前配置中批量修改作战与公招的上报开关和 ID。保留单项差异，关闭服务时不下发 ID。批量操作只影响当前已有任务，不覆盖之后新加的任务。尚未接入一图流干员数据 OpenAPI，本轮仅做离线参数验证。
 
+### 肉鸽进度与结算
+
+按 dev-v2 的 RoguelikeTaskUserControlModel 和 v6.23.5 的投资、事件、结算插件显示探索、节点、事件选项和选择依据、投资上限与结算明细。以本次追加的任务编号确定主题难度上限。日志依赖核心识别，缺少结算回调时不会从战斗成功推算通关。未同步桌面成就。
+
 ### 普通作业候选组试排
 
 普通作业、悖论与保全核对共用动作检查。按 dev-v2 与 v6.23.5 的 CopilotConfig 识别 75 种写法，提示未知类型、旧超时字段冲突、坐标优先级和计时条件问题。步骤按声明顺序定位，未模拟战斗状态或核实动作能否执行。
