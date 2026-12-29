@@ -229,6 +229,10 @@
 .operFileRows li { border-top: 1px solid var(--line-soft); padding: 8px 4px; }
 .operFileRows small { color: var(--muted); }
 .operFileRows bdi { font-weight: 600; }
+.operFileControls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-block: 8px; }
+.operFileControls input { width: 100%; flex: 2 1 180px; }
+.operFileControls select { flex: 1 1 120px; }
+.operFile .operNav { margin-top: 8px; }
 @media (max-width: 760px), (pointer: coarse) {
   .operFile :is(input,select,button) { min-height: 44px; min-width: 44px; }
 }

@@ -61,6 +61,68 @@ function operFileRows(rows) {
     <small>${escapeHtml(op.id)}</small><div>${escapeHtml(operFileDetails(op))}</div></li>`).join("");
 }
 
+const OPER_FILE_VIEWS = [
+  ["all","全部干员"],["own","已拥有"],["missing","未拥有"],["low","未满潜"],
+  ["rank7","技能 7 级"],["mastery","有专精"],["max","有专三"],["module","已开模组"],["mod3","有三级模组"]
+];
+
+function operFilePage(rows,filter) {
+  const norm=value=>String(value).normalize("NFKC").trim().toLowerCase();
+  const query=norm(filter.text);
+  const matches=rows.filter(op=>{
+    if (query && ![op.name,op.id].some(n=>norm(n).includes(query))) return false;
+    if (filter.view==="all") return true;
+    if (filter.view==="missing") return !op.own;
+    if (!op.own) return false;
+    switch (filter.view) {
+      case "own": return true;
+      case "low": return operProgressMatch(op,"low");
+      case "rank7": return op.mainSkillLevel===7;
+      case "mastery": return op.skills?.some(s=>s.level>0);
+      case "max": return op.skills?.some(s=>s.level===3);
+      case "module": return op.equips?.some(e=>e.level>0);
+      case "mod3": return op.equips?.some(e=>e.level===3);
+      default: return false;
+    }
+  });
+  const pages=Math.max(1,Math.ceil(matches.length/OPER_PAGE_SIZE));
+  const page=Math.max(0,Math.min(filter.page,pages-1));
+  const start=page*OPER_PAGE_SIZE;
+  return {page,pages,matches,items:matches.slice(start,start+OPER_PAGE_SIZE)};
+}
+
+function wireOperFileRows(preview,rows) {
+  preview.innerHTML=`<div class="operFileControls">
+    <input type="search" data-file-query maxlength="128" placeholder="干员名或 ID" aria-label="搜索文件中的干员">
+    <select aria-label="筛选文件中的干员" data-file-view>${OPER_FILE_VIEWS.map(([k,v])=>option(k,v,"all")).join("")}</select>
+    <button type="button" data-file-clear>清除</button></div>
+    <div class="operNav"><button type="button" data-file-prev>上一页</button><span role="status"></span>
+      <button type="button" data-file-next>下一页</button></div>
+    <ul class="operFileRows" tabindex="0" aria-label="文件中的干员"></ul>`;
+  const find=k=>preview.querySelector(`[data-file-${k}]`);
+  const input=find("query"), select=find("view"), prev=find("prev"), next=find("next");
+  const list=preview.querySelector(".operFileRows");
+  let page=0;
+  const render=(requested=0,trigger)=>{
+    const result=operFilePage(rows,{text:input.value,view:select.value,page:requested});
+    page=result.page;
+    prev.disabled=page===0;
+    next.disabled=page+1>=result.pages;
+    preview.querySelector('[role="status"]').textContent=result.matches.length ?
+      `匹配 ${result.matches.length} 人 · 第 ${page+1} / ${result.pages} 页` : "无匹配记录";
+    list.innerHTML=operFileRows(result.items);
+    list.scrollTop=0;
+    if (trigger?.disabled) list.focus({preventScroll:true});
+  };
+  input.oninput=select.onchange=()=>render();
+  prev.onclick=()=>render(page-1,prev);
+  next.onclick=()=>render(page+1,next);
+  find("clear").onclick=()=>{
+    input.value=""; select.value="all"; render(); input.focus();
+  };
+  render();
+}
+
 function openOperFile(trigger) {
   if (!trigger.isConnected || TOOLS_STATE.tab!==1 || state.currentView!=="tools") return;
   const dialog=document.createElement("dialog");
@@ -79,7 +141,7 @@ function openOperFile(trigger) {
   const render=()=>{
     const owned=rows.filter(r=>r.own).length;
     status.textContent=`文件共 ${rows.length} 人，已拥有 ${owned} 人，未拥有 ${rows.length-owned} 人。未提供的练度信息留空。`;
-    preview.innerHTML=`<ul class="operFileRows" tabindex="0" aria-label="文件中的干员">${operFileRows(rows)}</ul>`;
+    wireOperFileRows(preview,rows);
   };
   dialog.querySelector("[data-oper-close]").onclick=()=>dialog.close();
   dialog.addEventListener("close",()=>{

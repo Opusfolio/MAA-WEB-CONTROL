@@ -88,6 +88,8 @@
 
 ### 干员识别与同名形态
 
+本地文件查看支持按练度和拥有状态筛选，并可跨页搜索。只根据文件中实际给出的技能等级、专精等级和模组等级筛选，不根据星级推定练度。
+
 本地 JSON 查看器按 [桌面端 OperBoxData](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/a85c5aff0b965341724b39dbf2c84fedd67fd639/src/MaaWpfGui/Models/OperBoxData.cs) 支持干员、技能、模组字段。只读导出数组，不接入一图流账号，不用文件替换核心识别结果。
 
 识别名单可按桌面端 SortOperBoxList 排序，保留原始顺序选项。先对全部匹配结果排序再分页，不重排已保存的快照。未拥有名单不使用等级、精英阶段和潜能。

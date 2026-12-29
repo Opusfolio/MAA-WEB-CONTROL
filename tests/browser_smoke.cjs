@@ -1224,6 +1224,20 @@ async function exercise() {
       if(!opDialog.textContent.includes('专精 3/0') || !opDialog.textContent.includes('χ (X) 2 级') ||
          opDialog.scrollWidth>opDialog.clientWidth+1) throw Error('Local training preview failed');
       await inspect('desktop roster preview');
+      const fileView=opDialog.querySelector('[data-file-view]');
+      fileView.value='mastery';fileView.dispatchEvent(new Event('change',{bubbles:true}));
+      if(!opDialog.textContent.includes('匹配 1 人') || opDialog.textContent.includes('本地乙')) throw Error('Local mastery filter');
+      const fileFind=opDialog.querySelector('[data-file-query]');
+      fileFind.value='missing';fileFind.dispatchEvent(new Event('input',{bubbles:true}));
+      if(!opDialog.textContent.includes('无匹配记录')) throw Error('Local file combined filtering');
+      click('[data-file-clear]');
+      if(opDialog.querySelectorAll('.operFileRows li').length!==2 || document.activeElement!==fileFind) throw Error('Local file filter clear');
+      choose(Array.from({length:41},(_,i)=>({...one,name:'本地甲'+i,id:'char_'+i})));
+      await until(()=>opDialog.querySelectorAll('.operFileRows li').length===40);
+      click('[data-file-next]');
+      if(!opDialog.querySelector('.operFileRows').textContent.includes('本地甲40') || !opDialog.querySelector('[data-file-next]').disabled)
+        throw Error('File paging omitted last row');
+      await inspect('local training filter pages');
       choose([one,one]);
       await until(()=>opDialog.textContent.includes('第 2 行'));
       if(opDialog.textContent.includes('本地甲')) throw Error('Stale operator preview');

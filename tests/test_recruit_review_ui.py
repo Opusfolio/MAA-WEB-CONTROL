@@ -95,6 +95,24 @@ class RecruitReviewTest(unittest.TestCase):
         assert.equal(JSON.stringify(TOOLS_STATE),before);assert.equal(pending.length,0);
         """)
 
+    def test_desktop_file_training_filters_include_later_pages_and_ignore_missing_fields(self):
+        self.check_js(r"""
+        const raw=Array.from({length:100},(_,i)=>({id:'char_'+i,own:i!==0,name:'干员'+i}));
+        const skill={id:'s',level:3},equip={id:'e',type:'Y',level:3};
+        for (const i of [0,1,99]) Object.assign(raw[i],{skills:[skill],equips:[equip],potential:1,mainSkillLevel:7});
+        raw[2].skills=[{...skill,level:2}];raw[3].equips=[{...equip,level:1}];
+        raw[4].skills=[{...skill,level:0}];raw[4].equips=[{...equip,level:0}];
+        const rows=parseOperFile(JSON.stringify(raw)), before=JSON.stringify(rows);
+        const page=(view,text="",n=0)=>operFilePage(rows,{view,text,page:n});
+        for(const [key,n] of Object.entries({own:99,missing:1,low:2,rank7:2,mastery:3,max:2,module:3,mod3:2,other:0}))
+          assert.equal(page(key).matches.length,n,key);
+        assert.equal(page('module','ＣＨＡＲ＿９９').items[0].name,'干员99');
+        assert.equal(page('own','干员0').items.length,0);
+        assert.equal(page('all','',100).page,2);assert.equal(page('all','',2).items.length,20);
+        assert.equal(page('rank7','',100).page,0);
+        assert.equal(JSON.stringify(rows),before);
+        """)
+
     def test_desktop_file_malformed_rows_do_not_admit_partial_results(self):
         self.check_js(r"""
         const ok={id:'a',name:'甲',own:true};
