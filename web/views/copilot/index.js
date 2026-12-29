@@ -102,7 +102,7 @@ function renderCopilotView() {
         ${renderCopilotPathRow()}
         <div class="cpSourceActions">
           <button type="button" data-copilot-action="resolve"${idleDisabledAttr()}>解析</button>
-          <small>代码或分享链接需点解析，会访问作业站。可直接填服务端 JSON 路径。</small>
+          <small>可填服务端 JSON 路径。解析代码或链接会访问作业站，单份用 prts://123，作业集用 s123。</small>
           ${copilotBatch ? '<button type="button" data-copilot-action="cancelImport">停止导入</button>' : ""}
         </div>
         <div class="copilotInfoBlock" role="status">${renderCopilotInfoBlock()}</div>
@@ -154,7 +154,7 @@ function renderCopilotPathRow() {
       </div>
       ${iconButton("selectFile", "上传", "选择本地作业 JSON（会上传到服务器供 MAA 读取）")}
       ${iconButton("pasteTask", "粘贴", "读取剪贴板并解析一个作业，代码可能请求作业站")}
-      ${[0,2].includes(s.tab) ? iconButton("pasteSet", "作业集", "读取并解析多行或分号分隔的代码或路径，代码可能请求作业站") : ""}
+      ${[0,2].includes(s.tab) ? iconButton("pasteSet", "作业集", "从剪贴板读取作业集代码或多行作业，解析代码会访问作业站") : ""}
       <input id="copilotFilePicker" class="hiddenFileInput" type="file" accept=".json" />
     </div>`;
 }
@@ -192,6 +192,18 @@ function renderCopilotInfoBlock() {
   const notice = s.batchNotice ? `<div class="cpBatch">${escapeHtml(s.batchNotice)}</div>` : "";
   if (s.resolveBusy) return '<div class="copilotInfoLine loading">正在解析作业…</div>';
   if (s.resolveError) return `<div class="copilotInfoLine error">${escapeHtml(s.resolveError)}</div>`;
+  if (s.resolvedSet && s.resolvedFor === s.filename.trim() && s.tab === 0) {
+    const {id, name, ids} = s.resolvedSet;
+    const repeats = ids.length - new Set(ids).size;
+    return `<section class="cpSet">
+      <strong>作业集 #${id} · <bdi>${escapeHtml(name || "未命名")}</bdi> · ${ids.length} 份</strong>
+      ${repeats ? `<span class="cpWarn">含 ${repeats} 个重复编号，按原顺序保留。</span>` : ""}
+      <details><summary>查看导入顺序</summary>${ids.map(n => "#" + n).join(" → ")}</details>
+      <small>仅获取了清单。导入将依次解析并追加到已有列表，新增条目默认勾选，不会启动。列表已勾选 ${s.tasks.filter(t => t.checked !== false).length} 条。</small>
+      <div class="cpSourceActions"><button type="button" data-copilot-action="importSet"${idleDisabledAttr()}>导入这 ${ids.length} 份作业</button>
+        <button type="button" data-copilot-action="dismissSet"${idleDisabledAttr()}>取消预览</button></div>
+    </section>`;
+  }
   const info = s.resolvedInfo;
   if (!info) return notice;
   const opers = Array.isArray(info.opers) ? info.opers : [];
@@ -346,6 +358,12 @@ async function runCopilotAction(action, payload = {}) {
   if (copilotEditingLocked()) return;
   if (action === "start") return copilotUnavailable() ? undefined : openCopilotReview();
   if (action === "resolve") return scheduleCopilotResolve(true);
+  if (action === "importSet" && COPILOT_STATE.resolvedSet) return importCopilotSources(null, true, COPILOT_STATE.resolvedSet);
+  if (action === "dismissSet" && COPILOT_STATE.resolvedSet) {
+    resetCopilotResolve();
+    refreshCopilotInfoBlock();
+    return $("copilotFilenameInput")?.focus();
+  }
   if (action === "selectFile" || action === "importFiles") return pickCopilotFiles(action === "importFiles");
   if (action === "pasteTask" || action === "pasteSet") return importCopilotSources(null, action === "pasteSet");
   const s = COPILOT_STATE;
@@ -401,6 +419,7 @@ function basenameWithoutExt(path) {
 
 function copilotStartPayload() {
   const s = COPILOT_STATE;
+  if (s.resolvedSet) throw Error("作业集尚未加入列表，请先导入或取消预览。");
   const kind = ["Copilot", "SSSCopilot", "ParadoxCopilot", "Copilot"][s.tab];
   const job = {profile_name:state.profile?.name, task_type:kind};
   if (!kind || !job.profile_name) throw Error("请选择作业模式和当前配置。");

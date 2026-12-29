@@ -45,6 +45,10 @@
 
 对照 [桌面端导入逻辑](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UI/CopilotViewModel.cs) 和 [作业难度声明](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/docs/zh-cn/protocol/copilot-schema.md)，普通列表可按文件声明导入普通、突袭或两个难度。为避免额外消耗，按声明导入须单次勾选。核对页显示冲突，传给核心的 `is_raid` 始终取自列表。悖论与保全不展开难度。
 
+### 作业站代码与作业集
+
+对照 [桌面端代码识别](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UI/CopilotViewModel.cs)、[作业集数据模型](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Helper/CopilotHelper.cs) 和 [站点地址](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Constants/MaaUrls.cs)，支持 `prts://123` 单作业和 `prts://s123`、`s123` 作业集。作业集仅在普通列表中导入，先预览再逐项加载。编号限 1–9 位正整数，清单最多 64 项。已模拟检查中止、顺序、过期响应和部分失败，未调用真实作业站。
+
 ### 关键接口变化
 
 - `GET/POST/DELETE /api/access`：检查、登录、注销；启用鉴权时用 Bearer 或有效会话。高风险执行另有 HTTP 428 一次性挑战，不能靠保存配置永久批准。

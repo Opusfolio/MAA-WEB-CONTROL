@@ -101,6 +101,75 @@ class CopilotReviewTest(unittest.TestCase):
           leaveCopilotView();old.resolve(source('late'));await late;assert.equal(s.resolvedInfo,null);
         """)
 
+    def test_set_index_preview_does_not_append_and_import_uses_the_confirmed_ids_only(self):
+        self.js(r"""
+          const index={ok:true,set_id:42,name:'<img src=x>',copilot_ids:[9,8,9]};
+          api=async(url,opts)=>{
+            const code=JSON.parse(opts.body).code;calls.push([url,code]);
+            if(url==='/api/copilot/set')return index;
+            const member=source(code.slice(7));member.info.upstream_id=9;member.info.difficulty=2;
+            return member;
+          };
+          s.filename='prts://s42';scheduleCopilotResolve();
+          assert.equal(calls.length,0);assert.equal(s.resolveBusy,false);
+          await triggerCopilotResolve(s.filename);
+          assert.deepEqual(calls,[['/api/copilot/set','prts://s42']]);
+          assert.equal(s.tasks.length,0);assert.equal(s.useCopilotList,false);
+          assert.doesNotMatch(renderCopilotInfoBlock(),/<img/);assert.match(renderCopilotInfoBlock(),/1 个重复编号/);
+          assert.throws(copilotFilePath,/作业集/);assert.throws(copilotStartPayload,/尚未加入/);
+          assert.equal(restoreCopilotState().resolvedSet,undefined);
+          s.useCopilotList=true;s.importDeclaredDifficulty=true;
+          index.copilot_ids[0]=77;
+          await runCopilotAction('importSet');
+          assert.deepEqual(calls.slice(1).map(c=>c[1]),['prts://9','prts://8','prts://9']);
+          assert.match(s.batchNotice,/第 2 份.*编号/);assert.equal(s.resolvedSet,null);
+          assert.deepEqual(copilotStartPayload().copilot_list,Array(2).fill({filename:'/9.json',is_raid:true}));
+          assert.ok(!s.launching && !copilotReview);
+        """)
+
+    def test_set_paste_cancel_and_stale_response_cannot_restore_a_previous_selection(self):
+        self.js(r"""
+          const index={ok:true,set_id:10,name:'demo',copilot_ids:[33,34]};
+          const waiting=defer();let signal;
+          api=(url,opts)=>{calls.push(url);signal=opts.signal;return waiting.promise};
+          s.filename='s10';const loading=triggerCopilotResolve(s.filename);
+          s.filename='s20';scheduleCopilotResolve();waiting.resolve(index);await loading;
+          assert.equal(signal.aborted,true);assert.equal(s.resolvedSet,null);
+          navigator.clipboard={readText:async()=>'PRTS://S10'};
+          api=async(url)=>{calls.push(url);return index};
+          await runCopilotAction('pasteSet');
+          const stale=s.resolvedSet;assert.equal(stale.id,10);
+          await runCopilotAction('dismissSet');assert.equal(s.resolvedSet,null);
+          await importCopilotSources(null,true,stale);assert.equal(calls.length,2);
+          await runCopilotAction('pasteTask');assert.equal(s.resolvedSet.id,10);
+          const member=defer();
+          api=(url,opts)=>{calls.push(url);signal=opts.signal;return member.promise};
+          const pending=runCopilotAction('importSet');assert.ok(copilotBatch);
+          stopCopilotImport();assert.ok(signal.aborted);
+          member.resolve({...source('33'),info:{upstream_id:33}});await pending;
+          assert.equal(s.tasks.length,0);assert.equal(calls.length,4);
+          assert.equal(s.resolvedSet,null);assert.ok(!copilotBatch);
+          setCopilotTab(2);s.filename='s10';await triggerCopilotResolve('s10');
+          assert.match(s.resolveError,/主线/);assert.equal(calls.length,4);
+        """)
+
+    def test_set_preview_validates_limits_and_rejects_overflow_before_member_requests(self):
+        self.js(r"""
+          s.filename='s1';
+          for(const ids of [[],[true],[1,null],[1,'2'],[1,0],Array(65).fill(1)]){
+            api=async()=>({ok:true,set_id:1,copilot_ids:ids});await triggerCopilotResolve('s1');
+            assert.ok(s.resolveError);assert.equal(s.resolvedSet,null);
+          }
+          api=async()=>({ok:true,set_id:2,copilot_ids:[1]});await triggerCopilotResolve('s1');
+          assert.equal(s.resolvedSet,null);
+          api=async(url)=>{calls.push(url);return {ok:true,set_id:1,copilot_ids:[1,2]}};
+          s.tasks=Array.from({length:63},()=>({path:'/x.json',checked:true}));
+          await triggerCopilotResolve('s1');await runCopilotAction('importSet');
+          assert.match(notices.pop(),/64/);assert.equal(s.tasks.length,63);
+          assert.deepEqual(calls,['/api/copilot/set']);assert.ok(s.resolvedSet);
+          leaveCopilotView();assert.equal(s.resolvedSet,null);
+        """)
+
     def test_batch_lock_cancellation_and_file_limits_use_fakes(self):
         self.js(r"""
           const wait=defer();api=async(url,opts)=>{calls.push(url);return wait.promise};

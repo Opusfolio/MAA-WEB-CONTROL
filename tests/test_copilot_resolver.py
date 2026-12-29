@@ -9,6 +9,7 @@ from app.copilot_resolver import (
     CopilotResolveError,
     extract_copilot_id,
     resolve,
+    resolve_set,
 )
 
 
@@ -49,6 +50,11 @@ def _api_response_factory(payload: dict):
 
 
 class ExtractIdTest(unittest.TestCase):
+    def test_prts_scheme_does_not_mix_members_and_collections(self):
+        self.assertEqual(extract_copilot_id(" PRTS://123 "), 123)
+        for text in ("s12", "prts://s12", "prts://0", "prts://-1", "prts://12/foo", "prts://1234567890"):
+            self.assertIsNone(extract_copilot_id(text))
+
     def test_pure_numeric_input(self):
         self.assertEqual(extract_copilot_id("12345"), 12345)
 
@@ -64,6 +70,42 @@ class ExtractIdTest(unittest.TestCase):
     def test_local_path_returns_none(self):
         self.assertIsNone(extract_copilot_id("D:/MAA/resource/copilot/x.json"))
         self.assertIsNone(extract_copilot_id(""))
+
+
+class CollectionTest(unittest.TestCase):
+    def test_set_preview_uses_fixed_index_only_preserves_order_and_strips_unrelated_fields(self):
+        body = {'status_code': 200, 'data': {'id': 42, 'name': ' Demo ', 'creator': 'private',
+                'description': 'private', 'copilot_ids': [22, 8, 22]}}
+        for code in ('s42', ' PRTS://S42 '):
+            with patch('app.copilot_resolver.urlrequest.build_opener') as opener:
+                opener.return_value.open.side_effect = _api_response_factory(body)
+                result = resolve_set(code)
+                self.assertEqual(result, {'set_id': 42, 'name': 'Demo', 'copilot_ids': [22, 8, 22]})
+                opener.return_value.open.assert_called_once()
+                args, kwargs = opener.return_value.open.call_args
+                self.assertEqual(args[0].full_url, 'https://prts.maa.plus/set/get?id=42')
+                self.assertEqual(kwargs['timeout'], 15)
+                self.assertIsNone(opener.call_args.args[0].redirect_request(None, None, 302, '', {}, 'https://other.invalid/'))
+
+    def test_bad_set_codes_issue_no_requests_and_invalid_results_never_partially_import(self):
+        with patch('app.copilot_resolver.urlrequest.build_opener') as opener:
+            for code in ('', '123', 's-1', 'prts://1', 's0', 's1/path', 's1?x=2', 's1234567890', 's１２', 'https://invalid/'):
+                with self.assertRaises(CopilotResolveError):
+                    resolve_set(code)
+            opener.assert_not_called()
+            data = {'id': 1, 'copilot_ids': [1, 2]}
+            for wrapper in [{'status_code': 400, 'data': data}, {'data': data},
+                            {'status_code': 200, 'data': dict(data, id=2)},
+                            {'status_code': 200, 'data': dict(data, name='x'*262144)},
+                            *[{'status_code': 200, 'data': dict(data, copilot_ids=ids)}
+                              for ids in ([], [1]*65, [1, True], [2, 0], ['1'], [1.5], [10**9], '12', None)]]:
+                opener.return_value.open.side_effect = _api_response_factory(wrapper)
+                with self.assertRaises(CopilotResolveError):
+                    resolve_set('s1')
+            opener.return_value.open.side_effect = OSError('private')
+            with self.assertRaises(CopilotResolveError) as failure:
+                resolve_set('s1')
+            self.assertNotIn('private', str(failure.exception))
 
 
 class ResolveTest(unittest.TestCase):

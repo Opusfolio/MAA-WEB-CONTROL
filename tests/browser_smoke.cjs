@@ -117,10 +117,14 @@ function mockApi(url, request) {
       assert.equal(job.name,'example.json');assert.equal(job.content,'{"example":true}');
       return {ok:true,name:'example.json',path:cpPath};
     }
+    if (query==='copilot/set') {
+      assert.equal(job.code,'prts://s31');
+      return {ok:true,set_id:31,name:'<img src="unexpected">',copilot_ids:[1010,1010]};
+    }
     if (query==='copilot/resolve') {
-      assert.ok([cpPath,'maa://1010'].includes(job.code));
+      assert.ok([cpPath,'maa://1010','prts://1010'].includes(job.code));
       return {ok:true,path:cpPath,info:{operation_type:'Copilot',source:'local',stage_name:'1-7',title:'<img src="unexpected">',
-        difficulty:3,minimum_required:'v6.23.5',details:'x'.repeat(120),opers:[{name:'模拟干员',skill:0}],action_count:3}};
+        upstream_id:1010,difficulty:3,minimum_required:'v6.23.5',details:'x'.repeat(120),opers:[{name:'模拟干员',skill:0}],action_count:3}};
     }
     assert.equal(headers['if-match'],profileTag());
     assert.equal(job.profile_name,'offline');assert.equal(job.task_type,'Copilot');
@@ -930,6 +934,13 @@ async function exercise() {
     await inspect('copilot-running');
     click('[data-copilot-action="stop"]');
     await until(()=>cp.idle && !cp.stopping);
+    fill('#copilotFilenameInput','prts://s31');click('[data-copilot-action="resolve"]');
+    await until(()=>cp.resolvedSet);
+    if(cp.tasks.length!==2 || document.querySelector('.cpSet img') || !document.querySelector('.cpSet').textContent.includes('重复编号'))
+      throw Error('Unexpected collection preview');
+    click('.cpSet summary');await inspect('copilot-set');
+    click('[data-copilot-action="importSet"]');await until(()=>!copilotBatch);
+    if(cp.tasks.length!==4 || cp.resolvedSet || !cp.batchNotice.includes('成功 2 / 2')) throw Error('Unexpected collection import');
     click('[data-copilot-tab="2"]');
     if(cp.tasks.length || document.querySelector('[data-list-action="raid"], [data-list-difficulty]')) throw Error('Paradox inherited regular jobs');
     await inspect('copilot-paradox');

@@ -168,6 +168,17 @@ class CopilotApiTest(unittest.TestCase):
             "formation_index": 2,
         })
 
+    def test_index_does_not_start_or_download_members(self):
+        adapter, client = self._client()
+        index = {'set_id': 8, 'name': 'set', 'copilot_ids': [7, 8]}
+        with patch('app.api.resolve_set', return_value=index) as reader, patch('app.api.resolve_copilot') as member:
+            result = client.post('/api/copilot/set', json={'code':'prts://s8'})
+            reader.assert_called_once_with('prts://s8')
+            member.assert_not_called()
+            self.assertEqual(result.json(), dict(index, ok=True))
+        self.assertFalse(client.post('/api/copilot/set', json={'code':'/tmp/one.json'}).json()['ok'])
+        self.assertEqual((adapter.connect_calls, adapter.start_calls, adapter.append_calls), (0,0,[]))
+
     def test_resolve_local_file_returns_metadata(self):
         with tempfile.TemporaryDirectory() as directory:
             project_root = Path(directory)

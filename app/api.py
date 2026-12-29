@@ -15,7 +15,7 @@ from fastapi.routing import APIRoute
 from .backup import _document, backup_scope
 from .capabilities import build_capabilities
 from .copilot_files import CopilotFileError, save_upload
-from .copilot_resolver import CopilotResolveError, resolve as resolve_copilot
+from .copilot_resolver import CopilotResolveError, resolve as resolve_copilot, resolve_set
 from .copilot_review import CopilotChanged, review_copilot
 from .daily_overview import daily_overview
 from .default_profiles import BUILTIN_TASK_ORDER, complete_profile_tasks
@@ -1056,6 +1056,14 @@ def create_api_router(
             raise HTTPException(status_code=409, detail="当前不是自动战斗任务，请从当前任务入口停止。")
         await stop_runner()
         return {"ok": True}
+
+    @router.post("/copilot/set")
+    async def resolve_copilot_set_endpoint(request: CopilotResolveRequest):
+        try:
+            index = await asyncio.to_thread(resolve_set, request.code)
+        except CopilotResolveError as exc:
+            return {"ok": False, "message": str(exc)}
+        return {"ok": True, **index}
 
     @router.post("/copilot/resolve")
     async def resolve_copilot_endpoint(request: CopilotResolveRequest):

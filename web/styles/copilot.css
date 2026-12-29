@@ -298,6 +298,10 @@
 .cpChoice, .cpLoop, .cpSourceActions, .cpTags, [data-cp-ops] { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .cpSourceActions small { flex: 1 1 175px; }
 .cpBatch, .cpTags:not(:empty) { padding-block: 5px; }
+.cpSet { display: grid; grid-template-columns: minmax(0,1fr); gap: 6px; overflow-wrap: anywhere; padding: 8px; border: 1px solid var(--line); border-radius: var(--radius); }
+.cpSet summary { cursor: pointer; padding-block: 12px; color: var(--info-fg); }
+.cpSet :is(summary,button) { min-height: 44px; }
+.cpSet button { justify-self: start; }
 .copilotMain small, .cpBatch { color: var(--muted); }
 .cpFormation, .cpShelf { display: grid; grid-template-columns: minmax(0,1fr); gap: 8px; width: 100%; }
 .cpPick, .cpShelfItem, .cpExtraRow { display: grid; grid-template-columns: minmax(0,1fr) auto auto; gap: 5px; align-items: center; }

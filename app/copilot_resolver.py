@@ -7,13 +7,16 @@ from typing import Any
 from urllib import request as urlrequest
 from urllib.error import URLError
 
-from .copilot_files import MAX_FILE, CopilotFileError, decode_document, read_document, store_document
+from .copilot_files import MAX_FILE, MAX_JOBS, CopilotFileError, decode_document, read_document, store_document
 from .copilot_review import declared_difficulty, inspect_job
 from .models import CopilotInfo, CopilotOperatorInfo
 
 
 PRTS_PLUS_API = "https://prts.maa.plus/copilot/get/{id}"
+PRTS_SET_API = "https://prts.maa.plus/set/get?id={id}"
+SET_LIMIT = 256 * 1024
 PRTS_PLUS_URL_PATTERNS = [
+    re.compile(r"^prts://([1-9][0-9]{0,8})$", re.IGNORECASE | re.ASCII),
     re.compile(r"^maa://([0-9]{1,9})(?=$|\s|[/?#])", re.IGNORECASE),
     re.compile(r"^(?:https?://)?prts\.(?:maa\.)?plus/(?:copilot/operation|copilots?)/([0-9]{1,9})(?=$|[/?#])", re.IGNORECASE),
     re.compile(r"^copilot[_-]?id[=:]([0-9]{1,9})$", re.IGNORECASE),
@@ -23,6 +26,41 @@ PRTS_PLUS_URL_PATTERNS = [
 
 class CopilotResolveError(RuntimeError):
     """Raised when a copilot code cannot be resolved into a usable file."""
+
+
+class _NoRedirect(urlrequest.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def resolve_set(code: str) -> dict:
+    """Fetch only the index. Members are resolved individually after explicit import."""
+    match = re.fullmatch(r"(?:prts://)?s([1-9][0-9]{0,8})", code.strip(), re.ASCII | re.IGNORECASE)
+    if not match:
+        raise CopilotResolveError("请使用 s12345 或 prts://s12345 形式的作业集代码。")
+    set_id = int(match[1])
+    req = urlrequest.Request(PRTS_SET_API.format(id=set_id), headers={"User-Agent": "maa-web-control/1.0"})
+    try:
+        with urlrequest.build_opener(_NoRedirect()).open(req, timeout=15) as response:
+            raw = response.read(SET_LIMIT + 1)
+    except Exception as exc:
+        raise CopilotResolveError("读取作业集失败，请检查连接或稍后重试。") from exc
+    try:
+        wrapper = decode_document(raw, SET_LIMIT)
+    except CopilotFileError as exc:
+        raise CopilotResolveError("作业集响应无效或过大。") from exc
+    data = wrapper.get("data")
+    if str(wrapper.get("status_code")) != "200" or not isinstance(data, dict):
+        raise CopilotResolveError("未取得作业集，请检查代码与可见性。")
+    if str(data.get("id")) != str(set_id):
+        raise CopilotResolveError("作业集编号与请求不符。")
+    ids = data.get("copilot_ids")
+    if not isinstance(ids, list) or not 1 <= len(ids) <= MAX_JOBS:
+        raise CopilotResolveError(f"作业集须含 1 至 {MAX_JOBS} 份作业，不会截断导入。")
+    if any(type(item) is not int or not 1 <= item <= 999_999_999 for item in ids):
+        raise CopilotResolveError("作业集包含无效的作业编号。")
+    name = data.get("name")
+    return {"set_id": set_id, "name": name.strip()[:128] if isinstance(name, str) else "", "copilot_ids": ids}
 
 
 def extract_copilot_id(code: str) -> int | None:
