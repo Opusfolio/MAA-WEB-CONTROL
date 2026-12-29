@@ -108,6 +108,22 @@ class InventoryPolicyTests(unittest.TestCase):
                 self.assertEqual(row["medicine"], 1 if not master and local else 0)
                 self.assertEqual(row["medicine_expire_days"], 2)
 
+    def test_activity_expiry_uses_only_calendar_and_explicit_switches(self):
+        base = dict(targets=[target()], medicine_expire_days=999)
+        self.assertNotIn("medicine_expire_days", normalize_inventory_params(base))
+        self.assertFalse(normalize_inventory_params(base)["use_activity_expire"])
+        with self.assertRaises(ValueError):
+            normalize_inventory_params(dict(base, use_activity_expire="false"))
+        for fixed, activity, days, expected in [
+            (False, False, 5, 0), (True, False, 5, 2), (False, True, 5, 5),
+            (True, True, 1, 2), (True, True, 7, 7), (False, True, True, 0),
+            (False, True, 8, 0), (False, True, 0, 0),
+        ]:
+            with self.subTest(fixed=fixed, activity=activity, days=days):
+                p = dict(base, use_expiring_medicine=fixed, use_activity_expire=activity)
+                row, = inventory_plan(p, {"30011": 0}, {"activity_expire_days": days})
+                self.assertEqual((row["medicine_expire_days"], row["medicine"], row["stone"]), (expected, 0, 0))
+
     def test_missing_invalid_or_unconfirmed_is_not_zero(self):
         for items in [None, {}, *({"30011": value} for value in [False, -1, "0", 0.0, None, 2**31])]:
             with self.subTest(items=items):

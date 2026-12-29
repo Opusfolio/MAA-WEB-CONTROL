@@ -13,7 +13,7 @@ from .award_policy import award_params
 from .fight_stages import fight_for_day, fight_limit, select_stage
 from .fight_targets import valid_item
 from .infrast_policy import infrast_params, infrast_weekdays
-from .inventory import normalize_inventory_params
+from .inventory import inventory_medicine_days, normalize_inventory_params
 from .mall_policy import compile_mall, guard_credit_fights
 from .models import AppendCall, Profile, TaskDefinition
 from .options import (EXCLUDED_DROP_IDS, activity_medicine_days,
@@ -230,6 +230,11 @@ def _single_append_call(
             return None
         try:
             params = normalize_inventory_params(params, normalize_stage=_normalize_stage_str)
+            if params["use_activity_expire"] and now is not None:
+                # Only queue compilation binds the clock and client. A saved
+                # inventory preview supplies its own resource snapshot.
+                days = activity_medicine_days(source_dir or resolve_maa_root(), normalize_client_type(client_type), now)
+                params["medicine_expire_days"] = inventory_medicine_days(params, days)
         except ValueError as exc:
             raise TaskMappingError(str(exc)) from exc
     elif task.type == "Roguelike":
@@ -308,7 +313,7 @@ def profile_to_append_calls(
                 continue
             task = task.model_copy(deep=True)
             task.params = selected
-        if task.enabled and task.type in ("Fight", "Roguelike", "OperProgress"):
+        if task.enabled and task.type in ("Fight", "Roguelike", "OperProgress", "DepotMaintain"):
             call = _single_append_call(task, availability=calendar() if task.type == "Fight" else None, report_stage=report_stage,
                                        source_dir=source_dir, client_type=client, now=now)
             if call is not None:

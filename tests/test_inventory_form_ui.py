@@ -77,6 +77,26 @@ class InventoryFormTests(unittest.TestCase):
         assert.equal(p.update_depot,true);assert.equal(p.max_times,6);
         ''')
 
+    def test_independent_activity_expiry_and_verified_preview_days(self):
+        self.run_js(r'''
+        rows=[makeRow()];
+        elements.stockActivityExpire.checked=true;
+        const p=collectDepotMaintainParams();
+        assert.equal(p.use_expiring_medicine,false);
+        assert.equal(p.use_activity_expire,true);
+        assert.match(inventoryBudget(p,p.targets[0]),/按活动期限/);
+        elements.stockExpiring.checked=true;
+        assert.match(inventoryBudget(collectDepotMaintainParams(),p.targets[0]),/取较长者/);
+        reply.rows[0].medicine_expire_days=4;
+        assert.match(inventorySummary(reply,p.targets),/临期药 4 天/);
+        reply.rows[0].medicine_expire_days=0;
+        assert.match(inventorySummary(reply,p.targets),/不用临期药/);
+        for(const invalid of [8,-1,true,'4',2.5]) {
+          reply.rows[0].medicine_expire_days=invalid;
+          assert.throws(()=>inventorySummary(reply,p.targets));
+        }
+        ''')
+
     def test_activity_preset_cannot_commit_late_or_changed_responses(self):
         self.run_js(r'''
         const preset={key:'event',label:'<img>',targets:[{stage:'EA-7',item_id:'30011',quantity:200}]};

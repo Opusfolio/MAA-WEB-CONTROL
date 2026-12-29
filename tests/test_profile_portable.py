@@ -141,12 +141,14 @@ class PortableTemplateTest(unittest.TestCase):
         target = {"item_id": "30012", "stage": "1-7", "quantity": 3}
         raw = profile(("DepotMaintain", {"targets": [{**target, "use_stone": True, "medicine": 9, "name": SECRET}],
                                          "use_medicine": True, "max_times": 2147483647, "sort_by_progress": True,
+                                         "use_activity_expire": True, "use_expiring_medicine": True,
                                          "update_depot": False, "use_auto_series": True, "skip_during_activity": True}))
         doc = export_template(raw)["document"]
         self.assertEqual(doc["tasks"][0]["params"]["targets"], [target])
         p = build_profile(doc, "local", "")["tasks"][0]["params"]
         self.assertTrue(p["update_depot"] and p["sort_by_progress"] and p["skip_during_activity"] and p["use_auto_series"])
         self.assertFalse(p["use_medicine"] or p["use_stone"] or p["use_expiring_medicine"])
+        self.assertIs(p["use_activity_expire"], False)
         self.assertEqual(p["max_times"], 10)
         for delta in ({"stone": 1}, {"extra": SECRET}, {"quantity": False}, {"stage": ""}, {"stage": "SSReopen-XX"},
                       {"item_id": "30012\n"}, {"item_id": "4004"}, {"item_id": "123456789"}, {"item_id": "３００１２"}):

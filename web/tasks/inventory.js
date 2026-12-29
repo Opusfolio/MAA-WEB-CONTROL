@@ -10,7 +10,8 @@ const inventoryFlags = [
   ["stockResource", "skip_during_resource_collection", "资源全开放期间跳过"],
   ["stockMedicine", "use_medicine", "允许使用药剂"],
   ["stockStone", "use_stone", "允许使用源石"],
-  ["stockExpiring", "use_expiring_medicine", "全部目标可用 48 小时内临期药剂"]
+  ["stockExpiring", "use_expiring_medicine", "全部目标可用 48 小时内临期药剂"],
+  ["stockActivityExpire", "use_activity_expire", "活动剩余不足 48 小时时可用本周到期药剂"]
 ];
 const inventoryResources = [["medicine", "药剂"], ["stone", "源石"]];
 // Same exclusions as the server's drop selector, also for manually typed IDs.
@@ -110,7 +111,7 @@ function reviewInventoryPreset(host, index, preset, params, changes) {
     ${activity && params.skip_during_activity ? '<p class="inventoryConflict">已开启活动期间跳过，当前活动期间不会执行这些目标。请核对该开关。</p>' : ""}
     ${additions.length ? `<ol>${additions.map(row => `<li>${name(row.item_id)} · ${esc(row.stage)} · 目标 ${row.quantity}</li>`).join("")}</ol>` : ""}
     ${skipped.length ? `<p>略过重复材料，保留原目标。${skipped.map(name).join("、")}</p>` : ""}
-    <small>新增目标不开普通药剂和源石，沿用每项场次上限${params.max_times === 2147483647 ? "（不限次数）" : ` ${params.max_times} 次`}。${params.use_expiring_medicine ? "全局临期药剂已开启，仍可能消耗临期药剂。" : ""}</small>
+    <small>新增目标不开普通药剂和源石，沿用每项场次上限${params.max_times === 2147483647 ? "（不限次数）" : ` ${params.max_times} 次`}。${params.use_expiring_medicine || params.use_activity_expire ? "全局临期药剂已开启，仍可能消耗临期药剂。" : ""}</small>
     <div class="inventoryActions"><button type="button" data-inventory-action="applyPreset" data-activity="${activity}" data-preset-index="${index}" ${additions.length ? "" : "disabled"}>确认追加</button>
       <button type="button" data-inventory-action="cancelPreset" data-activity="${activity}" data-preset-index="${index}">取消</button></div>`;
   host.querySelector("button:not(:disabled)")?.focus();
@@ -129,7 +130,10 @@ function inventoryBudget(p, row) {
     const amount = inventoryNumber(row[key], 0);
     return `${label} ${active ? amount === "" || amount < 0 || amount > 999 ? "无效" : amount : 0}`;
   });
-  return `本项有效上限：${caps.join(" · ")} · 临期药剂${p.use_expiring_medicine === true ? "另计（48 小时内）" : "关闭"}`;
+  const expiry = p.use_activity_expire === true
+    ? (p.use_expiring_medicine === true ? "另计（48 小时与活动期限取较长者）" : "另计（按活动期限）")
+    : p.use_expiring_medicine === true ? "另计（48 小时内）" : "关闭";
+  return `本项有效上限：${caps.join(" · ")} · 临期药剂${expiry}`;
 }
 
 function inventoryRow(p, row, index, names, escape) {
@@ -174,7 +178,7 @@ function renderDepotMaintainGeneral(p, escapeHtml) {
       <small>2147483647 表示不限场次。关闭前置识别时沿用同配置账面库存；离线消耗后请重新识别。缺少读数不会按 0 补足。</small>
     </fieldset>
     <fieldset><legend>理智恢复</legend><div class="inventoryGrid">${flags.slice(7).join("")}</div>
-      <small>普通药剂和源石须同时开启总开关和本项开关，每项独立计数。临期药剂不受普通药剂开关和上限约束。</small>
+      <small>普通药剂和源石须同时开启总开关和本项开关，每项独立计数。两种临期药剂可单独开启，同时开启时取较长的期限，不受普通药剂数量上限约束。请在队列预览中核对实际天数。</small>
     </fieldset>
     <div class="inventoryActions"><strong>材料目标 · ${rows.length}/100</strong>
       <button type="button" data-inventory-action="preview" ${rows.length ? "" : "disabled"}>按上次确认库存试算</button></div>
@@ -274,7 +278,9 @@ function inventorySummary(data, targets) {
                row.current < row.raw || row.deficit !== Math.max(0, target.quantity - row.current)) mismatch();
     const stock = row.current === null ? `库存未知 / 目标 ${row.quantity}，不按 0 计算` :
       `库存 ${row.current}${row.current !== row.raw ? `（原有 ${row.raw} + 折算 ${row.current - row.raw}）` : ""} / ${row.quantity} · 缺 ${row.deficit}`;
-    return `#${i + 1} ${names.get(row.item_id) || row.item_id} · ${row.stage} · ${status}\n${stock} · 药剂 ${row.medicine} / 源石 ${row.stone}${row.medicine_expire_days ? " + 临期 48 小时" : ""}`;
+    const days = row.medicine_expire_days ?? 0;
+    if (!Number.isInteger(days) || days < 0 || days > 7) mismatch();
+    return `#${i + 1} ${names.get(row.item_id) || row.item_id} · ${row.stage} · ${status}\n${stock} · 药剂 ${row.medicine} / 源石 ${row.stone}${days ? ` + 临期药 ${days} 天` : " · 不用临期药"}`;
   });
   const date = scanned ?
     `仓库识别：${new Date(data.scanned_at).toLocaleString()}` : "无可信仓库记录，请先识别";

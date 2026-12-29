@@ -11,7 +11,8 @@ from typing import Any
 from .fight_targets import valid_item
 from .inventory_presets import inventory_quantity_limit
 from .options import (
-    _activity_is_open, _load_activity_stages, _load_drop_options, _read_json, _stage_client_data, stage_availability,
+    _activity_is_open, _load_activity_stages, _load_drop_options, _read_json, _stage_client_data,
+    calendar_medicine_days, stage_availability,
 )
 from .resource_paths import CLIENT_OPTIONS, normalize_client_type, resource_client_type
 
@@ -77,6 +78,7 @@ def inventory_context(source: Path, client: str) -> dict[str, Any]:
         "open_stages": {stage for stage, available in availability.items() if available},
         "known_stages": set(availability),
         "activity_open": bool(_load_activity_stages(activity, now)),
+        "activity_expire_days": calendar_medicine_days(activity, client, now),
         "resource_open": _activity_is_open(activity.get("resourceCollection"), now),
         "items": definitions if isinstance(definitions, dict) else {},
     }
@@ -84,7 +86,7 @@ def inventory_context(source: Path, client: str) -> dict[str, Any]:
 
 _FLAGS = (
     "update_depot", "sort_by_progress", "only_first", "count_dual_chips", "use_auto_series",
-    "use_medicine", "use_stone", "use_expiring_medicine", "skip_during_activity",
+    "use_medicine", "use_stone", "use_expiring_medicine", "use_activity_expire", "skip_during_activity",
     "skip_during_resource_collection",
 )
 _INVALID_STAGE = re.compile(r"[,;，；\x00-\x1f\x7f-\x9f\u2028\u2029]")
@@ -176,6 +178,13 @@ def stock_with_dual_chips(item_id: str, items: dict[str, int] | None, definition
     return count
 
 
+def inventory_medicine_days(params: dict, activity_days: int = 0) -> int:
+    fixed = 2 if params.get("use_expiring_medicine") is True else 0
+    if params.get("use_activity_expire") is True and type(activity_days) is int and 0 < activity_days <= 7:
+        return max(fixed, activity_days)
+    return fixed
+
+
 def inventory_paused(params: dict, context: dict) -> bool:
     return ((params.get("skip_during_activity") is True and context.get("activity_open") is True)
             or (params.get("skip_during_resource_collection") is True and context.get("resource_open") is True))
@@ -189,6 +198,7 @@ def inventory_plan(params: dict, items: dict[str, int] | None, context: dict) ->
     """
     params = normalize_inventory_params(params)
     paused = inventory_paused(params, context)
+    expiry = inventory_medicine_days(params, context.get("activity_expire_days", 0))
     rows = []
     for index, target in enumerate(params["targets"]):
         key, stage, goal = target["item_id"], target["stage"], target["quantity"]
@@ -210,7 +220,7 @@ def inventory_plan(params: dict, items: dict[str, int] | None, context: dict) ->
             status = "run" if deficit else "met"
         row = dict(index=index, item_id=key, stage=stage, quantity=goal, raw=raw, current=current,
                    deficit=deficit, status=status, priority=None,
-                   medicine_expire_days=2 if params["use_expiring_medicine"] else 0)
+                   medicine_expire_days=expiry)
         for resource in ("medicine", "stone"):
             flag = f"use_{resource}"
             row[resource] = target[resource] if params[flag] and target[flag] else 0

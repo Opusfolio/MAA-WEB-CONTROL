@@ -151,6 +151,16 @@ class ProjectionTest(unittest.TestCase):
                     if enabled:
                         self.assertIn(f"至多 {stones} 颗", result["risks"][0])
 
+    def test_inventory_activity_medicine_shows_effective_days_and_warning(self):
+        for fixed, days, expected in [(False, 0, 0), (True, 1, 2), (False, 6, 6)]:
+            result = self.preview(profile(task("t", "DepotMaintain")), [call(
+                "t", "DepotMaintain", targets=[dict(use_medicine=False, use_stone=False)],
+                use_medicine=False, use_stone=False, only_first=False, update_depot=True, max_times=8,
+                use_expiring_medicine=fixed, use_activity_expire=True, medicine_expire_days=days)])
+            self.assertEqual(result["budget"]["expiring"], bool(expected))
+            self.assertIn(f"临期药期限最多 {expected} 天" if expected else "本次不用临期药", result["rows"][0]["detail"])
+            self.assertEqual(any("临期药按期限" in warning for warning in result["warnings"]), bool(expected))
+
     def test_scan_preview_uses_kind_before_old_combined_entry(self):
         draft = profile(task("u", "UserDataUpdate", trigger_interval="Daily"),
                         task("v", "UserDataUpdate", trigger_interval="Weekly"))

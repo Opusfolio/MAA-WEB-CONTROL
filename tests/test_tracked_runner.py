@@ -315,6 +315,28 @@ class TrackedRunnerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first.params["medicine_expire_days"], 2)
         self.assertEqual(first.params["times"], 2147483647)
 
+    async def test_inventory_activity_expiry_is_bounded_by_queue_plan_and_each_dispatch(self):
+        self.adapter.fight_drops = 1
+        for cap, fixed, snapshots, expected in [
+            (4, False, [6, 7, 0], [4, 0]),
+            (4, True, [4, 1, 0], [2, 2]),
+            (0, False, [5, 5, 5], [0, 0]),
+            (7, False, [3, 5, 2], [3, 2]),
+        ]:
+            with self.subTest(cap=cap, fixed=fixed, snapshots=snapshots):
+                before = len(self.adapter.calls)
+                task = self.inventory_task(use_expiring_medicine=fixed, use_activity_expire=True, medicine_expire_days=7)
+                contexts = [{**CONTEXT, "activity_expire_days": days} for days in snapshots]
+                with patch("app.mapper.activity_medicine_days", return_value=cap), \
+                        patch("app.runner.inventory_context", side_effect=contexts):
+                    await self.runner.run(Profile(name="daily", tasks=[task]))
+                    status = await self.runner.wait_for_completion()
+                self.assertEqual(status.state, "Completed")
+                calls = self.adapter.calls[before:]
+                self.assertEqual([c.type for c in calls], ["Depot", "Fight", "Fight"])
+                self.assertEqual([c.params["medicine_expire_days"] for c in calls[1:]], expected)
+                self.assertTrue(all(c.params["medicine"] == c.params["stone"] == 0 for c in calls[1:]))
+
     async def test_lmd_preset_only_dispatches_confirmed_deficit_with_original_limits(self):
         emit = self.adapter.emit
 

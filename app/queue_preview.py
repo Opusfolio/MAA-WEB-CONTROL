@@ -10,7 +10,7 @@ from .reporting import reporting_summary
 from .fight_stages import fight_limit
 from .fight_targets import StockGoal
 from .infrast_policy import INFRAST_FACILITY_VALUES
-from .inventory import CORE_UNLIMITED_TIMES
+from .inventory import CORE_UNLIMITED_TIMES, inventory_medicine_days
 from .mall_policy import daily_for, has_daily_limit
 from .queue_rules import (
     UNLIMITED_TASK_TIMES, checked_count, game_day, inventory_allowance, mall_params, scan_due, selected_plan,
@@ -87,12 +87,17 @@ def _fight(p: dict, budget: dict, warnings: list[str]) -> str:
 def _inventory(p: dict, budget: dict) -> str:
     for key in ("medicine", "stone"):
         budget[key] += inventory_allowance(p, key)
-    budget["expiring"] |= bool(p["use_expiring_medicine"])
+    days = inventory_medicine_days(p, p.get("medicine_expire_days", 0))
+    budget["expiring"] |= days > 0
     unlimited = p["max_times"] == CORE_UNLIMITED_TIMES
     budget["unlimited"] |= unlimited
     budget["unknown"] = True
     parts = [f"{len(p['targets'])} 个目标", "先识别仓库" if p["update_depot"] else "需要可信库存",
              "各项不限次" if unlimited else f"每项至多 {p['max_times']} 次"]
+    if days:
+        parts.append(f"临期药期限最多 {days} 天")
+    if p.get("use_activity_expire"):
+        parts.append("派发前复核活动期限，不增加天数" if days else "活动临期条件未满足，本次不用临期药")
     if p["only_first"]:
         parts.append("只打首个可执行目标，药、石分别取最大值")
     if p.get("sort_by_progress"):

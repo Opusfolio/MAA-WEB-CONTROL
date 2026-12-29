@@ -20,7 +20,7 @@ def profile():
             {"id": "hr", "type": "Recruit", "enabled": False,
              "params": {"expedite": True, "auto_expedited": True, "expedite_times": 10, "max_times": 4}},
             {"id": "stock", "type": "DepotMaintain", "enabled": True,
-             "params": {"use_medicine": True, "use_expiring_medicine": True, "use_stone": True,
+             "params": {"use_medicine": True, "use_expiring_medicine": True, "use_stone": True, "use_activity_expire": True,
                         "targets": [{"item_id": "30012", "stage": SECRET, "quantity": 50,
                                      "use_medicine": True, "medicine": 3, "use_stone": True, "stone": 1}]}},
             {"id": SECRET, "type": SECRET, "enabled": False, "params": {}},

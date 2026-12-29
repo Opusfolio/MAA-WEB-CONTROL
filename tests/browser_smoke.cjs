@@ -323,8 +323,8 @@ function mockApi(url, request) {
       assert.ok(!headers['x-maa-start-token'] && !headers['x-maa-confirmation']);
       assert.deepEqual(JSON.parse(request.postData),{task_id:'stock'});
       return {trusted:true,scanned_at:'2026-12-23T01:01:01+00:00',paused:false,update_depot:true,rows:[
-        {index:0,item_id:'30012',stage:'1-7',quantity:30,current:null,raw:null,deficit:null,status:'unknown',priority:null,medicine:0,stone:0},
-        {index:1,item_id:'30011',stage:'1-7',quantity:40,current:31,raw:31,deficit:9,status:'run',priority:1,medicine:2,stone:0}]};
+        {index:0,item_id:'30012',stage:'1-7',quantity:30,current:null,raw:null,deficit:null,status:'unknown',priority:null,medicine:0,stone:0,medicine_expire_days:5},
+        {index:1,item_id:'30011',stage:'1-7',quantity:40,current:31,raw:31,deficit:9,status:'run',priority:1,medicine:2,stone:0,medicine_expire_days:5}]};
     }
     if (query === 'profiles/offline/infrast-preview') {
       const headers = Object.fromEntries(Object.entries(request.headers).map(([key,v])=>[key.toLowerCase(),v]));
@@ -2098,6 +2098,7 @@ async function exercise() {
   const editStock = (key,value) => setValue(document.querySelector(`[data-inventory-draft] [data-stock-field="${key}"]`),value);
   const inventoryButton = action => click(`[data-inventory-action="${action}"]`);
   click('#stockMedicine');
+  click('#stockActivityExpire');
   setValue(document.querySelector('#stockMaxTimes'),'8');
   for (const [id,amount] of [['30011','40'],['30012','30']]) {
     const beforeAdd = profileEditVersion;
@@ -2119,6 +2120,8 @@ async function exercise() {
   inventoryButton('preview');
   const inventoryResult = () => document.querySelector('[data-inventory-result]').textContent;
   await until(()=>inventoryResult().includes('缺 9'));
+  if (!state.profile.tasks[9].params.use_activity_expire || state.profile.tasks[9].params.use_expiring_medicine ||
+      !inventoryResult().includes('临期药 5 天')) throw Error('Inventory activity medicine window');
   if (!inventoryResult().includes('不按 0') || !inventoryResult().includes('预计顺序：#2') || profileEditVersion!==stockVersion) throw Error('Invalid inventory projection');
   await inspect('inventory saved preview');
   inventoryButton('remove');

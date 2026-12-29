@@ -14,7 +14,7 @@ from .events import EventBus
 from .execution_ledger import ExecutionLedger, profile_identity
 from .fight_targets import StockGoal, bind_stock_goals
 from .host_commands import arbitrary_shell_allowed, spawn_command, validate_command
-from .inventory import inventory_context, inventory_paused, inventory_plan, stock_with_dual_chips
+from .inventory import inventory_context, inventory_medicine_days, inventory_paused, inventory_plan, stock_with_dual_chips
 from .login_recovery import ChainReceipt, ScheduledLogin, monitored_chain
 from .resource_paths import resolve_maa_root
 from .logs import MaaLogService
@@ -1046,6 +1046,7 @@ class MaaRunnerService:
             if status != "Completed" or not self.ledger.task_succeeded(key):
                 raise RuntimeError("本次仓库识别缺少完整成功回执，未执行库存保持。")
         rows = inventory_plan(params, self.ledger.inventory(), context)
+        expiry_cap = inventory_medicine_days(params, params.get("medicine_expire_days", 0))
         for row in rows:
             reason = {"unknown": "stock_unknown", "closed": "closed", "met": "stock_met", "deferred": "deferred"}.get(row["status"])
             if reason:
@@ -1077,13 +1078,18 @@ class MaaRunnerService:
                 continue
             if deficit > row["deficit"] or not self.ledger.earlier_fights_confirmed:
                 raise RuntimeError("库存缺口扩大或前序掉落未确认，已停止后续目标。")
-            self._logs.append(f"库存保持：{row['item_id']} 还需 {deficit}，关卡 {row['stage']}")
+            # Neither a game-day rollover nor a newly active window may
+            # expand the allowance after this queue has been reviewed.
+            expiry = min(expiry_cap, row["medicine_expire_days"],
+                         inventory_medicine_days(params, context.get("activity_expire_days", 0)))
+            self._logs.append(f"库存保持：{row['item_id']} 还需 {deficit}，关卡 {row['stage']}"
+                              + (f"，临期药期限 {expiry} 天" if expiry else "，不用临期药"))
             status = await self._run_segment(AppendCall(
                 task_id=key, type="Fight",
                 params={"stage": row["stage"], "drops": {row["item_id"]: deficit},
                         "times": params["max_times"],
                         "medicine": row["medicine"], "stone": row["stone"],
-                        "medicine_expire_days": row["medicine_expire_days"],
+                        "medicine_expire_days": expiry,
                         "series": 0 if params["use_auto_series"] else 1},
             ), login)
             if status != "Completed":

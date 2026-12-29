@@ -317,8 +317,12 @@ def _stage_client_data(source: Path, client_type: str) -> dict[str, Any]:
 
 def activity_medicine_days(source: Path, client_type: str, now: datetime) -> int:
     """WPF FightTaskUserControlModel.GetActivityExpireMedicineDays, server day at 04:00."""
+    return calendar_medicine_days(_stage_client_data(source, client_type), client_type, now)
+
+
+def calendar_medicine_days(client_data: dict, client_type: str, now: datetime) -> int:
     now = _aware_utc(now)
-    groups = _stage_client_data(source, client_type).get("sideStoryStage")
+    groups = client_data.get("sideStoryStage")
     if not isinstance(groups, dict):
         return 0
     for group in groups.values():

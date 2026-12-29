@@ -405,7 +405,8 @@ def _local_params(kind: str, params: dict) -> dict:
                       report_to_penguin=False, report_to_yituliu=False)
     elif kind == "DepotMaintain":
         params.setdefault("max_times", 1)
-        params.update(update_depot=True, use_medicine=False, use_stone=False, use_expiring_medicine=False)
+        params.update(update_depot=True, use_medicine=False, use_stone=False, use_expiring_medicine=False,
+                      use_activity_expire=False)
     elif kind == "Recruit":
         for key in ("confirm_3", "confirm_4", "refresh"):
             params.setdefault(key, False)

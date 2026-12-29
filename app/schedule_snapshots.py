@@ -200,7 +200,8 @@ _BUDGET_FIELDS = {
               "use_expiring_medicine": "使用临期药", "medicine_expire_days": "临期天数"},
     "Recruit": {"max_times": "公招上限", "times": "公招次数", "expedite_times": "加急次数",
                 "auto_expedited": "自动加急", "expedite": "加急"},
-    "DepotMaintain": {"max_times": "每项场次上限", "use_medicine": "使用药剂", "use_stone": "使用源石"},
+    "DepotMaintain": {"max_times": "每项场次上限", "use_medicine": "使用药剂", "use_stone": "使用源石",
+                      "use_expiring_medicine": "使用临期药", "use_activity_expire": "使用活动临期药"},
     "Roguelike": {"starts_count": "开始次数", "investments_count": "投资次数"},
 }
 
