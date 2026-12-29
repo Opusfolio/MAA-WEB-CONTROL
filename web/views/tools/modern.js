@@ -151,7 +151,7 @@ function renderModernTools() {
   return `<div class="toolsScroll">
     <h3>材料合成</h3><p>先从培养缺料弹窗进入加工站合成页面。会递归合成所需材料，原料不足即停止；会消耗游戏内材料。</p>
     <button type="button" data-modern-tool="material_synthesis">开始合成</button>
-    <h3>自动升潜</h3><p>手动进入干员列表后运行。默认不使用普通信物补足中坚信物。</p>
+    <h3>自动升潜</h3><p>手动进入干员列表后运行。默认不使用普通信物补足中坚信物。日志会逐位报告是否发现可提升的潜能，实际消耗请在游戏中核实。</p>
     <label><input id="potentialNormalToken" type="checkbox"/>允许消耗普通信物</label>
     <button type="button" data-modern-tool="auto_potential">开始升潜</button>
     <h3>诅咒藏品</h3><p>进入对应活动界面后运行，活动和区服是否适配以当前核心资源为准。</p>

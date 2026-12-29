@@ -24,6 +24,7 @@ from .models import AppendCall, EventRecord, InferenceConfig, Profile, retired_c
 from .recruit_recognition import parse_recruit_combinations as _parse_recruit_combinations
 from .resource_paths import normalize_client_type, resource_incremental_roots
 from .runner import DryRunMaaAdapter, MaaAdapter
+from .workshop_logs import append_workshop_log
 
 
 DEFAULT_MAA_PYTHON_DIR = Path(r"E:\Project\C\MaaAssistantArknights\src\Python")
@@ -732,6 +733,8 @@ class OfficialMaaAdapter:
             if values:
                 text += "\n" + json.dumps(values, ensure_ascii=False)
             ls.append(text, color_key="ErrorLogBrush" if d.get("result") == "Failed" else "InfoLogBrush", raw=raw_detail)
+            return
+        if extra_what.startswith(("MaterialSynthesis", "AutoRaisePotential")) and append_workshop_log(ls, extra_what, d, raw_detail):
             return
         if extra_what == "PixelPaintProgress":
             from .image_tools import GRID_SIZE, PIXEL_PALETTE
