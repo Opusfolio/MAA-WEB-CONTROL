@@ -16,6 +16,8 @@
   flex: 1 1 145px;
 }
 .fightNav { align-items: center; margin-top: 8px; }
+.fightMaterial { margin-top: 12px; max-width: 32rem; }
+.fightMaterial select { text-overflow: ellipsis; }
 .fightNav span { font-size: 12px; color: var(--text-secondary); overflow-wrap: anywhere; }
 .fightFilters :is(input, select) {
   width: 100%;

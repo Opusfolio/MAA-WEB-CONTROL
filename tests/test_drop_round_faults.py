@@ -104,9 +104,19 @@ class DropRoundFaults(unittest.TestCase):
             row, = self.replay(*events, expected=14)
             self.assertFalse(row.get('uncertain_rounds'))
             self.assertEqual((row['battles'], row['rounds']), (2, 2))
+            self.assertEqual(row['drop_rounds'], 2)
         row, = self.replay(SERIES, ('StageDrops', dict(DROP[1], cur_times=6)), expected=12)
         self.assertEqual((row['battles'], row['rounds'], row['sanity']), (6, 1, 36))
+        self.assertEqual(row['drop_rounds'], 1)
         self.assertFalse(row.get('uncertain_rounds'))
+
+    def test_empty_list_is_distinct_from_missing_or_malformed_drop_details(self):
+        for extra, count in [({}, 0), ({'drops': []}, 1), ({'drops': [], 'stats': DROP[1]['stats']}, 0),
+                             ({'drops': [], 'stats': []}, 1), ({'drops': [{'itemId': ITEM}]}, 0),
+                             ({'drops': [{'quantity': 2}]}, 0)]:
+            details = {'stage': DROP[1]['stage'], **extra}
+            row, = self.replay(ROUND, QUEUE, ('StageDrops', details))
+            self.assertEqual((row['rounds'], row['drop_rounds']), (1, count))
 
     def test_only_segments_of_the_mismatched_chain_are_marked(self):
         first, second, next_task = self.replay(ROUND, OTHER, DROP, follow_up=True)

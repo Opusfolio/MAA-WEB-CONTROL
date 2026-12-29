@@ -114,25 +114,35 @@ def bind_stock_goals(calls: list[AppendCall], overrides: list[dict],
     return effective, goals
 
 
-def _confirmed_delta(detail: dict) -> bool:
-    # `stats.quantity` is cumulative. Compare addQuantity to the actual items
-    # from this settlement, including duplicate item rows, before trusting it.
-    def amounts(rows, key):
-        if not isinstance(rows, list) or not rows:
+def _receipt_amounts(rows, key):
+    if not isinstance(rows, list):
+        return None
+    result = {}
+    for row in rows:
+        if not isinstance(row, dict):
             return None
-        result = {}
-        for row in rows:
-            if not isinstance(row, dict):
-                return None
-            item, n = row.get("itemId"), row.get(key)
-            if (not isinstance(item, str) or not item or type(n) is not int or n < 0
-                    or (key == "addQuantity" and item in result)):
-                return None
-            result[item] = result.get(item, 0) + n
-        return {item: n for item, n in result.items() if n}
+        item, n = row.get("itemId"), row.get(key)
+        if (not isinstance(item, str) or not item or type(n) is not int or n < 0
+                or (key == "addQuantity" and item in result)):
+            return None
+        result[item] = result.get(item, 0) + n
+    return {item: n for item, n in result.items() if n}
 
-    drops = amounts(detail.get("drops"), "quantity")
-    return bool(drops) and drops == amounts(detail.get("stats"), "addQuantity")
+
+def complete_drop_list(detail: dict) -> bool:
+    """Report coverage only. An explicit empty list is distinct from a missing receipt."""
+    stage = detail.get("stage")
+    code = stage.get("stageCode") if isinstance(stage, dict) else stage
+    drops = _receipt_amounts(detail.get("drops"), "quantity")
+    return (isinstance(code, str) and bool(code.strip()) and drops is not None
+            and ("stats" not in detail or drops == _receipt_amounts(detail["stats"], "addQuantity")))
+
+
+def _confirmed_delta(detail: dict) -> bool:
+    # Inventory requires a positive delta corroborated by stats.addQuantity.
+    # stats.quantity is cumulative and cannot confirm this settlement.
+    drops = _receipt_amounts(detail.get("drops"), "quantity")
+    return bool(drops) and drops == _receipt_amounts(detail.get("stats"), "addQuantity")
 
 
 def settled_unit(pending: dict, detail: dict, requested: object) -> int:

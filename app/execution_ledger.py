@@ -14,7 +14,7 @@ from uuid import uuid4
 from .batch_receipts import BatchReceipts
 from .events import EventBus
 from .fight_attempts import medicine_count
-from .fight_targets import FightReceipts, StockReading, read_inventory, read_stock, settled_unit
+from .fight_targets import FightReceipts, StockReading, complete_drop_list, read_inventory, read_stock, settled_unit
 from .infrast_plans import InfrastPlan, native_schedule
 from .mall_policy import daily_for, has_daily_limit
 from .progression import progress_action
@@ -813,6 +813,8 @@ class ExecutionLedger:
             if item_id:
                 old = session["drops"].setdefault(item_id, {"name": drop.get("itemName", item_id), "quantity": 0})
                 old["quantity"] += count
+        if complete_drop_list(detail):
+            session["drop_rounds"] += 1
         inventory = state.get("inventory", {})
         if inventory.get("trusted") and self.account_verified and not self._fight_receipts.failed:
             for stat in detail.get("stats", []):
@@ -837,7 +839,7 @@ class ExecutionLedger:
                 "id": uuid4().hex, "run_id": self._run, "day": self._day(),
                 "stage": stage, "started_at": self._now().isoformat(), "battles": 0, "rounds": 0,
                 "sanity": 0, "sanity_known": True, "medicine": 0, "expiring_medicine": 0,
-                "stone": 0, "drops": {}, "status": "running",
+                "stone": 0, "drops": {}, "drop_rounds": 0, "status": "running",
             }
             self._sessions[core_id] = session
             pending = self._pending_fights[core_id]

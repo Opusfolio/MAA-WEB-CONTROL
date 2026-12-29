@@ -486,7 +486,7 @@ function mockApi(url, request) {
         {id:'d'.repeat(32),day:'2026-12-23',started_at:earlier(wake.started_at),ended_at:earlier(login.ended_at),simulated:false,source:'scheduled',
           schedule:{slot:5,time:'18:05',once:false,mode:'follow',force:false},status:'failed',reason:'task_error',post_action:'none',omitted:0,
           steps:priorSteps}],
-      reports:[{id:'s',run_id,day:'2026-12-24',stage:'1-7',battles:2,rounds:2,sanity:6,sanity_known:false,
+      reports:[{id:'s',run_id,day:'2026-12-24',stage:'1-7',battles:2,rounds:2,drop_rounds:2,sanity:6,sanity_known:false,
         medicine:1,expiring_medicine:0,stone:0,drops:{30011:{quantity:2,name:'源岩'}}}],routine_receipts:[
       {kind:'Mall',run_id,day:'2026-12-24',steps:['visit_friends','credit_fight','mall','shopping','only_buy_discount'],
         seen:['credit_fight','mall'],confirmed_days:{credit_fight:'2026-12-25'},credit_full:true,status:'failed'},
@@ -1340,6 +1340,9 @@ async function exercise() {
         filter('[data-fight-filter="period"]',period);
         if(!document.querySelector('[data-fight-summary="periods"]').textContent.includes(label)) throw Error('Wrong stats '+period);
       }
+      filter('[data-fight-filter="item"]','30011');
+      const sources=document.querySelector('[data-fight-summary="sources"]');
+      if(!sources?.textContent.includes('100.00') || !sources.textContent.includes('未核实')) throw Error('Invalid source ratios');
       await inspect('monthly stats and drops');
       const exported=[], oldDownload=window.downloadTextFile;
       try {
@@ -1347,8 +1350,9 @@ async function exercise() {
         click('[data-run-action="json"]');click('[data-fight-action="csv"]');
       } finally {window.downloadTextFile=oldDownload;}
       if(JSON.parse(exported[0].text).runs[0].linked.battles!==2 || exported[0].text.includes('never export') ||
-         !exported[1].text.includes('源岩') || !exported[1].name.includes('month')) throw Error('Bad scoped export');
+         !exported[1].text.includes('源岩') || !exported[1].text.includes('材料来源') || !exported[1].name.includes('month')) throw Error('Bad scoped export');
       click('[data-fight-action="reset"]');click('[data-run-action="reset"]');
+      if(document.querySelector('[data-fight-summary="sources"]')) throw Error('Material filter not reset');
       const reviewFile=document.querySelector('[data-review-file]');
       if(!reviewFile || document.querySelector('[data-review-action="export"]').disabled) throw Error('Missing review: '+JSON.stringify({
         ready:toolsReady(),pending:!!profileSession.pending,version:profileEditVersion,saved:profileSession.savedVersion,

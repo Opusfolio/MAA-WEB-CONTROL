@@ -151,6 +151,48 @@ assert.equal(change('other','foo'),false);
 assert.equal(onFightStatsClick({target:{closest:()=>null}},reports),false);
 """)
 
+    def test_material_sources_include_zero_drop_samples_and_separate_namesakes(self):
+        text = self.check_js(r"""
+reports.forEach(r=>r.drop_rounds=1);
+reports.push({...row,drop_rounds:1,drops:{}}, {...row,stage:'@other',drop_rounds:1});
+const before=JSON.stringify(reports);
+change('item','a');
+assert.match(results.innerHTML,/共 2 种/);
+const focus=snapshot().focus;
+assert.deepEqual(focus.sources.map(s=>[s.label,s.quantity,s.battles,s.cost]),
+  [['1-7',10,9,null],['@other',5,3,3.6]]);
+assert.equal(focus.sources[0].per100,1000/9);
+assert.equal(JSON.stringify(reports),before);
+click('csv');emit(downloads.pop().text);
+change('stage','CE-6');
+assert.equal(snapshot().focus,undefined);
+change('stage','');assert.equal(snapshot().focus,undefined);
+change('item','a');click('reset');assert.equal(snapshot().focus,undefined);
+""")
+        rows = list(csv.reader(io.StringIO(text.lstrip('\ufeff'))))
+        self.assertTrue(all(len(r) == len(rows[0]) for r in rows))
+        self.assertEqual(rows[-2][-2:], ['111.11', '未核实'])
+        self.assertEqual(rows[-1][1], "'@other")
+        self.assertEqual(rows[-1][-2:], ['166.67', '3.60'])
+
+    def test_partial_sources_protect_legacy_receipts_and_unknown_costs(self):
+        self.check_js(r"""
+reports.splice(0,reports.length,{...row,stage:'<stage>',drops:{'<id>':{name:'<img>',quantity:2}}});
+change('item','<id>');
+assert.doesNotMatch(results.innerHTML,/<img>|<stage>|<id>/);
+const source=()=>snapshot().focus.sources[0];
+for(const patch of [{},{drop_rounds:0},{drop_rounds:1,uncertain_rounds:true},{drop_rounds:2}]) {
+  Object.assign(reports[0],{uncertain_rounds:false},patch);
+  assert.equal(source().per100,null); assert.equal(source().cost,null);
+}
+reports[0].drop_rounds=1;
+assert.equal(source().cost,9);
+reports[0].sanity_known=false;
+assert.equal(source().per100,200/3); assert.equal(source().cost,null);
+assert.doesNotMatch(renderFightStats([]),/材料来源|&lt;id/);
+assert.equal(snapshot().focus,undefined);
+""")
+
     def test_empty_bad_rows_and_consumable_only(self):
         self.check_js(r"""
 for(const rows of [null,{},[null,{}, {...row,day:'2025-02-29'}, {...row,battles:-1}, {...row,rounds:'3'}]]) {
