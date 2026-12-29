@@ -70,7 +70,7 @@ from .models import (
     UpdateRequest,
 )
 from .notifications import NotificationService
-from .options import _load_stage_tips, build_ui_options, reviewed_activity_game
+from .options import CLIENT_TIMEZONE_OFFSETS, _load_stage_tips, build_ui_options, reviewed_activity_game
 from .profile_import import ImportChanged, check_new_target, check_unbound, stage_import
 from .profile_portable import PortableError, export_template
 from .progress_service import ProgressService
@@ -543,6 +543,7 @@ def create_api_router(
             result = runner.ledger.snapshot(profile) if runner.ledger else {}
             return {**result, "identity": current, "operbox": roster, "ledger_available": bool(runner.ledger and runner.ledger.available),
                     **runner.reports.snapshot(current),
+                    "game_utc_offset": CLIENT_TIMEZONE_OFFSETS.get(normalize_client_type(profile.adb.client_type)),
                     "game_day": game_day(profile.adb.client_type, datetime.now(timezone.utc)).isoformat()}
         except ProfileConflict as exc:
             raise HTTPException(412, "配置版本已变化，请重新载入并核对记录。") from exc

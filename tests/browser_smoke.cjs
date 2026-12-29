@@ -474,7 +474,7 @@ function mockApi(url, request) {
       ...s,started_at:earlier(s.started_at),ended_at:earlier(s.ended_at),
       ...(s.infrast ? {infrast:{...s.infrast,rooms:[{...s.infrast.rooms[0],elapsed_ms:15111,confirms:0}]}} : {})
     }));
-    return {identity:'simulation', history_available:true, ledger_available:true, game_day:'2026-12-24',
+    return {identity:'simulation', history_available:true, ledger_available:true, game_day:'2026-12-24',game_utc_offset:8,
       inventory:{trusted:true,updated_at:stamp,items:{30011:4,30012:1},unscanned_items:['30012']},
       operbox:{synced_at:stamp, own:[{name:'模拟干员',id:'tester',own:true,elite:1}],not_own:[]},
       runs:[{id:run_id,day:'2026-12-24',started_at:'2026-12-24T00:00:00Z',ended_at:stamp,simulated:false,source:'scheduled',
@@ -487,7 +487,7 @@ function mockApi(url, request) {
           schedule:{slot:5,time:'18:05',once:false,mode:'follow',force:false},status:'failed',reason:'task_error',post_action:'none',omitted:0,
           steps:priorSteps}],
       reports:[{id:'s',run_id,day:'2026-12-24',stage:'1-7',battles:2,rounds:2,drop_rounds:2,sanity:6,sanity_known:false,
-        medicine:1,expiring_medicine:0,stone:0,drops:{30011:{quantity:2,name:'源岩'}}}],routine_receipts:[
+        started_at:'2026-12-23T20:15:00Z',medicine:1,expiring_medicine:0,stone:0,drops:{30011:{quantity:2,name:'源岩'}}}],routine_receipts:[
       {kind:'Mall',run_id,day:'2026-12-24',steps:['visit_friends','credit_fight','mall','shopping','only_buy_discount'],
         seen:['credit_fight','mall'],confirmed_days:{credit_fight:'2026-12-25'},credit_full:true,status:'failed'},
       {kind:'Award',day:'2026-12-24',steps:['mail','mining','<img src="unexpected">'],seen:['mail','signinevent'],status:'completed'}
@@ -1327,6 +1327,11 @@ async function exercise() {
       if(panel().querySelector('[data-run-filter="login"]').value || panel().querySelectorAll('[data-run-id]').length!==3) throw Error('Stale login filter');
       filter('[data-run-filter="status"]','review');
       if(analysis() || !panel().querySelector('.infrastInsights').textContent.includes('暂无可分析步骤')) throw Error('Review records must not yield room rankings');
+      click('[data-fight-action="current"]');
+      if(document.querySelectorAll('.fightChart .fightBar').length!==24 || !document.querySelector('.fightChart svg .medicine') ||
+         !document.querySelector('.fightChart title').textContent.includes('04:00 · 理智 6')) throw Error('Wrong fight hour or medicine overlay');
+      click('.fightChart summary');
+      await inspect('hourly fight trend');
       filter('[data-fight-filter="period"]','year');
       click('[data-fight-action="previous"]');
       if(document.querySelector('[data-fight-filter="from"]').value!=='2025-01-01' ||
@@ -1345,6 +1350,7 @@ async function exercise() {
       filter('[data-fight-filter="item"]','30011');
       const sources=document.querySelector('[data-fight-summary="sources"]');
       if(!sources?.textContent.includes('100.00') || !sources.textContent.includes('未核实')) throw Error('Invalid source ratios');
+      if(document.querySelector('.fightChart .fightLine') || !document.querySelector('.fightChart h4').textContent.includes('源岩')) throw Error('Material chart overlay');
       click('.fightRank summary');
       if(!document.querySelector('.fightRank[open]')?.textContent.includes('未纳入排名：1-7')) throw Error('Ranking must omit partial sanity');
       UI_OPTIONS.by_client=previousCatalog;

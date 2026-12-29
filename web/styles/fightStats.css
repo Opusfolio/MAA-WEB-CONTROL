@@ -23,6 +23,16 @@
 .fightRank .recordsTable { min-width: 42rem; }
 .fightRank tbody th { position: static; }
 .fightRankBar { display: block; width: 100%; height: 10px; fill: currentColor; margin-top: 4px; }
+.fightChart { min-width: 0; margin: 12px 0; }
+.fightChartScroll { overflow-x: auto; border-bottom: 1px solid var(--card-line); }
+.fightChartScroll svg { display: block; margin: auto; max-width: none; }
+.fightChart text { text-anchor: middle; font-size: 11px; fill: currentColor; }
+.fightChart .fightBar { fill: var(--blue); }
+.fightChart .fightLine.medicine { color: var(--success-fg); }
+.fightChart .fightLine.stone { color: var(--warning-fg); stroke-dasharray: 5 3; }
+.fightChart svg .fightLine { stroke: currentColor; fill: currentColor; stroke-width: 2px; pointer-events: none; }
+.fightChartLegend { display: flex; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.fightChart summary { cursor: pointer; padding: 8px 0; }
 .fightNav span { font-size: 12px; color: var(--text-secondary); overflow-wrap: anywhere; }
 .fightFilters :is(input, select) {
   width: 100%;
@@ -51,7 +61,7 @@
 .fightTableScroll tbody tr:hover { background: var(--hover-bg); }
 [data-fight-summary="materials"] .recordsTable { min-width: 0; }
 @media (max-width: 640px) {
-  .fightRank summary { min-height: 44px; }
+  .fightRank summary, .fightChart summary { min-height: 44px; }
   .fightStats :is(button, input, select) { min-height: 44px; }
   .fightFilters label { flex-basis: 100%; }
   .fightActions button { flex: 1 1 auto; }

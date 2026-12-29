@@ -38,6 +38,8 @@
 
 养成材料排名对照 [DailyReportRankRowViewModel](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/a85c5aff0b965341724b39dbf2c84fedd67fd639/src/MaaWpfGui/ViewModels/Items/DailyReportRankRowViewModel.cs)。同一关卡至少有五段记录时按段间掉率波动估算 95% 区间，否则使用泊松近似。只比较当前区服资源明确标为 `MATERIAL` 的物品。Web 历史为留存的结算段，不能与桌面端本地记录合并。
 
+作战趋势支持区服小时、日、月、季度和长跨度等分。理智图叠加药剂和源石折线，缺少记录或未知时断开。小时图使用整段首次结算时间，无法核对区服游戏日的段只留在汇总中。
+
 ### 第三方上报对齐
 
 对照 [dev-v2 第三方服务设置](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UserControl/Settings/ThirdPartyServiceSettingsUserControlModel.cs) 和 [公招任务](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/RecruitTaskUserControlModel.cs)，Web 支持在当前配置中批量修改作战与公招的上报开关和 ID。保留单项差异，关闭服务时不下发 ID。批量操作只影响当前已有任务，不覆盖之后新加的任务。尚未接入一图流干员数据 OpenAPI，本轮仅做离线参数验证。

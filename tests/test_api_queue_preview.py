@@ -99,7 +99,7 @@ class PreviewEndpointTest(unittest.TestCase):
             response = self.client.get(url,headers={'If-Match':revision})
         self.assertEqual(response.headers['cache-control'],'no-store')
         self.assertEqual(response.json(),dict(history_available=True, runs=[], identity=identity,
-                                              ledger_available=True,operbox=None,game_day='2027-01-01'))
+                                              ledger_available=True,operbox=None,game_day='2027-01-01',game_utc_offset=8))
         self.assertEqual(before,self.files())
         self.assertEqual(self.client.get(url + 'z').status_code,409)
         self.assertEqual(self.client.get(url,headers={'If-Match':'stale'}).status_code,412)
@@ -134,6 +134,7 @@ class PreviewEndpointTest(unittest.TestCase):
                 response = self.client.get('/api/execution/state?profile_name=daily')
                 self.assertEqual(response.status_code, 200, response.text)
                 self.assertEqual(response.json()['game_day'], day)
+                self.assertEqual(response.json()['game_utc_offset'], 9)
 
     def test_latest_only_binds_current_revision_and_run_without_copying_or_refreshing_tools(self):
         self.open_app()

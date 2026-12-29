@@ -13,7 +13,8 @@ BOOT = r"""
 const fs = require('node:fs'), vm = require('node:vm');
 const ctx = vm.createContext({assert:require('node:assert/strict'), window:{},
   document:{getElementById:()=>null}, emit:text=>process.stdout.write(text)});
-for (const file of ['core/storage','core/state','views/tools/index','views/tools/fightRanking','views/tools/fightStats']) {
+for (const file of ['core/storage','core/state','views/tools/index','views/tools/fightRanking',
+                    'views/tools/fightChart','views/tools/fightStats']) {
   vm.runInContext(fs.readFileSync('web/'+file+'.js','utf8'), ctx, {filename:file});
 }
 vm.runInContext(fs.readFileSync(0,'utf8'), ctx);
@@ -235,6 +236,61 @@ for(const extra of [{},{drop_rounds:1,uncertain_rounds:true},{drop_rounds:1,sani
   data[1]={...row,...extra};
   assert.equal(rank().rows.length,0);assert.deepEqual(rank().omitted,['1-7']);
 }
+""")
+
+    def test_chart_uses_game_hour_and_marks_unsupported_timestamps(self):
+        self.check_js(r"""
+const day='2024-02-29';
+const at=(started_at,offset)=>fightHour({day,started_at},offset);
+assert.equal(at('2024-02-28T19:00:00.000123Z',9),0);
+assert.equal(at('2024-03-01T03:59:00+09:00',9),23);
+assert.equal(at('2024-02-29T11:00:00Z',-7),0);
+for(const stamp of [null,0,'2024-03-01T04:00:00+09:00','2024-02-29T19:00','2024-02-29T24:00:00Z'])
+  assert.equal(at(stamp,9),null);
+assert.equal(at('2024-02-29T04:00:00+09:00'),null);
+const sessions=fightSessions(['2024-02-28T19:00:00Z','2024-02-28T19:59:00Z','2024-03-01T03:30:00+09:00',null]
+  .map(started_at=>({...row,started_at,day,expiring_medicine:1,stone:1})));
+const stats=buildFightStats(sessions);
+const {unit,buckets,skipped}=fightChartData(stats,sessions,day,9);
+assert.equal(unit,'小时');assert.equal(buckets.length,24);assert.equal(skipped,1);
+assert.equal(buckets[0].value,36);assert.equal(buckets[0].medicine,4);
+assert.equal(buckets[23].value,18);assert.equal(buckets[23].label,'次日 03:00');
+assert.equal(fightChartValue(buckets[1]),'无记录');
+assert.doesNotMatch(fightChart(stats,sessions,day,9),/<line |NaN|Infinity/);
+assert.match(fightChart(stats,sessions,day,9),/有 1 段时间无法核对/);
+""")
+
+    def test_adaptive_chart_covers_range_without_allocating_by_days(self):
+        self.check_js(r"""
+const group=(to,from='2024-01-01',period='all')=>fightChartBuckets(from,to,period);
+assert.equal(group('2024-02-29','2024-02-01','month').buckets.length,29);
+assert.equal(group('2026-06-30').buckets.length,30);
+assert.equal(group('2026-07-01').unit,'季度');
+assert.equal(group('2031-06-30').buckets.at(-1).label,'2031 Q2');
+assert.equal(group('2031-07-01').unit,'等分时段');
+const spans=group('9999-12-31','0001-01-01','day').buckets;
+assert.equal(spans.length,30);assert.equal(spans[0].from,'0001-01-01');
+assert.match(spans[29].label,/9999-12-31$/);
+for(let i=1;i<spans.length;i++) assert.equal(fightDatePlus(spans[i-1].label.slice(-10),1),spans[i].from);
+assert.deepEqual([0,1,2,3,5,6,10,11,21,51].map(fightAxisMax),[1,1,2,5,5,10,10,20,50,100]);
+""")
+
+    def test_trend_follows_filters_and_does_not_fill_unknown_or_future_values(self):
+        self.check_js(r"""
+change('period','week');change('to','2025-01-12');
+const sessions=fightSessions(reports);
+const chart=()=>fightChartData(buildFightStats(sessions),sessions,'2025-01-06',8);
+assert.equal(chart().buckets.length,8);
+assert.equal(fightChartValue(chart().buckets.at(-1)),'未知');
+assert.equal(fightChartValue(chart().buckets[6]),'6（待核）');
+assert.match(results.innerHTML,/fightLine stone/);
+change('item','a');
+assert.equal(fightChartValue(chart().buckets.at(-1)),'未知');
+reports.at(-1).drop_rounds=1;
+assert.equal(fightChartValue(chart().buckets.at(-1)),'0');
+assert.doesNotMatch(results.innerHTML,/fightLine|NaN|undefined/);
+change('stage','1-7');
+assert.equal(fightChartValue(chart().buckets.at(-1)),'无记录');
 """)
 
     def test_empty_bad_rows_and_consumable_only(self):

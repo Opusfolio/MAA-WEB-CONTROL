@@ -219,7 +219,7 @@ function fightMaterialPanel(stats) {
     '<p class="formNote">按筛选期间各来源关卡的全部场次计算，含未掉落该材料的场次。旧记录、结算待核或掉落回执不全时仅列小计，理智不全时不计算每件消耗。</p>';
 }
 
-function fightResults(sessions, today) {
+function fightResults(sessions, today, offset) {
   const stats = buildFightStats(sessions);
   if (!stats.focus) fightItem = "";
   const { from, to, period } = stats.filter;
@@ -241,13 +241,14 @@ function fightResults(sessions, today) {
     ${stats.total.unknown.length ? '<p class="fightWarning">存在未知消耗，仅汇总已知部分，不按零估算。</p>' : ""}
     ${actions}
     ${fightMaterialPanel(stats)}
+    ${fightChart(stats,sessions,today,offset)}
     ${stats.focus ? fightRanking(stats,sessions) : ""}
     ${fightTable("periods", fightPeriodTitles[period], [fightPeriods[period], ...columns], metrics(stats.periods))}
     ${fightTable("stages", "关卡汇总", ["关卡", ...columns], metrics(stats.stages))}
     ${fightTable("materials", "材料汇总", ["材料名称", "材料 ID", "掉落数量"], stats.materials.map(item => [marked(item.name, item), item.id, item.quantity]))}`;
 }
 
-function renderFightStats(reports, today) {
+function renderFightStats(reports, today, offset) {
   const sessions = fightSessions(reports);
   const stages = new Set(sessions.map(entry => entry.stage));
   const { period, from, to, stage } = fightFilter;
@@ -262,11 +263,11 @@ function renderFightStats(reports, today) {
       <label>关卡<select data-fight-filter="stage">${option("", "全部关卡", stage)}${[...stages].sort().map(name => option(name, name, stage)).join("")}</select></label>
       <button type="button" data-fight-action="reset">重置筛选</button>
     </div>
-    <div data-fight-results>${fightResults(sessions,today)}</div>
+    <div data-fight-results>${fightResults(sessions,today,offset)}</div>
   </section>`;
 }
 
-function onFightStatsChange(event, reports, today) {
+function onFightStatsChange(event, reports, today, offset) {
   const { dataset, value } = event.target;
   const key = dataset.fightFilter;
   if (key !== "item" && !Object.hasOwn(fightFilter, key)) return false;
@@ -275,18 +276,18 @@ function onFightStatsChange(event, reports, today) {
   if (key === "item") fightItem = value;
   else fightFilter[key] = value;
   const root = event.target.closest(".fightStats");
-  root.querySelector("[data-fight-results]").innerHTML = fightResults(fightSessions(reports),today);
+  root.querySelector("[data-fight-results]").innerHTML = fightResults(fightSessions(reports),today,offset);
   if (key === "item") root.querySelector('[data-fight-filter="item"]')?.focus?.({preventScroll:true});
   return true;
 }
 
-function onFightStatsClick(event, reports, today) {
+function onFightStatsClick(event, reports, today, offset) {
   const button = event.target.closest("[data-fight-action]");
   if (!button) return false;
   const action = button.dataset.fightAction;
   if (action === "reset") {
     resetFightStats();
-    button.closest(".fightStats").outerHTML = renderFightStats(reports,today);
+    button.closest(".fightStats").outerHTML = renderFightStats(reports,today,offset);
   } else if (action === "csv" || action === "json") {
     const stats = buildFightStats(fightSessions(reports));
     if (stats.periods.length) downloadTextFile(action === "csv" ? fightStatsCsv(stats) : JSON.stringify(stats, null, 2), `fight-stats-${stats.filter.period}.${action}`);
@@ -296,7 +297,7 @@ function onFightStatsClick(event, reports, today) {
     Object.assign(fightFilter,range);
     const root = button.closest(".fightStats");
     for (const key of ["from","to"]) root.querySelector(`[data-fight-filter="${key}"]`).value = range[key];
-    root.querySelector("[data-fight-results]").innerHTML = fightResults(fightSessions(reports),today);
+    root.querySelector("[data-fight-results]").innerHTML = fightResults(fightSessions(reports),today,offset);
     const next = root.querySelector(`[data-fight-action="${action}"]:enabled`) || root.querySelector('[data-fight-action="current"]');
     next?.focus?.({preventScroll:true});
   }
