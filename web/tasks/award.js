@@ -9,6 +9,19 @@ const AWARD_FIELDS = [
   ["signinevent", "signinevent", "限时签到", "领取限时签到活动奖励。"]
 ];
 
+const AWARD_EXCHANGES = {
+  green_ticket_floor1: "绿票一层全部商品",
+  green_ticket_floor2_headhunting_permit: "绿票二层寻访凭证",
+  green_ticket_floor2_recruitment_permit: "绿票二层招聘许可",
+  yellow_ticket_headhunting_permit: "黄票寻访凭证",
+  yellow_ticket_module_data_block: "黄票模组数据块",
+  red_ticket_module_data_block: "红票模组数据块"
+};
+
+function awardExchangeKeys(p) {
+  return Object.keys(AWARD_EXCHANGES).filter(key => Object.hasOwn(p, key) && p[key] !== false);
+}
+
 function awardView(p = {}) {
   const flags = {};
   const invalidParams = !p || typeof p !== "object" || Array.isArray(p);
@@ -22,6 +35,11 @@ function awardView(p = {}) {
     if (core && web && p[key] !== p[id]) conflict = true;
   }
   const notices = [];
+  const exchanges = awardExchangeKeys(p);
+  if (exchanges.length) {
+    notices.push("当前版本无法执行以下月度兑换，请清除设置或停用本任务。" +
+      exchanges.map(key => AWARD_EXCHANGES[key]).join("、") + "。");
+  }
   if (invalid) notices.push("奖励开关格式有误，无效项按关闭显示。请重新选择并核对。");
   if (conflict) notices.push("旧配置的开关不一致，按核心设置显示。仅同步你修改的选项。");
   const enabled = Object.hasOwn(p, "enable") ? p.enable : true;
@@ -31,11 +49,11 @@ function awardView(p = {}) {
   // 即使核心键显式关闭，旧的 free_gacha 仍可能触发定时保护。
   const canCancel = ["free_gacha", "recruit"].some(key => Object.hasOwn(p, key) && p[key] !== false);
   if (canCancel && !flags.free_gacha) notices.push("旧的单抽设置可能阻止定时运行，请点「取消免费单抽」清除。");
-  return { flags, count, summary, canCancel, warning: notices.join("") };
+  return { flags, count, summary, canCancel, exchanges, warning: notices.join("") };
 }
 
 function renderAwardGeneral(p) {
-  const { flags, count, summary, canCancel, warning } = awardView(p);
+  const { flags, count, summary, canCancel, exchanges, warning } = awardView(p);
   const row = ([id, , title, note]) => checkRow(id, `<span>${title}<small>${note}</small></span>`, flags[id]);
   return `
     <div class="maaParams wideForm awardForm">
@@ -47,6 +65,7 @@ function renderAwardGeneral(p) {
         </div>
       </div>
       <p class="awardWarning" id="awardInvalidWarning" role="status"${warning ? "" : " hidden"}>${warning}</p>
+      ${exchanges.length ? '<button type="button" id="awardClearExchanges" data-award-action="clear-exchanges">清除月度兑换设置</button>' : ""}
       <p class="awardWarning" id="awardEmptyWarning" role="status"${count ? " hidden" : ""}>未选择任何奖励。启用任务前请至少勾选一项。</p>
       <fieldset><legend>日常领取</legend>${AWARD_FIELDS.slice(0, 2).map(row).join("")}</fieldset>
       <fieldset><legend>限定寻访</legend>
@@ -134,7 +153,7 @@ function syncAwardForm(p) {
 function editAward(button) {
   if (!awardEditable(button)) return;
   const action = button.dataset?.awardAction;
-  if (!["daily-only", "cancel-gacha"].includes(action)) return;
+  if (!["daily-only", "cancel-gacha", "clear-exchanges"].includes(action)) return;
   const task = selectedTask();
   try {
     collectTaskForm();
@@ -145,11 +164,14 @@ function editAward(button) {
   }
   if (!awardEditable(button) || selectedTask() !== task) return;
   const flags = action === "daily-only" ? Object.fromEntries(AWARD_FIELDS.map(([id]) => [id, id === "daily"]))
-    : { free_gacha: false };
+    : action === "cancel-gacha" ? { free_gacha: false } : {};
   const patch = awardPatch(task.params, flags);
+  if (action !== "cancel-gacha") {
+    for (const key of awardExchangeKeys(task.params)) patch[key] = false;
+  }
   if (Object.keys(patch).every(key => task.params?.[key] === patch[key])) return;
   task.params = { ...task.params, ...patch };
   renderEditor();
   scheduleSave();
-  $(action === "daily-only" ? "awardDailyOnly" : "free_gacha")?.focus();
+  $(action === "cancel-gacha" ? "free_gacha" : "awardDailyOnly")?.focus();
 }

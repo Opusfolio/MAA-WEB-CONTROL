@@ -2,7 +2,7 @@ import unittest
 from copy import deepcopy
 from itertools import product
 
-from app.award_policy import AWARD_ENTRIES, AWARD_LABELS, award_params
+from app.award_policy import AWARD_ENTRIES, AWARD_LABELS, MONTHLY_EXCHANGES, award_params
 
 
 CORE = ("award", "mail", "recruit", "orundum", "mining", "specialaccess", "signinevent")
@@ -11,6 +11,20 @@ SECRET = "<private-value-which-must-not-appear>"
 
 
 class AwardPolicyTest(unittest.TestCase):
+    def test_monthly_exchange_settings_are_never_dropped_or_forwarded_as_purchases(self):
+        self.assertEqual(set(MONTHLY_EXCHANGES), {
+            "green_ticket_floor1", "green_ticket_floor2_headhunting_permit", "green_ticket_floor2_recruitment_permit",
+            "yellow_ticket_headhunting_permit", "yellow_ticket_module_data_block", "red_ticket_module_data_block",
+        })
+        for key, label in MONTHLY_EXCHANGES.items():
+            self.assertEqual(award_params({key: False}), award_params({}))
+            with self.assertRaisesRegex(ValueError, label):
+                award_params({key: True, "mail": True})
+            for value in (1, 0, "false", None, SECRET):
+                with self.assertRaisesRegex(ValueError, "布尔值") as error:
+                    award_params({key: value})
+                self.assertNotIn(SECRET, str(error.exception))
+
     def test_public_order_entries_and_defaults(self):
         self.assertEqual(tuple(AWARD_LABELS), CORE)
         self.assertEqual(tuple(AWARD_ENTRIES.values()), CORE)

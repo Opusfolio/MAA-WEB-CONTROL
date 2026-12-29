@@ -7,7 +7,7 @@ import secrets
 import time
 from typing import TYPE_CHECKING
 
-from .award_policy import award_params
+from .award_policy import award_params, check_monthly_exchanges
 from .inventory import normalize_inventory_params
 from .progression import compile_progression
 from .queue_rules import inventory_allowance
@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 
 # Custom may reference the Award draw entry or a prefixed subnode directly.
 _DRAW_NODES = ("freerecruit", "recruitingactivities")
+_STORE_NODES = {"greenticket": "绿票商店", "yellowticket": "黄票商店", "redticket": "红票商店"}
 
 
 class ConfirmationRequired(ValueError):
@@ -36,8 +37,10 @@ def check_scheduled_profile(profile: Profile) -> None:
             continue
         # At schedule creation keep rejecting either spelling in the source,
         # even if a conflicting core key would currently shadow the UI key.
-        if task.type == "Award" and (task.params.get("free_gacha") or task.params.get("recruit")):
-            raise ValueError("定时配置不能包含每日免费单抽。")
+        if task.type == "Award":
+            check_monthly_exchanges(task.params)
+            if task.params.get("free_gacha") or task.params.get("recruit"):
+                raise ValueError("定时配置不能包含每日免费单抽。")
         if task.type == "OperProgress" and task.params.get("enable") is not False:
             if any(plan.get("elite") == 2 for plan in compile_progression(task.params)["plans"]):
                 raise ValueError("定时配置不能包含精二培养，可能使用采购凭证并操作制造站。")
@@ -53,7 +56,7 @@ def check_scheduled_profile(profile: Profile) -> None:
             raise ValueError("定时配置不能包含自动加急公招，核心不限制加急许可用量。")
         if task.type == "Custom":
             names = str(task.params.get("task_names", task.params.get("custom_tasks", []))).casefold()
-            if any(name in names for name in ("gacha", *_DRAW_NODES, "greenticket", "yellowticket")):
+            if any(name in names for name in ("gacha", *_DRAW_NODES, *_STORE_NODES)):
                 raise ValueError("定时配置不能包含寻访或票据商店任务。")
 
 
@@ -95,9 +98,8 @@ def risk_reasons(calls: list[AppendCall]) -> list[str]:
                     raise ValueError("资源包识别仅允许通过开始唤醒运行。")
                 if any(node in folded for node in _DRAW_NODES):
                     draws += 1
-                for key, label in (("GreenTicket", "绿票商店"), ("YellowTicket", "黄票商店"),
-                                   ("Gacha", "干员寻访")):
-                    if key.casefold() in folded:
+                for key, label in (*_STORE_NODES.items(), ("gacha", "干员寻访")):
+                    if key in folded:
                         reasons.append(f"将执行{label}，可能消耗现有票据或寻访资源。")
     if draws:
         reasons.append(f"队列含 {draws} 项限定池每日免费单抽（免费寻访），识别错误可能消耗寻访资源。"

@@ -22,11 +22,32 @@ AWARD_ENTRIES: dict[str, str] = {
 
 _ALIASES = {"award": "daily", "recruit": "free_gacha", "mining": "limited_orundum", "specialaccess": "monthly_card"}
 
+# dev-v2 fields absent from the supported 6.23.x AwardTask. Never emulate
+# an item-specific purchase with a legacy whole-store Custom chain.
+MONTHLY_EXCHANGES = {
+    "green_ticket_floor1": "绿票一层全部商品",
+    "green_ticket_floor2_headhunting_permit": "绿票二层寻访凭证",
+    "green_ticket_floor2_recruitment_permit": "绿票二层招聘许可",
+    "yellow_ticket_headhunting_permit": "黄票寻访凭证",
+    "yellow_ticket_module_data_block": "黄票模组数据块",
+    "red_ticket_module_data_block": "红票模组数据块",
+}
+
+
+def check_monthly_exchanges(p: dict) -> None:
+    for key, label in MONTHLY_EXCHANGES.items():
+        value = p.get(key, False)
+        if type(value) is not bool:
+            raise ValueError(f"月度兑换的{label}开关必须是布尔值。")
+        if value:
+            raise ValueError(f"当前 Web 版尚不支持月度兑换（{label}）。请在领取奖励中清除月度兑换设置后再运行。")
+
 
 def award_params(p: dict) -> dict:
     """Only missing keys use the web spelling or a default; never coerce a switch."""
     if not isinstance(p, dict):
         raise ValueError("领取奖励参数必须是对象。")
+    check_monthly_exchanges(p)
     result = {}
     for key, label in AWARD_LABELS.items():
         source = key if key in p else _ALIASES.get(key, key)

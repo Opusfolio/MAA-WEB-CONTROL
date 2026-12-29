@@ -179,6 +179,36 @@ class AwardFormTest(unittest.TestCase):
           assert.equal(prompts.length + errors.length, 0);
         """)
 
+    def test_monthly_exchange_warning_and_scoped_clear(self):
+        self.check_js(r"""
+          const exchange = {green_ticket_floor1:true, green_ticket_floor2_headhunting_permit:true,
+            green_ticket_floor2_recruitment_permit:true, yellow_ticket_headhunting_permit:true,
+            yellow_ticket_module_data_block:true, red_ticket_module_data_block:'<img src=SECRET>'};
+          const rest = {daily:false, mail:true, free_gacha:true, other:123};
+          mount({...exchange, ...rest});
+          assert.doesNotMatch(html, /SECRET|<img/);
+          assert.equal(saves, 0);
+          assert.match($('awardInvalidWarning').textContent, /绿票.*黄票.*红票/);
+          click('awardCancelGacha');
+          assert.equal(selectedTask().params.green_ticket_floor1, true);
+          mount({...exchange, ...rest});
+          const stale = $('awardClearExchanges');
+          locked = true;
+          click('awardClearExchanges');
+          assert.equal(selectedTask().params.green_ticket_floor1, true);
+          locked = false;
+          click('awardClearExchanges');
+          assert.ok(!$('awardClearExchanges') && $('awardInvalidWarning').hidden);
+          assert.deepEqual(selectedTask().params, {...rest, ...Object.fromEntries(Object.keys(exchange).map(k=>[k,false]))});
+          mount({green_ticket_floor1:true});
+          editAward(stale);
+          assert.equal(selectedTask().params.green_ticket_floor1, true);
+          click('awardDailyOnly');
+          assert.equal(selectedTask().params.green_ticket_floor1, false);
+          assert.equal(selectedTask().params.daily, true);
+          assert.equal(prompts.length + errors.length, 0);
+        """)
+
     def test_shortcuts_clear_shadow_keys_without_enabling_other_actions(self):
         self.check_js(r"""
           mount({recruit:false, free_gacha:true, award:false, mail:true, enable:false, unknown:17});

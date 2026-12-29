@@ -25,7 +25,8 @@ class SafetyTest(unittest.TestCase):
                      Call("DepotMaintain", {"use_stone": True, "targets": [{"use_stone": True, "stone": 2}]}),
                      Call("Fight", {"stage": "SSReopen-XY"}),
                      *[Call("Custom", {"task_names": [name]}) for name in
-                       ["GreenTicket@Store@Begin", "YellowTicket@Store@Begin", "GachaTenTimes"]]]:
+                       ["GreenTicket@Store@Begin", "YellowTicket@Store@Begin", "Monthly@RedTicket@Store@Begin",
+                        "MonthlyRedTicketYellowSelected", "GachaTenTimes"]]]:
             with self.subTest(call=call):
                 approvals = RunApprovals()
                 self.assertTrue(risk_reasons([call]))
@@ -73,6 +74,19 @@ class SafetyTest(unittest.TestCase):
             for interactive in (True, False):
                 with self.subTest(name=name, interactive=interactive), self.assertRaisesRegex(ValueError, "开始唤醒"):
                     RunApprovals().check(None, [Call("Custom", {"task_names": [name]})], interactive=interactive)
+
+    def test_ticket_stores_are_rejected_before_unattended_dispatch(self):
+        for color in ("Green", "Yellow", "Red"):
+            name = f"Monthly@{color}Ticket@Store@Begin".swapcase()
+            for key in ("custom_tasks", "task_names"):
+                task = SimpleNamespace(type="Custom", enabled=True, params={key: [name]})
+                with self.assertRaisesRegex(ValueError, "票据商店"):
+                    check_scheduled_profile(SimpleNamespace(tasks=[task]))
+        task = SimpleNamespace(type="Award", enabled=True, params={"red_ticket_module_data_block": True})
+        with self.assertRaisesRegex(ValueError, "月度兑换"):
+            check_scheduled_profile(SimpleNamespace(tasks=[task]))
+        task.enabled = False
+        check_scheduled_profile(SimpleNamespace(tasks=[task]))
 
     def test_scheduled_aliases_and_disabled_tasks(self):
         for key in ("free_gacha", "recruit"):

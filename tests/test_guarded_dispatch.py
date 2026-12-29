@@ -57,6 +57,11 @@ class DispatchTest(unittest.TestCase):
                 self.assertFalse(runner.is_running())
                 self.assertEqual(client.post("/api/tools/run", json={"tool": "custom", "params": {
                     "task_names": ["YellowTicket@Store@Begin"]}}).status_code, 428)
+                red = client.post("/api/tools/run", json={"tool": "custom", "params": {
+                    "task_names": ["Monthly@RedTicket@Store@Begin"]}})
+                self.assertEqual(red.status_code, 428)
+                self.assertIn("红票商店", red.json()["detail"]["message"])
+                self.assertFalse(adapter.is_connected)
                 self.assertEqual(client.post("/api/run", json={"profile": make_profile(
                     "Recruit", confirm=[6]).model_dump()}).status_code, 428)
                 accepted = client.post(url, headers={"X-MAA-Confirmation": second.json()["detail"]["confirmation"]})

@@ -1772,6 +1772,12 @@ async function exercise() {
   await inspect('mall list edits');
   click('[data-task-select="5"]');
   const award = () => state.profile.tasks[5].params;
+  award().red_ticket_module_data_block=true;
+  renderEditor();
+  if (!document.querySelector('#awardInvalidWarning').textContent.includes('红票')) throw Error('Missing exchange warning');
+  await inspect('monthly exchange warning');
+  click('#awardClearExchanges');
+  if (award().red_ticket_module_data_block!==false || document.querySelector('#awardClearExchanges')) throw Error('Exchange not cleared');
   const originalPrompt = window.prompt, oldVersion=profileEditVersion;
   try {
     window.prompt=()=>null;
