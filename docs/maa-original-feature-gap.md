@@ -99,6 +99,10 @@
 
 参照 [StageManager 的关卡开放与掉落提示](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Services/StageManager.cs) 和 [SideStoryActivity 的合成玉效率](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Models/MaaApi/SideStoryActivity.cs)。提示按单关时间覆盖活动时间，兼容旧的大小写字段。资源全开时列出全部常驻资源关，剿灭提醒仍按星期。合成玉效率支持小数或科学计数法，异常值不会产生普通材料推荐。最低版本仅作提示，未改动用户手填关卡。
 
+### 基建排班的执行提示
+
+对照 [桌面端设施分卡和训练室提示](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Main/AsstProxy.cs)、v6.23.5 的[房间跳过原因](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/Infrast/InfrastAbstractTask.cpp)、[训练候选排除](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/Infrast/InfrastTrainingTask.cpp)与[产品切换失败](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/Infrast/InfrastProductionTask.cpp)。同一房间的原因追加到现有日志卡。未收到进房事件时单独显示相应设施，保留实际事件类型。干员名按核心回报显示，不向历史记录增加名单或伪造进房回执。
+
 ### 合成与升潜的执行日志
 
 核对 [开发版桌面回调](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Main/AsstProxy.cs) 及 v6.23.5 的[加工站合成](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/MiniGame/MaterialSynthesisTaskPlugin.cpp)与[升潜检测](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/MiniGame/AutoRaisePotentialTaskPlugin.cpp)。这两个插件的实现与本次对照的开发分支相同。Web 显示递归合成、缺料和选人、停止原因及逐位升潜检查。保留早期通用合成事件，遇到异常数值显示警告。仅回放合成的回调数据，失败日志不主动取图。

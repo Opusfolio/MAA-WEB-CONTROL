@@ -94,6 +94,9 @@ class MaaLogService:
     def card_count(self) -> int:
         return len(self._cards)
 
+    def current_card_has_header(self, tooltip: dict[str, Any]) -> bool:
+        return bool(self._cards and self._cards[-1].items and self._cards[-1].items[0].tooltip == tooltip)
+
     def cards(self, run_id: str = "current") -> list[dict[str, Any]]:
         if run_id not in {"", "current", self._run_id}:
             return []

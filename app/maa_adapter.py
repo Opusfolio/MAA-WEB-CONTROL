@@ -18,6 +18,7 @@ from .game_update import load_game_update
 from .host_commands import validate_adb_path
 from .image_codec import encode_log_preview
 from .inference import prepare_inference, read_inference_config
+from .infrast_logs import append_assignment_log
 from .login_screen import is_wake_screen, wake_template
 from .logs import MaaLogService
 from .models import AppendCall, EventRecord, InferenceConfig, Profile, retired_connection
@@ -929,6 +930,10 @@ class OfficialMaaAdapter:
                       raw=raw_detail)
             return
 
+        if extra_what.startswith(("CustomInfrast", "ProductChangeFail")) and append_assignment_log(
+                ls, extra_what, d, raw_detail, _facility_name(d)):
+            return
+
         if extra_what == "ProductIncorrect":
             ls.append("产品识别错误", color_key="ErrorLogBrush", raw=raw_detail)
             return
@@ -1308,6 +1313,9 @@ FACILITY_DISPLAY_NAMES = {
     "Dorm": "宿舍",
     "Dormitory": "宿舍",
     "Training": "训练室",
+    "Processing": "加工站",
+    "Recycle": "回收站",
+    "AssistantChange": "更换助理",
 }
 
 
