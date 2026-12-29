@@ -1,9 +1,14 @@
-// Only filters live beyond a render. Reports always come from the caller's scoped snapshot.
+// Reports always come from the caller's scoped snapshot. Only a boolean
+// chart preference is shared across browser sessions.
+const FIGHT_COLLAPSE_KEY = "maa-web.fightChartCollapsed";
+let fightChartCollapsed = typeof MaaStorage!=="undefined" && MaaStorage.get(FIGHT_COLLAPSE_KEY)==="true";
+let fightChartPreview = false;
 const fightPeriods = { day: "游戏日", week: "游戏周（周一开始）", month: "游戏月", year: "游戏年", all: "不分期" };
 const fightPeriodTitles = { day: "作战日报", week: "作战周报", month: "作战月报", year: "作战年报", all: "期间汇总" };
 const fightMetrics = { battles: "场次", rounds: "轮次", sanity: "理智", medicine: "药剂", expiring_medicine: "临期药", stone: "源石" };
 let fightFilter, fightItem, fightHeatYear, fightHeatReturn, fightPage;
 function resetFightStats() {
+  fightChartPreview = false;
   fightPage = 0;
   fightHeatYear = "";
   fightHeatReturn = null;
@@ -231,14 +236,27 @@ function fightMaterialPanel(stats) {
     '<p class="formNote">按筛选期间各来源关卡的全部场次计算，含未掉落该材料的场次。旧记录、结算待核或掉落回执不全时仅列小计，理智不全时不计算每件消耗。</p>';
 }
 
+function fightCharts(stats,sessions,today,offset,highlight) {
+  const expanded = !fightChartCollapsed || fightChartPreview;
+  return `<div class="fightActions fightNav"><button type="button" data-fight-action="toggleCharts"
+    aria-expanded="${expanded}">${expanded ? "折叠图表" : "展开图表"}</button>
+    ${fightChartPreview && fightChartCollapsed ? "<span>此次临时展开，已保留折叠偏好。</span>" : ""}</div>` +
+    (expanded ? fightTrendPanel(stats,sessions,today,offset) +
+      (stats.focus ? fightRanking(stats,sessions,highlight) : "") : "");
+}
+
 function fightResults(sessions, today, offset, highlight) {
   if (!sessions.length) {
+    fightChartPreview = false;
     fightPage = 0;
     fightHeatYear = "";
     fightHeatReturn = null;
   }
   const stats = buildFightStats(sessions);
-  if (!stats.focus) fightItem = "";
+  if (!stats.focus) {
+    fightItem = "";
+    fightChartPreview = false;
+  }
   const { from, to, period } = stats.filter;
   const empty = !stats.periods.length;
   const disabled = empty ? " disabled" : "";
@@ -259,8 +277,7 @@ function fightResults(sessions, today, offset, highlight) {
     ${stats.total.unknown.length ? '<p class="fightWarning">存在未知消耗，仅汇总已知部分，不按零估算。</p>' : ""}
     ${actions}
     ${fightMaterialPanel(stats)}
-    ${fightTrendPanel(stats,sessions,today,offset)}
-    ${stats.focus ? fightRanking(stats,sessions,highlight) : ""}
+    ${fightCharts(stats,sessions,today,offset,highlight)}
     ${fightBreakdown(stats,sessions,offset)}
     ${fightTable("periods", fightPeriodTitles[period], [fightPeriods[period], ...columns], metrics(stats.periods))}
     ${fightTable("stages", "关卡汇总", ["关卡", ...columns], metrics(stats.stages))}
@@ -292,7 +309,10 @@ function onFightStatsChange(event, reports, today, offset) {
   if (key !== "item" && key !== "heat" && !Object.hasOwn(fightFilter, key)) return false;
   if (key === "period" && !Object.hasOwn(fightPeriods, value)) return false;
   if ((key === "from" || key === "to") && value && !validFightDay(value)) return false;
-  if (key === "item") fightItem = value;
+  if (key === "item") {
+    fightItem = value;
+    if (!value) fightChartPreview = false;
+  }
   else if (key === "heat") fightHeatYear = value;
   else {
     fightHeatReturn = null;
@@ -309,7 +329,14 @@ function onFightStatsClick(event, reports, today, offset) {
   const button = event.target.closest("[data-fight-action]");
   if (!button) return false;
   const action = button.dataset.fightAction;
-  if (["inspectDrop","showRank","backPage","forwardPage"].includes(action)) {
+  if (action === "toggleCharts") {
+    const root = button.closest(".fightStats");
+    fightChartCollapsed = !fightChartCollapsed || fightChartPreview;
+    fightChartPreview = false;
+    MaaStorage.set(FIGHT_COLLAPSE_KEY,String(fightChartCollapsed));
+    root.querySelector("[data-fight-results]").innerHTML = fightResults(fightSessions(reports),today,offset);
+    root.querySelector('[data-fight-action="toggleCharts"]')?.focus?.({preventScroll:true});
+  } else if (["inspectDrop","showRank","backPage","forwardPage"].includes(action)) {
     fightBreakdownAction(button,reports,today,offset);
   } else if (action === "heatDay" || action === "heatBack") {
     fightHeatAction(button,reports,today,offset);

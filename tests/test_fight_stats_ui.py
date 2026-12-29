@@ -422,6 +422,30 @@ click('reset');rank('B','b');assert.equal(snapshot().focus,undefined);
 UI_OPTIONS.by_client.Official.report_material_ids=[];rank('B');assert.equal(snapshot().focus,undefined);
 """)
 
+    def test_chart_preference_stores_only_a_boolean_and_rank_jump_is_temporary(self):
+        self.check_js(r"""
+const seen=[];
+globalThis.localStorage={getItem:()=>null,setItem:(key,value)=>seen.push([key,value])};
+const UI_OPTIONS={by_client:{Official:{report_material_ids:['a']}}};
+function activeClientType() {return 'Official';}
+const before=snapshot();
+click('toggleCharts');
+assert.doesNotMatch(results.innerHTML,/作战趋势图/);
+assert.match(results.innerHTML,/逐段结算/);
+assert.deepEqual(snapshot(),before);
+assert.deepEqual(seen,[['maa-web.fightChartCollapsed','true']]);
+resetFightStats();assert.doesNotMatch(renderFightStats(reports),/作战趋势图/);
+const target={querySelector:k=>k==='[data-fight-results]'?results:null};
+onFightStatsClick({target:{closest:()=>({dataset:{fightAction:'showRank',reportItem:'a',reportStage:'1-7'},closest:()=>target})}},reports);
+assert.match(results.innerHTML,/临时展开/);assert.match(results.innerHTML,/class="fightRank" open/);
+assert.equal(seen.length,1);
+click('reset');assert.doesNotMatch(root.outerHTML,/作战趋势图|临时展开/);
+click('toggleCharts');assert.equal(seen.at(-1)[1],'false');
+assert.match(results.innerHTML,/作战趋势图/);
+globalThis.localStorage={setItem:()=>{throw Error('unavailable')}};
+click('toggleCharts');assert.doesNotMatch(results.innerHTML,/作战趋势图/);
+""")
+
     def test_empty_bad_rows_and_consumable_only(self):
         self.check_js(r"""
 for(const rows of [null,{},[null,{}, {...row,day:'2025-02-29'}, {...row,battles:-1}, {...row,rounds:'3'}]]) {

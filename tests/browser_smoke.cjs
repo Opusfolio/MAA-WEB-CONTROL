@@ -1337,10 +1337,17 @@ async function exercise() {
       if(!document.querySelector('.fightBreakdown summary').textContent.includes('每轮 2:30') ||
          !document.querySelector('.fightBreakdown details').textContent.includes('2026-12-24 04:17:00')) throw Error('Bad chain duration');
       await inspect('hourly fight trend');
+      click('[data-fight-action="toggleCharts"]');
+      if(document.querySelector('.fightChart') || document.activeElement?.getAttribute('aria-expanded')!=='false') throw Error('Collapse failed');
+      click('.fightBreakdown summary');
       click('[data-report-item="30011"]');
+      if(!document.querySelector('.fightChart') || MaaStorage.get(FIGHT_COLLAPSE_KEY)!=='true') throw Error('Temporary chart expansion lost preference');
       if(document.querySelector('[data-fight-filter="item"]').value!=='30011' ||
          document.querySelector('[data-report-item="30011"]').getAttribute('aria-pressed')!=='true') throw Error('Settlement material not selected');
       filter('[data-fight-filter="item"]','');
+      if(document.querySelector('.fightChart')) throw Error('Chart did not collapse after clearing material');
+      click('[data-fight-action="toggleCharts"]');
+      if(!document.querySelector('.fightChart') || MaaStorage.get(FIGHT_COLLAPSE_KEY)!=='false') throw Error('Charts not restored');
       filter('[data-fight-filter="period"]','year');
       click('[data-fight-action="previous"]');
       if(document.querySelector('[data-fight-filter="from"]').value!=='2025-01-01' ||

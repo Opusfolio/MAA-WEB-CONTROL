@@ -116,10 +116,14 @@ function fightBreakdownAction(button,reports,today,offset) {
     if (canRankFightItem(id) && sessions.some(e=>e.stage===stage && fightMatches(e,stats.filter) && fightItemQuantity(e.row,id)>0)) {
       fightItem = id;
       highlight = stage;
+      fightChartPreview = fightChartCollapsed;
     }
   } else if (action==="inspectDrop") {
     const id = button.dataset.reportItem;
-    if (stats.materials.some(m=>m.id===id)) fightItem = fightItem===id ? "" : id;
+    if (stats.materials.some(m=>m.id===id)) {
+      fightItem = fightItem===id ? "" : id;
+      fightChartPreview = !!fightItem && fightChartCollapsed;
+    }
   } else if (action==="backPage" || action==="forwardPage") {
     if (stats.periods.length) {
       fightPage += action==="backPage" ? -1 : 1;
