@@ -113,6 +113,23 @@ class RecruitReviewTest(unittest.TestCase):
         assert.equal(JSON.stringify(rows),before);
         """)
 
+    def test_training_exports_keep_order_and_do_not_expose_hidden_fields(self):
+        self.check_js(r"""
+        const rows=parseOperFile(JSON.stringify([
+          {name:'=x|<img>',id:'@1',own:true,elite:0,mainSkillLevel:7,private:'hidden',
+           skills:[{id:'hidden-a',level:3},{id:'hidden-b',level:0}],
+           equips:[{id:'hidden-x',type:'X',level:2},{id:'hidden-y',type:'Y',level:0},{id:'hidden-d',type:'D',level:1}]},
+          {name:'乙',id:'b',own:false,elite:2,level:90,mainSkillLevel:7}]));
+        const csv=operFileTable(rows,'csv'), md=operFileTable(rows,'md');
+        assert.ok(csv.startsWith('\ufeff'));assert.match(csv,/"'=x\|<img>","'@1"/);
+        assert.match(csv,/"7","3\/0","X2 D1"/);
+        assert.match(csv,/"乙","b","","","","否","","","",""/);
+        assert.doesNotMatch(md,/hidden|<img>|Y0/);assert.match(md,/&#124;.*&#60;img/);
+        assert.ok(md.split('\n').every(line=>line.split('|').length===12));
+        assert.doesNotMatch(operFileTable(rows.slice(1),'csv'),/技能专精|模组/);
+        assert.throws(()=>operFileTable([],'csv'));assert.throws(()=>operFileTable(rows,'json'));
+        """)
+
     def test_desktop_file_malformed_rows_do_not_admit_partial_results(self):
         self.check_js(r"""
         const ok={id:'a',name:'甲',own:true};

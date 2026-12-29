@@ -1230,6 +1230,7 @@ async function exercise() {
       const fileFind=opDialog.querySelector('[data-file-query]');
       fileFind.value='missing';fileFind.dispatchEvent(new Event('input',{bubbles:true}));
       if(!opDialog.textContent.includes('无匹配记录')) throw Error('Local file combined filtering');
+      if(!opDialog.querySelector('[data-file-export="csv"]').disabled) throw Error('Empty file download enabled');
       click('[data-file-clear]');
       if(opDialog.querySelectorAll('.operFileRows li').length!==2 || document.activeElement!==fileFind) throw Error('Local file filter clear');
       choose(Array.from({length:41},(_,i)=>({...one,name:'本地甲'+i,id:'char_'+i})));
@@ -1238,6 +1239,14 @@ async function exercise() {
       if(!opDialog.querySelector('.operFileRows').textContent.includes('本地甲40') || !opDialog.querySelector('[data-file-next]').disabled)
         throw Error('File paging omitted last row');
       await inspect('local training filter pages');
+      const localDownloads=[],oldFileDownload=window.downloadTextFile;
+      try {
+        window.downloadTextFile=(text,name)=>localDownloads.push({text,name});
+        click('[data-file-export="csv"]');click('[data-file-export="md"]');
+      } finally {window.downloadTextFile=oldFileDownload;}
+      if(localDownloads.length!==2 || localDownloads.some(file=>!file.text.includes('本地甲0') ||
+         !file.text.includes('本地甲40') || !file.text.includes('3/0') || !file.text.includes('X2') ||
+         file.text.includes('模拟另一位') || !file.name.includes('Filtered'))) throw Error('Incomplete local roster conversion');
       choose([one,one]);
       await until(()=>opDialog.textContent.includes('第 2 行'));
       if(opDialog.textContent.includes('本地甲')) throw Error('Stale operator preview');

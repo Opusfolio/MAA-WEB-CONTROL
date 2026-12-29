@@ -91,21 +91,41 @@ function operFilePage(rows,filter) {
   return {page,pages,matches,items:matches.slice(start,start+OPER_PAGE_SIZE)};
 }
 
+function operFileTable(rows,format) {
+  if (!rows.length || !["md","csv"].includes(format)) throw Error("请选择有记录的干员表和导出格式。");
+  const training=rows.some(op=>op.own && (op.mainSkillLevel!=null || op.skills?.length || op.equips?.length));
+  const headers=["干员名","ID","星级","精英阶段","等级","拥有","潜能"];
+  if (training) headers.push("技能等级","技能专精","模组");
+  const data=rows.map(op=>{
+    const line=[op.name,op.id,op.rarity,op.elite,op.level,op.own ? "是":"否",op.potential];
+    if (training) line.push(op.mainSkillLevel,op.skills?.map(s=>s.level).join("/"),
+      op.equips?.filter(e=>e.level>0).map(e=>e.type+e.level).join(" "));
+    return line;
+  });
+  return snapshotTable(headers,data,format);
+}
+
 function wireOperFileRows(preview,rows) {
   preview.innerHTML=`<div class="operFileControls">
     <input type="search" data-file-query maxlength="128" placeholder="干员名或 ID" aria-label="搜索文件中的干员">
     <select aria-label="筛选文件中的干员" data-file-view>${OPER_FILE_VIEWS.map(([k,v])=>option(k,v,"all")).join("")}</select>
     <button type="button" data-file-clear>清除</button></div>
+    <div class="operFileControls"><span>导出文件内全部匹配项</span>
+      <button type="button" data-file-export="csv">CSV</button>
+      <button type="button" data-file-export="md">Markdown</button></div>
     <div class="operNav"><button type="button" data-file-prev>上一页</button><span role="status"></span>
       <button type="button" data-file-next>下一页</button></div>
     <ul class="operFileRows" tabindex="0" aria-label="文件中的干员"></ul>`;
   const find=k=>preview.querySelector(`[data-file-${k}]`);
   const input=find("query"), select=find("view"), prev=find("prev"), next=find("next");
   const list=preview.querySelector(".operFileRows");
+  const buttons=preview.querySelectorAll("[data-file-export]");
+  const selection=requested=>operFilePage(rows,{text:input.value,view:select.value,page:requested});
   let page=0;
   const render=(requested=0,trigger)=>{
-    const result=operFilePage(rows,{text:input.value,view:select.value,page:requested});
+    const result=selection(requested);
     page=result.page;
+    buttons.forEach(btn=>{btn.disabled=!result.matches.length;});
     prev.disabled=page===0;
     next.disabled=page+1>=result.pages;
     preview.querySelector('[role="status"]').textContent=result.matches.length ?
@@ -115,6 +135,15 @@ function wireOperFileRows(preview,rows) {
     if (trigger?.disabled) list.focus({preventScroll:true});
   };
   input.oninput=select.onchange=()=>render();
+  buttons.forEach(btn=>{
+    btn.onclick=()=>{
+      if (!btn.isConnected || btn.disabled || !btn.closest("dialog[open]") ||
+          TOOLS_STATE.tab!==1 || state.currentView!=="tools") return;
+      const format=btn.dataset.fileExport, {matches}=selection(page);
+      if (!matches.length || !["csv","md"].includes(format)) return;
+      downloadTextFile(operFileTable(matches,format),"Arknights_OperBox_Filtered."+format);
+    };
+  });
   prev.onclick=()=>render(page-1,prev);
   next.onclick=()=>render(page+1,next);
   find("clear").onclick=()=>{
