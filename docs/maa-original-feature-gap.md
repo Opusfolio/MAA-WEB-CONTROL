@@ -115,6 +115,10 @@
 
 对照 [StageManager 的活动解析与今日提示](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Services/StageManager.cs) 和 [桌面工具箱分组](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UI/ToolboxViewModel.cs)，保留 Web 旧版无日期条目，带时间的条目按区服本地日历筛选。支持分类、活动关联和最低核心版本，动态条目发起前复查配置身份与资源内容，核对后按 [v6.23.5 Custom](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/Interface/CustomTask.cpp) 发送一个任务名。未加载桌面语言包，缺少显示文本时以节点名代替。仍需游戏资源支持对应节点。
 
+### 小游戏的配置偏好
+
+对照 [MiniGame 单配置选项](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Configuration/Single/Settings/MiniGame.cs)，支持按配置保存活动商店和卫戍协议的设置。Web 采用显式保存，单独校验配置版本、识别身份与每组设置的版本。存入工具状态文件，备份时需包含该文件。普通识别结果写入不能覆盖偏好。只保存勾选项、输入文字和规程参数，不保存绘制素材、正在执行的任务或操作授权。
+
 ### 卫戍协议规程优先级
 
 参照 [桌面端 GetRegulationBadgeTip](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UI/ToolboxViewModel.cs) 和 [v6.23.5 的名单解析](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Config/StrongholdProtocol/StrongholdProtocolConfig.cpp)。刷角标时按资源加载顺序显示编队与购买优先级。基础名单整份替换，资源根目录的自定义名单只替换声明的字段。按照 [核心编队筛选](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/Stronghold/StrongholdProtocolTaskPlugin.cpp) 排除替补与黑名单。预览只读，不保证当前活动或实机识别可用。

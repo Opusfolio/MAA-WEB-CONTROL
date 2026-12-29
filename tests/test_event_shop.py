@@ -97,7 +97,7 @@ class EventShopTest(unittest.TestCase):
           presets:[{value:'lmd',label:'龙门币',keyword:'LMD'}]}}};}
         const requests=[],errors=[];
         function api(path,opts){requests.push([path,opts.headers,JSON.parse(opts.body)]);return Promise.resolve({ok:true});}
-        for (const path of ['core/storage','core/state','views/tools/index','views/tools/modern'])
+        for (const path of ['core/storage','core/state','views/tools/index','views/tools/modern','views/tools/miniPreferences'])
           vm.runInThisContext(fs.readFileSync('web/'+path+'.js','utf8'));
         showNotice=()=>{};showError=e=>errors.push(e.message);
         state.profile={name:'demo'};toolsIdentity='test';toolsScope=currentToolsScope();

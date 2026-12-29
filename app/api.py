@@ -85,7 +85,8 @@ from .scheduler import SchedulerConflict, SchedulerService, profile_source
 from .startup_policy import validate_switch_context
 from .storage import CopyTargetChanged, ProfileConflict, ProfileStore, _replace_with_retry
 from .task_copy import CopyError
-from .tools_state import read_completed_roster, read_tools_state, write_tools_state
+from .mini_preferences import PreferenceConflict, validate_preference
+from .tools_state import read_completed_roster, read_tools_state, save_mini_preference, write_tools_state
 from .update_service import UpdateService
 from .web_releases import ReleaseBusy, ReleaseError, ReleaseLimited, ReleaseProxyError, WebReleaseChecks
 from .web_self_update import WebConflict, WebSelfUpdate
@@ -1026,6 +1027,29 @@ def create_api_router(
             return await asyncio.to_thread(write_tools_state, project_root, payload, identity=current)
         except (ValueError, OSError) as exc:
             raise HTTPException(status_code=500, detail="工具状态保存失败，未覆盖原文件。") from exc
+
+    @router.put("/tools/preferences/{kind}")
+    async def put_tool_preference(kind: str, payload: dict[str, Any], profile_name: str,
+                                  if_match: str | None = Header(default=None),
+                                  x_maa_tools_identity: str | None = Header(default=None)):
+        if not profile_name or not if_match or not x_maa_tools_identity:
+            raise HTTPException(status_code=409, detail="请保存并重新载入配置后再保存小游戏设置。")
+        current = tools_identity(profile_name, if_match)
+        if x_maa_tools_identity != current:
+            raise HTTPException(status_code=409, detail="配置身份已变化，请重新载入。")
+        if set(payload) != {"version", "value"} or not isinstance(payload["version"], str):
+            raise HTTPException(status_code=400, detail="缺少小游戏设置或版本。")
+        try:
+            value = validate_preference(kind, payload["value"])
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        try:
+            item = await asyncio.to_thread(save_mini_preference, project_root, current, kind, value, payload["version"])
+            return {"identity": current, "kind": kind, **item}
+        except PreferenceConflict as exc:
+            raise HTTPException(status_code=409, detail="其他页面已修改这组小游戏设置，请重新读取后再保存。") from exc
+        except (ValueError, OSError) as exc:
+            raise HTTPException(status_code=500, detail="小游戏设置保存失败，未覆盖原文件。") from exc
 
     @router.post("/adb/detect")
     async def detect_adb():

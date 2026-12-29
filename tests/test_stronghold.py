@@ -121,11 +121,12 @@ class StrongholdFrontendTest(unittest.TestCase):
           localStorage: {getItem: key => key === 'maa-web.toolsState' ? '{"tab":5,"miniGame":"MiniGame@SPA"}' : null},
           activeClientOptions: () => ({tools: {mini_games: [{value:'MiniGame@SPA@Begin'}]}}),
         });
-        for (const file of ['core/storage', 'core/state', 'views/tools/index', 'views/tools/modern']) {
+        for (const file of ['core/storage', 'core/state', 'views/tools/index', 'views/tools/modern', 'views/tools/miniPreferences']) {
           vm.runInContext(fs.readFileSync('web/' + file + '.js', 'utf8'), context, {filename:file});
         }
         vm.runInContext(`
           state.profile = {name: 'daily'};
+          toolsScope=currentToolsScope();toolsIdentity='demo';
           const requests = [], errors = [];
           function api(path, {method, body}) {
             assert.equal(method, 'POST');

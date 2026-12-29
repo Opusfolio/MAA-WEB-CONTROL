@@ -10,6 +10,9 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Lock
 from typing import Any, Iterator
+from uuid import uuid4
+
+from .mini_preferences import PreferenceConflict, public_preferences, read_preference, validate_preference
 
 
 TOOLS_STATE_KEYS = {"depot", "operbox", "recruit"}
@@ -85,7 +88,30 @@ def _public(state: dict[str, Any]) -> dict[str, Any]:
 def read_tools_state(project_root: Path | None, *, identity: str = "") -> dict[str, Any]:
     path = _path(project_root)
     with _locked(path):
-        return _public(_scope(_load(path), identity))
+        state = _scope(_load(path), identity)
+        result = _public(state)
+        if identity and "_mini_preferences" in state:
+            result["mini_preferences"] = public_preferences(state)
+        return result
+
+
+def save_mini_preference(project_root: Path | None, identity: str, kind: str, value: dict, expected: str) -> dict:
+    if not identity:
+        raise ValueError("保存小游戏设置需要配置身份。")
+    value = validate_preference(kind, value)
+    path = _path(project_root)
+    with _locked(path):
+        data = _load(path)
+        state = _scope(data, identity)
+        previous = read_preference(state, kind)
+        if expected != (previous["version"] if previous else ""):
+            raise PreferenceConflict()
+        if previous and previous["value"] == value:
+            return previous
+        item = {"version": uuid4().hex, "value": value}
+        state.setdefault("_mini_preferences", {})[kind] = item
+        _save(path, data)
+        return item
 
 
 def read_completed_roster(project_root: Path | None, identity: str) -> dict | None:

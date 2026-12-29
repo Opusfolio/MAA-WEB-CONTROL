@@ -23,7 +23,7 @@ TOOL_TASKS = {
 }
 
 
-def _stronghold_params(params: dict[str, Any]) -> dict[str, Any]:
+def stronghold_params(params: dict[str, Any]) -> dict[str, Any]:
     mode = params.get("mode", "badge")
     if mode == "score":
         if params.keys() - {"mode"}:
@@ -56,7 +56,7 @@ def tool_append_call(request: ToolRequest) -> AppendCall:
     if request.tool == "recruit_calc":
         params = recognition_params(request.params)
     if request.tool == "stronghold_protocol":
-        params = _stronghold_params(request.params)
+        params = stronghold_params(request.params)
     if request.tool == "event_shop":
         params = event_shop_params(request.params)
     if request.tool == "auto_potential":

@@ -48,6 +48,9 @@
 }
 
 .toolsContent > .toolsScroll { max-height: 100%; }
+.miniPreferences { margin: 10px 0; }
+.miniPreferences .buttonRow { display: flex; flex-wrap: wrap; gap: 6px; }
+.miniPreferences small { display: block; margin-top: 4px; }
 
 .toolsGrid {
   display: grid;

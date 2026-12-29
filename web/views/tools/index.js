@@ -395,6 +395,12 @@ function renderSecretFrontOptions() {
 }
 
 function onToolsClick(event) {
+  const preference=event.target.closest("[data-mini-pref-action]");
+  if (preference) {
+    const kind=preference.closest("[data-mini-pref]").dataset.miniPref;
+    syncMiniPreference(kind,preference.dataset.miniPrefAction).catch(showError);
+    return;
+  }
   const download = event.target.closest("[data-snapshot-export]");
   if (download) return exportToolSnapshot(download);
   const page = event.target.closest("[data-oper-page]");
@@ -487,6 +493,7 @@ function onToolsChange(event) {
 }
 
 function onToolsInput(event) {
+  if (event.target.dataset.strongholdField && event.target.type==="number") return updateStrongholdField(event.target);
   if (event.target.id === "pixelText") return editPixelText(event.target);
   if (event.target.dataset.eventShop === "text") return updateEventShop(event.target);
   if (event.target.dataset.operFind !== undefined) return updateOperPage(event.target);
@@ -763,6 +770,7 @@ async function loadToolsStateFromServer() {
   const request = ++toolsReadId;
   const scope = currentToolsScope();
   if (scope !== toolsScope) {
+    if (typeof resetMiniPreferences==="function") resetMiniPreferences();
     TOOLS_STATE.operBrowse = null;
     ++toolsActionId;
     if (typeof closeMaterialPlanner === "function") closeMaterialPlanner();
@@ -789,6 +797,7 @@ async function loadToolsStateFromServer() {
       TOOLS_STATE.operBrowse = null;
     }
     toolsIdentity = data.identity;
+    if (typeof initMiniPreferences==="function") initMiniPreferences(data);
     TOOLS_STATE.depotSnapshot = data.depot || null;
     TOOLS_STATE.depotItems = [];
     TOOLS_STATE.depotSyncTime = "";
@@ -994,6 +1003,8 @@ function manageMiniGameTask() {
   try {
     const selected = availableMiniGames().find(item => item.value === TOOLS_STATE.miniGame);
     if (!selected || selected.enabled === false) throw Error("小游戏已不可用，请核对区服和版本后重新选择。");
+    const kind=selected.value===STRONGHOLD_GAME ? "stronghold" : selected.value==="SS@Store@Begin" ? "event_shop" : "";
+    if (kind && (MINI_PREFS.records[kind]?.invalid || MINI_PREFS.pending)) throw Error("请先核对小游戏设置，等待读写结束后再启动。");
     if (selected.calendar) {
       const client = activeClientType();
       const previous = document.querySelector("[data-mini-snapshot]")?.dataset.miniSnapshot;
@@ -1010,6 +1021,7 @@ function manageMiniGameTask() {
         throw Error("活动商店配置已变化，请重新核对黑名单。");
       }
     } else {
+      if (TOOLS_STATE.miniGame===STRONGHOLD_GAME && !toolsReady()) throw Error("请等待当前配置载入后核对卫戍协议设置。");
       request = TOOLS_STATE.miniGame === STRONGHOLD_GAME
         ? {tool:"stronghold_protocol", params:buildStrongholdParams()}
         : {tool:"custom", params:{task_names:[miniGameTaskName()]}};
@@ -1019,9 +1031,14 @@ function manageMiniGameTask() {
     showError(error);
     return;
   }
+  const scoped = ["event_shop","activity_game","stronghold_protocol"].includes(request.tool);
+  const identity = toolsIdentity;
   api("/api/tools/run", {
     method: "POST",
-    headers: ["event_shop","activity_game"].includes(request.tool) ? {"X-MAA-Tools-Identity":toolsIdentity} : {},
+    headers: scoped ? {"X-MAA-Tools-Identity":identity} : {},
+    beforeStart: ()=>{
+      if (scoped && (!toolsReady() || identity!==toolsIdentity)) throw Error("小游戏配置已变化，请重新核对。");
+    },
     body: JSON.stringify({ ...request, profile_name: state.profile?.name || "" })
   }).then((result) => {
     if (result && result.ok) {

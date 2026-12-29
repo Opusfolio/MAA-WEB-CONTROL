@@ -73,6 +73,18 @@ const timerView = {client_type:'Official',game_day:'2026-12-24',post_action:'无
   budget:{medicine:2,stone:0,recruit:3,expiring:false,expedited:false,shopping:true,unlimited:true,unknown:true}};
 function mockApi(url, request) {
   const query = url.pathname.slice(5);
+  if (query==='tools/preferences/stronghold') {
+    const headers=Object.fromEntries(Object.entries(request.headers).map(([k,v])=>[k.toLowerCase(),v]));
+    assert.equal(headers['if-match'],profileTag());
+    assert.equal(headers['x-maa-tools-identity'],'simulation');
+    assert.ok(!headers['x-maa-start-token'] && !headers['x-maa-confirmation']);
+    assert.equal(url.searchParams.get('profile_name'),'offline');
+    assert.equal(request.method,'PUT');
+    const body=JSON.parse(request.postData);
+    assert.deepEqual(body,{version:mockApi.strongholdVersion || '',value:{mode:'score',target:3,runs:60,attempts:0}});
+    mockApi.strongholdVersion='a'.repeat(32);
+    return {identity:'simulation',kind:'stronghold',version:mockApi.strongholdVersion,value:body.value};
+  }
   if (query==='options/inventory-activities') {
     assert.equal(request.method,'GET');
     assert.equal(url.search,'?client_type=Official');
@@ -1094,6 +1106,11 @@ async function exercise() {
       const mode = document.querySelector('[data-stronghold-field="mode"]');
       mode.value='score';mode.dispatchEvent(new Event('change',{bubbles:true}));
       if (document.querySelector('.strongholdGuide')) throw Error('Score mode exposed squad data');
+      const beforePrefs=JSON.stringify(state.profile);
+      click('[data-mini-pref="stronghold"] [data-mini-pref-action="save"]');
+      await until(()=>!MINI_PREFS.pending && MINI_PREFS.records.stronghold?.version==='a'.repeat(32));
+      if (JSON.stringify(state.profile)!==beforePrefs || !document.querySelector('.miniPreferences').textContent.includes('已有设置')) throw Error('Mini game settings affected task profile');
+      await inspect('stronghold saved preferences');
       STRONGHOLD_STATE.mode='badge';
       TOOLS_STATE.miniGame='SS@Store@Begin';
       UI_OPTIONS.by_client = original;

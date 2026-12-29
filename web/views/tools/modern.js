@@ -40,7 +40,10 @@ function eventShopSettings() {
   if (!options || options.client_type !== client || !Array.isArray(options.presets) || !options.presets.length) {
     throw Error("当前区服缺少活动商店预设，请重新载入配置。");
   }
-  const saved = TOOLS_STATE.eventShopByClient[client] || {presets:[], other:true, text:""};
+  if (MINI_PREFS.shop && (!toolsReady() || MINI_PREFS.identity!==toolsIdentity)) {
+    throw Error("配置已变化，等待当前配置的活动商店设置。");
+  }
+  const saved = MINI_PREFS.shop || TOOLS_STATE.eventShopByClient[client] || {presets:[], other:true, text:""};
   return {client, options, saved};
 }
 
@@ -75,7 +78,8 @@ function renderEventShopOptions(tip) {
       <textarea data-event-shop="text" rows="2" aria-label="其他黑名单关键词" placeholder="填写游戏内关键词，用分号或换行分隔" ${saved.other ? "" : "disabled"}>${escapeHtml(saved.text)}</textarea>
       <p role="status" data-shop-preview>${escapeHtml(eventShopSummary())}</p>
     </fieldset>
-    <small>预设按游戏区服切换语言，自填词保持原文。设置按区服保存在本浏览器。${escapeHtml(tip || "")}</small>
+    <small>预设随区服切换语言，自填词保持原文。${MINI_PREFS.shop ? "当前使用此配置的黑名单。" : "尚未同步的设置按区服保存在本浏览器。"}${escapeHtml(tip || "")}</small>
+    ${renderMiniPreferences("event_shop")}
   </div>`;
 }
 
@@ -85,7 +89,10 @@ function updateEventShop(target) {
   const text = form.querySelector('[data-event-shop="text"]');
   const other = form.querySelector('[data-event-shop="other"]').checked;
   const presets = Array.from(form.querySelectorAll('[data-event-shop="preset"]:checked'), el => el.value);
-  TOOLS_STATE.eventShopByClient[form.dataset.shopClient] = {presets, text:text.value, other};
+  MINI_PREFS.changes++;
+  const draft={presets,text:text.value,other};
+  if (MINI_PREFS.shop) MINI_PREFS.shop=draft;
+  else TOOLS_STATE.eventShopByClient[form.dataset.shopClient]=draft;
   text.disabled = !other;
   form.querySelector("[data-shop-preview]").textContent = eventShopSummary();
   persistToolsState();
@@ -122,7 +129,9 @@ function renderStrongholdOptions() {
         </select></label>
         <label class="titleSelect"><span>目标胜场</span><input type="number" min="1" max="2147483647" step="1" required data-stronghold-field="runs" value="${runs}"/></label>
         <label class="titleSelect"><span>尝试上限</span><input type="number" min="0" max="2147483647" step="1" required data-stronghold-field="attempts" value="${attempts}"/>0 不限</label>
-      </div>${renderStrongholdGuide()}` : ""}
+      </div>` : ""}
+      ${renderMiniPreferences("stronghold")}
+      ${mode === "badge" ? renderStrongholdGuide() : ""}
       <p class="miniTip">请使用卫戍默认主题，在有「极速模拟」的活动主界面开始。已有存档请先手动放弃。\n${mode === "badge"
         ? "胜负均计入尝试次数。达到目标胜场、用完尝试次数或所有策略达标后停止。"
         : "刷分快速跳过回合，不干预对局，不使用角标目标或局数限制。"}</p>
@@ -130,6 +139,7 @@ function renderStrongholdOptions() {
 }
 
 function updateStrongholdField(input) {
+  MINI_PREFS.changes++;
   const key = input.dataset.strongholdField;
   if (key === "mode") {
     STRONGHOLD_STATE.mode = input.value;
@@ -139,8 +149,8 @@ function updateStrongholdField(input) {
   }
 }
 
-function buildStrongholdParams() {
-  const {mode, target, runs, attempts} = STRONGHOLD_STATE;
+function buildStrongholdParams(settings=STRONGHOLD_STATE) {
+  const {mode, target, runs, attempts} = settings;
   if (mode === "score") return {mode};
   if (mode !== "badge" || ![3, 6].includes(target)) throw new Error("请选择有效的卫戍协议模式和角标目标");
   if (!Number.isInteger(runs) || runs < 1 || runs > 2147483647) throw new Error("目标胜场须为 1–2147483647 的整数");
