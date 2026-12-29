@@ -1,0 +1,84 @@
+// Rebuild each page from the current scope. Do not retain callbacks or export
+// per-session times, run identifiers or raw drop objects with the summary.
+function fightTimeLabel(row,offset) {
+  const hour = fightHour(row,offset);
+  if (hour===null) return "时间未核实";
+  const minute = new Date(row.started_at).getUTCMinutes();
+  return (hour>=20 ? "次日 " : "") + String((hour+4)%24).padStart(2,"0")+":"+String(minute).padStart(2,"0");
+}
+
+function fightBreakdownGroups(entries,period,offset) {
+  const groups = new Map();
+  for (const {stage,row} of entries) {
+    const key = period==="day" ? row : stage;
+    if (!groups.has(key)) groups.set(key,{stage,metrics:fightTotals(stage),items:new Map(),segments:[]});
+    const group = groups.get(key);
+    group.segments.push(row);
+    addFightMetrics(group.metrics,row);
+    if ((row.battles || row.rounds) && !completeFightDrops(row)) group.partial = true;
+    addFightItems(group.items,row);
+  }
+  if (period!=="day") return [...groups.values()].sort((a,b)=>
+    (b.metrics.sanity??-1)-(a.metrics.sanity??-1) || a.stage.localeCompare(b.stage));
+  const time = row => fightHour(row,offset)===null ? Infinity : Date.parse(row.started_at);
+  return [...groups.values()].sort((a,b)=>{
+    const left = a.segments[0], right = b.segments[0];
+    return right.day.localeCompare(left.day) || time(left)-time(right);
+  });
+}
+
+function fightBreakdownCard(group,daily,offset,focus) {
+  const {stage,metrics,items,segments,partial} = group;
+  const row = segments[0];
+  const status = {running:"执行中",failed:"失败",completed:"已完成",stopped:"已停止",continued:"已分段"};
+  const stars = fightCount(row.stars) && row.stars<=3 ? " · "+row.stars+" ★" : "";
+  const state = Object.hasOwn(status,row.status) ? " · "+status[row.status] : "";
+  const when = daily ? row.day+" · "+fightTimeLabel(row,offset)+" · " : "";
+  const quantity = focus ? items.get(focus.id)?.quantity ?? (partial ? "未知" : 0) : null;
+  const picked = focus ? ` · ${escapeHtml(focus.name)} × ${quantity}${partial?"（待核）":""}` : "";
+  const drops = [...items.values()].sort((a,b)=>b.quantity-a.quantity || a.id.localeCompare(b.id));
+  const controls = drops.map(d=>`<button type="button" data-fight-action="inspectDrop"
+    data-report-item="${escapeHtml(d.id)}" aria-pressed="${d.id===focus?.id}">${escapeHtml(d.name)} · ${escapeHtml(d.id)} × ${d.quantity}</button>`);
+  return `<details><summary>${when}<strong>${escapeHtml(stage)}</strong>${daily ? state+stars : " · "+segments.length+" 段"}
+    · ${metrics.battles} 场 / ${metrics.rounds} 轮 · 理智 ${fightValue(metrics,"sanity")}${metrics.uncertain_rounds?" · 结算待核":""}${picked}</summary>
+    <p>药剂 ${fightValue(metrics,"medicine")} · 临期药 ${fightValue(metrics,"expiring_medicine")} · 源石 ${fightValue(metrics,"stone")}</p>
+    ${partial ? "<p>掉落清单不全或待核，仅列已识别数量。</p>" : ""}
+    <div class="fightActions">${controls.join("") || "无已识别掉落"}</div></details>`;
+}
+
+function fightBreakdown(stats,sessions,offset) {
+  const entries = sessions.filter(e=>fightMatches(e,stats.filter));
+  const daily = stats.filter.period==="day";
+  const groups = fightBreakdownGroups(entries,stats.filter.period,offset);
+  const size = 10, pages = Math.ceil(groups.length/size);
+  fightPage = Math.max(0,Math.min(fightPage,pages-1));
+  const page = groups.slice(fightPage*size,(fightPage+1)*size);
+  const controls = pages>1 ? `<div class="fightActions fightNav">
+    <button type="button" data-fight-action="backPage"${fightPage===0?" disabled":""}>上一页</button>
+    <span role="status">第 ${fightPage+1} / ${pages} 页</span>
+    <button type="button" data-fight-action="forwardPage"${fightPage+1>=pages?" disabled":""}>下一页</button></div>` : "";
+  return `<section class="fightBreakdown" aria-label="筛选明细"><h4>${daily ? "逐段结算" : "各关卡掉落"}（${groups.length}）</h4>
+    <p class="formNote">${daily ? "按游戏日从近到远，同一天按区服首次结算时间排列。" : "按关卡已知理智小计从高到低排列。"}展开后选择掉落可查看该物品的来源与趋势。</p>
+    ${controls}${page.map(group=>fightBreakdownCard(group,daily,offset,stats.focus)).join("")}</section>`;
+}
+
+function fightBreakdownAction(button,reports,today,offset) {
+  const sessions = fightSessions(reports);
+  const stats = buildFightStats(sessions);
+  const root = button.closest(".fightStats");
+  const action = button.dataset.fightAction;
+  if (action==="inspectDrop") {
+    const id = button.dataset.reportItem;
+    if (stats.materials.some(m=>m.id===id)) fightItem = fightItem===id ? "" : id;
+  } else if (action==="backPage" || action==="forwardPage") {
+    if (stats.periods.length) {
+      fightPage += action==="backPage" ? -1 : 1;
+      root.querySelector(".fightBreakdown").outerHTML = fightBreakdown(stats,sessions,offset);
+      const target = root.querySelector(`[data-fight-action="${action}"]:enabled`) || root.querySelector(".fightBreakdown button:enabled");
+      target?.focus();
+      return;
+    }
+  }
+  root.querySelector("[data-fight-results]").innerHTML = fightResults(sessions,today,offset);
+  root.querySelector('[data-fight-filter="item"]')?.focus();
+}

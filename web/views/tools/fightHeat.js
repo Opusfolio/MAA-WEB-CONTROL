@@ -68,12 +68,14 @@ function fightHeatAction(button,reports,today,offset) {
   if (jump) {
     if (!validFightDay(day) || !validFightDay(today) || day>today || day.slice(0,4)!==fightHeatYear ||
         fightFilter.period!=="year" || !fightSessions(reports).some(e=>e.row.day===day && fightMatches(e,fightFilter))) return;
-    fightHeatReturn = {filter:{...fightFilter},item:fightItem,day};
+    fightHeatReturn = {filter:{...fightFilter},item:fightItem,day,page:fightPage};
+    fightPage = 0;
     Object.assign(fightFilter,{period:"day",from:day,to:day});
   } else {
     if (!fightHeatReturn) return;
     fightFilter = fightHeatReturn.filter;
     fightItem = fightHeatReturn.item;
+    fightPage = fightHeatReturn.page;
     fightHeatReturn = null;
   }
   const controls = root.querySelectorAll("[data-fight-filter]");

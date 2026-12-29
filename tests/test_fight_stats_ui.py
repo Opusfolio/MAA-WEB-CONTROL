@@ -14,7 +14,7 @@ const fs = require('node:fs'), vm = require('node:vm');
 const ctx = vm.createContext({assert:require('node:assert/strict'), window:{},
   document:{getElementById:()=>null}, emit:text=>process.stdout.write(text)});
 for (const file of ['core/storage','core/state','views/tools/index','views/tools/fightRanking',
-                    'views/tools/fightChart','views/tools/fightHeat','views/tools/fightStats']) {
+                    'views/tools/fightChart','views/tools/fightHeat','views/tools/fightBreakdown','views/tools/fightStats']) {
   vm.runInContext(fs.readFileSync('web/'+file+'.js','utf8'), ctx, {filename:file});
 }
 vm.runInContext(fs.readFileSync(0,'utf8'), ctx);
@@ -336,6 +336,43 @@ assert.equal(snapshot().focus.id,'a');assert.equal(snapshot().filter.stage,'1-7'
 assert.match(resultsNode.innerHTML,/年度作战热力图/);
 zoom('heatDay','2025-01-05');resetFightStats();zoom('heatBack');
 assert.equal(snapshot().filter.stage,'');assert.equal(snapshot().focus,undefined);
+""")
+
+    def test_paginated_segments_by_game_time_and_scoped_group_drops(self):
+        self.check_js(r"""
+reports.splice(0,reports.length,...Array.from({length:21},(_,i)=>({...row,id:'id-'+i,stage:'S'+i,
+  status:'completed',stars:3,started_at:'2024-12-30T'+String(19-i).padStart(2,'0')+':00:00Z'})));
+reports.at(-1).started_at='2024-12-29T20:30:00Z';
+reports[0].started_at='2024-12-30T19:59:00Z';
+let output={},target={querySelector:s=>s==='.fightBreakdown'?output:null};
+const pageClick=fightAction=>onFightStatsClick({target:{closest:()=>({dataset:{fightAction},closest:()=>target})}},reports,'2024-12-30',8);
+const html=renderFightStats(reports,'2024-12-30',8);
+assert.match(html,/逐段结算（21）/);assert.match(html,/04:30 · <strong>S20/);
+assert.match(html,/已完成 · 3 ★/);
+pageClick('forwardPage');assert.match(output.outerHTML,/第 2 \/ 3 页/);
+pageClick('forwardPage');assert.match(output.outerHTML,/次日 03:59 · <strong>S0/);
+assert.equal(snapshot().materials[0].quantity,105);
+reports.splice(1);pageClick('backPage');
+assert.doesNotMatch(output.outerHTML,/上一页|S20|id-0/);
+change('period','week');assert.equal(fightPage,0);
+reports.push({...row,drops:{a:{name:'源岩',quantity:1},b:{name:'源岩',quantity:3}},stage:'S0'},
+             {...row,stage:'S2',sanity:90});
+const groups=fightBreakdownGroups(fightSessions(reports),'week',8);
+assert.deepEqual(groups.map(g=>g.stage),['S2','S0']);
+assert.deepEqual([...groups[1].items.values()].map(i=>i.quantity),[6,3]);
+assert.equal(groups[1].metrics.battles,6);
+""")
+
+    def test_drop_shortcuts_escape_names_and_revalidate_current_items(self):
+        self.check_js(r"""
+const pick=(reportItem,source=reports)=>onFightStatsClick({target:{closest:()=>({
+  dataset:{fightAction:'inspectDrop',reportItem},closest:()=>({querySelector:k=>k==='[data-fight-results]'?results:null})})}},source);
+reports.push({...row,stage:'<b>',status:'<script>',drops:{'"><img>':{name:'<script>',quantity:2}}});
+pick('"><img>');assert.doesNotMatch(results.innerHTML,/<b>|<img>|<script>/);
+assert.equal(snapshot().focus.id,'"><img>');pick('"><img>');assert.equal(snapshot().focus,undefined);
+change('stage','CE-6');pick('a');assert.equal(snapshot().focus,undefined);
+pick('b');assert.equal(snapshot().focus.id,'b');
+pick('b',[]);assert.match(results.innerHTML,/暂无作战结算/);assert.equal(snapshot().focus,undefined);
 """)
 
     def test_empty_bad_rows_and_consumable_only(self):

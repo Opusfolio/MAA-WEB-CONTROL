@@ -2,8 +2,9 @@
 const fightPeriods = { day: "游戏日", week: "游戏周（周一开始）", month: "游戏月", year: "游戏年", all: "不分期" };
 const fightPeriodTitles = { day: "作战日报", week: "作战周报", month: "作战月报", year: "作战年报", all: "期间汇总" };
 const fightMetrics = { battles: "场次", rounds: "轮次", sanity: "理智", medicine: "药剂", expiring_medicine: "临期药", stone: "源石" };
-let fightFilter, fightItem, fightHeatYear, fightHeatReturn;
+let fightFilter, fightItem, fightHeatYear, fightHeatReturn, fightPage;
 function resetFightStats() {
+  fightPage = 0;
   fightHeatYear = "";
   fightHeatReturn = null;
   fightItem = "";
@@ -134,6 +135,18 @@ function fightMatches({row,stage}, filter) {
   return (!filter.stage || stage === filter.stage) && (!filter.from || row.day >= filter.from) && (!filter.to || row.day <= filter.to);
 }
 
+function addFightItems(materials,row) {
+  if (!row.drops || typeof row.drops !== "object" || Array.isArray(row.drops)) return;
+  for (const [id, drop] of Object.entries(row.drops)) {
+    if (!id.trim() || !fightCount(drop?.quantity) || !drop.quantity) continue;
+    const name = typeof drop.name === "string" && drop.name.trim() ? drop.name : id;
+    const item = materials.get(id) || { id, name, quantity: 0 };
+    item.quantity += drop.quantity;
+    if (row.uncertain_rounds === true) item.uncertain_rounds = true;
+    materials.set(id, item);
+  }
+}
+
 function buildFightStats(sessions) {
   const { period } = fightFilter;
   const matching = sessions.filter(entry => fightMatches(entry, fightFilter));
@@ -145,15 +158,7 @@ function buildFightStats(sessions) {
     if (!periods.has(date)) periods.set(date, fightTotals(date));
     if (!stages.has(entry.stage)) stages.set(entry.stage, fightTotals(entry.stage));
     for (const group of [total, periods.get(date), stages.get(entry.stage)]) addFightMetrics(group, row);
-    if (!row.drops || typeof row.drops !== "object" || Array.isArray(row.drops)) continue;
-    for (const [id, drop] of Object.entries(row.drops)) {
-      if (!id.trim() || !fightCount(drop?.quantity) || !drop.quantity) continue;
-      const name = typeof drop.name === "string" && drop.name.trim() ? drop.name : id;
-      const item = materials.get(id) || { id, name, quantity: 0 };
-      item.quantity += drop.quantity;
-      if (row.uncertain_rounds === true) item.uncertain_rounds = true;
-      materials.set(id, item);
-    }
+    addFightItems(materials,row);
   }
   const stats = {
     filter: { ...fightFilter }, total,
@@ -223,6 +228,7 @@ function fightMaterialPanel(stats) {
 
 function fightResults(sessions, today, offset) {
   if (!sessions.length) {
+    fightPage = 0;
     fightHeatYear = "";
     fightHeatReturn = null;
   }
@@ -250,6 +256,7 @@ function fightResults(sessions, today, offset) {
     ${fightMaterialPanel(stats)}
     ${fightTrendPanel(stats,sessions,today,offset)}
     ${stats.focus ? fightRanking(stats,sessions) : ""}
+    ${fightBreakdown(stats,sessions,offset)}
     ${fightTable("periods", fightPeriodTitles[period], [fightPeriods[period], ...columns], metrics(stats.periods))}
     ${fightTable("stages", "关卡汇总", ["关卡", ...columns], metrics(stats.stages))}
     ${fightTable("materials", "材料汇总", ["材料名称", "材料 ID", "掉落数量"], stats.materials.map(item => [marked(item.name, item), item.id, item.quantity]))}`;
@@ -262,7 +269,7 @@ function renderFightStats(reports, today, offset) {
   if (stage) stages.add(stage);
   return `<section class="fightStats" aria-label="作战结算统计">
     <h3>作战结算统计</h3>
-    <p class="formNote">按游戏日筛选，含起止两日；留空不限。仅统计和导出当前保存的记录，筛选不影响下方明细。</p>
+    <p class="formNote">按游戏日筛选，含起止两日，留空不限。仅统计和导出当前保存的记录，筛选不影响「最近关卡与掉落」。</p>
     <div class="fightFilters">
       <label>统计周期<select data-fight-filter="period">${Object.entries(fightPeriods).map(([key, label]) => option(key, label, period)).join("")}</select></label>
       <label>开始日<input type="date" data-fight-filter="from" value="${from}"></label>
@@ -284,6 +291,7 @@ function onFightStatsChange(event, reports, today, offset) {
   else if (key === "heat") fightHeatYear = value;
   else {
     fightHeatReturn = null;
+    fightPage = 0;
     fightFilter[key] = value;
   }
   const root = event.target.closest(".fightStats");
@@ -296,7 +304,9 @@ function onFightStatsClick(event, reports, today, offset) {
   const button = event.target.closest("[data-fight-action]");
   if (!button) return false;
   const action = button.dataset.fightAction;
-  if (action === "heatDay" || action === "heatBack") {
+  if (["inspectDrop","backPage","forwardPage"].includes(action)) {
+    fightBreakdownAction(button,reports,today,offset);
+  } else if (action === "heatDay" || action === "heatBack") {
     fightHeatAction(button,reports,today,offset);
   } else if (action === "reset") {
     resetFightStats();
@@ -307,6 +317,7 @@ function onFightStatsClick(event, reports, today, offset) {
   } else {
     const range = fightRangeAction(action,today);
     if (!range) return true;
+    fightPage = 0;
     fightHeatReturn = null;
     Object.assign(fightFilter,range);
     const root = button.closest(".fightStats");

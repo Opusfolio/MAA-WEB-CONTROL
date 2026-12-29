@@ -42,6 +42,8 @@
 
 年度热力图按周一到周日排列，按有效正值的四分位着色，可在理智和所选材料之间切换。点击已留存的游戏日可进入日报并原路返回。Web 可同时筛选多年的数据，需选定具体年份查看热力图。
 
+日视图新增逐段结算，按区服首次结算时间排列；更长周期按关卡已知理智小计排序并汇总掉落。明细可翻页、按物品 ID 跳到来源和趋势。此处只读筛选内的留存记录，不将每段时间或任务标识附到汇总导出。
+
 ### 第三方上报对齐
 
 对照 [dev-v2 第三方服务设置](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UserControl/Settings/ThirdPartyServiceSettingsUserControlModel.cs) 和 [公招任务](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/RecruitTaskUserControlModel.cs)，Web 支持在当前配置中批量修改作战与公招的上报开关和 ID。保留单项差异，关闭服务时不下发 ID。批量操作只影响当前已有任务，不覆盖之后新加的任务。尚未接入一图流干员数据 OpenAPI，本轮仅做离线参数验证。

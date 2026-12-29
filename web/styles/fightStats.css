@@ -33,6 +33,12 @@
 .fightChart svg .fightLine { stroke: currentColor; fill: currentColor; stroke-width: 2px; pointer-events: none; }
 .fightChartLegend { display: flex; gap: 8px; flex-wrap: wrap; font-size: 12px; }
 .fightChart summary { cursor: pointer; padding: 8px 0; }
+.fightBreakdown details { margin: 6px 0; border: 1px solid var(--card-line); border-radius: var(--radius); }
+.fightBreakdown summary { cursor: pointer; padding: 8px; }
+.fightBreakdown details[open] { padding-bottom: 8px; }
+.fightBreakdown details :is(p, .fightActions) { margin: 6px 8px; }
+.fightBreakdown .fightActions button { max-width: 100%; height: auto; white-space: normal; }
+.fightBreakdown [aria-pressed="true"] { border-color: var(--blue); background: var(--hover-bg); font-weight: 600; }
 .fightHeatGrid {
   --heat-size: 30px;
   display: flex;
@@ -100,7 +106,7 @@
 .fightTableScroll tbody tr:hover { background: var(--hover-bg); }
 [data-fight-summary="materials"] .recordsTable { min-width: 0; }
 @media (max-width: 640px) {
-  .fightRank summary, .fightChart summary { min-height: 44px; }
+  .fightRank summary, .fightChart summary, .fightBreakdown summary { min-height: 44px; }
   .fightStats :is(button, input, select) { min-height: 44px; }
   .fightFilters label { flex-basis: 100%; }
   .fightActions button { flex: 1 1 auto; }

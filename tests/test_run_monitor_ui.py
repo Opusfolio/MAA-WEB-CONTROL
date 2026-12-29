@@ -15,7 +15,7 @@ const timers = new Map(); let tick=0;
 const ctx = vm.createContext({assert:require('node:assert/strict'),document,window:{},AbortController,URLSearchParams,
   setTimeout(fn,delay){timers.set(++tick,{fn,delay});return tick},clearTimeout(id){timers.delete(id)},timers});
 for(const name of ['core/storage','core/state','tasks/index','views/tools/index',
-    'views/tools/fightChart','views/tools/fightHeat','views/tools/fightStats',
+    'views/tools/fightChart','views/tools/fightHeat','views/tools/fightBreakdown','views/tools/fightStats',
     'views/tools/infrastReview','views/tools/runRecovery','views/tools/runHistory','views/tools/records','views/basement/runMonitor']){
   vm.runInContext(fs.readFileSync('web/'+name+'.js','utf8'), ctx, {filename:name});
 }

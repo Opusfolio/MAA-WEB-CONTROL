@@ -1331,7 +1331,13 @@ async function exercise() {
       if(document.querySelectorAll('.fightChart .fightBar').length!==24 || !document.querySelector('.fightChart svg .medicine') ||
          !document.querySelector('.fightChart title').textContent.includes('04:00 · 理智 6')) throw Error('Wrong fight hour or medicine overlay');
       click('.fightChart summary');
+      click('.fightBreakdown summary');
+      if(!document.querySelector('.fightBreakdown summary').textContent.includes('04:15')) throw Error('Wrong settlement time');
       await inspect('hourly fight trend');
+      click('[data-report-item="30011"]');
+      if(document.querySelector('[data-fight-filter="item"]').value!=='30011' ||
+         document.querySelector('[data-report-item="30011"]').getAttribute('aria-pressed')!=='true') throw Error('Settlement material not selected');
+      filter('[data-fight-filter="item"]','');
       filter('[data-fight-filter="period"]','year');
       click('[data-fight-action="previous"]');
       if(document.querySelector('[data-fight-filter="from"]').value!=='2025-01-01' ||
