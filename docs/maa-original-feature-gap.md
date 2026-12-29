@@ -35,6 +35,8 @@
 
 ### 普通作业候选组试排
 
+日志按 v6.23.5 的 BattleHelper 与 BattleProcessTask 把可重置计时器显示为毫秒，补齐十五种动作提示。编队回调按组保留候选失败原因。可解析核心预匹配、预检文件和助战建议，但不会为此自动生成技能档案或启用核心预匹配。
+
 已补单位置缺员时的助战预演，覆盖固定干员、跨组互换和同名冲突。只在快照归属明确时按名称列出方案，不将提示写入作业。与核心的区别在于无法判断借用同名高练度干员能否解除属性限制，未验证实际助战可用性。
 
 对照 [dev-v2 的干员编队匹配](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaCore/Config/Miscellaneous/OperBoxDataConfig.cpp) 和 [作业协议](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/docs/zh-cn/protocol/copilot-schema.md)。Web 在本配置已有的识别快照上按名称做不重复匹配，核对页可查看每组分配和作业声明的要求。尚未向核心传递 `operbox_data_path`，缺少可信的技能与模组记录时不推断练度达标，也不自动申请助战。

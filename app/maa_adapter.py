@@ -13,6 +13,7 @@ from typing import Any, Mapping
 from .callback_privacy import decode_callback_details, login_callback, offline_stop
 from .callback_safety import CallbackBarrier, require_native_bool
 from .connection_diagnostics import ConnectionDiagnostics, public_connection
+from .copilot_logs import append_copilot_log, missing_operators, public_copilot_file
 from .events import EventBus
 from .execution_ledger import profile_identity
 from .game_update import load_game_update
@@ -116,6 +117,7 @@ class OfficialMaaAdapter:
         self._inference_prepared = False
         self._queued_ids: set[int] = set()
         self._queued_switches: set[int] = set()
+        self._ignore_requirements_ids: set[int] = set()
         self._last_task_id = 0
         self.connection_target: tuple[str, str, str] | None = None
         self.resources_loaded = False
@@ -232,6 +234,7 @@ class OfficialMaaAdapter:
             self._receipts = CallbackBarrier()
             self._queued_ids.clear()
             self._queued_switches.clear()
+            self._ignore_requirements_ids.clear()
             self._last_task_id = 0
             self._capture_results.clear()
             self._capture_result_changed.set()
@@ -280,6 +283,10 @@ class OfficialMaaAdapter:
             self._receipts.invalidate("missing_receipt")
             raise RuntimeError("MaaCore 返回了重复或乱序的任务编号。")
         self._last_task_id = task_id
+        if not self._queued_ids:
+            self._ignore_requirements_ids.clear()
+        if call.type == "Copilot" and call.params.get("ignore_requirements") is True:
+            self._ignore_requirements_ids.add(task_id)
         self._queued_ids.add(task_id)
         if call.type == "StartUp" and call.params.get("account_name"):
             self._queued_switches.add(task_id)
@@ -570,6 +577,9 @@ class OfficialMaaAdapter:
         decoded_details = decode_callback_details(details)
         if message == _MSG_CONNECTION_INFO:
             decoded_details = public_connection(decoded_details)
+        elif message == _MSG_SUB_TASK_EXTRA_INFO and _callback_what(decoded_details) in (
+                "CopilotPrecheckFile", "CopilotListLoadTaskFileSuccess"):
+            decoded_details = public_copilot_file(decoded_details)
         loop = self._loop
         try:
             current = asyncio.get_running_loop()
@@ -736,6 +746,8 @@ class OfficialMaaAdapter:
                 self._log_service.append(text, color_key=color, raw=raw_detail)
             return
         if what == "SubTaskError":
+            if isinstance(details, dict) and missing_operators(self._log_service, details, raw_detail):
+                return
             if _sub_task_name(details) == "ProcessTask":
                 return
             text = _sub_task_message(details, "任务出错")
@@ -1039,38 +1051,11 @@ class OfficialMaaAdapter:
             ls.append(f"已选干员: {text}", color_key="MessageLogBrush", raw=raw_detail)
             return
 
-        if extra_what == "BattleFormationOperUnavailable":
-            oper = d.get("oper_name", "")
-            req_type = d.get("requirement_type", "")
-            _TYPE_NAMES = {"elite": "精英化", "level": "等级", "skill_level": "技能等级", "module": "模组"}
-            req_label = _TYPE_NAMES.get(req_type, req_type)
-            color = "ErrorLogBrush" if req_type == "elite" else "WarningLogBrush"
-            ls.append(f"干员条件不满足: {oper} ({req_label})", color_key=color, raw=raw_detail)
-            return
-
-        if extra_what == "CopilotAction":
-            doc = d.get("doc", "")
-            if doc:
-                doc_color = d.get("doc_color") or "MessageLogBrush"
-                ls.append(doc, color_key=doc_color, raw=raw_detail)
-            action = d.get("action", "")
-            target = d.get("target", "")
-            step_text = f"当前步骤: {action}" + (f" ({target})" if target else "")
-            ls.append(step_text, color_key="MessageLogBrush", raw=raw_detail)
-            elapsed = d.get("elapsed_time")
-            if elapsed is not None:
-                try:
-                    t = int(elapsed)
-                    if t >= 0:
-                        ls.append(f"已用时: {t}s", color_key="MessageLogBrush", raw=raw_detail)
-                except (ValueError, TypeError):
-                    pass
-            return
-
-        if extra_what == "CopilotListLoadTaskFileSuccess":
-            ls.append(f"解析 {d.get('file_name', '')}[{d.get('stage_name', '')}] 成功",
-                      color_key="MessageLogBrush", raw=raw_detail)
-            return
+        if extra_what.startswith(("BattleFormation", "Copilot")):
+            task_id = details.get("taskid") if isinstance(details, dict) else None
+            ignore = type(task_id) is int and task_id in self._ignore_requirements_ids
+            if append_copilot_log(ls, extra_what, d, raw_detail, ignore=ignore):
+                return
 
         # ── 保全导航 (SSS) ────────────────────────────────────────────────────
         if extra_what == "SSSStage":
