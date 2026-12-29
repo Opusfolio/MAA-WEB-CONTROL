@@ -112,6 +112,7 @@ function onTaskEditorChange(event) {
       return;
     }
     const fight = selectedTask()?.type === "Fight";
+    if (fight) clearFightPlan();
     if (fight && (event.target.dataset.fightDay !== undefined || event.target.dataset.fightStages !== undefined)) {
       updateFightWeek(event.target);
     }
@@ -209,6 +210,7 @@ function onTaskEditorClick(event) {
     const facility = event.target.closest("[data-facility-action]");
     if (facility) return editInfrastFacilities(facility);
   }
+  if (event.target.closest("[data-fight-preview]") && selectedTask()?.type === "Fight") return previewFightPlan();
   const series = event.target.closest("[data-fight-series]");
   if (series && selectedTask()?.type === "Fight") return editFightSeries(series);
   const stock = event.target.closest("[data-fight-stock]");

@@ -22,6 +22,7 @@ from .default_profiles import BUILTIN_TASK_ORDER, complete_profile_tasks
 from .diagnostics import SupportPreviews, build_log_archive
 from .events import EventBus
 from .execution_ledger import profile_identity
+from .fight_plan import FightPlanRequest, preview_fight_plan
 from .fight_targets import valid_item
 from .host_commands import validate_adb_path, validate_command
 from .image_codec import encode_peep_frame
@@ -101,6 +102,8 @@ class PrivateValidationRoute(APIRoute):
             except RequestValidationError as exc:
                 if self.path == "/api/logs/support":
                     raise HTTPException(400, "诊断预览请求格式无效。") from exc
+                if self.path == "/api/fight/stage-preview":
+                    raise HTTPException(400, "请检查关卡、次数和周计划格式。") from exc
                 if self.path == "/api/profiles/{name}/infrast-preview":
                     raise HTTPException(status_code=400, detail="基建预览请求格式无效。") from exc
                 if self.path == "/api/profiles/{name}/material-stock":
@@ -370,6 +373,15 @@ def create_api_router(
             raise HTTPException(400, str(exc)) from exc
         except (ValueError, TypeError, OSError, RecursionError, OverflowError) as exc:
             raise HTTPException(400, "无法核对库存目标或识别来源。") from exc
+
+    @router.post("/fight/stage-preview")
+    def fight_stage_preview(request: FightPlanRequest, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        try:
+            source = resolve_maa_root(adapter=runner.adapter, project_root=project_root)
+            return preview_fight_plan(request, source)
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, "无法预览选关，请核对区服、关卡、次数和周计划。") from exc
 
     @router.get("/profiles/{name}/fight-stock/{item_id}")
     async def fight_stock(name: str, item_id: str, response: Response, if_match: str | None = Header(default=None)):

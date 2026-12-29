@@ -88,6 +88,54 @@ function fightReopenNote(p) {
   return `<p class="formNote">${invalid ? '<strong class="redText">复刻关卡格式有误。</strong>' : ""}SSReopen-XX 需填写两个字母，例如 SSReopen-IC。连续代理复刻普通关，<strong>无固定关数上限，不受普通指定次数限制</strong>。按 TilePack 查找连续关卡，缺少关卡数据时最多尝试 12 关。可能用尽理智和已允许使用的理智药、源石。</p>`;
 }
 
+function fightPlanPreviewControls() {
+  return `<div class="fightPlanPreview">
+    <button type="button" data-fight-preview>预览七天选关</button>
+    <div id="fightPlanResult" role="status"></div>
+  </div>`;
+}
+
+function fightPlanBody(p) {
+  const input = {client_type: canonicalClientType(state.profile?.adb?.client_type || activeClientType())};
+  for (const key of ["stage", "stage_plan", "use_alternate_stage", "weekly_schedule", "weekly_plan",
+                     "custom_annihilation", "annihilation_stage", "has_times_limited", "times"]) {
+    if (Object.hasOwn(p, key)) input[key] = p[key];
+  }
+  return JSON.stringify(input);
+}
+
+let fightPlanGeneration = 0;
+
+function clearFightPlan() {
+  fightPlanGeneration++;
+  const output = $("fightPlanResult");
+  if (output) output.textContent = "";
+}
+
+async function previewFightPlan() {
+  const task = selectedTask(), output = $("fightPlanResult");
+  if (!output || task?.type !== "Fight") return;
+  const generation = ++fightPlanGeneration;
+  if (taskFormRejected || taskFormValues() !== lastTaskForm) {
+    output.textContent = "请先完成表单修改并修正无效输入。";
+    return;
+  }
+  const body = fightPlanBody(task.params);
+  const current = () => generation === fightPlanGeneration && output === $("fightPlanResult") &&
+    task === selectedTask() && body === fightPlanBody(task.params);
+  output.textContent = "正在按区服日历选关…";
+  try {
+    const plan = await api("/api/fight/stage-preview", {method:"POST", body, cache:"no-store", redirect:"error"});
+    if (!current()) return;
+    const lines = plan.rows.map(({day, weekday, stage, detail}) =>
+      `${day.slice(5)} ${FIGHT_WEEKDAYS[weekday]} · ${stage ?? "跳过"}${detail ? "（" + detail + "）" : ""}`);
+    output.textContent = [`${plan.client_type} · 每个游戏日按区服时间 ${plan.local_time} 试算`,
+      ...lines, "仅预览本任务的选关，不检查启用状态或安排执行。"].join("\n");
+  } catch {
+    if (current()) output.textContent = "无法预览，请检查关卡、次数、周计划或稍后重试。";
+  }
+}
+
 function renderFightGeneral(p, escapeHtml) {
   const stagePlan = fightStageCandidates(p);
   const useAlternate = p.use_alternate_stage === true || stagePlan.length > 1;
@@ -111,6 +159,7 @@ function renderFightGeneral(p, escapeHtml) {
         </div>
         <div id="fightStageAdvice" aria-live="polite">${fightStageAdvice(p)}</div>
       </div>
+      ${fightPlanPreviewControls()}
       <div id="fightReopenNote">${fightReopenNote(p)}</div>
     </div>
   `;
@@ -189,6 +238,7 @@ function renderFightAdvanced(p, escapeHtml) {
       ${checkRow("use_alternate_stage", "使用备选关卡", p.use_alternate_stage ?? (p.stage_plan?.length > 1))}
       ${checkRow("hide_unavailable_stage", `下拉框中隐藏当日不开关卡${hint("按当前服务器 04:00 换日。可取消勾选来预排轮换关卡，已选项会保留，执行时仍跳过未开放关卡。", escapeHtml)}`, p.hide_unavailable_stage !== false)}
       ${renderFightWeek(p, escapeHtml)}
+      ${fightPlanPreviewControls()}
       <strong class="sectionTitle">以下选项为多任务共用</strong>
       ${checkRow("auto_restart", `游戏掉线时自动重连${hint("对应 MaaCore Fight.client_type：开启后掉线会自动重启客户端并继续作战。", escapeHtml)}`, p.auto_restart ?? true)}
       ${unsupportedRow("使用剩余理智执行指定关卡", "MaaCore Fight 不支持该参数。请改用任务列表里的「剩余理智」任务（独立一条 Fight）。")}

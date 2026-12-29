@@ -422,10 +422,20 @@ label {
 .fightStock [data-stock-total] { width: 110px; min-width: 0; }
 .fightStock p, .fightSeriesNote { color: var(--muted); line-height: 1.55; margin: 6px 0; }
 .fightStock [data-stock-result] { color: var(--text); }
+.fightPlanPreview { grid-column: 1 / -1; min-width: 0; }
+.fightPlanPreview button { min-height: 32px; }
+#fightPlanResult:not(:empty) {
+  margin: 6px 0;
+  white-space: pre-line;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
 .fightSeriesActions { display: flex; gap: 6px; flex-wrap: wrap; }
 .fightSeriesActions button { height: auto; white-space: normal; overflow-wrap: anywhere; }
 .fightSeriesActions button[hidden], #fightSeriesAdvice:empty, #fightStageAdvice:empty { display: none; }
 @media (max-width: 640px) {
+  .fightPlanPreview button { min-height: 44px; }
   .fightStock summary { padding-block: 12px; min-height: 44px; }
   .fightSeriesActions button { min-height: 44px; }
 }

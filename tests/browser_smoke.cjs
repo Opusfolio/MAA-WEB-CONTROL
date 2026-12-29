@@ -189,6 +189,17 @@ function mockApi(url, request) {
     return schedule;
   }
   if (request.method !== 'GET') {
+    if (query === 'fight/stage-preview') {
+      const body = JSON.parse(request.postData);
+      assert.equal(request.method, 'POST');
+      assert.equal(body.client_type,'Official');
+      assert.ok(body.weekly_schedule && body.weekly_plan[0][0]==='1-7');
+      for (const field of ['adb','drops','stone','medicine','penguin_id','name','profile']) assert.ok(!(field in body));
+      return {client_type:'Official',local_time:'04:00',rows:Array.from({length:7}, (_,weekday)=>({
+        day:'2026-11-'+(16+weekday),weekday,stage:weekday ? null : '1-7',
+        detail:weekday ? '周计划未安排' : '第 2 项 <img src="unexpected">'
+      }))};
+    }
     if (query === 'update/web/check') {
       const headers = Object.fromEntries(Object.entries(request.headers).map(([key,v])=>[key.toLowerCase(),v]));
       assert.equal(url.search,'');assert.equal(request.method,'POST');
@@ -1494,6 +1505,12 @@ async function exercise() {
   if (document.querySelector('#paramSeries')?.value!=='1' || selectedFight().stage!=='') throw Error('Fight display preferences changed the plan');
   await flushProfileSave();
   const originalFight = JSON.stringify(selectedFight());
+  click('[data-fight-preview]');
+  const projection = () => document.querySelector('#fightPlanResult');
+  await until(()=>projection().textContent.includes('周日 · 跳过'));
+  if (projection().querySelector('img') || !projection().textContent.includes('周一 · 1-7') ||
+      JSON.stringify(selectedFight())!==originalFight) throw Error('Unsafe stage projection');
+  await inspect('fight stage projection');
   const readGap='[data-fight-stock="read"]', fillGap='[data-fight-stock="apply"]';
   click('.fightStock summary');
   setValue(document.querySelector('[data-stock-total]'),'50');
@@ -1505,6 +1522,7 @@ async function exercise() {
   await until(()=>selectedFight().drops['30011']===19);
   if (Object.hasOwn(selectedFight(),'times') || !selectedFight().use_drops) throw Error('Stock conversion rewrote legacy settings');
   setValue(document.querySelector('#paramTimes'),'7');
+  if (projection().textContent) throw Error('Stale stage projection');
   click('#has_times_limited');
   setValue(document.querySelector('#paramSeries'),'3');
   await inspect('fight remainder');
