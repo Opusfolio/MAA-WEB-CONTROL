@@ -1351,9 +1351,11 @@ def _split_oper_box(details: Any) -> tuple[list[dict[str, Any]], list[dict[str, 
     own = [item for item in own_raw if isinstance(item, dict)] if isinstance(own_raw, list) else []
     all_opers = [item for item in all_raw if isinstance(item, dict)] if isinstance(all_raw, list) else []
     owned_ids = {str(item.get("id") or item.get("name")) for item in own}
+    owned_names = {item["name"] for item in own if isinstance(item.get("name"), str) and item["name"]}
     not_own = [
         item for item in all_opers
         if item.get("own") is False and str(item.get("id") or item.get("name")) not in owned_ids
+        and str(item.get("name") or "") not in owned_names
     ]
     return own, not_own
 

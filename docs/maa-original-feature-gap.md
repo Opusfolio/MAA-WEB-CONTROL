@@ -49,6 +49,10 @@
 
 对照 [桌面端代码识别](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UI/CopilotViewModel.cs)、[作业集数据模型](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Helper/CopilotHelper.cs) 和 [站点地址](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Constants/MaaUrls.cs)，支持 `prts://123` 单作业和 `prts://s123`、`s123` 作业集。作业集仅在普通列表中导入，先预览再逐项加载。编号限 1–9 位正整数，清单最多 64 项。已模拟检查中止、顺序、过期响应和部分失败，未调用真实作业站。
 
+### 干员识别与同名形态
+
+[稳定版 v6.23.5](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/Miscellaneous/OperBoxRecognitionTask.cpp) 和 [dev-v2](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaCore/Task/Miscellaneous/OperBoxRecognitionTask.cpp) 都按名称标记总表的拥有状态。对照 [桌面端工具箱](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UI/ToolboxViewModel.cs)，Web 使用实际识别到的形态 ID，允许总表额外标记同名形态。仍拒绝缺失原 ID、名称不符或无对应识别记录的其他干员。名单支持分页、搜索和星级筛选，未引入一图流练度同步。
+
 ### 关键接口变化
 
 - `GET/POST/DELETE /api/access`：检查、登录、注销；启用鉴权时用 Bearer 或有效会话。高风险执行另有 HTTP 428 一次性挑战，不能靠保存配置永久批准。

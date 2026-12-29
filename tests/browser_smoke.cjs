@@ -964,6 +964,28 @@ async function exercise() {
       click('[data-tools-field="showPotential"]');
       await inspect('recruit roster');
     }
+    if (i===1) {
+      const s=TOOLS_STATE, saved={operOwnList:s.operOwnList,operListTab:s.operListTab,operBrowse:s.operBrowse};
+      s.operBrowse=null;s.operListTab='have';
+      s.operOwnList=Array.from({length:207},(_,i)=>({name:'干员'+i,id:'char_'+i,own:true,rarity:i%6+1,elite:2,level:80,potential:3}));
+      renderToolsView();
+      const panel=()=>document.querySelector('.operBrowser');
+      const result=()=>panel().querySelector('.operList').textContent;
+      if(panel().querySelectorAll('.operRow').length!==40 || !panel().textContent.includes('1–40 / 207')) throw Error('Roster page size');
+      click('[data-oper-page="next"]');
+      if (!result().includes('char_40')) throw Error('Roster paging');
+      const search=panel().querySelector('[data-oper-find]');
+      search.focus();search.value='CHAR_206';search.dispatchEvent(new Event('input',{bubbles:true}));
+      if (document.activeElement!==search || !result().includes('干员206') || !panel().textContent.includes('1–1 / 1')) throw Error('Roster search');
+      const stars=panel().querySelector('[data-oper-rarity]');
+      stars.value='6';stars.dispatchEvent(new Event('change',{bubbles:true}));
+      if(!panel().textContent.includes('没有匹配')) throw Error('Roster rarity');
+      click('[data-oper-page="clear"]');
+      await inspect('oper-browser');
+      click('[data-tools-oper-tab="notHave"]');
+      if(!result().includes('模拟另一位')) throw Error('Missing operators');
+      Object.assign(s,saved);persistToolsState();renderToolsView();
+    }
     if (i===2 && !document.querySelector('.toolsContent').textContent.includes('+4')) throw Error('Missing saved depot diff');
     if (i===2 || i===6) {
       const before=JSON.stringify(state.profile), version=profileEditVersion, token=state.runnerStartToken;

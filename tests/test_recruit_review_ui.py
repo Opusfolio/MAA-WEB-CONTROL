@@ -10,7 +10,7 @@ BOOT = r"""
 const fs = require('node:fs'), vm = require('node:vm');
 const ctx = vm.createContext({assert:require('node:assert/strict'), window:{}, URLSearchParams,
   document:{getElementById:()=>null, querySelector:()=>null, querySelectorAll:()=>[]}});
-for (const file of ['core/storage','core/state','views/tools/index','views/tools/recruitCalc',
+for (const file of ['core/storage','core/state','views/tools/index','views/tools/operatorRoster','views/tools/recruitCalc',
                     'views/tools/recruitReview','views/tools/records']) {
   vm.runInContext(fs.readFileSync('web/'+file+'.js','utf8'), ctx, {filename:file});
 }
@@ -43,6 +43,35 @@ class RecruitReviewTest(unittest.TestCase):
         result = subprocess.run(["node", "-e", BOOT], input=FIXTURE + script, cwd=Path(__file__).resolve().parents[1],
                                 capture_output=True, encoding="utf-8", timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_roster_paging_search_and_copy_include_matches_beyond_first_200(self):
+        self.check_js(r"""
+        const s=TOOLS_STATE;
+        s.operOwnList=Array.from({length:245}, (_,i)=>({name:'干员'+i,id:'char_'+i,own:true,rarity:1+i%6}));
+        const untouched=JSON.stringify(s.operOwnList);
+        const browse=operBrowse();
+        browse.page=99;
+        assert.equal(operPage().page,6);assert.match(operPage().rows,/干员244/);
+        globalThis.operatorDisplayName=name=>name==='干员244'?'Local Name':name;
+        for (const text of [' LOCAL Name ','ＣＨＡＲ＿２４４','干员244']) {
+          browse.text=text;assert.equal(operPage().count,1);assert.match(operPage().rows,/Local Name/);
+        }
+        browse.rarity=6;assert.equal(operPage().count,0);
+        browse.text='';browse.page=1;
+        let copied='';
+        globalThis.exportToolText=text=>{copied=text};
+        runToolAction('copyOper');
+        assert.equal(copied.split('\n').length,40);
+        browse.rarity=0;runToolAction('copyOper');assert.equal(copied.split('\n').length,245);
+        assert.ok(copied.endsWith('Local Name'));assert.equal(JSON.stringify(s.operOwnList),untouched);
+        assert.ok(!TOOLS_PERSISTED_FIELDS.includes('operBrowse'));
+        s.operListTab='notHave';s.operNotOwnList=[{name:'<img>',id:'<b>',rarity:'5',potential:3}];
+        assert.doesNotMatch(operPage().rows,/<img>|<b>|★|潜能/);
+        browse.text='private';login.account='different';
+        const reset=loadToolsStateFromServer();assert.equal(operBrowse().text,'');
+        pending.shift().resolve({identity:'two'});await reset;
+        assert.equal(operPage().count,0);
+        """)
 
     def test_shortlist_filters_complete_combinations_without_pruning_candidates(self):
         self.check_js(r"""

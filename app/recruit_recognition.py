@@ -57,8 +57,15 @@ def _roster(d: dict) -> dict | None:
         if (not isinstance(rows, list) or not 1 <= len(rows) <= 4096 or not all(map(valid, rows))
                 or len({op["id"] for op in rows}) != len(rows)):
             return None
-    if (not all(op["own"] for op in owned)
-            or {op["id"] for op in roster if op["own"]} != {op["id"] for op in owned}):
+    # OperBoxRecognitionTask keys the scan by canonical name. all_opers may
+    # mark several forms owned while own_opers describes just the scanned ID.
+    catalogue = {op["id"]: op for op in roster}
+    names = {op["name"] for op in owned}
+    for op in owned:
+        original = catalogue.get(op["id"])
+        if not op["own"] or not original or not original["own"] or original["name"] != op["name"]:
+            return None
+    if any(op["own"] and op["name"] not in names for op in roster):
         return None
 
     def operator(op: dict) -> dict:
@@ -71,7 +78,9 @@ def _roster(d: dict) -> dict | None:
                 item[key] = value
         return item
 
-    return {"own": [operator(op) for op in owned], "not_own": [operator(op) for op in roster if not op["own"]]}
+    # Do not synthesize extra owned IDs or copy progression between forms.
+    missing = [operator(op) for op in roster if not op["own"] and op["name"] not in names]
+    return {"own": [operator(op) for op in owned], "not_own": missing}
 
 
 class RecognitionResult:

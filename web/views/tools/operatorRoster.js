@@ -1,0 +1,94 @@
+// Paging and search are ephemeral. The snapshot and configured tasks stay intact.
+const OPER_PAGE_SIZE = 40;
+
+function operBrowse() {
+  return TOOLS_STATE.operBrowse ??= {text:"", rarity:0, page:0};
+}
+
+function operLabel(op) {
+  const name = typeof op?.name === "string" ? op.name : "";
+  return typeof operatorDisplayName === "function" ? operatorDisplayName(name) : name;
+}
+
+function visibleOperators() {
+  const s = TOOLS_STATE, filter = operBrowse();
+  const list = s.operListTab === "notHave" ? s.operNotOwnList : s.operOwnList;
+  const normalize = value => String(value ?? "").normalize("NFKC").trim().toLowerCase();
+  const query = normalize(filter.text);
+  return list.filter(op => {
+    if (!op || (filter.rarity && op.rarity !== filter.rarity)) return false;
+    return !query || [op.name, op.id, operLabel(op)].some(name => typeof name === "string" && normalize(name).includes(query));
+  });
+}
+
+function operPage() {
+  const items = visibleOperators();
+  const pages = Math.max(1, Math.ceil(items.length / OPER_PAGE_SIZE));
+  const page = Math.max(0, Math.min(operBrowse().page, pages - 1));
+  const start = page * OPER_PAGE_SIZE;
+  const rows = items.slice(start, start + OPER_PAGE_SIZE).map(op => {
+    const valid = (n, lo, hi) => Number.isInteger(n) && n >= lo && n <= hi;
+    const rarity = valid(op.rarity,1,6) ? "★".repeat(op.rarity) : "";
+    const own = TOOLS_STATE.operListTab !== "notHave";
+    const elite = own && valid(op.elite,0,2) ? "精" + op.elite : "";
+    const level = own && valid(op.level,1,90) ? "Lv" + op.level : "";
+    const potential = own && valid(op.potential,1,6) ? "潜能 " + op.potential : "";
+    const name = operLabel(op) || "未知干员";
+    const id = typeof op.id === "string" ? op.id : "";
+    return `<div class="operRow"><span class="operName"><bdi>${escapeHtml(name)}</bdi>
+      ${id ? `<small>${escapeHtml(id)}</small>` : ""}</span>
+      <span class="operMeta">${[rarity, elite, level, potential].filter(Boolean).join(" ")}</span></div>`;
+  }).join("");
+  const count = items.length;
+  const status = count ? `${start + 1}–${Math.min(start + OPER_PAGE_SIZE, count)} / ${count} 人` : "没有匹配的干员";
+  return {page, pages, rows, count, status};
+}
+
+function renderOperTabs() {
+  const s = TOOLS_STATE;
+  if (!s.operOwnList.length && !s.operNotOwnList.length) {
+    return `<section class="nestedToolPanel emptyResultPanel" aria-label="干员识别结果">${emptyResult("还没有识别结果，点下方「开始识别」。")}</section>`;
+  }
+  const f = operBrowse(), result = operPage();
+  const tabs = [["have","已拥有",s.operOwnList.length],["notHave","未拥有",s.operNotOwnList.length]];
+  return `<section class="nestedToolPanel operBrowser" aria-label="干员识别结果">
+    <div class="nestedTabs">${tabs.map(([key,label,count]) =>
+      `<button class="nestedTab${s.operListTab === key ? " active" : ""}" type="button"
+       aria-pressed="${s.operListTab === key}" data-tools-oper-tab="${key}">${label} (${count})</button>`).join("")}</div>
+    <div class="operFilters">
+      <input data-oper-find type="search" aria-label="搜索干员名或 ID" placeholder="干员名或 ID" maxlength="128" value="${escapeHtml(f.text)}">
+      <select data-oper-rarity aria-label="干员星级"><option value="0">全部星级</option>
+        ${[6,5,4,3,2,1].map(n=>`<option value="${n}"${f.rarity === n ? " selected" : ""}>${n} 星</option>`).join("")}</select>
+      <button type="button" data-oper-page="clear">清除</button>
+    </div>
+    <div class="operNav"><button type="button" data-oper-page="prev"${result.page ? "" : " disabled"}>上一页</button>
+      <span role="status">${result.status}</span>
+      <button type="button" data-oper-page="next"${result.page+1 < result.pages ? "" : " disabled"}>下一页</button></div>
+    <div class="operList" tabindex="0" aria-label="干员列表">${result.rows}</div>
+  </section>`;
+}
+
+function updateOperPage(control) {
+  const panel = control.closest(".operBrowser");
+  if (!panel || !control.isConnected || control.disabled || TOOLS_STATE.tab !== 1 || !toolsReady()) return;
+  const filter = operBrowse();
+  const find = panel.querySelector("[data-oper-find]"), rarity = panel.querySelector("[data-oper-rarity]");
+  const nav = control.dataset.operPage;
+  if (nav === "clear") {
+    find.value = "";
+    rarity.value = "0";
+    find.focus();
+  }
+  filter.text = find.value;
+  filter.rarity = Number(rarity.value);
+  filter.page = nav === "next" ? filter.page + 1 : nav === "prev" ? filter.page - 1 : 0;
+  const result = operPage();
+  filter.page = result.page;
+  const list = panel.querySelector(".operList");
+  list.innerHTML = result.rows;
+  list.scrollTop = 0;
+  panel.querySelector('[role="status"]').textContent = result.status;
+  panel.querySelector('[data-oper-page="prev"]').disabled = result.page === 0;
+  panel.querySelector('[data-oper-page="next"]').disabled = result.page + 1 >= result.pages;
+  if (control.disabled) list.focus({preventScroll:true});
+}

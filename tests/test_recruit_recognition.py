@@ -9,7 +9,9 @@ from unittest.mock import patch
 
 from app.events import EventBus
 from app.execution_ledger import ExecutionLedger, profile_identity
-from app.tools_state import read_tools_state, write_tools_state
+from app.maa_adapter import _split_oper_box
+from app.recruit_recognition import _roster
+from app.tools_state import read_completed_roster, read_tools_state, write_tools_state
 
 
 class Row(SimpleNamespace):
@@ -159,10 +161,30 @@ class RecruitRecognitionTest(unittest.TestCase):
             self.assertFalse(self.ledger.finish_recognition("Completed")["saved"], payload)
         self.assertEqual(self.saved(), {})
 
+    def test_alternate_form_in_catalogue_does_not_invalidate_or_inflate_the_scan(self):
+        other_form = dict(id="a2", name="甲", rarity=4, own=True)
+        for present in (True, False):
+            roster = dict(ROSTER, all_opers=[*ROSTER["all_opers"], dict(other_form, own=present)])
+            self.start("OperBox")
+            self.send(20003, "OperBoxInfo", roster)
+            self.send(10002)
+            self.assertTrue(self.ledger.finish_recognition("Completed")["saved"])
+            record = read_completed_roster(self.root, self.identity)
+            self.assertEqual([op["id"] for op in record["own"]], ["a"])
+            self.assertEqual(record["own"][0]["potential"], 3)
+            self.assertEqual([op["id"] for op in record["not_own"]], ["b"])
+            self.assertEqual(_split_oper_box(roster)[1], ROSTER["all_opers"][1:])
+        both = dict(ROSTER, all_opers=[*ROSTER["all_opers"], other_form], own_opers=[OWNED, other_form])
+        self.assertEqual([op["id"] for op in _roster(both)["own"]], ["a", "a2"])
+        self.assertNotIn("potential", _roster(both)["own"][1])
+
     def test_reject_partial_roster_and_keep_previous_file_on_write_failure(self):
         write_tools_state(self.root, {"operbox": {"previous": True}}, identity=self.identity)
         for changes in ({"done": "true"}, {"done": False}, {"all_opers": [OWNED, OWNED]},
-                        {"own_opers": []}, {"own_opers": [{**OWNED, "own": False}]}, {"own_opers": [{**OWNED, "id": "c"}]}):
+                        {"own_opers": []}, {"own_opers": [{**OWNED, "own": False}]}, {"own_opers": [{**OWNED, "id": "c"}]},
+                        {"own_opers": [{**OWNED, "name": "乙"}]},
+                        {"all_opers": [OWNED, dict(id="z", name="丙", own=True)]},
+                        {"all_opers": [dict(OWNED, own=False), dict(id="z", name="甲", own=True)]}):
             self.start("OperBox")
             self.send(20003, "OperBoxInfo", {**ROSTER, **changes})
             self.send(10002)

@@ -91,6 +91,7 @@ const TOOLS_STATE = {
   depotDone: false,
   operOwnList: [],
   operNotOwnList: [],
+  operBrowse: null,
   operDone: false,
   recruitTags: [],
   recruitCombinations: [],
@@ -255,40 +256,10 @@ function renderOperBoxTool() {
       <p class="toolsInfo centered">${escapeHtml(TOOLS_STATE.operInfo)}</p>
       ${renderOperTabs()}
       <div class="toolButtonRow">
-        <button class="toolBigButton" type="button" data-tools-action="copyOper"${unavailableAttr("tools")}>复制到剪切板</button>
+        <button class="toolBigButton" type="button" data-tools-action="copyOper"${unavailableAttr("tools")}>复制筛选名单</button>
         <button class="toolBigButton" type="button" data-tools-action="startOper"${unavailableAttr("tools")}>开始识别</button>
       </div>
     </div>
-  `;
-}
-
-function renderOperTabs() {
-  const own = TOOLS_STATE.operOwnList;
-  const notOwn = TOOLS_STATE.operNotOwnList;
-  if (!own.length && !notOwn.length) {
-    return `<section class="nestedToolPanel emptyResultPanel" aria-label="干员识别结果">${emptyResult("还没有识别结果，点右下角「开始识别」。")}</section>`;
-  }
-  const list = TOOLS_STATE.operListTab === "have" ? own : notOwn;
-  const tabs = [
-    { key: "have", label: `已拥有 (${own.length})` },
-    { key: "notHave", label: `未拥有 (${notOwn.length})` },
-  ];
-  const tabButtons = tabs.map(({ key, label }) =>
-    `<button class="nestedTab${TOOLS_STATE.operListTab === key ? " active" : ""}" type="button" data-tools-oper-tab="${key}">${escapeHtml(label)}</button>`
-  ).join("");
-  const rows = list.slice(0, 200).map((op) => {
-    const star = "★".repeat(Math.max(0, Math.min(6, Number(op.rarity) || 0)));
-    const elite = op.elite != null ? `精${op.elite}` : "";
-    const lv = op.level != null ? `Lv${op.level}` : "";
-    const potential = Number.isInteger(op.potential) && op.potential >= 1 && op.potential <= 6 ? `潜能 ${op.potential}` : "";
-    return `<div class="operRow"><span class="operName">${escapeHtml(typeof operatorDisplayName === "function" ? operatorDisplayName(op.name || "") : op.name || "")}</span><span class="operMeta">${escapeHtml([star, elite, lv, potential].filter(Boolean).join(" "))}</span></div>`;
-  }).join("");
-  const overflow = list.length > 200 ? `<p class="overflowNote">...仅显示前 200 项，共 ${list.length} 项</p>` : "";
-  return `
-    <section class="nestedToolPanel" aria-label="干员识别结果">
-      <div class="nestedTabs">${tabButtons}</div>
-      <div class="operList">${rows}${overflow}</div>
-    </section>
   `;
 }
 
@@ -390,6 +361,8 @@ function renderSecretFrontOptions() {
 }
 
 function onToolsClick(event) {
+  const page = event.target.closest("[data-oper-page]");
+  if (page) return updateOperPage(page);
   if (typeof handleRecordControl === "function" && handleRecordControl(event, "click")) return;
   const review = event.target.closest("[data-rec-pick], [data-rec-clear], [data-rec-replay]");
   if (review) return editRecruitReview(review);
@@ -421,6 +394,8 @@ function onToolsClick(event) {
   }
   const operTab = event.target.closest("[data-tools-oper-tab]");
   if (operTab) {
+    if (!["have","notHave"].includes(operTab.dataset.toolsOperTab)) return;
+    operBrowse().page = 0;
     TOOLS_STATE.operListTab = operTab.dataset.toolsOperTab;
     persistToolsState();
   }
@@ -430,6 +405,7 @@ function onToolsClick(event) {
 }
 
 function onToolsChange(event) {
+  if (event.target.dataset.operRarity !== undefined) return updateOperPage(event.target);
   if (typeof handleRecordControl === "function" && handleRecordControl(event, "change")) return;
   if (event.target.dataset.recView !== undefined) return changeRecruitFilter(event.target);
   if (event.target.dataset.toolsTime) {
@@ -469,6 +445,7 @@ function onToolsChange(event) {
 }
 
 function onToolsInput(event) {
+  if (event.target.dataset.operFind !== undefined) return updateOperPage(event.target);
   const time = event.target.dataset.toolsTime;
   if (time) {
     updateRecruitTime(time, event.target.value);
@@ -525,8 +502,10 @@ function runToolAction(action) {
   if (action === "startOper") TOOLS_STATE.operInfo = "正在识别……";
   if (action === "startDepot") TOOLS_STATE.depotInfo = "正在识别……";
   if (action === "copyOper") {
-    const list = TOOLS_STATE.operListTab === "have" ? TOOLS_STATE.operOwnList : TOOLS_STATE.operNotOwnList;
-    const text = list.map((op) => op.name || "").filter(Boolean).join(chr10());
+    if (!toolsReady()) return showNotice("请先载入当前配置的干员快照。", "warning");
+    const list = visibleOperators();
+    if (!list.length) return showNotice("没有可复制的匹配项。", "warning");
+    const text = list.map(operLabel).filter(Boolean).join(chr10());
     exportToolText(text, "干员列表", "operbox.txt", (message) => { TOOLS_STATE.operInfo = message; });
   }
   if (action === "exportArkplanner") {
@@ -741,6 +720,7 @@ async function loadToolsStateFromServer() {
   const request = ++toolsReadId;
   const scope = currentToolsScope();
   if (scope !== toolsScope) {
+    TOOLS_STATE.operBrowse = null;
     ++toolsActionId;
     if (typeof closeMaterialPlanner === "function") closeMaterialPlanner();
     if (typeof resetRecruitReview === "function") resetRecruitReview();
@@ -762,6 +742,9 @@ async function loadToolsStateFromServer() {
     const data = await api(`/api/tools/state?profile_name=${encodeURIComponent(state.profile.name)}`, {headers});
     if (request !== toolsReadId || scope !== currentToolsScope() || !data?.identity) return;
     if (toolsIdentity && toolsIdentity !== data.identity && typeof closeMaterialPlanner === "function") closeMaterialPlanner();
+    if (toolsIdentity !== data.identity || TOOLS_STATE.operSyncTime !== toolSnapshotDate(data.operbox?.synced_at)) {
+      TOOLS_STATE.operBrowse = null;
+    }
     toolsIdentity = data.identity;
     TOOLS_STATE.depotSnapshot = data.depot || null;
     TOOLS_STATE.depotItems = [];

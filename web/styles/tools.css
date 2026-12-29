@@ -478,6 +478,25 @@
   color: var(--blue-fg);
 }
 
+.nestedToolPanel.operBrowser {
+  grid-template-rows: auto auto auto minmax(100px, 1fr);
+  min-width: 0;
+  overflow: auto;
+}
+.operBrowser .nestedTab { min-width: 0; flex: 1; }
+.operFilters, .operNav { display: grid; align-items: center; gap: 6px; }
+.operFilters { grid-template-columns: minmax(0, 1fr) auto auto; }
+.operFilters input { width: 100%; min-width: 0; }
+.operNav { grid-template-columns: auto minmax(0, 1fr) auto; text-align: center; }
+.operBrowser .operName { display: grid; white-space: normal; overflow-wrap: anywhere; }
+.operBrowser .operRow { padding-block: 6px; }
+.operBrowser .operMeta { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 760px), (pointer: coarse) {
+  .operBrowser :is(input, select, button) { min-height: 44px; min-width: 44px; }
+  .operBrowser .operRow { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .operBrowser .operMeta { font-size: var(--fs); }
+}
+
 .operList {
   display: grid;
   align-content: start;
