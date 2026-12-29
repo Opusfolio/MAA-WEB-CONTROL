@@ -73,6 +73,38 @@ class ProgressionFormTest(unittest.TestCase):
         assert.equal(collectOperProgressParams().plans[0].skill_level,7);
         """)
 
+    def test_desktop_json_import_normalizes_names_short_mastery_and_omitted_fields(self):
+        self.run_js(r"""
+        const source = [{name:'  ALPHA ',role:'Unknown',elite:0,skill_level:7,skill_mastery:[0,3]},
+                        {name:'乙',role:null,elite:2,skill_level:null,skill_mastery:[]}];
+        const plans = parseProgressionBatch(JSON.stringify(source),[],operators);
+        assert.deepEqual(plans,[{name:'甲',role:'Caster',skill_level:7,skill_mastery:[0,3,0]},
+                                {name:'乙',role:'Medic',elite:2}]);
+        assert.deepEqual(parseProgressionBatch(progressionExport(plans,operators),[],operators),plans);
+        assert.throws(()=>progressionExport([{...plans[0],secret:'not-for-export'}],operators),/不支持/);
+        assert.throws(()=>progressionExport([],operators),/暂无/);
+        assert.throws(()=>parseProgressionBatch('[]',[],[]),/目录/);
+        for(const row of [{name:'甲',elite:1},{name:'Alpha',role:'Medic',elite:1},{name:'乙',skill_level:1},
+                          {name:'乙',elite:true},{name:'乙',elite:0},{name:'乙',skill_mastery:[1,0,0,3]},
+                          {name:'乙',elite:1,secret:'xxx'}, {name:'et',elite:1}, null]){
+          assert.throws(()=>parseProgressionBatch(JSON.stringify([row]),[],operators),/第 1 行/);
+        }
+        """)
+
+    def test_batch_duplicate_or_bad_last_row_does_not_apply_prefix(self):
+        self.run_js(r"""
+        const first = {name:'乙',skill_level:2};
+        const before = JSON.stringify(task.params);
+        for (const row of [first, original, {name:'Alpha',elite:1}, {name:'<img>',role:'Medic',elite:1}]) {
+          assert.throws(()=>parseProgressionBatch(JSON.stringify([first,row]),task.params.plans,operators),/第 2 行/);
+        }
+        for (const text of ['[]','{}','["unterminated','null','x'.repeat(262145)]) {
+          assert.throws(()=>parseProgressionBatch(text,task.params.plans,operators));
+        }
+        assert.equal(JSON.stringify(task.params),before);
+        assert.equal(saves,0);
+        """)
+
     def test_malformed_old_values_and_unknown_fields_survive_other_edits(self):
         self.run_js(r"""
         const raw={plans:[{name:'旧',elite:'2'},null,{name:'<img src=x>',skill_mastery:[1,2]},

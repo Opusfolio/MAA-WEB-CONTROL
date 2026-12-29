@@ -69,6 +69,10 @@
 
 对照 [dev-v2 的 UserDataUpdate](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/UserDataUpdateTaskUserControlModel.cs)，Web 按身份分别记录仓库、干员箱成功日期，预览和派发复用同一周期判断。保留原有的仓库先行顺序和分服换日规则。没有分项日期时仍支持旧的整项成功记录，旧派发文件不导入。此行为依赖执行账本，未启用账本的旧运行方式仍按任务处理。未接入一图流在线同步。
 
+### 干员培养计划粘贴与复制
+
+对照 [dev-v2 桌面端 ParsePlan](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/OperProgressTaskUserControlModel.cs) 和 [v6.23.5 的核心参数校验](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/Interface/OperProgressTask.cpp)，Web 支持粘贴 JSON 数组后预览、整体追加、复制计划。已过滤标记为不可用的译名，同名和重复目标须明确处理。Web 不会自动清理已完成行，也不会因粘贴而启用任务或豁免精二确认。
+
 ### 关键接口变化
 
 - `GET/POST/DELETE /api/access`：检查、登录、注销；启用鉴权时用 Bearer 或有效会话。高风险执行另有 HTTP 428 一次性挑战，不能靠保存配置永久批准。

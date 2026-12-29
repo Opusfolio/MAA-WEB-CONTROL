@@ -152,7 +152,12 @@ def operator_options(source: Path, client_type: str, *, strict: bool = False) ->
             continue
         role = roles.get(item.get("profession"))
         if role:
-            result.append({"name": item["name"], "role": role, "names": {code: item.get(f"name_{code}", item["name"]) for code in ("en","jp","kr","tw")}})
+            names = {}
+            for code in ("en", "jp", "kr", "tw"):
+                alias = item.get(f"name_{code}")
+                if not item.get(f"name_{code}_unavailable") and isinstance(alias, str) and alias.strip():
+                    names[code] = alias.strip()
+            result.append({"name": item["name"], "role": role, "names": names})
     return sorted(result, key=lambda item: (item["name"], item["role"]))
 
 

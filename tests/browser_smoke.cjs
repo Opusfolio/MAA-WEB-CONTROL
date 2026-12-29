@@ -2028,7 +2028,8 @@ async function exercise() {
   state.profile.tasks.pop();
   const originalClients = UI_OPTIONS.by_client;
   UI_OPTIONS.by_client = {Official:{operators:[{name:'阿米娅',role:'Caster',names:{en:'Amiya'}},
-    {name:'阿米娅',role:'Warrior',names:{en:'Amiya'}}]}};
+    {name:'阿米娅',role:'Warrior',names:{en:'Amiya'}},{name:'闪灵',role:'Medic',names:{en:'Shining'}},
+    {name:'能天使',role:'Sniper',names:{en:'Exusiai'}}]}};
   state.profile.tasks.push({id:'grow',name:'干员培养',type:'OperProgress',enabled:false,params:{plans:[]}},
     {id:'stock',name:'库存保持',type:'DepotMaintain',enabled:false,params:{targets:[]}});
   renderTasks();
@@ -2057,6 +2058,31 @@ async function exercise() {
   progressButton('cancel');
   if (grow().length!==2 || grow()[0].role!=='Warrior' || grow()[0].elite!==2) throw Error('Reorder/cancel changed target');
   await inspect('growth ordered');
+  const beforeBatch = profileEditVersion;
+  progressButton('import');
+  const batch = document.querySelector('[data-progress-draft="batch"] textarea');
+  const appendBatch = document.querySelector('[data-progress-action="append"]');
+  setValue(batch,'[{"name":"Shining","elite":2},{"name":"阿米娅","elite":1}]');
+  if (!appendBatch.disabled || !document.querySelector('[data-progress-status]').textContent.includes('同名')) throw Error('Ambiguous batch allowed');
+  setValue(batch,'[{"name":"Shining","elite":2},{"name":"Exusiai","skill_mastery":[1]}]');
+  if (appendBatch.disabled || grow().length!==2 || profileEditVersion!==beforeBatch ||
+      !document.querySelector('[data-progress-status]').textContent.includes('制造站')) throw Error('Unexpected growth batch side effects');
+  await inspect('growth batch');
+  progressButton('cancel');
+  if (grow().length!==2 || profileEditVersion!==beforeBatch) throw Error('Cancelled batch persisted');
+  progressButton('import');
+  setValue(document.querySelector('[data-progress-draft="batch"] textarea'), batch.value);
+  progressButton('append');
+  if (grow().length!==4 || grow()[2].name!=='闪灵' || grow()[3].skill_mastery.join(',')!=='1,0,0' ||
+      state.profile.tasks[8].enabled) throw Error('Bad batch append or unexpected activation');
+  const copyBefore = copyTextToClipboard, versionBeforeCopy = profileEditVersion;
+  let copiedPlans = '';
+  try {
+    copyTextToClipboard = async value => {copiedPlans=value; return true;};
+    progressButton('export');
+  } finally { copyTextToClipboard = copyBefore; }
+  if (JSON.stringify(JSON.parse(copiedPlans))!==JSON.stringify(grow()) || profileEditVersion!==versionBeforeCopy)
+    throw Error('Wrong plans exported');
   click('[data-task-select="9"]');
   const stockRows = () => state.profile.tasks[9].params.targets;
   const editStock = (key,value) => setValue(document.querySelector(`[data-inventory-draft] [data-stock-field="${key}"]`),value);

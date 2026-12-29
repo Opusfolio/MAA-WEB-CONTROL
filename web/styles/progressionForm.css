@@ -9,6 +9,8 @@
 }
 
 .progressionForm .formNote { margin: 0; }
+.progressionForm [data-progress-draft="batch"] textarea { width: 100%; min-width: 0; resize: vertical; }
+.progressionForm [data-progress-draft="batch"] ol { max-height: 15em; overflow: auto; }
 .progressionForm small { color: var(--muted); font-size: var(--fs); }
 .progressionForm [data-progress-draft-host]:empty { display: none; }
 .progressionForm [data-progression-preview] {

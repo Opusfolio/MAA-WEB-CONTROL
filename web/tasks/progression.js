@@ -92,6 +92,76 @@ function progressionButton(action, label, index = -1, disabled = false) {
   return `<button type="button" data-progress-action="${action}" data-plan-index="${index}"${disabled ? " disabled" : ""}>${label}</button>`;
 }
 
+function parseProgressionBatch(text, previous, operators) {
+  if (!operators.length) throw Error("请先加载当前客户端的干员目录，或改用逐项添加。");
+  if (!text.trim()) throw Error("请粘贴培养计划 JSON 数组。");
+  if (text.length > 262144) throw Error("内容过长，请分批粘贴。");
+  let rows;
+  try { rows = JSON.parse(text); } catch { throw Error("JSON 格式无效，请检查双引号、逗号和括号。"); }
+  if (!Array.isArray(rows) || !rows.length) throw Error("请提供至少一项计划的 JSON 数组。");
+  if (rows.length > operators.length) throw Error("行数超过本服干员目录数量，请检查重复项。");
+  const additions = [];
+  for (const [i, row] of rows.entries()) {
+    const fail = message => { throw Error(`第 ${i + 1} 行，${message}。`); };
+    if (!row || typeof row !== "object" || Array.isArray(row)) fail("计划须为对象");
+    const plan = {...row};
+    // Desktop input uses zero or null for omitted goals and pads short mastery arrays.
+    if (plan.role === "Unknown" || plan.role === null) delete plan.role;
+    for (const key of ["elite", "skill_level"]) if (plan[key] === 0 || plan[key] === null) delete plan[key];
+    if (plan.skill_mastery === null) delete plan.skill_mastery;
+    if (Array.isArray(plan.skill_mastery) && plan.skill_mastery.length < 3) {
+      while (plan.skill_mastery.length < 3) plan.skill_mastery.push(0);
+    }
+    const issue = progressionFormatError(plan);
+    if (issue) fail(issue);
+    const term = plan.name.trim().toLowerCase();
+    if (!term) fail("缺少干员名称");
+    const matches = new Map();
+    for (const op of operators) {
+      if (plan.role && op.role !== plan.role) continue;
+      if ([op.name, ...Object.values(op.names || {})].some(n => typeof n === "string" && n.toLowerCase() === term)) {
+        matches.set(JSON.stringify([op.name,op.role]), op);
+      }
+    }
+    if (!matches.size) fail("名称或职业与当前客户端资源不匹配");
+    if (matches.size !== 1) fail("存在同名干员，请填写中文名及职业");
+    const op = matches.values().next().value;
+    plan.name = op.name;
+    plan.role = op.role;
+    if (plan.skill_mastery && !plan.skill_mastery.some(Boolean)) delete plan.skill_mastery;
+    const error = progressionError(plan, [...previous, ...additions], operators);
+    if (error) fail(error);
+    additions.push(plan);
+  }
+  return additions;
+}
+
+function progressionExport(plans, operators) {
+  if (!plans.length) throw Error("暂无可复制的培养计划。");
+  plans.forEach((row, i) => {
+    const error = progressionError(row, plans.filter((_, j) => i !== j), operators);
+    if (error) throw Error(`第 ${i + 1} 行，${error}。`);
+  });
+  return JSON.stringify(plans, null, 2);
+}
+
+function previewProgressionBatch(draft, plans, operators) {
+  const status = draft.querySelector("[data-progress-status]");
+  const button = draft.querySelector('[data-progress-action="append"]');
+  draft.reviewedPlans = null;
+  button.disabled = true;
+  try {
+    const additions = parseProgressionBatch(draft.querySelector("textarea").value, plans, operators);
+    status.innerHTML = progressionPreview(additions, operators, escapeHtml);
+    status.classList.remove("progressionError");
+    draft.reviewedPlans = JSON.stringify([plans, additions]);
+    button.disabled = false;
+  } catch (error) {
+    status.textContent = error.message;
+    status.classList.add("progressionError");
+  }
+}
+
 function renderOperProgressGeneral(p, esc) {
   const operators = progressionOperators();
   const plans = Array.isArray(p.plans) ? p.plans : [];
@@ -104,7 +174,12 @@ function renderOperProgressGeneral(p, esc) {
     ${"enable" in p && p.enable !== true ? `<div class="progressionError">${p.enable === false ? "旧档 enable 为 false，核心不会执行此项。" : "旧档 enable 不是布尔值，请核对原配置。"}</div>` : ""}
     <datalist id="progressOperatorNames">${operators.map(o => `<option value="${esc(o.name)}" label="${esc(`${typeof operatorDisplayName === "function" ? operatorDisplayName(o.name) : o.name} · ${progressionRole(o.role)}`)}"></option>`).join("")}</datalist>
     ${invalidList ? '<div class="progressionError">旧档 plans 不是列表，已保留原值。确认清空后才能重新添加。</div>' : `<div data-progression-preview aria-live="polite">${progressionPreview(plans, operators, esc)}</div>`}
-    <div class="progressionActions">${progressionButton("add", "添加干员计划", -1, invalidList)}${progressionButton("clear", "清空计划", -1, !invalidList && !plans.length)}</div>
+    <div class="progressionActions">
+      ${progressionButton("add", "添加干员计划", -1, invalidList)}
+      ${progressionButton("import", "粘贴计划", -1, invalidList || !operators.length)}
+      ${progressionButton("export", "复制计划 JSON", -1, !plans.length)}
+      ${progressionButton("clear", "清空计划", -1, !invalidList && !plans.length)}
+    </div>
     <div data-progress-draft-host></div>
     ${plans.map((plan, i) => {
       const issue = progressionFormatError(plan);
@@ -163,6 +238,7 @@ function refreshProgressionPreview() {
   preview.innerHTML = progressionPreview(plans, operators, escapeHtml);
   const draft = document.querySelector("[data-progress-draft]");
   if (!draft) return;
+  if (draft.dataset.progressDraft === "batch") return previewProgressionBatch(draft, plans, operators);
   const plan = readProgressionRow(draft);
   const error = progressionError(plan, plans.filter((_, i) => i !== Number(draft.dataset.progressDraft)), operators);
   const status = draft.querySelector("[data-progress-status]");
@@ -184,6 +260,24 @@ function editProgressPlans(button) {
   if (!host) return;
   const draft = host.querySelector("[data-progress-draft]");
   if (draft && action === "cancel") { host.innerHTML = ""; return; }
+  if (draft?.dataset.progressDraft === "batch") {
+    if (action !== "append") return showNotice("请先确认或取消批量导入。", "warning");
+    try {
+      collectTaskForm();
+      const plans = task.params.plans ?? [];
+      const operators = progressionOperators();
+      const items = parseProgressionBatch(draft.querySelector("textarea").value, plans, operators);
+      if (draft.reviewedPlans !== JSON.stringify([plans, items])) {
+        previewProgressionBatch(draft, plans, operators);
+        return showNotice("计划或目录有变化，请重新核对预览。", "warning");
+      }
+      task.params.plans = [...plans, ...items];
+      renderEditor();
+      renderTasks();
+      scheduleSave();
+    } catch (error) { showError(error); }
+    return;
+  }
   if (draft && action === "pick") {
     const operator = progressionOperators()[index];
     if (!operator) return;
@@ -195,6 +289,21 @@ function editProgressPlans(button) {
   try {
     collectTaskForm();
     const plans = task.params.plans ?? [];
+    if (action === "export" && Array.isArray(plans)) {
+      const text = progressionExport(plans, progressionOperators());
+      copyTextToClipboard(text).then(ok => showNotice(ok ? "已复制培养计划。" : "复制失败，请检查剪贴板权限。", ok ? "info" : "warning")).catch(showError);
+      return;
+    }
+    if (action === "import" && Array.isArray(plans)) {
+      host.innerHTML = `<fieldset data-progress-draft="batch"><legend>批量追加培养计划</legend>
+        <label>粘贴桌面端格式的 JSON 数组<textarea rows="5" spellcheck="false" placeholder='[{"name":"阿米娅","role":"Caster","skill_level":7}]'></textarea></label>
+        <small>按当前区服目录匹配中文名和译名。同名须填职业。全部有效并确认后才追加，不覆盖已有计划。</small>
+        <div data-progress-status aria-live="polite"></div>
+        <div class="progressionActions">${progressionButton("append", "确认追加", -1, true)}${progressionButton("cancel", "取消")}</div></fieldset>`;
+      refreshProgressionPreview();
+      host.querySelector("textarea").focus();
+      return;
+    }
     if (action === "clear") {
       if (!window.confirm("确定清空全部干员培养计划？此操作不可恢复。")) return;
       task.params.plans = [];

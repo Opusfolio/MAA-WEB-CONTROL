@@ -9,13 +9,23 @@ from fastapi.testclient import TestClient
 
 from app.api import create_api_router
 from app.events import EventBus
-from app.options import build_ui_options
+from app.options import build_ui_options, operator_options
 from app.resource_paths import resolve_maa_root
 from app.runner import DryRunMaaAdapter, MaaRunnerService
 from app.storage import ProfileStore
 
 
 class ResourceOptionsTest(unittest.TestCase):
+    def test_operator_names_only_include_available_translations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "resource").mkdir()
+            row = {"name": "甲", "profession": "MEDIC", "name_en": " Alpha ", "name_jp": "未上线",
+                   "name_jp_unavailable": True, "name_tw": None, "name_kr": 2}
+            (root / "resource" / "battle_data.json").write_text(json.dumps({"chars": {"a": row}}), encoding="utf-8")
+            self.assertEqual(operator_options(root, "Official"), [{"name": "甲", "role": "Medic", "names": {"en": "Alpha"}}])
+            self.assertEqual(operator_options(root, "YoStarJP"), [])
+
     def test_resolve_maa_root_prefers_adapter_then_config_then_env(self):
         with tempfile.TemporaryDirectory() as directory:
             project_root = Path(directory)
