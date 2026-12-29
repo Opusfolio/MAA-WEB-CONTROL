@@ -460,6 +460,8 @@ function onToolsClick(event) {
     syncMiniPreference(kind,preference.dataset.miniPrefAction).catch(showError);
     return;
   }
+  const fileView = event.target.closest("[data-oper-local]");
+  if (fileView) return openOperFile(fileView);
   const download = event.target.closest("[data-snapshot-export]");
   if (download) return exportToolSnapshot(download);
   const page = event.target.closest("[data-oper-page]");

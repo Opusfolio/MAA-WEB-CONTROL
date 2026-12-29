@@ -11,7 +11,8 @@ const fs = require('node:fs'), vm = require('node:vm');
 const ctx = vm.createContext({assert:require('node:assert/strict'), window:{}, URLSearchParams,
   document:{getElementById:()=>null, querySelector:()=>null, querySelectorAll:()=>[]}});
 for (const file of ['core/storage','core/state','tasks/progression','views/tools/index','views/tools/operatorRoster','views/tools/recruitCalc',
-                    'views/tools/recruitReview','views/tools/records','views/tools/depotDiff','views/tools/snapshotExport']) {
+                    'views/tools/recruitReview','views/tools/records','views/tools/depotDiff','views/tools/snapshotExport',
+                    'views/tools/operFile']) {
   vm.runInContext(fs.readFileSync('web/'+file+'.js','utf8'), ctx, {filename:file});
 }
 vm.runInContext('(async()=>{'+fs.readFileSync(0, 'utf8')+'})()',ctx)
@@ -75,6 +76,35 @@ class RecruitReviewTest(unittest.TestCase):
         assert.throws(()=>snapshotFile('depot','json'));
         s.depotItems.push({...s.depotItems[0]});assert.throws(()=>snapshotFile('depot','csv'));
         s.depotItems=[{itemId:'a',count:-1}];assert.throws(()=>snapshotFile('depot','md'));
+        """)
+
+    def test_desktop_and_web_json_can_be_viewed_without_mutating_snapshots(self):
+        self.check_js(r"""
+        const before=JSON.stringify(TOOLS_STATE);
+        const one={id:'char_1',name:'<img>',own:true,elite:2,level:90,rarity:6,potential:4,private:'hidden',
+          mainSkillLevel:7,skills:[{id:'sk1',level:3},{id:'sk2',level:0},{id:'sk3',level:2}],
+          equips:[{id:'first',type:'D',level:1},{id:'skip',type:'B',level:0}]};
+        const two={...one,id:'char_2',name:'未拥有',own:false,elite:0,potential:0,level:0};
+        const parsed=parseOperFile('\ufeff'+JSON.stringify([one,two]));
+        assert.deepEqual(parsed[1],{id:'char_2',name:'未拥有',own:false,rarity:6});
+        const html=operFileRows(parsed);
+        assert.match(html,/&lt;img&gt;/);assert.match(html,/技能等级 7 · 专精 3\/0\/2 · 模组 Δ \(D\) 1 级/);
+        assert.doesNotMatch(html,/<img>|hidden|skip|β/);
+        assert.doesNotMatch(JSON.stringify(parsed),/private/);
+        assert.equal(parseOperFile(snapshotFile('oper','json').text).length,3);
+        assert.equal(JSON.stringify(TOOLS_STATE),before);assert.equal(pending.length,0);
+        """)
+
+    def test_desktop_file_malformed_rows_do_not_admit_partial_results(self):
+        self.check_js(r"""
+        const ok={id:'a',name:'甲',own:true};
+        for(const input of ['null','{}','[]','invalid',' '.repeat(1048577),JSON.stringify([ok,ok]),
+          JSON.stringify(Array.from({length:4097},(_,i)=>({...ok,id:'a'+i})))]) assert.throws(()=>parseOperFile(input));
+        const skill={id:'s',level:1};
+        for(const data of [{id:''},{own:1},{name:'\n'},{level:91},{rarity:7},{elite:3},{potential:'6'},{mainSkillLevel:8},
+            {skills:[skill,skill]},{skills:[{id:'s',level:4}]},{equips:[{...skill,type:'<a>'}]},{equips:{}}]) {
+          assert.throws(()=>parseOperFile(JSON.stringify([ok,{...ok,id:'b',...data}])),/第 2 行/);
+        }
         """)
 
     def test_full_snapshot_copy_is_explicit_and_rejects_stale_profiles(self):

@@ -88,6 +88,8 @@
 
 ### 干员识别与同名形态
 
+本地 JSON 查看器按 [桌面端 OperBoxData](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/a85c5aff0b965341724b39dbf2c84fedd67fd639/src/MaaWpfGui/Models/OperBoxData.cs) 支持干员、技能、模组字段。只读导出数组，不接入一图流账号，不用文件替换核心识别结果。
+
 识别名单可按桌面端 SortOperBoxList 排序，保留原始顺序选项。先对全部匹配结果排序再分页，不重排已保存的快照。未拥有名单不使用等级、精英阶段和潜能。
 
 对照 [dev-v2 工具箱的职业查询](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/a85c5aff0b965341724b39dbf2c84fedd67fd639/src/MaaWpfGui/ViewModels/UI/ToolboxViewModel.cs)，Web 用当前区服的干员 ID 和原名补齐职业显示、职业筛选及多语言别名搜索。展示信息不回写快照，不作为培养任务的职业判据。

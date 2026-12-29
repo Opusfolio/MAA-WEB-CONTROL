@@ -210,6 +210,28 @@
 .snapshotExport span { flex: 1 1 172px; color: var(--muted); }
 .snapshotExport select { min-width: 0; max-width: 100%; }
 .snapshotExport button { min-width: 52px; }
+.operFile {
+  width: min(680px, 94vw);
+  max-height: 90dvh;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.operFile::backdrop { background: rgb(10 25 45 / 35%); }
+.operFileHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.operFileHead h3 { margin: 0; }
+.operFile input { max-width: 100%; min-width: 0; }
+.operFileRows { list-style: none; padding: 0; max-height: 46dvh; overflow: auto; }
+.operFileRows li { border-top: 1px solid var(--line-soft); padding: 8px 4px; }
+.operFileRows small { color: var(--muted); }
+.operFileRows bdi { font-weight: 600; }
+@media (max-width: 760px), (pointer: coarse) {
+  .operFile :is(input,select,button) { min-height: 44px; min-width: 44px; }
+}
 @media (max-width: 760px), (pointer: coarse) {
   .snapshotExport :is(select,button) { min-height: 44px; }
   .snapshotExport select { flex: 1; }

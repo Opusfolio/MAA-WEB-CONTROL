@@ -1208,6 +1208,28 @@ async function exercise() {
       if(!panel().querySelector('[data-oper-progress]').disabled) throw Error('Training in unowned roster');
       if(!result().includes('模拟另一位')) throw Error('Missing operators');
       Object.assign(s,saved);persistToolsState();renderToolsView();
+      const prior=JSON.stringify(s.operOwnList);
+      click('[data-oper-local]');
+      const opDialog=document.querySelector('dialog.operFile[open]');
+      const fileBox=opDialog.querySelector('[data-oper-file]');
+      const choose=items=>{
+        const transfer=new DataTransfer();
+        transfer.items.add(new File([JSON.stringify(items)],'operators.json',{type:'application/json'}));
+        fileBox.files=transfer.files;fileBox.dispatchEvent(new Event('change',{bubbles:true}));
+      };
+      const one={id:'char_002_amiya',name:'本地甲',own:true,potential:3,mainSkillLevel:7,
+        skills:[{id:'sk1',level:3},{id:'sk2',level:0}],equips:[{id:'mod1',type:'X',level:2}]};
+      choose([one,{id:'char_8',name:'本地乙',own:false}]);
+      await until(()=>opDialog.querySelectorAll('.operFileRows li').length===2);
+      if(!opDialog.textContent.includes('专精 3/0') || !opDialog.textContent.includes('χ (X) 2 级') ||
+         opDialog.scrollWidth>opDialog.clientWidth+1) throw Error('Local training preview failed');
+      await inspect('desktop roster preview');
+      choose([one,one]);
+      await until(()=>opDialog.textContent.includes('第 2 行'));
+      if(opDialog.textContent.includes('本地甲')) throw Error('Stale operator preview');
+      click('[data-oper-close]');
+      await until(()=>!opDialog.isConnected);
+      if(JSON.stringify(s.operOwnList)!==prior || document.activeElement!==document.querySelector('[data-oper-local]')) throw Error('Local roster contamination');
     }
     if (i===2 && !document.querySelector('.toolsContent').textContent.includes('+4')) throw Error('Missing saved depot diff');
     if (i===1 || i===2) {
