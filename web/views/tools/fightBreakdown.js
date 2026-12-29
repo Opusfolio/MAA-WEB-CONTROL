@@ -7,6 +7,39 @@ function fightTimeLabel(row,offset) {
   return (hour>=20 ? "次日 " : "") + String((hour+4)%24).padStart(2,"0")+":"+String(minute).padStart(2,"0");
 }
 
+function fightTiming(row) {
+  if (row.status!=="completed" || row.uncertain_rounds || !row.rounds || row.rounds>row.battles) return null;
+  const times = [row.chain_started_at,row.started_at,row.chain_ended_at];
+  if (!times.every(fightValidTimestamp)) return null;
+  const [start,settled,end] = times.map(t=>Date.parse(t));
+  return start<=settled && settled<=end && end>start ? {start,end,elapsed:end-start} : null;
+}
+
+function fightAverageTime(segments) {
+  let elapsed=0, rounds=0, count=0;
+  for(const row of segments) {
+    const timing = fightTiming(row);
+    if (!timing) continue;
+    elapsed+=timing.elapsed;
+    rounds+=row.rounds;
+    count++;
+  }
+  if (!rounds) return "";
+  const raw = elapsed / rounds / 1000;
+  // Match Math.Round's even midpoint in the desktop report.
+  const seconds = raw % 2 === 0.5 ? Math.floor(raw) : Math.round(raw);
+  if (!seconds) return "";
+  const duration = Math.floor(seconds/60)+":"+String(seconds%60).padStart(2,"0");
+  return ` · 每轮 ${duration}${count<segments.length ? "（计时 "+count+"/"+segments.length+" 段）" : ""}`;
+}
+
+function fightRangeText(row,offset) {
+  const timing = fightTiming(row);
+  if (!timing || fightHour(row,offset)===null) return "";
+  const local = stamp=>new Date(stamp+offset*3600000).toISOString().slice(0,19).replace("T"," ");
+  return `<p>任务链起止（区服时间） ${local(timing.start)} 至 ${local(timing.end)}</p>`;
+}
+
 function fightBreakdownGroups(entries,period,offset) {
   const groups = new Map();
   for (const {stage,row} of entries) {
@@ -40,7 +73,8 @@ function fightBreakdownCard(group,daily,offset,focus) {
   const controls = drops.map(d=>`<button type="button" data-fight-action="inspectDrop"
     data-report-item="${escapeHtml(d.id)}" aria-pressed="${d.id===focus?.id}">${escapeHtml(d.name)} · ${escapeHtml(d.id)} × ${d.quantity}</button>`);
   return `<details><summary>${when}<strong>${escapeHtml(stage)}</strong>${daily ? state+stars : " · "+segments.length+" 段"}
-    · ${metrics.battles} 场 / ${metrics.rounds} 轮 · 理智 ${fightValue(metrics,"sanity")}${metrics.uncertain_rounds?" · 结算待核":""}${picked}</summary>
+    · ${metrics.battles} 场 / ${metrics.rounds} 轮 · 理智 ${fightValue(metrics,"sanity")}${fightAverageTime(segments)}${metrics.uncertain_rounds?" · 结算待核":""}${picked}</summary>
+    ${daily ? fightRangeText(row,offset) : ""}
     <p>药剂 ${fightValue(metrics,"medicine")} · 临期药 ${fightValue(metrics,"expiring_medicine")} · 源石 ${fightValue(metrics,"stone")}</p>
     ${partial ? "<p>掉落清单不全或待核，仅列已识别数量。</p>" : ""}
     <div class="fightActions">${controls.join("") || "无已识别掉落"}</div></details>`;
@@ -59,6 +93,7 @@ function fightBreakdown(stats,sessions,offset) {
     <button type="button" data-fight-action="forwardPage"${fightPage+1>=pages?" disabled":""}>下一页</button></div>` : "";
   return `<section class="fightBreakdown" aria-label="筛选明细"><h4>${daily ? "逐段结算" : "各关卡掉落"}（${groups.length}）</h4>
     <p class="formNote">${daily ? "按游戏日从近到远，同一天按区服首次结算时间排列。" : "按关卡已知理智小计从高到低排列。"}展开后选择掉落可查看该物品的来源与趋势。</p>
+    ${entries.some(e=>fightTiming(e.row)) ? '<p class="formNote">每轮耗时按完整单段任务链的总时长除以轮次，含用药与页面切换。连战倍率不增加轮次。</p>' : ""}
     ${controls}${page.map(group=>fightBreakdownCard(group,daily,offset,stats.focus)).join("")}</section>`;
 }
 

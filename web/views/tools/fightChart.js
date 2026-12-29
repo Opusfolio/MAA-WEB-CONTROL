@@ -1,11 +1,13 @@
-// Calendar arithmetic uses ledger day labels. Only the hourly view converts
-// a timestamp, using the saved profile's UTC offset rather than browser time.
+function fightValidTimestamp(value) {
+  return typeof value==="string" &&
+    /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/.test(value) &&
+    validFightDay(value.slice(0,10)) && Number.isFinite(Date.parse(value));
+}
+
+// Calendar arithmetic uses ledger day labels and the saved profile's UTC offset.
 function fightHour(row,offset) {
-  if (!Number.isInteger(offset) || Math.abs(offset)>14 || typeof row.started_at !== "string" ||
-      !/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/.test(row.started_at) ||
-      !validFightDay(row.started_at.slice(0,10))) return null;
+  if (!Number.isInteger(offset) || Math.abs(offset)>14 || !fightValidTimestamp(row.started_at)) return null;
   const stamp = Date.parse(row.started_at);
-  if (!Number.isFinite(stamp)) return null;
   const game = new Date(stamp+(offset-4)*3600000);
   return game.toISOString().slice(0,10) === row.day ? game.getUTCHours() : null;
 }

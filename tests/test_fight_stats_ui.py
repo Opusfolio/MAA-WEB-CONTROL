@@ -375,6 +375,24 @@ pick('b');assert.equal(snapshot().focus.id,'b');
 pick('b',[]);assert.match(results.innerHTML,/暂无作战结算/);assert.equal(snapshot().focus,undefined);
 """)
 
+    def test_fight_chain_time_uses_rounds_and_verified_boundaries(self):
+        self.check_js(r"""
+const timed={...row,status:'completed',battles:12,rounds:2,chain_started_at:'2024-12-29T19:58:10Z',
+ started_at:'2024-12-29T20:00:00Z',chain_ended_at:'2024-12-29T20:03:10Z'};
+assert.equal(fightAverageTime([timed]),' · 每轮 2:30');
+const short={...timed,rounds:1,chain_started_at:'2024-12-29T19:59:50Z',chain_ended_at:'2024-12-29T20:00:05Z'};
+assert.equal(fightAverageTime([timed,short,row]),' · 每轮 1:45（计时 2/3 段）');
+assert.match(fightRangeText(timed,8),/2024-12-30 03:58:10 至 2024-12-30 04:03:10/);
+assert.equal(fightRangeText(timed,-7),'');
+for(const extra of [{chain_ended_at:null},{chain_ended_at:timed.chain_started_at},{chain_started_at:'2024-12-29T20:02:00Z'},
+  {rounds:0},{rounds:20},{uncertain_rounds:true},{status:'running'},{started_at:'2024-12-29T20:00:00'}]) {
+  assert.equal(fightAverageTime([{...timed,...extra}]),'');
+}
+reports.splice(0,reports.length,timed);
+assert.match(renderFightStats(reports,'2024-12-30',8),/每轮 2:30/);
+for(const format of ['csv','json']) {click(format);assert.doesNotMatch(downloads.pop().text,/chain_started|19:58|20:03/);}
+""")
+
     def test_empty_bad_rows_and_consumable_only(self):
         self.check_js(r"""
 for(const rows of [null,{},[null,{}, {...row,day:'2025-02-29'}, {...row,battles:-1}, {...row,rounds:'3'}]]) {

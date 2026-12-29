@@ -1,6 +1,6 @@
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from app.events import EventBus
@@ -229,6 +229,40 @@ class ExecutionLedgerTest(unittest.TestCase):
         self.emit(10001, 5)
         self.emit(10002, 5)
         self.assertNotIn("infrast", self.ledger.snapshot(self.profile))
+
+    def test_fight_chain_timestamps_preserve_first_settlement_and_rounds(self):
+        begin = self.clock
+        self.start("Fight", stage="1-7")
+        for step in (1, 2):
+            self.emit(20003, what="FightTimes", details={"series": 6, "sanity_cost": 36})
+            self.clock = begin + timedelta(seconds=step*150)
+            self.emit(20003, what="StageDrops", details={"stage": {"stageCode": "1-7"}, "drops": []})
+        self.clock += timedelta(seconds=6)
+        self.emit(10002)
+        report, = ExecutionLedger(self.path, EventBus()).snapshot(self.profile)["reports"]
+        self.assertEqual(report["chain_started_at"], begin.isoformat())
+        self.assertEqual(report["chain_ended_at"], self.clock.isoformat())
+        self.assertEqual(report["started_at"], (begin + timedelta(seconds=150)).isoformat())
+        self.assertEqual(report["day"], "2026-11-11")
+        self.assertEqual((report["rounds"], report["battles"]), (2, 12))
+
+    def test_no_time_for_cancelled_reversed_or_split_chains(self):
+        for core_id, end in enumerate((10000, 10004, 10002, 10002, 10002), 1):
+            self.start("Fight", core_id, stage="1-7")
+            self.emit(20003, core_id, what="FightTimes", details={"series": 1, "sanity_cost": 6})
+            self.clock += timedelta(minutes=2)
+            self.emit(20003, core_id, what="StageDrops", details={"stage": {"stageCode": "1-7"}, "drops": []})
+            if core_id == 3:
+                self.clock -= timedelta(minutes=1)
+            if core_id == 4:
+                self.emit(20003, core_id, what="FightTimes", details={"series": 1, "sanity_cost": 6})
+                self.emit(20003, core_id, what="StageDrops", details={"stage": {"stageCode": "1-8"}, "drops": []})
+            if core_id == 5:
+                self.emit(20003, core_id, what="StageDrops", details={"stage": {"stageCode": "1-7"}, "drops": []})
+            self.emit(end, core_id)
+        rows = self.ledger.snapshot(self.profile)["reports"]
+        self.assertEqual(len(rows), 6)
+        self.assertTrue(all("chain_started_at" not in r and "chain_ended_at" not in r for r in rows))
 
     def test_reopen_multidigit_queue_receipts_and_drops_count_once_in_either_order(self):
         self.start("Fight", stage="SSReopen-XX")

@@ -487,6 +487,7 @@ function mockApi(url, request) {
           schedule:{slot:5,time:'18:05',once:false,mode:'follow',force:false},status:'failed',reason:'task_error',post_action:'none',omitted:0,
           steps:priorSteps}],
       reports:[{id:'s',run_id,day:'2026-12-24',stage:'1-7',battles:2,rounds:2,drop_rounds:2,sanity:6,sanity_known:false,
+        chain_started_at:'2026-12-23T20:12:00Z',chain_ended_at:'2026-12-23T20:17:00Z',status:'completed',
         started_at:'2026-12-23T20:15:00Z',medicine:1,expiring_medicine:0,stone:0,drops:{30011:{quantity:2,name:'源岩'}}}],routine_receipts:[
       {kind:'Mall',run_id,day:'2026-12-24',steps:['visit_friends','credit_fight','mall','shopping','only_buy_discount'],
         seen:['credit_fight','mall'],confirmed_days:{credit_fight:'2026-12-25'},credit_full:true,status:'failed'},
@@ -1333,6 +1334,8 @@ async function exercise() {
       click('.fightChart summary');
       click('.fightBreakdown summary');
       if(!document.querySelector('.fightBreakdown summary').textContent.includes('04:15')) throw Error('Wrong settlement time');
+      if(!document.querySelector('.fightBreakdown summary').textContent.includes('每轮 2:30') ||
+         !document.querySelector('.fightBreakdown details').textContent.includes('2026-12-24 04:17:00')) throw Error('Bad chain duration');
       await inspect('hourly fight trend');
       click('[data-report-item="30011"]');
       if(document.querySelector('[data-fight-filter="item"]').value!=='30011' ||

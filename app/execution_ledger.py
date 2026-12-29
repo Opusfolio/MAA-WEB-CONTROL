@@ -687,6 +687,8 @@ class ExecutionLedger:
                     segment["uncertain_rounds"] = True
                     changed = True
             if message in (10000, 10002, 10004):
+                if message == 10002 and not self._error and len(pending.get("segments", ())) == 1:
+                    self._record_chain_time(pending)
                 # Opt in only after the complete admitted chain. Older reports
                 # lack per-settlement verification and stay observational.
                 if (message == 10002 and not self._fight_receipts.failed and not self._error
@@ -729,9 +731,27 @@ class ExecutionLedger:
         elif changed:
             self._save()
 
+    def _record_chain_time(self, pending: dict[str, Any]) -> None:
+        # The first settlement timestamp remains the ledger day anchor. Only a
+        # single segment can be assigned the complete chain's elapsed time.
+        segment = pending["segments"][0]
+        start = pending.get("chain_start")
+        if (not start or not segment["rounds"] or segment.get("uncertain_rounds")
+                or segment["status"] != "completed"):
+            return
+        settled = datetime.fromisoformat(segment["started_at"])
+        end = self._now()
+        if (all(t.utcoffset() is not None for t in (start, settled, end))
+                and start <= settled <= end and start < end):
+            segment["chain_started_at"] = start.isoformat()
+            segment["chain_ended_at"] = end.isoformat()
+
     def _consume_fight(self, core_id: int, message: int, outer: dict[str, Any], detail: dict[str, Any]) -> bool:
         pending = self._pending_fights.setdefault(core_id, {"medicine": 0, "expiring_medicine": 0, "stone": 0})
         what = outer.get("what")
+        if message == 10001:
+            pending["chain_start"] = self._now() if "chain_start" not in pending else None
+            return False
         if message == 20003 and what == "FightTimes":
             pending.pop("unpaired", None)
             # A replacement attempt must not inherit the rejected intent's cost.
