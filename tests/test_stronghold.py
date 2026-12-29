@@ -1,5 +1,7 @@
+import json
 import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -48,6 +50,65 @@ class StrongholdProtocolTest(unittest.TestCase):
             for value in values:
                 with self.subTest(key=key, value=value), self.assertRaises(ValueError):
                     stronghold(**{key: value})
+
+
+class StrongholdGuideTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.source = Path(self.temp.name)
+        self.base = "stronghold_protocol/regulation/purchase.json"
+        self.chars = {"a": {"name":"甲", "name_en":"Alpha", "profession":"MEDIC", "rarity":6},
+                      "b": {"name":"乙", "profession":"CASTER", "rarity":6},
+                      "c": {"name":"丙", "profession":"SNIPER", "rarity":5},
+                      "alt": {"name":"乙", "profession":"MEDIC", "rarity":6}}
+        self.write("battle_data.json", {"chars": self.chars})
+
+    def write(self, relative, data):
+        path = self.source / "resource" / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+    def guides(self):
+        from app.stronghold import stronghold_guides
+        return stronghold_guides(self.source)
+
+    def test_partial_custom_replaces_only_declared_lists_and_applies_exclusions(self):
+        from app.options import build_ui_options
+        self.write(self.base, {"priority":[{"id":"a","squad":True},{"id":"c"},{"id":"b","squad":True}],
+                               "substitutes":["b"], "forms":["alt"]})
+        self.write("purchase_custom.json", {"squad_blacklist":["a"]})
+        options = build_ui_options(self.source)["by_client"]
+        guide = options["Official"]["tools"]["stronghold"]
+        self.assertEqual(guide, {"status":"ok","custom":True,"squad":[], "shop":["甲","丙","乙"],
+                                 "substitutes":["乙"],"forms":["乙"],"excluded":["甲"]})
+        self.assertEqual(options["Bilibili"]["tools"]["stronghold"], guide)
+        self.assertEqual(options["YoStarEN"]["tools"]["stronghold"]["shop"], ["Alpha","丙","乙"])
+        self.write("purchase_custom.json", {"priority":[{"id":"a","squad":True}]})
+        self.assertEqual(self.guides()["Official"]["squad"], ["甲"])
+        self.write("purchase_custom.json", {"priority":[]})
+        self.assertEqual(self.guides()["Official"]["shop"], [])
+
+    def test_region_override_replaces_whole_base_and_its_own_custom_applies_last(self):
+        self.write(self.base, {"priority":[{"id":"a"}], "substitutes":["b"]})
+        self.write("purchase_custom.json", {"priority":[{"id":"c"}]})
+        self.write("global/YoStarEN/resource/" + self.base, {"priority":[{"id":"b","squad":True}]})
+        self.write("global/YoStarEN/resource/purchase_custom.json", {"forms":["a"]})
+        result = self.guides()
+        self.assertEqual(result["Official"]["shop"], ["丙"])
+        self.assertEqual(result["YoStarEN"]["squad"], ["乙"])
+        self.assertEqual(result["YoStarEN"]["substitutes"], [])
+        self.assertEqual(result["YoStarEN"]["forms"], ["Alpha"])
+
+    def test_invalid_or_unknown_data_does_not_show_partial_names(self):
+        self.assertEqual(self.guides()["Official"], {"status":"missing"})
+        self.write(self.base, {"priority":[{"id":"a"}]})
+        for data in ({"priority":["legacy"]}, {"priority":[{"id":"b"},{"id":"alt"}]},
+                     {"priority":[{"id":"c","squad":True}]}, {"substitutes":["c"]},
+                     {"priority":[{"id":"a","squad":1}]}, {"forms":["unknown"]}, {"priority":None}):
+            with self.subTest(data=data):
+                self.write("purchase_custom.json", data)
+                self.assertEqual(self.guides()["Official"], {"status":"invalid"})
 
 
 class StrongholdFrontendTest(unittest.TestCase):

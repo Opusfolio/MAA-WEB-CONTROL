@@ -93,6 +93,10 @@
 
 对照 [桌面端 FormattedTaskNames](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/CustomTaskUserControlModel.cs)，常规编辑支持中英文分隔符、JSON 数组与实时预览。修复高级 JSON 编辑后参数未保存的问题，保留数组内的分隔符。[dev-v2 CustomTask](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaCore/Task/Interface/CustomTask.cpp) 增加了顺序模式，[v6.23.5](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/Interface/CustomTask.cpp) 只支持候选匹配。Web 拦截不受支持的顺序模式和非字符串名称。实际节点能否识别仍由本机资源与核心判断。
 
+### 卫戍协议规程优先级
+
+参照 [桌面端 GetRegulationBadgeTip](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UI/ToolboxViewModel.cs) 和 [v6.23.5 的名单解析](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Config/StrongholdProtocol/StrongholdProtocolConfig.cpp)。刷角标时按资源加载顺序显示编队与购买优先级。基础名单整份替换，资源根目录的自定义名单只替换声明的字段。按照 [核心编队筛选](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/Stronghold/StrongholdProtocolTaskPlugin.cpp) 排除替补与黑名单。预览只读，不保证当前活动或实机识别可用。
+
 ### 活动商店黑名单
 
 对照 [dev-v2 的 StartEventShop](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UI/ToolboxViewModel.cs) 和 [v6.23.5 CustomTask](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/Interface/CustomTask.cpp)。Web 按六个区服展示四种预设，先保留自填词再加入预设并去重。后端核对区服、识别身份和预览后，向 `SS@Store@Begin` 传递 `params.event_shop.blacklist`。仅在本地模拟验证参数与交互，未实测 OCR 与兑换。

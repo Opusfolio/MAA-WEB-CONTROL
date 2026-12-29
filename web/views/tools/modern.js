@@ -65,6 +65,25 @@ function updateEventShop(target) {
   persistToolsState();
 }
 
+function renderStrongholdGuide() {
+  const data = activeClientOptions()?.tools?.stronghold;
+  if (data?.status !== "ok") {
+    const note = data?.status === "invalid" ? "优先级或干员资源格式异常，请核对本地资源。" : "未找到规程购买优先级资源。";
+    return `<p class="formNote">${note} 无法预览编队和商店顺序。</p>`;
+  }
+  const line = (key, label, ordered=false) => {
+    const names = data[key];
+    const value = Array.isArray(names) && names.length ? names.join(ordered ? " → " : "、") : "未指定";
+    return `<div><dt>${label}</dt><dd>${escapeHtml(value)}</dd></div>`;
+  };
+  return `<section class="strongholdGuide" aria-label="规程优先级">
+    <strong>${data.custom ? "已应用自定义资源" : "本地资源"} · 规程优先级</strong>
+    <dl>${line("squad","优先编队",true)}${line("shop","商店购买",true)}
+      ${line("substitutes","同档替补")}${line("excluded","编队排除")}${line("forms","赛季形态")}</dl>
+    <small>编队会跳过替补和排除项。只预览资源规则，实际选择取决于局内可用干员。</small>
+  </section>`;
+}
+
 function renderStrongholdOptions() {
   const {mode, target, runs, attempts} = STRONGHOLD_STATE;
   return `<label class="titleSelect"><span>模式</span><select data-stronghold-field="mode">
@@ -77,7 +96,7 @@ function renderStrongholdOptions() {
         </select></label>
         <label class="titleSelect"><span>目标胜场</span><input type="number" min="1" max="2147483647" step="1" required data-stronghold-field="runs" value="${runs}"/></label>
         <label class="titleSelect"><span>尝试上限</span><input type="number" min="0" max="2147483647" step="1" required data-stronghold-field="attempts" value="${attempts}"/>0 不限</label>
-      </div>` : ""}
+      </div>${renderStrongholdGuide()}` : ""}
       <p class="miniTip">请使用卫戍默认主题，在有「极速模拟」的活动主界面开始。已有存档请先手动放弃。\n${mode === "badge"
         ? "胜负均计入尝试次数。达到目标胜场、用完尝试次数或所有策略达标后停止。"
         : "刷分快速跳过回合，不干预对局，不使用角标目标或局数限制。"}</p>

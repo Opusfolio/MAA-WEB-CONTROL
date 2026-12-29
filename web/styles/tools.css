@@ -432,6 +432,18 @@
   color: var(--blue-fg);
 }
 
+.strongholdGuide {
+  padding: 10px;
+  margin-top: 12px;
+  line-height: 1.6;
+  background: var(--panel-2);
+  overflow-wrap: anywhere;
+}
+.strongholdGuide dl { margin: 6px 0; }
+.strongholdGuide dl > div { display: grid; grid-template-columns: 5em minmax(0, 1fr); gap: 6px; }
+.strongholdGuide dd { margin: 0; }
+.strongholdGuide dt, .strongholdGuide small { color: var(--muted); }
+.miniGameTool > .toolsScroll { width: 100%; min-width: 0; }
 .secretFront {
   display: grid;
   gap: 10px;

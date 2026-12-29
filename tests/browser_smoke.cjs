@@ -982,6 +982,19 @@ async function exercise() {
       renderToolsView();
       if (!summary().includes('3 个关键词') || !restoreToolsState().eventShopByClient[client].other) throw Error('Lost event shop controls');
       await inspect('event shop exclusions');
+      UI_OPTIONS.by_client[client].tools.stronghold = {status:'ok',custom:true,squad:['甲'],
+        shop:['乙','甲','<img>'],substitutes:['丙'],excluded:['丁'],forms:[]};
+      click('[data-tools-action="toggleMiniDropdown"]');
+      click('[data-mini-value="StrongholdProtocol@Farm@Begin"]');
+      const guide = document.querySelector('.strongholdGuide');
+      if (guide.querySelector('img') || !guide.textContent.includes('已应用自定义资源') ||
+          !guide.textContent.includes('乙 → 甲 → <img>')) throw Error('Stronghold order or markup changed');
+      await inspect('stronghold squad and shop priority');
+      const mode = document.querySelector('[data-stronghold-field="mode"]');
+      mode.value='score';mode.dispatchEvent(new Event('change',{bubbles:true}));
+      if (document.querySelector('.strongholdGuide')) throw Error('Score mode exposed squad data');
+      STRONGHOLD_STATE.mode='badge';
+      TOOLS_STATE.miniGame='SS@Store@Begin';
       UI_OPTIONS.by_client = original;
       TOOLS_STATE.eventShopByClient = shopPrefs;
       persistToolsState();

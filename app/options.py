@@ -20,6 +20,7 @@ from .resource_paths import (
     resource_client_type,
     resource_incremental_roots,
 )
+from .stronghold import stronghold_guides
 
 DEFAULT_STAGE_OPTION = {"label": "当前/上次", "value": "CurrentStage"}
 PERMANENT_STAGES = [
@@ -100,6 +101,9 @@ def build_ui_options(
         client["value"]: _build_client_options(source, client["value"], now_utc=now_utc)
         for client in CLIENT_OPTIONS
     }
+    guides = stronghold_guides(source)
+    for client, options in by_client.items():
+        options["tools"]["stronghold"] = guides[resource_client_type(client)]
     if adapter is not None:
         from .maa_versions import read_core_version
         core_version = read_core_version(adapter)
