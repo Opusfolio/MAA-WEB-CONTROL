@@ -234,7 +234,7 @@ function renderFightAdvanced(p, escapeHtml) {
       ${checkRow("report_to_yituliu", "上报一图流", p.report_to_yituliu)}
       <div class="subLine"><span>一图流 ID（留空自动）</span><input id="paramYituliuId" class="wideInput" value="${escapeHtml(p.yituliu_id || "")}" /></div>
       ${checkRow("custom_stage_code", `手动输入关卡名${hint(FIGHT_TOOLTIPS.customStage, escapeHtml)}`, p.custom_stage_code)}
-      ${unsupportedLine("过期关卡重置为", "原版 WPF 的关卡列表重置策略，不参与任务执行。")}
+      <p class="formNote">已结束的活动关卡会保留在常规候选中。可在常规设置逐项重置为当前/上次，周计划和手动输入关卡需自行修改。</p>
       ${checkRow("use_alternate_stage", "使用备选关卡", p.use_alternate_stage ?? (p.stage_plan?.length > 1))}
       ${checkRow("hide_unavailable_stage", `下拉框中隐藏当日不开关卡${hint("按当前服务器 04:00 换日。可取消勾选来预排轮换关卡，已选项会保留，执行时仍跳过未开放关卡。", escapeHtml)}`, p.hide_unavailable_stage !== false)}
       ${renderFightWeek(p, escapeHtml)}

@@ -812,6 +812,16 @@ input[type="checkbox"] {
 .fightStageActions [data-stage-action="remove"] { color: var(--danger-fg); }
 .fightStageDraft .fightStageActions { grid-template-columns: 1fr 1fr; }
 .fightStageAdvice { margin: 0; overflow-wrap: anywhere; }
+.fightExpired {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--danger-fg);
+  overflow-wrap: anywhere;
+  margin-top: 6px;
+}
+.fightExpired button { min-height: 44px; }
 
 .redText {
   color: var(--danger-fg);

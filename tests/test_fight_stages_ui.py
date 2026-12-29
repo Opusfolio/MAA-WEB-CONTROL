@@ -96,6 +96,41 @@ class FightStagesUITest(unittest.TestCase):
           assert.equal(saves, 0);
         """)
 
+    def test_expired_candidates_are_only_reset_after_explicit_confirmation_in_same_task(self):
+        self.check_js(r"""
+          const options = {stages:[{value:'1-7', label:'1-7'}], expired_stages:['AB-2']};
+          setTaskFormOptions({by_client:{Official:options}});
+          const saved = {stage:'AB-2', stage_plan:['AB-2','1-7'], weekly_plan:{0:['AB-2']},
+                         weekly_schedule:true, stage_reset:'CurrentStage'};
+          const task = mount(saved);
+          assert.match(html, /AB-2（活动已结束）/);
+          assert.match(html, /data-expired-stage="0"/);
+          assert.equal(task.params.stage,'AB-2');
+          const button = {dataset:{expiredStage:'0'}, isConnected:true};
+          window.confirm = message => { assert.match(message, /消耗理智/); return false; };
+          resetExpiredFightStage(button);
+          assert.equal(saves,0);
+          window.confirm = () => {state.selectedTask=1; return true;};
+          resetExpiredFightStage(button);
+          state.selectedTask=0;
+          assert.equal(saves,0);
+          window.confirm = () => true;
+          resetExpiredFightStage(button);
+          assert.deepEqual(task.params, {...saved,stage:'',stage_plan:['','1-7']});
+          assert.equal(saves,1);
+          assert.doesNotMatch(html, /data-expired-stage/);
+          mount({...saved,custom_stage_code:true});
+          assert.doesNotMatch(html,/data-expired-stage/);
+          resetExpiredFightStage(button);
+          assert.equal(saves,0);
+          mount(saved);
+          state.profile.adb = {client_type:'YoStarEN'};
+          renderEditor();
+          assert.doesNotMatch(html,/data-expired-stage|活动已结束/);
+          resetExpiredFightStage(button);
+          assert.equal(saves,0);
+        """)
+
     def test_empty_plan_and_disabled_backups_when_applying_week(self):
         self.check_js(r"""
           const task = mount({stage:'1-7', stage_plan:[], weekly_schedule:true});

@@ -211,6 +211,8 @@ function onTaskEditorClick(event) {
     if (facility) return editInfrastFacilities(facility);
   }
   if (event.target.closest("[data-fight-preview]") && selectedTask()?.type === "Fight") return previewFightPlan();
+  const expired = event.target.closest("[data-expired-stage]");
+  if (expired && selectedTask()?.type === "Fight") return resetExpiredFightStage(expired);
   const series = event.target.closest("[data-fight-series]");
   if (series && selectedTask()?.type === "Fight") return editFightSeries(series);
   const stock = event.target.closest("[data-fight-stock]");
@@ -249,6 +251,32 @@ function onTaskEditorClick(event) {
     return;
   }
 
+}
+
+function resetExpiredFightStage(button) {
+  const task = selectedTask(), params = task?.params;
+  const index = Number(button.dataset.expiredStage);
+  if (task?.type !== "Fight" || !params || params.custom_stage_code || !Number.isInteger(index) || index < 0) return;
+  if (params.stage_plan !== undefined && !Array.isArray(params.stage_plan)) return;
+  const plan = storedFightStages(params);
+  if (plan.length !== (params.stage_plan?.length ?? 1) || !expiredFightStage(plan[index])) return;
+  const client = activeClientType();
+  const current = () => !button.disabled && button.isConnected && !isProfileEditingLocked() && client === activeClientType() &&
+    state.currentView === "basement" && state.settingMode === "general" && selectedTask() === task &&
+    task.params === params && !taskFormRejected && taskFormValues() === lastTaskForm &&
+    !$("fightStageDraft") && expiredFightStage(plan[index]) && storedFightStages(params)[index] === plan[index];
+  if (!current()) {
+    if (button.isConnected && ($("fightStageDraft") || taskFormRejected || taskFormValues() !== lastTaskForm)) {
+      showError(new Error("请先完成候选编辑或修正无效输入。"));
+    }
+    return;
+  }
+  if (!window.confirm(`将常规候选第 ${index + 1} 项 ${plan[index]} 改为「当前/上次」？\n这会保存到配置，可能优先于后面的关卡实际作战并消耗理智。周计划保持不变。`) || !current()) return;
+  plan[index] = "";
+  task.params = { ...params, stage_plan: plan, stage: plan[0] };
+  renderEditor();
+  scheduleSave();
+  focusFightStage(index);
 }
 
 function updateStagePlan(button) {

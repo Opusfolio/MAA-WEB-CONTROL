@@ -486,6 +486,7 @@ function mockApi(url, request) {
     options:{resource:{default_client:'Official'},mall:{operators:['讯使','嘉维尔','坚雷']},
       stages:[{value:'CurrentStage',label:'当前/上次'},{value:'1-7',label:'1-7'}],
       closed_stages:[{value:'CE-6',label:'龙门币-6/5'}],
+      expired_stages:['XX-8'],
       drops:[{value:'',label:'不选择'},{value:'30011',label:'源岩'},{value:'30012',label:'固源岩'}],
       recruit:{tags:[{value:'治疗',label:'治疗'},{value:'支援机械',label:'支援机械'}]}},
     'update/web/state':{current:webVersion,instance:'standalone',managed:false,allow_preview:true,can_configure:false,can_check:true,
@@ -1564,6 +1565,17 @@ async function exercise() {
   click(stageAction('fallback'));
   if (JSON.stringify(selectedFight().stage_plan)!=='["1-7",""]') throw Error('Stage fallback was duplicated');
   await inspect('stage candidates');
+  selectedFight().stage_plan[1]='XX-8';
+  renderEditor();
+  await inspect('expired activity');
+  try {
+    window.confirm=()=>false;
+    click('[data-expired-stage="1"]');
+    if (selectedFight().stage_plan[1]!=='XX-8') throw Error('Expired stage changed without consent');
+    window.confirm=()=>true;
+    click('[data-expired-stage="1"]');
+    if (JSON.stringify(selectedFight().stage_plan)!=='["1-7",""]' || !selectedFight().weekly_schedule) throw Error('Reset changed plan');
+  } finally { window.confirm=originalConfirm; }
   click('[data-task-select="1"]');
   click('[data-setting-mode="general"]');
   if (document.querySelector('#recruitZeroWarning').hidden) throw Error('Old zero count hidden');

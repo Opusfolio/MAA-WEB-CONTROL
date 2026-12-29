@@ -466,11 +466,21 @@ function stageSelect(value, index, params, escapeHtmlFn, count) {
 function fightStageOptions(params, current) {
   const opened = stageOptionsList();
   const closed = (activeClientOptions() || UI_OPTIONS)?.closed_stages;
+  if (current && expiredFightStage(current)) {
+    return [...opened, {value:current, label:`${current}（活动已结束）`}];
+  }
   if (!Array.isArray(closed)) return opened;
   // 旧任务未保存显示偏好时仍按当日过滤，已选的轮换关卡始终保留。
   const extra = closed.filter(item => params.hide_unavailable_stage === false || item.value === current)
     .map(({label, value}) => ({value, label: `${label}（${value}，今日未开放）`}));
   return [...opened, ...extra];
+}
+
+function expiredFightStage(value) {
+  const client = activeClientType();
+  const options = UI_OPTIONS?.by_client ? UI_OPTIONS.by_client[client] :
+    (UI_OPTIONS?.resource?.default_client || "Official") === client ? UI_OPTIONS : null;
+  return Array.isArray(options?.expired_stages) && options.expired_stages.includes(value);
 }
 
 // 草稿不带 paramStagePlan 名称，未确认时不能被表单收集为「当前/上次」。
@@ -583,7 +593,12 @@ function fightStageAdvice(p) {
       tips.push(`第 ${index + 1} 项为${stage}，后续候选可能不会被选中。建议将它移到末尾。`);
     }
   }
-  return tips.length ? `<p class="formNote fightStageAdvice">${tips.map(escapeHtmlFallback).join("<br>")}</p>` : "";
+  const note = tips.length ? `<p class="formNote fightStageAdvice">${tips.map(escapeHtmlFallback).join("<br>")}</p>` : "";
+  if (p.custom_stage_code) return note;
+  const expired = fightStageCandidates(p).map((value, i) => expiredFightStage(value)
+    ? `<div class="fightExpired"><span>第 ${i + 1} 项 ${escapeHtmlFallback(value)} 活动已结束</span>
+      <button type="button" data-expired-stage="${i}">重置为当前/上次</button></div>` : "").join("");
+  return note + expired;
 }
 
 function stageOptionsList() {

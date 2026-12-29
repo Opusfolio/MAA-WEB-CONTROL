@@ -80,6 +80,23 @@ class ActivityResourceTest(unittest.TestCase):
         self.write("cache/gui/StageActivityV2.json", {"Official": data})
         self.assertEqual(build_ui_options(self.root, now_utc=reset)["closed_stages"], [])
 
+    def test_expiry_requires_all_windows_to_have_ended_and_no_permanent_alias(self):
+        instant = datetime(2026, 11, 8, 20, tzinfo=timezone.utc)
+        old = {"UtcStartTime": "2026/11/01 04:00:00", "UtcExpireTime": "2026/11/09 04:00:00", "TimeZone": 8}
+        future = {"UtcStartTime": "2026/11/10 04:00:00", "UtcExpireTime": "2026/11/12 04:00:00", "TimeZone": 8}
+        groups = {"ended": {"Activity": old, "Stages": [
+            {"Value": name} for name in ("AA-1", "BB-2", "CC-3", "DD-4", "CE-6", "1-7")]},
+            "rerun": {"Activity": future, "Stages": [{"Value": "BB-2"}, {"Value": "EE-5", "activity": old}]},
+            "missing": {"Stages": [{"Value": "CC-3"}]},
+            "active": {"Activity": {**old, "UtcExpireTime": "2026/11/12 04:00:00"}, "Stages": [{"Value": "DD-4"}]}}
+        self.write("cache/gui/StageActivityV2.json", {"Official": {"sideStoryStage": groups}})
+        before = build_ui_options(self.root, now_utc=instant - timedelta(seconds=1))
+        self.assertEqual(before["expired_stages"], [])
+        by_client = build_ui_options(self.root, now_utc=instant)["by_client"]
+        for client in ("Bilibili", "Official"):
+            self.assertEqual(by_client[client]["expired_stages"], ["AA-1", "EE-5"])
+        self.assertEqual(by_client["YoStarEN"]["expired_stages"], [])
+
     def test_strict_48_hour_boundary_and_client_week(self):
         # Sunday 20:00 UTC = Monday 04:00 CN; still Sunday on EN.
         reset = datetime(2026, 11, 8, 20, tzinfo=timezone.utc)
