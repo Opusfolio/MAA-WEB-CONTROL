@@ -70,14 +70,22 @@ function fightBreakdownCard(group,daily,offset,focus) {
   const quantity = focus ? items.get(focus.id)?.quantity ?? (partial ? "未知" : 0) : null;
   const picked = focus ? ` · ${escapeHtml(focus.name)} × ${quantity}${partial?"（待核）":""}` : "";
   const drops = [...items.values()].sort((a,b)=>b.quantity-a.quantity || a.id.localeCompare(b.id));
-  const controls = drops.map(d=>`<button type="button" data-fight-action="inspectDrop"
-    data-report-item="${escapeHtml(d.id)}" aria-pressed="${d.id===focus?.id}">${escapeHtml(d.name)} · ${escapeHtml(d.id)} × ${d.quantity}</button>`);
+  const controls = drops.map(d=>{
+    const {per100,cost} = fightDropRates(metrics,d.quantity,partial);
+    const rate = per100===null ? "未核实" : fightRatio(per100/100);
+    const rank = canRankFightItem(d.id) ? `<button type="button" data-fight-action="showRank"
+      data-report-item="${escapeHtml(d.id)}" data-report-stage="${escapeHtml(stage)}"
+      aria-label="${escapeHtml(d.name)} · ${escapeHtml(stage)} 查看历史排名">查看历史排名</button>` : "";
+    return `<div class="fightActions fightDropRow"><button type="button" data-fight-action="inspectDrop"
+      data-report-item="${escapeHtml(d.id)}" aria-pressed="${d.id===focus?.id}">${escapeHtml(d.name)} · ${escapeHtml(d.id)} × ${d.quantity}</button>
+      <span>每场件数 ${rate} · 每件理智 ${fightRatio(cost)}</span>${rank}</div>`;
+  });
   return `<details><summary>${when}<strong>${escapeHtml(stage)}</strong>${daily ? state+stars : " · "+segments.length+" 段"}
     · ${metrics.battles} 场 / ${metrics.rounds} 轮 · 理智 ${fightValue(metrics,"sanity")}${fightAverageTime(segments)}${metrics.uncertain_rounds?" · 结算待核":""}${picked}</summary>
     ${daily ? fightRangeText(row,offset) : ""}
     <p>药剂 ${fightValue(metrics,"medicine")} · 临期药 ${fightValue(metrics,"expiring_medicine")} · 源石 ${fightValue(metrics,"stone")}</p>
     ${partial ? "<p>掉落清单不全或待核，仅列已识别数量。</p>" : ""}
-    <div class="fightActions">${controls.join("") || "无已识别掉落"}</div></details>`;
+    ${controls.join("") || "<p>无已识别掉落</p>"}</details>`;
 }
 
 function fightBreakdown(stats,sessions,offset) {
@@ -102,7 +110,14 @@ function fightBreakdownAction(button,reports,today,offset) {
   const stats = buildFightStats(sessions);
   const root = button.closest(".fightStats");
   const action = button.dataset.fightAction;
-  if (action==="inspectDrop") {
+  let highlight;
+  if (action==="showRank") {
+    const {reportItem:id,reportStage:stage} = button.dataset;
+    if (canRankFightItem(id) && sessions.some(e=>e.stage===stage && fightMatches(e,stats.filter) && fightItemQuantity(e.row,id)>0)) {
+      fightItem = id;
+      highlight = stage;
+    }
+  } else if (action==="inspectDrop") {
     const id = button.dataset.reportItem;
     if (stats.materials.some(m=>m.id===id)) fightItem = fightItem===id ? "" : id;
   } else if (action==="backPage" || action==="forwardPage") {
@@ -114,6 +129,6 @@ function fightBreakdownAction(button,reports,today,offset) {
       return;
     }
   }
-  root.querySelector("[data-fight-results]").innerHTML = fightResults(sessions,today,offset);
-  root.querySelector('[data-fight-filter="item"]')?.focus();
+  root.querySelector("[data-fight-results]").innerHTML = fightResults(sessions,today,offset,highlight);
+  root.querySelector(highlight ? ".fightRank summary" : '[data-fight-filter="item"]')?.focus();
 }

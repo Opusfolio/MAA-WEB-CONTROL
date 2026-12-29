@@ -393,6 +393,35 @@ assert.match(renderFightStats(reports,'2024-12-30',8),/每轮 2:30/);
 for(const format of ['csv','json']) {click(format);assert.doesNotMatch(downloads.pop().text,/chain_started|19:58|20:03/);}
 """)
 
+    def test_rank_shortcut_opens_and_marks_only_the_verified_source(self):
+        self.check_js(r"""
+const UI_OPTIONS={by_client:{Official:{report_material_ids:['a']}}};
+function activeClientType() {return 'Official';}
+reports.splice(0,reports.length,...['<A>','B','C'].map((stage,i)=>
+ ({...row,stage,drop_rounds:1,sanity:i===2?0:(i+1)*6,battles:2})));
+const html=renderFightStats(reports);
+assert.match(html,/每场件数 2.50 · 每件理智 1.20/);
+assert.match(html,/每场件数 2.50 · 每件理智 未核实/);
+assert.doesNotMatch(html,/<A>/);
+const rank=(reportStage,reportItem='a')=>onFightStatsClick({target:{closest:()=>({
+  dataset:{fightAction:'showRank',reportItem,reportStage},closest:()=>({querySelector:k=>k==='[data-fight-results]'?results:null})})}},reports);
+rank('B');
+assert.equal(snapshot().focus.id,'a');
+assert.match(results.innerHTML,/class="fightRank" open/);
+assert.match(results.innerHTML,/B · 排名 2 \/ 2 .*样本不足/);
+assert.match(results.innerHTML,/aria-current="true"><th scope="row">B（来源）/);
+rank('<A>');
+assert.match(results.innerHTML,/&lt;A&gt; · 排名 1 \/ 2/);
+assert.doesNotMatch(results.innerHTML,/<A>|B（来源）/);
+rank('C');
+assert.doesNotMatch(results.innerHTML,/aria-current="true"|排名 0/);
+assert.match(results.innerHTML,/未纳入排名：C/);
+change('stage','B');rank('<A>');
+assert.doesNotMatch(results.innerHTML,/&lt;A&gt;（来源）|class="fightRank" open/);
+click('reset');rank('B','b');assert.equal(snapshot().focus,undefined);
+UI_OPTIONS.by_client.Official.report_material_ids=[];rank('B');assert.equal(snapshot().focus,undefined);
+""")
+
     def test_empty_bad_rows_and_consumable_only(self):
         self.check_js(r"""
 for(const rows of [null,{},[null,{}, {...row,day:'2025-02-29'}, {...row,battles:-1}, {...row,rounds:'3'}]]) {

@@ -115,6 +115,14 @@ function fightItemQuantity(row, id) {
   return fightCount(count) ? count : 0;
 }
 
+function fightDropRates(metrics,quantity,partial) {
+  const known = !partial && metrics.battles>0 && !metrics.uncertain_rounds && quantity>0;
+  return {
+    per100: known ? 100*quantity/metrics.battles : null,
+    cost: known && !metrics.unknown.includes("sanity") && metrics.sanity>0 ? metrics.sanity/quantity : null
+  };
+}
+
 function fightSources(entries, item, stages) {
   const counts = new Map(), missing = new Set();
   for (const {row,stage} of entries) {
@@ -123,10 +131,7 @@ function fightSources(entries, item, stages) {
   }
   const sources = stages.filter(s => counts.get(s.label)).map(s => {
     const quantity = counts.get(s.label);
-    const known = !missing.has(s.label) && s.battles > 0 && !s.uncertain_rounds;
-    return { ...s, quantity,
-      per100: known ? 100 * quantity / s.battles : null,
-      cost: known && !s.unknown.includes("sanity") && s.sanity !== null ? s.sanity / quantity : null };
+    return { ...s, quantity, ...fightDropRates(s,quantity,missing.has(s.label)) };
   });
   return { ...item, sources: sources.sort((a,b) => b.quantity - a.quantity) };
 }
@@ -226,7 +231,7 @@ function fightMaterialPanel(stats) {
     '<p class="formNote">按筛选期间各来源关卡的全部场次计算，含未掉落该材料的场次。旧记录、结算待核或掉落回执不全时仅列小计，理智不全时不计算每件消耗。</p>';
 }
 
-function fightResults(sessions, today, offset) {
+function fightResults(sessions, today, offset, highlight) {
   if (!sessions.length) {
     fightPage = 0;
     fightHeatYear = "";
@@ -255,7 +260,7 @@ function fightResults(sessions, today, offset) {
     ${actions}
     ${fightMaterialPanel(stats)}
     ${fightTrendPanel(stats,sessions,today,offset)}
-    ${stats.focus ? fightRanking(stats,sessions) : ""}
+    ${stats.focus ? fightRanking(stats,sessions,highlight) : ""}
     ${fightBreakdown(stats,sessions,offset)}
     ${fightTable("periods", fightPeriodTitles[period], [fightPeriods[period], ...columns], metrics(stats.periods))}
     ${fightTable("stages", "关卡汇总", ["关卡", ...columns], metrics(stats.stages))}
@@ -304,7 +309,7 @@ function onFightStatsClick(event, reports, today, offset) {
   const button = event.target.closest("[data-fight-action]");
   if (!button) return false;
   const action = button.dataset.fightAction;
-  if (["inspectDrop","backPage","forwardPage"].includes(action)) {
+  if (["inspectDrop","showRank","backPage","forwardPage"].includes(action)) {
     fightBreakdownAction(button,reports,today,offset);
   } else if (action === "heatDay" || action === "heatBack") {
     fightHeatAction(button,reports,today,offset);

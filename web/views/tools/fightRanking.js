@@ -45,7 +45,7 @@ function fightRankErrorText(row) {
   return row.error < 0.0001 ? "<0.01%" : "±" + (row.error * 100).toFixed(2) + "%";
 }
 
-function fightRankBody(rows) {
+function fightRankBody(rows,highlight) {
   if (!rows.length) return "<p>当前关卡尚无可比较的历史掉落。</p>";
   const reliable = rows.filter(row => row.reliable);
   const basis = reliable.length ? reliable : rows;
@@ -63,22 +63,29 @@ function fightRankBody(rows) {
   return `<div class="fightTableScroll" tabindex="0" role="region" aria-label="历史单件理智排名">
     <table class="recordsTable"><thead><tr>${["关卡","每件理智","95% 估计区间","相对误差","件数 / 场次","样本"].map(h =>
       `<th scope="col">${h}</th>`).join("")}</tr></thead><tbody>${rows.map(row =>
-      `<tr><th scope="row">${escapeHtml(row.stage)}</th><td>${fightRatio(row.cost)}${bar(row)}</td>
+      `<tr${row.stage===highlight ? ' aria-current="true"' : ""}><th scope="row">${escapeHtml(row.stage)}${row.stage===highlight ? "（来源）" : ""}</th><td>${fightRatio(row.cost)}${bar(row)}</td>
       <td>${fightRatio(row.cost*Math.max(0,1-row.error))} – ${fightRatio(row.cost*(1+row.error))}</td>
       <td>${escapeHtml(fightRankErrorText(row))}</td><td>${row.quantity} / ${row.battles}</td>
       <td>${row.reliable ? "充足" : "不足"}</td></tr>`).join("")}</tbody></table></div>`;
 }
 
-function fightRanking(stats,sessions) {
-  if (!stats.focus) return "";
+function canRankFightItem(id) {
   const client = typeof activeClientType === "function" ? activeClientType() : "";
   const ids = typeof UI_OPTIONS !== "undefined" ? UI_OPTIONS?.by_client?.[client]?.report_material_ids : null;
-  if (!Array.isArray(ids) || !ids.includes(stats.focus.id)) return "";
+  return Array.isArray(ids) && ids.includes(id);
+}
+
+function fightRanking(stats,sessions,highlight) {
+  if (!stats.focus || !canRankFightItem(stats.focus.id)) return "";
   const visible = new Set(stats.stages.map(s=>s.label));
   const {rows,omitted,outside} = fightRankHistory(sessions,visible,stats.focus.id);
-  return `<details class="fightRank"><summary>养成材料 · 历史单件理智排名</summary>
+  const index = rows.findIndex(r=>r.stage===highlight);
+  const summary = index>=0 && rows.length>=2 ?
+    `<p role="status">${escapeHtml(highlight)} · 排名 ${index+1} / ${rows.length} · ${escapeHtml(fightRankErrorText(rows[index]))}${rows[index].reliable?"":" · 样本不足"}</p>` : "";
+  return `<details class="fightRank"${highlight ? " open" : ""}><summary>${escapeHtml(stats.focus.name)} · 历史单件理智排名</summary>
+    ${summary}
     <p class="formNote">列出筛选中出现的关卡，按当前配置全部留存历史计算，含零掉落场次。累计至少 10 件且相对误差不超过 30% 的关卡优先，其余仅供参考。横条越长，单件理智越少，深色线表示误差范围。</p>
-    ${fightRankBody(rows)}
+    ${fightRankBody(rows,highlight)}
     ${outside ? `<p>列表外的历史最优关卡：${escapeHtml(outside.stage)}，每件 ${fightRatio(outside.cost)} 理智（${escapeHtml(fightRankErrorText(outside))}）。</p>` : ""}
     ${omitted.length ? `<p>历史回执或理智不足，未纳入排名：${escapeHtml(omitted.join("、"))}</p>` : ""}
     <p class="formNote">排名仅供查看，不计入筛选导出。</p></details>`;

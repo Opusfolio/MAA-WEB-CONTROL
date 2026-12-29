@@ -44,6 +44,8 @@
 
 日视图新增逐段结算，按区服首次结算时间排列；更长周期按关卡已知理智小计排序并汇总掉落。明细可翻页、按物品 ID 跳到来源和趋势。此处只读筛选内的留存记录，不将每段时间或任务标识附到汇总导出。
 
+对照 [DailyReportDropItemViewModel](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/a85c5aff0b965341724b39dbf2c84fedd67fd639/src/MaaWpfGui/ViewModels/Items/DailyReportDropItemViewModel.cs) 补充每行掉率和单件理智。养成材料可从明细直接跳到历史排名，突出来源关卡、名次及误差。理智为零或不全时不显示每件消耗。
+
 对照 [DailyReportCollector](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/a85c5aff0b965341724b39dbf2c84fedd67fd639/src/MaaWpfGui/Helper/DailyReportCollector.cs) 记录完整任务链的起止时间，按有计时的实际轮次计算平均耗时。Web 按首次结算划分游戏日，暂不对中断、待核或拆分成多段的任务链估算时长。
 
 ### 第三方上报对齐

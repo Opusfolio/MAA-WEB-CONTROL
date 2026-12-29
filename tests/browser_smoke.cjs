@@ -1371,7 +1371,10 @@ async function exercise() {
       const sources=document.querySelector('[data-fight-summary="sources"]');
       if(!sources?.textContent.includes('100.00') || !sources.textContent.includes('未核实')) throw Error('Invalid source ratios');
       if(document.querySelector('.fightChart .fightLine') || !document.querySelector('.fightChart h4').textContent.includes('源岩')) throw Error('Material chart overlay');
-      click('.fightRank summary');
+      click('.fightBreakdown summary');
+      if(!document.querySelector('.fightDropRow').textContent.includes('每场件数 1.00')) throw Error('Missing per-battle quantity');
+      click('[data-fight-action="showRank"]');
+      if(document.activeElement!==document.querySelector('.fightRank summary')) throw Error('Ranking keyboard focus');
       if(!document.querySelector('.fightRank[open]')?.textContent.includes('未纳入排名：1-7')) throw Error('Ranking must omit partial sanity');
       UI_OPTIONS.by_client=previousCatalog;
       await inspect('monthly stats and drops');
