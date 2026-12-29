@@ -85,6 +85,16 @@ function progressionSummary(plan) {
   return `${plan.name}（${progressionRole(plan.role || "")}） · ${goals.join(" → ")}`;
 }
 
+function progressionCaption(plan, index, operators) {
+  const prefix = `计划 ${index + 1} · `;
+  const issue = progressionFormatError(plan);
+  if (issue) return prefix + "需复核 · " + issue;
+  const matches = operators.filter(op => op.name === plan.name.trim() && (!plan.role || op.role === plan.role));
+  const display = matches.length === 1 ? progressionDisplay(matches[0]) : plan.name;
+  const label = display === plan.name ? plan.name : `${display}（${plan.name}）`;
+  return prefix + progressionSummary({...plan, name:label});
+}
+
 function progressionRisk(plans) {
   if (!plans.some(plan => plan?.elite === 1 || plan?.elite === 2)) return "";
   let risk = "晋升前会升满当前阶段，消耗作战记录和龙门币。";
@@ -206,15 +216,19 @@ function renderOperProgressGeneral(p, esc) {
       ${progressionButton("add", "添加干员计划", -1, invalidList)}
       ${progressionButton("import", "粘贴计划", -1, invalidList || !operators.length)}
       ${progressionButton("export", "复制计划 JSON", -1, !plans.length)}
+      ${plans.length ? progressionButton("collapse", "全部折叠") + progressionButton("expand", "全部展开") : ""}
       ${progressionButton("clear", "清空计划", -1, !invalidList && !plans.length)}
     </div>
     <div data-progress-draft-host></div>
     ${plans.map((plan, i) => {
       const issue = progressionFormatError(plan);
-      return `<fieldset data-oper-plan="${i}"><legend>计划 ${i + 1}</legend>
+      return `<details data-oper-plan="${i}" open>
+        <summary>${esc(progressionCaption(plan, i, operators))}</summary>
+        <fieldset aria-label="计划 ${i + 1}">
         ${issue ? `<div class="progressionError">${esc(issue)}，已保留原值。请核对后重建或删除。<code>${esc(JSON.stringify(plan))}</code></div>` : progressionFields(plan, esc)}
         <div class="progressionActions">${progressionButton("edit", issue ? "重建" : "检索 / 编辑", i)}${progressionButton("copy", "复制", i, !!issue)}${progressionButton("up", "上移", i, i === 0)}${progressionButton("down", "下移", i, i === plans.length - 1)}${progressionButton("remove", "删除本行", i)}</div>
-      </fieldset>`;
+        </fieldset>
+      </details>`;
     }).join("")}
   </section>`;
 }
@@ -264,6 +278,10 @@ function refreshProgressionPreview() {
   if (!preview) return;
   const plans = progressionRows(task.params.plans || [], false);
   preview.innerHTML = progressionPreview(plans, operators, escapeHtml);
+  document.querySelectorAll("[data-oper-plan]").forEach((row, i) => {
+    const caption = row.querySelector("summary");
+    if (caption) caption.textContent = progressionCaption(plans[i], i, operators);
+  });
   const draft = document.querySelector("[data-progress-draft]");
   if (!draft) return;
   if (draft.dataset.progressDraft === "batch") return previewProgressionBatch(draft, plans, operators);
@@ -284,6 +302,11 @@ function editProgressPlans(button) {
   const task = selectedTask();
   if (task?.type !== "OperProgress" || button.disabled || button.isConnected === false || isProfileEditingLocked()) return;
   const action = button.dataset.progressAction, index = Number(button.dataset.planIndex);
+  if (action === "collapse" || action === "expand") {
+    // Never collect fields or rebuild the form for a presentation-only change.
+    for (const card of document.querySelectorAll("[data-oper-plan]")) card.open = action === "expand";
+    return;
+  }
   const host = document.querySelector("[data-progress-draft-host]");
   if (!host) return;
   const draft = host.querySelector("[data-progress-draft]");

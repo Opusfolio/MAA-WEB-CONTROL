@@ -2424,12 +2424,23 @@ async function exercise() {
   if (grow().length!==2 || grow()[0].role!=='Warrior' || grow()[0].elite!==2) throw Error('Reorder/cancel changed target');
   await inspect('growth ordered');
   const beforeBatch = profileEditVersion;
+  const cards = () => [...document.querySelectorAll('details[data-oper-plan]')];
+  const growSnapshot = JSON.stringify(grow());
+  progressButton('collapse');
+  if (cards().length!==2 || cards().some(el=>el.open) || !cards()[0].querySelector('summary').textContent.includes('近卫') ||
+      JSON.stringify(collectOperProgressParams().plans)!==growSnapshot) throw Error('Collapsed plan lost fields');
+  await inspect('growth collapsed');
+  click('[data-oper-plan="0"] > summary');
+  if (!cards()[0].open || cards()[1].open) throw Error('Individual plan expansion');
   progressButton('import');
   const batch = document.querySelector('[data-progress-draft="batch"] textarea');
   const appendBatch = document.querySelector('[data-progress-action="append"]');
   setValue(batch,'[{"name":"Shining","elite":2},{"name":"阿米娅","elite":1}]');
   if (!appendBatch.disabled || !document.querySelector('[data-progress-status]').textContent.includes('同名')) throw Error('Ambiguous batch allowed');
   setValue(batch,'[{"name":"Shining","elite":2},{"name":"Exusiai","skill_mastery":[1]}]');
+  progressButton('expand');
+  if (cards().some(el=>!el.open) || !batch.isConnected || !batch.value.includes('Exusiai') ||
+      JSON.stringify(grow())!==growSnapshot) throw Error('Expansion changed growth draft');
   if (appendBatch.disabled || grow().length!==2 || profileEditVersion!==beforeBatch ||
       !document.querySelector('[data-progress-status]').textContent.includes('制造站')) throw Error('Unexpected growth batch side effects');
   await inspect('growth batch');

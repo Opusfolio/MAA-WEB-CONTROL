@@ -122,6 +122,33 @@ class ProgressionFormTest(unittest.TestCase):
         }
         """)
 
+    def test_fold_plan_cards_without_touching_form_or_draft(self):
+        self.run_js(r"""
+        const markup = renderOperProgressGeneral(task.params,escapeHtml);
+        assert.match(markup,/<details data-oper-plan="0" open>/);
+        assert.match(markup,/计划 1 · 甲（术师） · 精英化 2 → 技能 2 专精 3/);
+        assert.match(markup,/全部折叠/);assert.match(markup,/全部展开/);
+        assert.doesNotMatch(renderOperProgressGeneral({plans:[]},escapeHtml),/全部折叠/);
+        assert.match(progressionCaption(null,2,operators),/计划 3 · 需复核/);
+        global.SETTINGS_STATE = {operatorLanguage:'en'};
+        assert.match(progressionCaption(original,0,operators),/Alpha/);
+        assert.doesNotMatch(progressionCaption({...original,role:'Warrior'},0,operators),/Alpha/);
+        operators[0].names.en='<img>';
+        assert.doesNotMatch(renderOperProgressGeneral(task.params,escapeHtml),/<img>/);
+        const caption={}, get=rows[0].querySelector;
+        rows[0].querySelector=key=>key==='summary'?caption:get(key);
+        click('add');
+        draft.querySelector('[data-plan-field="name"]').value='待选';
+        get('[data-plan-field="elite"]').value='1';refreshProgressionPreview();
+        assert.match(caption.textContent,/精英化 1/);
+        const pending=draft;
+        click('collapse');assert.equal(rows[0].open,false);
+        assert.equal(collectOperProgressParams().plans[0].elite,1);
+        click('expand');assert.equal(rows[0].open,true);
+        assert.equal(draft,pending);assert.equal(readProgressionRow(draft).name,'待选');
+        assert.equal(task.params.plans[0].elite,2);assert.equal(saves,0);
+        """)
+
     def test_batch_duplicate_or_bad_last_row_does_not_apply_prefix(self):
         self.run_js(r"""
         const first = {name:'乙',skill_level:2};
