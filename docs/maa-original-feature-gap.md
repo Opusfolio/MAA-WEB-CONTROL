@@ -115,6 +115,10 @@
 
 取景使用去边后的坐标，先按比例选区，再应用裁剪、留白或拉伸。支持滚轮缩放、拖动、键盘、触屏和单独重置取景。缩放范围为 1–20 倍。浏览器在本地显示原图范围，调整时清空原绘制数据，用户再次点击转换才提交图片并核对返回的取景参数。旧版请求默认全图，去边后正好为 24×24 的位图始终逐格取色。
 
+### 隐秘战线
+
+按 dev-v2 的 ToolboxViewModel 限定五种结局、三种可选事件，保留原 Custom 任务名。根据 v6.23.5 的 SecretFrontTaskPlugin 展示分队和路线，按物资、情报、医疗逐阶段计算差额。仅使用手填数值离线预览，不自动识别进度或删除存档。旧入口与无效后缀的处理见[用户指南](user-guide.md#隐秘战线)。
+
 ### 小游戏分类与关联活动
 
 按 [StageManager 常驻菜单](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Services/StageManager.cs) 和 [工具箱的专用入口分派](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UI/ToolboxViewModel.cs)，生息演算复用单任务预览，像素画、合成、升潜与诅咒藏品跳至各自的核对页面。活动接口拒绝将这些工具作为普通活动节点派发。[v6.23.5 诅咒藏品资源](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/resource/tasks/MiniGame/CursedRelic.json) 包含未命中后放弃并重试的流程，已加入确认提示。只测试页面跳转和请求参数。

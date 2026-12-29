@@ -1095,6 +1095,19 @@ async function exercise() {
       }
       miniCatalog.shift();renderToolsView();
       if (!document.querySelector('.miniStart').disabled || TOOLS_STATE.miniGame!=='MiniGame@Test') throw Error('Stale game fell back to a permanent task');
+      click('[data-tools-action="toggleMiniDropdown"]');
+      click('[data-mini-value="MiniGame@SecretFront"]');
+      const secretChoice = document.querySelector('[data-tools-field="secretEnding"]');
+      secretChoice.value='D';secretChoice.dispatchEvent(new Event('change',{bubbles:true}));
+      const priorityEvent = document.querySelector('[data-tools-field="secretEvent"]');
+      priorityEvent.value='游侠';priorityEvent.dispatchEvent(new Event('change',{bubbles:true}));
+      document.querySelectorAll('[data-secret-stat]').forEach((input,i)=>{
+        input.value=String([155,254,240][i]);input.dispatchEvent(new Event('input',{bubbles:true}));
+      });
+      if (!document.querySelector('.secretFront').textContent.includes('医疗分队 · 1A → 2B → 3C → 4D') ||
+          !document.querySelector('[data-secret-progress]').textContent.includes('阶段 3C 还差 情报 1') ||
+          miniGameTaskName() !== 'MiniGame@SecretFront@Begin@EndingD@游侠') throw Error('Secret Front route or task mismatch');
+      await inspect('secret front route and stat review');
       UI_OPTIONS.by_client[client].tools.stronghold = {status:'ok',custom:true,squad:['甲'],
         shop:['乙','甲','<img>'],substitutes:['丙'],excluded:['丁'],forms:[]};
       click('[data-tools-action="toggleMiniDropdown"]');

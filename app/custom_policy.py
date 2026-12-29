@@ -26,4 +26,10 @@ def custom_params(params: dict[str, Any], *, native: bool = False) -> dict[str, 
     result.pop("custom_tasks", None)
     result.pop("sequential", None)
     result["task_names"] = [name.strip() for name in value]
+    # v6.23.5 accepts arbitrary suffixes and silently uses ending E for an
+    # unknown token. Keep the legacy bare Begin (its documented-in-code default).
+    for name in result["task_names"]:
+        if name.startswith("MiniGame@SecretFront@Begin") or name == "MiniGame@SecretFront":
+            if not re.fullmatch(r"MiniGame@SecretFront@Begin(?:@Ending[A-E](?:@(?:支援作战平台|游侠|诡影迷踪))?)?", name):
+                raise ValueError("隐秘战线任务名无效，请重新选择结局 A–E 和优先系列事件。")
     return result

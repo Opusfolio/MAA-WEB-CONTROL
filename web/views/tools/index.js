@@ -67,6 +67,19 @@ const TOOLS_PERSISTED_FIELDS = [
   "secretEvent"
 ];
 
+// SecretFrontTaskPlugin v6.23.5 reads materiel, intelligence, medicine in this order.
+const SECRET_ROUTES = {
+  A: ["物资", "2A", "3A", [510,350,350]],
+  B: ["物资", "2A", "3A", [440,440,350]],
+  C: ["情报", "2A", "3B", [350,550,350]],
+  D: ["医疗", "2B", "3C", [365,475,495]],
+  E: ["医疗", "2B", "3C", [370,385,620]]
+};
+const SECRET_STAGES = {"1A":[20,20,20],"2A":[60,55,45],"2B":[45,55,65],
+  "3A":[200,155,155],"3B":[150,220,250],"3C":[155,255,240]};
+const SECRET_EVENTS = ["", "支援作战平台", "游侠", "诡影迷踪"];
+const SECRET_STATS = ["物资", "情报", "医疗"];
+
 const TOOLS_STATE = {
   tab: 0,
   autoTime: true,
@@ -87,6 +100,7 @@ const TOOLS_STATE = {
   eventShopByClient: {},
   secretEnding: "A",
   secretEvent: "",
+  secretStats: ["","",""],
   miniRunning: false,
   miniDropdownOpen: false,
   depotItems: [],
@@ -118,7 +132,11 @@ function restoreToolsState() {
   const restored = {};
   if (Number.isInteger(parsed.tab) && parsed.tab >= 0 && parsed.tab < TOOL_TABS.length) restored.tab = parsed.tab;
   ["autoTime", "showPotential", "gachaDisclaimer"].forEach((field) => MaaStorage.copyBoolean(parsed, restored, field));
-  ["operListTab", "miniGame", "secretEnding", "secretEvent"].forEach((field) => MaaStorage.copyString(parsed, restored, field));
+  ["operListTab", "miniGame"].forEach((field) => MaaStorage.copyString(parsed, restored, field));
+  if (Object.hasOwn(parsed, "secretEnding")) restored.secretEnding =
+    typeof parsed.secretEnding === "string" && Object.hasOwn(SECRET_ROUTES, parsed.secretEnding) ? parsed.secretEnding : "";
+  if (Object.hasOwn(parsed, "secretEvent")) restored.secretEvent =
+    SECRET_EVENTS.includes(parsed.secretEvent) ? parsed.secretEvent : "invalid";
   if (LEGACY_STRONGHOLD_GAMES.includes(restored.miniGame)) restored.miniGame = STRONGHOLD_GAME;
   if (MaaStorage.isObject(parsed.eventShopByClient)) {
     restored.eventShopByClient = {};
@@ -354,10 +372,12 @@ function renderMiniGameTool() {
   const selected = availableMiniGames().find((item) => item.value === TOOLS_STATE.miniGame);
   const snapshot = selected?.calendar ? JSON.stringify([activeClientType(),selected.calendar]) : "";
   const destination=selected?.destination || "";
+  const secret = TOOLS_STATE.miniGame === "MiniGame@SecretFront";
+  const blocked = !selected || selected.enabled === false || (secret && !validSecretFront());
   const link=destination && !TOOLS_STATE.miniRunning;
   const label=destination==="reclamation" ? "打开任务" : destination==="pixel_paint" ? "打开像素画" : "打开工具";
   return `
-    <div class="miniGameTool${TOOLS_STATE.miniGame === "SS@Store@Begin" || destination ? " eventShopTool" : ""}" data-destination="${escapeHtml(destination)}">
+    <div class="miniGameTool${TOOLS_STATE.miniGame === "SS@Store@Begin" || destination || secret ? " eventShopTool" : ""}" data-destination="${escapeHtml(destination)}">
       <div class="miniCombo">
         <span class="miniComboTitle">小游戏名称</span>
         <button class="miniComboButton${TOOLS_STATE.miniDropdownOpen ? " open" : ""}" type="button" data-tools-action="toggleMiniDropdown" aria-expanded="${TOOLS_STATE.miniDropdownOpen}" data-mini-snapshot="${escapeHtml(snapshot)}">
@@ -365,11 +385,10 @@ function renderMiniGameTool() {
         </button>
         ${TOOLS_STATE.miniDropdownOpen ? renderMiniDropdown() : ""}
       </div>
-      ${TOOLS_STATE.miniGame === "MiniGame@SecretFront" ? renderSecretFrontOptions() : ""}
-      ${destination ? miniLinkPanel(selected) : TOOLS_STATE.miniGame === "SS@Store@Begin" ? renderEventShopOptions(selected?.tip) :
+      ${secret ? renderSecretFrontOptions(miniGameTip(selected)) : destination ? miniLinkPanel(selected) : TOOLS_STATE.miniGame === "SS@Store@Begin" ? renderEventShopOptions(selected?.tip) :
         TOOLS_STATE.miniGame === STRONGHOLD_GAME ? renderStrongholdOptions() : `<p class="miniTip">${escapeHtml(miniGameTip(selected))}</p>`}
       ${link ? `<button class="miniStart" type="button" data-mini-open="editor" ${selected.enabled===false ? "disabled" : ""}>${label}</button>` :
-      `<button class="miniStart" type="button" data-tools-action="startMini"${!TOOLS_STATE.miniRunning && (!selected || selected.enabled === false) ? " disabled" : unavailableAttr("tools")}>${TOOLS_STATE.miniRunning ? "Stop!" : "Link Start!"}</button>`}
+      `<button class="miniStart" type="button" data-tools-action="startMini"${!TOOLS_STATE.miniRunning && blocked ? " disabled" : unavailableAttr("tools")}>${TOOLS_STATE.miniRunning ? "Stop!" : "Link Start!"}</button>`}
     </div>
   `;
 }
@@ -388,12 +407,43 @@ function renderMiniDropdown() {
       </button>`).join("")}`).join("")}</div>`;
 }
 
-function renderSecretFrontOptions() {
-  const events = [["", "不选择"], ["支援作战平台", "支援作战平台"], ["游侠", "游侠"], ["诡影迷踪", "诡影迷踪"]];
+function validSecretFront() {
+  return typeof TOOLS_STATE.secretEnding === "string" && Object.hasOwn(SECRET_ROUTES, TOOLS_STATE.secretEnding)
+    && SECRET_EVENTS.includes(TOOLS_STATE.secretEvent);
+}
+
+function secretFrontProgress() {
+  if (!validSecretFront()) return "旧的结局或事件已失效，请重新选择。";
+  const {secretEnding:ending, secretStats:stats} = TOOLS_STATE;
+  const [,second,third,final] = SECRET_ROUTES[ending];
+  if (stats.every(value => !value)) return "可选填当前三项数值，查看下一阶段还差多少。仅在本页计算。";
+  if (!stats.every(value => /^\d{1,5}$/.test(value))) return "请填全三项数值，每项为 0 到 99999 的整数。";
+  for (const stage of ["1A",second,third,"4"+ending]) {
+    const target = SECRET_STAGES[stage] || final;
+    const gaps = target.map((value,i) => value > Number(stats[i]) ? SECRET_STATS[i]+" "+(value-Number(stats[i])) : "");
+    if (gaps.some(Boolean)) return `阶段 ${stage} 还差 ${gaps.filter(Boolean).join("、")}`;
+  }
+  return `已达到结局 ${ending} 的数值目标，实际结局以游戏为准。`;
+}
+
+function renderSecretFrontOptions(tip) {
+  const {secretEnding:ending, secretEvent:event} = TOOLS_STATE;
+  const [team,second,third,final] = validSecretFront() ? SECRET_ROUTES[ending] : [];
   return `
-    <div class="secretFront">
-      <label class="titleSelect"><span>结局</span><select data-tools-field="secretEnding">${["A", "B", "C", "D", "E"].map((item) => option(item, item, TOOLS_STATE.secretEnding)).join("")}</select></label>
-      <label class="titleSelect"><span>优先系列事件</span><select data-tools-field="secretEvent">${events.map(([value, label]) => option(value, label, TOOLS_STATE.secretEvent)).join("")}</select></label>
+    <div class="toolsScroll secretFront">
+      <label class="titleSelect"><span>结局</span><select data-tools-field="secretEnding">
+        ${Object.hasOwn(SECRET_ROUTES,ending) ? "" : "<option selected disabled>请重新选择</option>"}
+        ${Object.keys(SECRET_ROUTES).map(item => option(item,item,ending)).join("")}</select></label>
+      <label class="titleSelect"><span>优先系列事件</span><select data-tools-field="secretEvent">
+        ${SECRET_EVENTS.includes(event) ? "" : "<option selected disabled>请重新选择</option>"}
+        ${SECRET_EVENTS.map(value => option(value,value || "不选择",event)).join("")}</select></label>
+      ${team ? `<div class="secretRoute"><strong>${team}分队 · 1A → ${second} → ${third} → 4${ending}</strong>
+        <div>${event ? `优先识别「${event}」，未命中时继续识别其他系列事件。` : "由核心识别系列事件。"}</div>
+        <div class="secretStats">${SECRET_STATS.map((name,i) => `<label>${name}目标 ${final[i]}
+          <input type="text" inputmode="numeric" aria-label="当前${name}" placeholder="当前${name}" data-secret-stat="${i}" value="${escapeHtml(TOOLS_STATE.secretStats[i])}"></label>`).join("")}</div>
+        </div>` : ""}
+      <div data-secret-progress role="status">${secretFrontProgress()}</div>
+      <p class="miniTip">${escapeHtml(tip || "")}</p>
     </div>
   `;
 }
@@ -502,6 +552,14 @@ function onToolsChange(event) {
 }
 
 function onToolsInput(event) {
+  if (event.target.dataset.secretStat !== undefined) {
+    const index = Number(event.target.dataset.secretStat);
+    if (!Number.isInteger(index) || !SECRET_STATS[index]) return;
+    TOOLS_STATE.secretStats[index] = event.target.value;
+    const progress = event.target.closest(".secretFront")?.querySelector("[data-secret-progress]");
+    if (progress) progress.textContent = secretFrontProgress();
+    return;
+  }
   if (event.target.dataset.strongholdField && event.target.type==="number") return updateStrongholdField(event.target);
   if (event.target.id === "pixelText") return editPixelText(event.target);
   if (event.target.dataset.eventShop === "text") return updateEventShop(event.target);
@@ -788,6 +846,7 @@ async function loadToolsStateFromServer() {
     toolsScope = scope;
     toolsIdentity = "";
     Object.assign(TOOLS_STATE, {
+      secretStats: ["","",""],
       depotItems: [], depotSnapshot: null, depotDone: false, depotSyncTime: "", depotInfo: TOOL_TEXT.depotTip,
       operOwnList: [], operNotOwnList: [], operDone: false, operSyncTime: "", operInfo: TOOL_TEXT.operTip,
       recruitTags: [], recruitCombinations: [], recruitSpecialTag: "", recruitSyncTime: "", recruitInfo: TOOL_TEXT.recruitTip
@@ -1070,7 +1129,8 @@ function manageMiniGameTask() {
 function miniGameTaskName() {
   const base = TOOLS_STATE.miniGame;
   if (base !== "MiniGame@SecretFront") return base;
-  const ending = TOOLS_STATE.secretEnding || "A";
+  if (!validSecretFront()) throw Error("请重新选择隐秘战线结局和优先系列事件。");
+  const ending = TOOLS_STATE.secretEnding;
   const event = TOOLS_STATE.secretEvent ? `@${TOOLS_STATE.secretEvent}` : "";
   return `${base}@Begin@Ending${ending}${event}`;
 }

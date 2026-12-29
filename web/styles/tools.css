@@ -466,9 +466,31 @@
 .miniGameTool > .toolsScroll { width: 100%; min-width: 0; }
 .secretFront {
   display: grid;
+  align-content: start;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   justify-self: start;
-  margin-top: 14px;
+  line-height: 1.55;
+}
+.secretFront .miniTip { min-height: 0; padding: 0; }
+.secretRoute {
+  padding: 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.secretStats {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(min(110px, 100%), 1fr));
+  margin-top: 8px;
+}
+.secretStats input {
+  display: block;
+  min-width: 0;
+  width: 100%;
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
 }
 
 .titleSelect {
