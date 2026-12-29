@@ -73,6 +73,56 @@ def _role_counts(value: Any) -> None:
         raise CopilotFileError('请检查 tool_men 职业与人数。')
 
 
+# Exact aliases in v6.23.5 and dev-v2 CopilotConfig::parse_actions. The
+# case-insensitive geometry checks below intentionally stay conservative.
+_ACTION_TYPES = {
+    spelling for name in ('Deploy', 'Skill', 'Retreat', 'SpeedUp', 'BulletTime', 'SkillUsage', 'Output',
+                         'SkillDaemon', 'MoveCamera', 'DrawCard', 'CheckIfStartOver', 'ResetStopwatch',
+                         'Click', 'Swipe', 'SetUnitLocation')
+    for spelling in (name, name.lower(), name.upper(), name.capitalize())
+} | {'DoNothing', '部署', '技能', '撤退', '二倍速', '子弹时间', '技能用法', '输出', '打印', '摆完挂机',
+     '开摆', '移动镜头', '抽卡', '抽牌', '调配', '调配干员', '检查重开', '重置全局计时器', '点击', '滑动', '设置单位坐标'}
+
+
+def _action_review(stages: list[dict]) -> dict:
+    """Record the first occurrence and total per warning, without copying script text."""
+    notes = {}
+    resets = waits = 0
+
+    def note(code: str, stage_index: int, step: int) -> None:
+        entry = notes.setdefault(code, {'code': code, 'stage': stage_index, 'step': step, 'count': 0})
+        entry['count'] += 1
+
+    for index, stage in enumerate(stages, 1):
+        armed = False
+        for step, item in enumerate(stage['actions'], 1):
+            action = item.get('type', 'Deploy')
+            if action not in _ACTION_TYPES:
+                note('unknown', index, step)
+                continue
+            if 'timeout' in item and 'skip_if_not_ready' in item:
+                note('timeout_conflict', index, step)
+                continue
+            action = action.lower()
+            if action in ('click', '点击') and 'rect' in item and 'location' in item:
+                note('prefer_rect', index, step)
+            if (action in ('skill', 'retreat', 'skillusage', '技能', '撤退', '技能用法')
+                    and 'name' in item and 'location' in item):
+                note('prefer_location', index, step)
+            elapsed = item.get('elapsed_time', 0)
+            if type(elapsed) is not int or not -2**31 <= elapsed < 2**31:
+                note('invalid_timer', index, step)
+            elif elapsed > 0:
+                waits += 1
+                if not armed:
+                    note('timer_before_reset', index, step)
+            # wait_condition runs before the action, even for a reset itself.
+            if action in ('resetstopwatch', '重置全局计时器'):
+                armed = True
+                resets += 1
+    return {'resets': resets, 'waits': waits, 'notes': list(notes.values())}
+
+
 def _actions(document: dict, *, sss: bool = False) -> tuple[int, int, int]:
     actions = document.get('actions')
     if not isinstance(actions, list) or (not actions and not sss) or len(actions) > 10000:
@@ -160,6 +210,7 @@ def inspect_job(data: dict, kind: str) -> dict:
         raise CopilotFileError('干员与干员组名称重复，请检查编队。')
     return {'stage': stage, 'actions': actions, 'groups': len(groups), 'operators': opers,
             'stage_names': stage_names, 'direct_inputs': inputs, 'set_locations': locations, 'choices': choices,
+            'action_review': _action_review(stages if sss else [data]),
             'difficulty': declared_difficulty(data),
             'minimum': _text(data['minimum_required']) if data.get('minimum_required') else ''}
 

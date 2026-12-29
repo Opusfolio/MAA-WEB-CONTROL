@@ -334,6 +334,17 @@ class ReviewedCopilotTest(unittest.TestCase):
         self.assertEqual(self.adapter.start_calls, 1)
         return self.adapter.append_calls[0].params
 
+    def test_action_review_does_not_rewrite_or_dispatch_summary_fields(self):
+        self.doc['actions'] += [{'type':'Skill','timeout':0,'skip_if_not_ready':False},
+                                {'type':'ResetStopwatch'}, {'type':'Output','elapsed_time':6}]
+        self.path.write_text(json.dumps(self.doc),encoding='utf-8')
+        audit = self.preview(self.job)['rows'][0]['action_review']
+        self.assertEqual(audit, {'resets':1,'waits':1,'notes':[
+            {'code':'timeout_conflict','stage':1,'step':2,'count':1}]})
+        params = self.run_plan(self.job)
+        self.assertNotIn('action_review',params)
+        self.assertEqual(Path(params['filename']).read_bytes(),self.path.read_bytes())
+
     def test_reviewed_list_navigation_raid_formation_and_potion(self):
         job = dict(profile_name='daily', copilot_list=[{'filename': str(self.path), 'nav_name_override': '导向一'},
                    {'filename': str(self.path), 'is_raid': True}], use_sanity_potion=True, formation=True, formation_index=4,

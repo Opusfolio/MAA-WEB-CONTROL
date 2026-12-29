@@ -340,6 +340,24 @@ class CopilotReviewTest(unittest.TestCase):
           assert.ok(!valid(0,[group(128),group(128),group(1)]));
         """)
 
+    def test_step_warnings_are_localized_and_reject_out_of_range_metadata(self):
+        self.js(r"""
+          const note={code:'timeout_conflict',stage:2,step:1,count:2};
+          const audit={resets:1,waits:2,notes:[note]};
+          const item={...row,stage_names:['A-1','<img>'],action_review:audit};
+          assert.ok(validCopilotRow(item,true));
+          const html=copilotActionReview(item);
+          assert.match(html,/重置 1 次 · 等待条件 2 处/);
+          assert.match(html,/&lt;img&gt;.*第 1 步（同类共 2 处）.*skip_if_not_ready/);
+          assert.doesNotMatch(html,/<img>/);
+          for (const invalid of [{code:'constructor'},{code:'<img>'},{count:3},{step:0},{stage:3},{step:'1'}]){
+            assert.ok(!validCopilotRow({...item,action_review:{...audit,notes:[{...note,...invalid}]}},true));
+          }
+          assert.ok(!validCopilotRow({...item,action_review:{...audit,notes:[note,note]}},true));
+          assert.ok(!validCopilotRow({...item,action_review:{...audit,waits:-1}},true));
+          assert.equal(copilotActionReview(row),'');
+        """)
+
     def test_support_plan_moves_candidates_without_enabling_a_loan(self):
         self.js(r"""
           const op=(name,skill=0)=>({name,skill});

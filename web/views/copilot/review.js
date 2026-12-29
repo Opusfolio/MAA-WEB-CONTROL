@@ -49,6 +49,43 @@ function copilotRequestError(error) {
   return error.message || "未能确认作业状态。";
 }
 
+const COPILOT_ACTION_NOTICES = {
+  unknown: "v6.23.5 无法识别动作类型，解析时会跳过。请检查大小写和作业版本。",
+  timeout_conflict: "同时设置 timeout 和已弃用的 skip_if_not_ready，v6.23.5 会跳过该动作。",
+  prefer_rect: "点击同时指定区域和坐标，优先使用像素区域 rect。",
+  prefer_location: "同时指定干员和坐标，优先按坐标操作。",
+  invalid_timer: "elapsed_time 应为整数毫秒，请核对计时条件。",
+  timer_before_reset: "本关尚未声明重置计时器就设置了等待条件，未启动计时器时核心会略过等待。"
+};
+
+function validCopilotActionReview(row) {
+  const audit = row.action_review;
+  if (audit === undefined) return true;
+  const count = value => Number.isSafeInteger(value) && value >= 0 && value <= row.actions;
+  const stageCount = row.stage_names.length || 1;
+  const seen = new Set();
+  if (!audit || !count(audit.resets) || !count(audit.waits) || !Array.isArray(audit.notes)) return false;
+  for (const entry of audit.notes) {
+    if (typeof entry?.code !== "string" || !Object.hasOwn(COPILOT_ACTION_NOTICES,entry.code) || seen.has(entry.code)
+        || !count(entry.count) || !entry.count || !count(entry.step) || !entry.step || entry.step > 10000
+        || !Number.isInteger(entry.stage) || entry.stage < 1 || entry.stage > stageCount) return false;
+    seen.add(entry.code);
+  }
+  return true;
+}
+
+function copilotActionReview(row) {
+  const audit = row.action_review;
+  if (!audit) return "";
+  const clock = audit.resets || audit.waits
+    ? `<p>全局计时器 · 重置 ${audit.resets} 次 · 等待条件 ${audit.waits} 处</p>` : "";
+  return clock + audit.notes.map(note => {
+    const stage = row.stage_names.length ? `<bdi>${escapeHtml(row.stage_names[note.stage-1])}</bdi> · ` : "";
+    const frequency = note.count > 1 ? `（同类共 ${note.count} 处）` : "";
+    return `<p class="cpWarn">${stage}第 ${note.step} 步${frequency} · ${COPILOT_ACTION_NOTICES[note.code]}</p>`;
+  }).join("");
+}
+
 function validCopilotRow(row, sss) {
   const named = item => typeof item?.name === "string" && Boolean(item.name.trim());
   const operators = list => Array.isArray(list) && list.length <= 128 &&
@@ -58,6 +95,7 @@ function validCopilotRow(row, sss) {
     [row.actions,row.direct_inputs,row.set_locations].every(n => Number.isSafeInteger(n) && n >= 0) &&
     (sss || row.actions > 0) && row.direct_inputs + row.set_locations <= row.actions &&
     Array.isArray(row.stage_names) && sss === Boolean(row.stage_names.length) && row.stage_names.every(name => typeof name === "string" && name.trim()) &&
+    validCopilotActionReview(row) &&
     operators(row.operators) && Array.isArray(row.choices) && row.choices.length <= 128 && row.choices.length === row.groups &&
     row.choices.every(group => named(group) && operators(group.operators) && group.operators.length) &&
     row.choices.reduce((count, group) => count + group.operators.length, 0) <= 256;
@@ -99,6 +137,7 @@ function copilotReviewMarkup(plan, job) {
       ${row.stage_names.length ? `<p>保全关卡：${row.stage_names.map(escapeHtml).join(" → ")}</p>` : ""}
       ${row.direct_inputs ? `<strong class="cpDanger">包含 ${row.direct_inputs} 个点击或滑动动作，请检查来源</strong>` : ""}
       ${row.set_locations ? `<p>设置单位坐标 ${row.set_locations} 次</p>` : ""}
+      ${copilotActionReview(row)}
       <div class="cpTags">${copilotOperators(row.operators, roster)}</div>
       ${job.task_type === "Copilot" ? copilotLineup(row, roster, job) : ""}
       ${row.choices.map(group => `<div class="cpTags">候选组 ${escapeHtml(group.name)}：${copilotOperators(group.operators, roster)}</div>`).join("")}</li>`;

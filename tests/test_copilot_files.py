@@ -123,6 +123,33 @@ class CopilotFilesTest(unittest.TestCase):
             with self.subTest(extra=extra), self.assertRaises(CopilotFileError):
                 inspect_job({**self.doc, **extra}, 'Copilot')
 
+    def test_action_notes_respect_native_aliases_and_skipped_steps(self):
+        actions = [
+            {"type":"ResetStopwatch", "timeout":0, "skip_if_not_ready":False},
+            {"type":"重置全局计时器", "elapsed_time":1},
+            {"type":"Skill", "name":"甲", "location":[1,2], "elapsed_time":1000},
+            {"type":"点击", "rect":[1,2,3,4], "location":[3,4]},
+            {"type":"撤退", "location":[1,2], "name":"甲", "elapsed_time":True},
+            {"type":"reSetStopWatch"}, {"type":"PRIVATE_FUTURE_ACTION"},
+            {"type":"DoNothing"}, {"type":"RESETSTOPWATCH"}, {"type":"打印"},
+            {"type":"抽牌"}, {"type":"Checkifstartover"}, {"type":"Skillusage"},
+            {"name":"甲","location":[1,2]}]
+        audit = inspect_job(dict(self.doc,actions=actions), 'Copilot')['action_review']
+        self.assertEqual((audit['resets'],audit['waits']), (2,2))
+        self.assertEqual({n['code']:(n['step'], n['count']) for n in audit['notes']}, {
+            'timeout_conflict':(1,1),'timer_before_reset':(2,1),'prefer_location':(3,2),
+            'prefer_rect':(4,1),'invalid_timer':(5,1),'unknown':(6,2)})
+        self.assertNotIn("PRIVATE", repr(audit))
+        self.assertTrue(all(n['stage'] == 1 for n in audit['notes']))
+
+    def test_sss_timer_state_and_offsets_are_local_to_each_stage(self):
+        stage = {'stage_name':'A-1', 'draw_as_possible':True, 'strategies':[],
+                 'actions':[{'type':'Resetstopwatch'},{'type':'打印','elapsed_time':5}]}
+        next_stage = dict(stage,stage_name='A-2',actions=[{'type':'打印','elapsed_time':5}]*10000)
+        audit = inspect_job({'stage_name':'A','tool_men':{},'stages':[stage,next_stage]},'SSSCopilot')['action_review']
+        self.assertEqual(audit, {'resets':1,'waits':10001,'notes':[
+            {'code':'timer_before_reset','stage':2,'step':1,'count':10000}]})
+
     def test_sss_has_its_own_strategy_and_can_have_zero_actions(self):
         stage = {'stage_name': 'A-1', 'draw_as_possible': True, 'actions': [],
                  'strategies': [{'tool_men': {'先锋': 1}, 'location': [3, 4]}]}

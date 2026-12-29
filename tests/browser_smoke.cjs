@@ -164,6 +164,7 @@ function mockApi(url, request) {
     return {plan_id:'a'.repeat(64),profile_name,task_type,settings,client_type:'Official',
       rows:copilot_list.map(({filename,...opts},i)=>({...opts,stage:'1-7',fingerprint:'a'.repeat(12),actions:3,groups:1,
         stage_names:[],difficulty:3,minimum:'v6.23.5',duplicate:i>0,direct_inputs:1,set_locations:0,
+        action_review:{resets:1,waits:1,notes:[{code:'timer_before_reset',stage:1,step:2,count:1}]},
         operators:[{name:'模拟干员',skill:0,requirements:{elite:2,level:90,skill_level:10,module:1}}],
         choices:[{name:'<img src="unexpected">',operators:[{name:'模拟另一位',skill:2},{name:'y'.repeat(62),skill:1}]}]}))};
   }
@@ -941,7 +942,7 @@ async function exercise() {
       await until(()=>document.querySelector('#cpConfirm:enabled'));
       const panel=document.querySelector('#copilotReviewDialog');
       if(!panel.open || !panel.contains(document.activeElement) || !document.querySelector('#cpStart').disabled ||
-         !panel.textContent.includes('作业声明支持普通和突袭') ||
+         !panel.textContent.includes('作业声明支持普通和突袭') || !panel.textContent.includes('第 2 步 · 本关尚未声明重置计时器') ||
          panel.querySelector('img') || !['突袭','内容重复','未拥有','点击或滑动','理智药','指定 模拟助战','v6.23.3 低于作业要求','模拟干员 · 3 技'].every(v=>panel.textContent.includes(v))) {
         throw Error('Invalid job preview: '+panel.textContent);
       }
