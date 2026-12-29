@@ -104,14 +104,12 @@ def build_ui_options(
     guides = stronghold_guides(source)
     for client, options in by_client.items():
         options["tools"]["stronghold"] = guides[resource_client_type(client)]
+    core_version = ""
     if adapter is not None:
         from .maa_versions import read_core_version
         core_version = read_core_version(adapter)
-        for options in by_client.values():
-            for game in options.get("tools", {}).get("mini_games", []):
-                minimum = game.get("minimum_required", "")
-                if minimum and _version_tuple(core_version) < _version_tuple(minimum):
-                    game.update(enabled=False, tip=f"需要 MaaCore {minimum} 或以上。")
+    for options in by_client.values():
+        _check_game_versions(options["tools"]["mini_games"], core_version)
     fallback = by_client[DEFAULT_CLIENT_TYPE]
     return {
         **fallback,
@@ -169,18 +167,40 @@ def operator_options(source: Path, client_type: str, *, strict: bool = False) ->
     return sorted(result, key=lambda item: (item["name"], item["role"]))
 
 
-def _version_tuple(value: str) -> tuple[int, ...]:
-    match = re.search(r"(\d+)\.(\d+)\.(\d+)", value)
-    return tuple(map(int, match.groups())) if match else (0, 0, 0)
+def _game_version(value: str) -> tuple | None:
+    # Compare the release tuple and individual pre-release parts. In
+    # particular rc.10 follows rc.2, but is earlier than the stable release.
+    match = re.fullmatch(r"v?([0-9]+)\.([0-9]+)\.([0-9]+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?", value)
+    if not match or len(value) > 128:
+        return None
+    major, minor, patch, pre = match.groups()
+    parts = pre.split(".") if pre else []
+    if any(not part or (part.isdigit() and len(part) > 1 and part.startswith("0"))
+           for part in [major, minor, patch, *parts]):
+        return None
+    return (int(major), int(minor), int(patch), not pre,
+            tuple((0, int(part)) if part.isdigit() else (1, part) for part in parts))
 
 
-def _load_mini_games(source: Path, client: str, now: datetime | None) -> list[dict[str, Any]]:
-    data = _read_stage_activity_data(source) or {}
-    entries = data.get(normalize_client_type(client), {}).get("miniGame", [])
+def _check_game_versions(games: list[dict], version: str) -> None:
+    current = _game_version(version)
+    for game in games:
+        minimum = game["minimum_required"]
+        if not minimum:
+            continue
+        required = _game_version(minimum)
+        if not required:
+            game.update(enabled=False, tip="本地资源中的最低核心版本格式无效。")
+        elif not current or current < required:
+            game.update(enabled=False, tip=f"需要 MaaCore {minimum} 或以上，请核对当前核心版本。")
+
+
+def _calendar_games(client_data: dict, now: datetime) -> list[dict[str, Any]]:
+    entries = client_data.get("miniGame", [])
     if not isinstance(entries, list):
         entries = [entries]
-    current = _aware_utc(now)
     result = []
+    seen = set()
     for entry in entries:
         if isinstance(entry, str):
             entry = {"Value": entry}
@@ -188,14 +208,52 @@ def _load_mini_games(source: Path, client: str, now: datetime | None) -> list[di
             continue
         start = _parse_activity_time(entry, "UtcStartTime")
         end = _parse_activity_time(entry, "UtcExpireTime")
-        if (start and current < start) or (end and current >= end):
+        if ((entry.get("UtcStartTime") not in (None, "") and start is None)
+                or (entry.get("UtcExpireTime") not in (None, "") and end is None)
+                or (start and now <= start) or (end and now >= end)):
             continue
-        value = str(entry.get("Value") or entry.get("value") or "")
-        if value:
-            result.append({"value": value, "label": str(entry.get("Display") or value),
-                           "tip": str(entry.get("Tip") or ""), "enabled": True,
-                           "minimum_required": str(entry.get("MinimumRequired") or "")})
+        value = entry.get("Value") or entry.get("value")
+        if not isinstance(value, str) or not value.strip() or any(ch in value for ch in "\r\n\x00"):
+            continue
+        value = value.strip()
+        if value in seen or value in {"MiniGame@SPA", "MiniGame@SPA@Begin"}:
+            continue
+        seen.add(value)
+
+        def field(key: str) -> str:
+            raw = entry.get(key)
+            return raw.strip() if isinstance(raw, str) else ""
+
+        category = {"Toolbox.MiniGame.Category.CurrentEvent": "限时活动",
+                    "Toolbox.MiniGame.Category.Permanent": "常驻玩法",
+                    "Toolbox.MiniGame.Category.PermanentFeature": "常驻功能"}.get(field("CategoryKey"))
+        minimum = entry.get("MinimumRequired")
+        result.append({"value": value, "label": field("Display") or value,
+                       "tip": field("Tip"), "enabled": True, "activity": field("Activity"),
+                       "category": category or field("Category") or ("限时活动" if start or end else "常驻玩法"),
+                       "starts_at": start.isoformat() if start else "",
+                       "expires_at": end.isoformat() if end else "",
+                       "minimum_required": field("MinimumRequired") if isinstance(minimum, str)
+                       else "" if minimum is None else "invalid"})
     return result
+
+
+def _load_mini_games(source: Path, client: str, now: datetime | None) -> list[dict[str, Any]]:
+    return _calendar_games(_stage_client_data(source, client), _aware_utc(now))
+
+
+def reviewed_activity_game(source: Path, params: dict, adapter: Any, *, now_utc: datetime | None = None) -> str:
+    client, reviewed = params.get("client_type"), params.get("game")
+    if (set(params) != {"client_type", "game"} or client not in [c["value"] for c in CLIENT_OPTIONS]
+            or not isinstance(reviewed, dict) or reviewed.get("enabled") is not True):
+        raise ValueError("请重新选择当前区服开放的小游戏。")
+    from .maa_versions import read_core_version
+    version = read_core_version(adapter) if reviewed.get("minimum_required") else ""
+    games = _load_mini_games(source, client, now_utc)
+    _check_game_versions(games, version)
+    if reviewed not in games:
+        raise ValueError("小游戏已关闭、资源已变化或核心版本不满足要求，请重新载入后核对。")
+    return reviewed["value"]
 
 
 def fight_series_max(source: Path, client_type: str) -> int:
@@ -429,6 +487,7 @@ def _activity_tip_lines(source: Path, client_data: dict[str, Any], now: datetime
     item_names = _item_names(source)
     lines: list[str] = []
     shown_activities: set[str] = set()
+    games = _calendar_games(client_data, now)
     for group in side_story.values():
         if not isinstance(group, dict):
             continue
@@ -440,6 +499,7 @@ def _activity_tip_lines(source: Path, client_data: dict[str, Any], now: datetime
         if stage_name and stage_name not in shown_activities:
             shown_activities.add(stage_name)
             lines.append(f"[{stage_name}] 剩余天数: {_days_left_text(expire_time, now)}")
+            lines.extend(f"小工具 → 小游戏 → {game['label']}" for game in games if game["activity"] == stage_name)
         lines.extend(_activity_stage_drop_lines(group.get("Stages"), item_names))
     return lines
 

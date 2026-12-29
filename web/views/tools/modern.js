@@ -3,9 +3,33 @@ const STRONGHOLD_STATE = {mode: "badge", target: 3, runs: 60, attempts: 0};
 
 function availableMiniGames() {
   const permanent = new Set(["SS@Store@Begin","GreenTicket@Store@Begin","YellowTicket@Store@Begin","RA@Store@Begin","MiniGame@SecretFront",STRONGHOLD_GAME]);
-  const base = MINI_GAMES.filter((item)=>permanent.has(item.value));
-  const dynamic = (activeClientOptions()?.tools?.mini_games || []).filter((item)=>!LEGACY_STRONGHOLD_GAMES.includes(item.value));
-  return [...new Map([...base,...dynamic].map((item)=>[item.value,item])).values()];
+  const base = MINI_GAMES.filter(item => permanent.has(item.value)).map(item => ({
+    ...item, category: item.value.includes("@Store@") ? "常驻功能" : "常驻玩法"
+  }));
+  const calendar = activeClientOptions()?.tools?.mini_games;
+  const games = new Map();
+  for (const item of Array.isArray(calendar) ? calendar : []) {
+    if (!item?.value || LEGACY_STRONGHOLD_GAMES.includes(item.value) || games.has(item.value)) continue;
+    const fixed = base.find(row => row.value === item.value);
+    if (fixed) {
+      if (item.enabled === false) Object.assign(fixed, {enabled:false,tip:item.tip});
+      continue;
+    }
+    games.set(item.value, {...item, calendar:item});
+  }
+  return [...games.values(), ...base];
+}
+
+function miniGameTip(selected) {
+  if (!selected) return "所选小游戏不在当前区服列表中，请重新选择。";
+  const lines = [];
+  if (selected.activity) lines.push(`所属活动：${selected.activity}`);
+  if (selected.expires_at) {
+    const end = new Date(selected.expires_at);
+    if (Number.isFinite(end.valueOf())) lines.push(`结束时间（本机）：${end.toLocaleString()}`);
+  }
+  if (selected.tip) lines.push(selected.tip);
+  return lines.join("\n") || TOOL_TEXT.miniEmptyTip;
 }
 
 function eventShopSettings() {

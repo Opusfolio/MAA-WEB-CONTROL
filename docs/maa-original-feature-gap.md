@@ -93,6 +93,10 @@
 
 对照 [桌面端 FormattedTaskNames](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/CustomTaskUserControlModel.cs)，常规编辑支持中英文分隔符、JSON 数组与实时预览。修复高级 JSON 编辑后参数未保存的问题，保留数组内的分隔符。[dev-v2 CustomTask](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaCore/Task/Interface/CustomTask.cpp) 增加了顺序模式，[v6.23.5](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/Interface/CustomTask.cpp) 只支持候选匹配。Web 拦截不受支持的顺序模式和非字符串名称。实际节点能否识别仍由本机资源与核心判断。
 
+### 小游戏分类与关联活动
+
+对照 [StageManager 的活动解析与今日提示](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Services/StageManager.cs) 和 [桌面工具箱分组](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UI/ToolboxViewModel.cs)，保留 Web 旧版无日期条目，带时间的条目按区服本地日历筛选。支持分类、活动关联和最低核心版本，动态条目发起前复查配置身份与资源内容，核对后按 [v6.23.5 Custom](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/Interface/CustomTask.cpp) 发送一个任务名。未加载桌面语言包，缺少显示文本时以节点名代替。仍需游戏资源支持对应节点。
+
 ### 卫戍协议规程优先级
 
 参照 [桌面端 GetRegulationBadgeTip](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UI/ToolboxViewModel.cs) 和 [v6.23.5 的名单解析](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Config/StrongholdProtocol/StrongholdProtocolConfig.cpp)。刷角标时按资源加载顺序显示编队与购买优先级。基础名单整份替换，资源根目录的自定义名单只替换声明的字段。按照 [核心编队筛选](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/Stronghold/StrongholdProtocolTaskPlugin.cpp) 排除替补与黑名单。预览只读，不保证当前活动或实机识别可用。
@@ -153,7 +157,7 @@
 | `UserDataUpdate` | 已覆盖（展开实现） | MaaCore **没有**该任务类型；mapper 按原版做法展开成 `Depot` + `OperBox` |
 | `Copilot` / `SSSCopilot` / `ParadoxCopilot` | 已覆盖 | 含神秘代码下载、作业预览、多作业列表、本地文件上传 |
 | `Depot` / `OperBox` / 公招识别 | 已覆盖 | 回调解析已按 MaaCore 真实字段重写，结果落盘 `data/tools_state.json` |
-| `Gacha` / `MiniGame` | 部分覆盖 | 通过 `Custom.task_names` 发起；MiniGame 列表仍是硬编码 |
+| `Gacha` / `MiniGame` | 部分覆盖 | 常驻功能和分服动态活动共用菜单。限时条目从本地日历加载，启动前复核。卫戍协议等使用独立任务 |
 | `SingleStep` / `VideoRecognition` | 未覆盖 | 无 UI / API / mapper 白名单 |
 | 连接与实例选项 | 部分覆盖 | TouchMode/DeploymentWithPause/AdbLite/KillAdbOnExit/ClientType/ADB 重启均已实现，连接设置仅提供通用 ADB |
 | 定时执行 / 后置动作 | 已覆盖 | 8 个槽位 + `run_command` 后置命令（`docker stop redroid` 场景） |

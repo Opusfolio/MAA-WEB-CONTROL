@@ -342,27 +342,36 @@ function renderPeepTool() {
 
 function renderMiniGameTool() {
   const selected = availableMiniGames().find((item) => item.value === TOOLS_STATE.miniGame);
+  const snapshot = selected?.calendar ? JSON.stringify([activeClientType(),selected.calendar]) : "";
   return `
     <div class="miniGameTool${TOOLS_STATE.miniGame === "SS@Store@Begin" ? " eventShopTool" : ""}">
       <div class="miniCombo">
         <span class="miniComboTitle">小游戏名称</span>
-        <button class="miniComboButton${TOOLS_STATE.miniDropdownOpen ? " open" : ""}" type="button" data-tools-action="toggleMiniDropdown">
-          <span>${escapeHtml(selected?.label || "")}</span><span class="miniComboArrow">${TOOLS_STATE.miniDropdownOpen ? "⌃" : "⌄"}</span>
+        <button class="miniComboButton${TOOLS_STATE.miniDropdownOpen ? " open" : ""}" type="button" data-tools-action="toggleMiniDropdown" aria-expanded="${TOOLS_STATE.miniDropdownOpen}" data-mini-snapshot="${escapeHtml(snapshot)}">
+          <span>${escapeHtml(selected?.label || "请选择小游戏")}</span><span class="miniComboArrow">${TOOLS_STATE.miniDropdownOpen ? "⌃" : "⌄"}</span>
         </button>
         ${TOOLS_STATE.miniDropdownOpen ? renderMiniDropdown() : ""}
       </div>
       ${TOOLS_STATE.miniGame === "MiniGame@SecretFront" ? renderSecretFrontOptions() : ""}
       ${TOOLS_STATE.miniGame === "SS@Store@Begin" ? renderEventShopOptions(selected?.tip) :
-        TOOLS_STATE.miniGame === STRONGHOLD_GAME ? renderStrongholdOptions() : `<p class="miniTip">${escapeHtml(selected?.tip || TOOL_TEXT.miniEmptyTip)}</p>`}
+        TOOLS_STATE.miniGame === STRONGHOLD_GAME ? renderStrongholdOptions() : `<p class="miniTip">${escapeHtml(miniGameTip(selected))}</p>`}
       <button class="miniStart" type="button" data-tools-action="startMini"${!TOOLS_STATE.miniRunning && (!selected || selected.enabled === false) ? " disabled" : unavailableAttr("tools")}>${TOOLS_STATE.miniRunning ? "Stop!" : "Link Start!"}</button>
     </div>
   `;
 }
 
 function renderMiniDropdown() {
-  return `<div class="miniComboMenu">${availableMiniGames().map((item) => `
-    <button class="miniComboOption${item.value === TOOLS_STATE.miniGame ? " selected" : ""}" type="button" data-mini-value="${escapeHtml(item.value)}" ${item.enabled === false ? "disabled" : ""}>${escapeHtml(item.label)}</button>
-  `).join("")}</div>`;
+  const groups = new Map();
+  for (const item of availableMiniGames()) {
+    const category = item.category || "限时活动";
+    if (!groups.has(category)) groups.set(category, []);
+    groups.get(category).push(item);
+  }
+  return `<div class="miniComboMenu">${Array.from(groups, ([category,items]) => `
+    <div class="miniCategory">${escapeHtml(category)}</div>${items.map(item =>
+      `<button class="miniComboOption${item.value === TOOLS_STATE.miniGame ? " selected" : ""}" type="button" data-mini-value="${escapeHtml(item.value)}" ${item.enabled === false ? "disabled" : ""}>
+        ${escapeHtml(item.label)}${item.enabled === false ? ` · ${escapeHtml(item.tip || "不可用")}` : ""}
+      </button>`).join("")}`).join("")}</div>`;
 }
 
 function renderSecretFrontOptions() {
@@ -967,7 +976,16 @@ function manageMiniGameTask() {
   }
   let request;
   try {
-    if (TOOLS_STATE.miniGame === "SS@Store@Begin") {
+    const selected = availableMiniGames().find(item => item.value === TOOLS_STATE.miniGame);
+    if (!selected || selected.enabled === false) throw Error("小游戏已不可用，请核对区服和版本后重新选择。");
+    if (selected.calendar) {
+      const client = activeClientType();
+      const previous = document.querySelector("[data-mini-snapshot]")?.dataset.miniSnapshot;
+      if (!toolsReady() || previous !== JSON.stringify([client,selected.calendar])) {
+        throw Error("小游戏或当前配置已变化，请重新核对。");
+      }
+      request = {tool:"activity_game", params:{client_type:client, game:selected.calendar}};
+    } else if (TOOLS_STATE.miniGame === "SS@Store@Begin") {
       if (!toolsReady()) throw Error("请等待当前配置载入后再核对活动商店黑名单。");
       request = {tool:"event_shop", params:eventShopRequest()};
       const form = document.querySelector("[data-shop-client]");
@@ -987,7 +1005,7 @@ function manageMiniGameTask() {
   }
   api("/api/tools/run", {
     method: "POST",
-    headers: request.tool === "event_shop" ? {"X-MAA-Tools-Identity":toolsIdentity} : {},
+    headers: ["event_shop","activity_game"].includes(request.tool) ? {"X-MAA-Tools-Identity":toolsIdentity} : {},
     body: JSON.stringify({ ...request, profile_name: state.profile?.name || "" })
   }).then((result) => {
     if (result && result.ok) {

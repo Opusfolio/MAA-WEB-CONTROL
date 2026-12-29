@@ -402,6 +402,10 @@
   left: 0;
   z-index: 80;
   display: grid;
+  max-height: min(44vh, 320px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  grid-template-columns: minmax(0, 1fr);
   width: 100%;
   padding: 6px 0;
   border: 1px solid var(--line);
@@ -410,7 +414,17 @@
   box-shadow: 0 12px 18px rgba(0, 0, 0, 0.26);
 }
 
+.miniCategory {
+  padding: 6px 12px;
+  color: var(--muted);
+  background: var(--panel-2);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.miniComboButton span:first-child { overflow: hidden; text-overflow: ellipsis; }
 .miniComboOption {
+  overflow-wrap: anywhere;
+  white-space: normal;
   justify-content: start;
   width: 100%;
   min-height: 30px;
@@ -468,6 +482,9 @@
 }
 
 .miniTip {
+  overflow-wrap: anywhere;
+  overflow: auto;
+  max-width: 100%;
   justify-self: start;
   min-height: 120px;
   padding: 14px 16px;

@@ -982,6 +982,25 @@ async function exercise() {
       renderToolsView();
       if (!summary().includes('3 个关键词') || !restoreToolsState().eventShopByClient[client].other) throw Error('Lost event shop controls');
       await inspect('event shop exclusions');
+      const miniCatalog = UI_OPTIONS.by_client[client].tools.mini_games = [
+        {value:'MiniGame@Test',label:'活动 <img>',tip:'请进入活动页面',activity:'第一期',
+         category:'本期活动 <b>分组</b>',expires_at:'2030-02-01T00:00:00+00:00',enabled:true},
+        {value:'MiniGame@Later',label:'高版本',tip:'需要 MaaCore v7.0.0',category:'限时活动',enabled:false}];
+      click('[data-tools-action="toggleMiniDropdown"]');
+      const menu = document.querySelector('.miniComboMenu');
+      if (menu.querySelector('b,img') || !menu.querySelector('[data-mini-value="MiniGame@Later"]').disabled ||
+          !menu.textContent.includes('需要 MaaCore') || menu.querySelector('.miniCategory').textContent!=='本期活动 <b>分组</b>') {
+        throw Error('Unsafe mini game category or disabled entry');
+      }
+      await inspect('mini game categories');
+      click('[data-mini-value="MiniGame@Test"]');
+      const miniTips = document.querySelector('.miniTip').textContent;
+      if (!miniTips.includes('所属活动：第一期') || !miniTips.includes('结束时间') || !miniTips.includes('请进入活动页面') ||
+          document.querySelector('[data-mini-snapshot]').dataset.miniSnapshot!==JSON.stringify([client,miniCatalog[0]])) {
+        throw Error('Activity metadata or review snapshot lost');
+      }
+      miniCatalog.shift();renderToolsView();
+      if (!document.querySelector('.miniStart').disabled || TOOLS_STATE.miniGame!=='MiniGame@Test') throw Error('Stale game fell back to a permanent task');
       UI_OPTIONS.by_client[client].tools.stronghold = {status:'ok',custom:true,squad:['甲'],
         shop:['乙','甲','<img>'],substitutes:['丙'],excluded:['丁'],forms:[]};
       click('[data-tools-action="toggleMiniDropdown"]');
