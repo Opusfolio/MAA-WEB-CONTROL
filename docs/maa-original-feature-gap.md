@@ -134,6 +134,8 @@
 
 ### 干员培养计划粘贴与复制
 
+培养回执沿用桌面端的分项展示，补充中文职业、材料不足和训练室占用等说明。执行记录区分最新结果和历史等级，逐轮明细只读取对应轮次的动作。
+
 [v6.23.5](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/OperProgress/OperProgressProcessTask.cpp#L605-L650) 与 [dev-v2](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/a85c5aff0b965341724b39dbf2c84fedd67fd639/src/MaaCore/Task/OperProgress/OperProgressProcessTask.cpp#L605-L650) 的专精 Completed 和 PrerequisiteTraining 都表示已启动操作。Web 单独保存训练启动级别，只用同名、同职业、同技能的 AlreadySatisfied 明细确认已达到的专精等级。不改写旧账本。
 
 执行日志已对齐[桌面端培养明细与汇总](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/a85c5aff0b965341724b39dbf2c84fedd67fd639/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/OperProgressTaskUserControlModel.cs#L349-L361)。按[核心操作计数](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/OperProgress/OperProgressProcessTask.cpp#L1298-L1308)展示成功、失败、跳过，忽略汇总中的干员数组。训练启动和前置专精单独提示。

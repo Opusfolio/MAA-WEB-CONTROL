@@ -69,17 +69,63 @@ function recordFightSummary(session) {
   return `${escapeHtml(session.day)} · ${escapeHtml(session.stage)} · ${escapeHtml(session.battles)} 场${warning}`;
 }
 
+function recordProgressName(item) {
+  const name = typeof item.name === "string" && item.name.trim() ? item.name.trim() : "未知干员";
+  const role = item.role && progressionRole(item.role);
+  return role ? `${name}（${role}）` : name;
+}
+
+function recordProgressStatus(item) {
+  const statuses = {Success:"操作成功", Failed:"失败", Skipped:"跳过"};
+  const reasons = {
+    ResourceInsufficient:"材料不足", OperatorNotFound:"未找到干员", PrerequisiteNotMet:"前置条件未满足",
+    ChipNotCraftable:"无法制造芯片", FormulaLocked:"配方未解锁", Unsupported:"暂不支持",
+    RecognitionFailed:"识别失败", Interrupt:"执行中断", TrainingRoomBusy:"训练室被占用",
+  };
+  const {result, result_detail:reason} = item;
+  if (typeof result !== "string" || !Object.hasOwn(statuses, result)) return "未确认";
+  if (result === "Success") {
+    if (reason === "AlreadySatisfied") return "已满足";
+    if (reason === "PrerequisiteTraining") return "已启动前置专精";
+    return reason == null || reason === "Completed" ? statuses.Success : "待核对";
+  }
+  const hint = typeof reason === "string" && Object.hasOwn(reasons, reason) ? reasons[reason] : "";
+  return hint ? `${statuses[result]} · ${hint}` : statuses[result];
+}
+
+function recordProgressLevels(item) {
+  const fields = [];
+  if (reviewNumber(item.elite, 1, 2)) fields.push(`精英化 ${item.elite}`);
+  if (reviewNumber(item.skill_level, 2, 7)) fields.push(`技能等级 ${item.skill_level}`);
+  for (let i = 0; i < 3; ++i) {
+    const {level, note} = reviewMasterySlot(item, i);
+    if (level || note) fields.push(`技能 ${i + 1} 专精 · ${level ? `已确认 ${level}` : note}`);
+  }
+  return fields.join("；");
+}
+
+function renderProgressRecords(progress) {
+  if (!progress.length) return "<p>暂无培养记录。</p>";
+  return `<table class="recordsTable"><thead><tr><th>干员</th><th>最近结果</th><th>历次培养回执</th><th>更新时间</th></tr></thead>
+    <tbody>${progress.map(item => `<tr><td>${escapeHtml(recordProgressName(item))}</td>
+      <td>${escapeHtml(recordProgressStatus(item))}</td><td>${escapeHtml(recordProgressLevels(item) || "暂无等级明细")}</td>
+      <td>${escapeHtml(item.updated_at || "")}</td></tr>`).join("")}</tbody></table>`;
+}
+
 // Join by the server-issued run ID only. Never infer a link by time, plan or game day.
 function renderLinkedReceipts(data, id) {
   const links = rows => Array.isArray(rows) ? rows.filter(row => row?.run_id === id) : [];
   const fights = links(data.reports), recruit = links(data.recruit_receipts), routine = links(data.routine_receipts);
   const actions = Object.values(data.progress || {}).flatMap(row => links(row?.actions));
-  const result = {Success:"成功", Failed:"失败", Skipped:"跳过"};
   if (!fights.length && !recruit.length && !routine.length && !actions.length) return "<p>没有仍可关联的明细，不代表本轮没有执行或消耗。</p>";
   return `<p>仅显示仍在各类保留范围内的明细，不随逐轮摘要导出。</p>
     ${fights.map(s => `<p>${recordFightSummary(s)} · ${recordDrops(s)}</p>`).join("")}
     ${recruit.length ? renderRecruitHistory(recruit) : ""}${routine.length ? renderRoutineHistory(routine) : ""}
-    ${actions.map(a => `<p>培养 · ${escapeHtml(a.name)}（${escapeHtml(a.role)}）· ${Object.hasOwn(result, a.result) ? result[a.result] : "未确认"} · ${escapeHtml(a.result_detail || "无详情")}</p>`).join("")}`;
+    ${actions.map(action => {
+      // Never borrow levels from another run or the cumulative table.
+      const levels = action.result === "Success" ? recordProgressLevels({...action, actions:[action]}) : "";
+      return `<p>${escapeHtml(["培养", recordProgressName(action), recordProgressStatus(action), levels].filter(Boolean).join(" · "))}</p>`;
+    }).join("")}`;
 }
 
 function renderExecutionRecords() {
@@ -104,6 +150,6 @@ function renderExecutionRecords() {
     <h3>信用与奖励回执</h3>
     ${data ? renderRoutineHistory(data.routine_receipts) : ""}
     <h3>干员培养进度</h3>
-    ${progress.length ? `<table class="recordsTable"><thead><tr><th>干员</th><th>结果</th><th>详细信息</th><th>更新时间</th></tr></thead><tbody>${progress.map((item) => `<tr><td>${escapeHtml(item.name)}</td><td>${escapeHtml(item.result || "")}</td><td>${escapeHtml(item.result_detail || "")}<br/>${escapeHtml(JSON.stringify({elite:item.elite,skill_level:item.skill_level,skill_mastery:item.skill_mastery}))}</td><td>${escapeHtml(item.updated_at || "")}</td></tr>`).join("")}</tbody></table>` : "<p>暂无培养记录。</p>"}
+    ${renderProgressRecords(progress)}
   </section>`;
 }

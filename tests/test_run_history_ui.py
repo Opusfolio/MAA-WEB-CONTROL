@@ -13,7 +13,7 @@ BOOT = r"""
 const fs = require('node:fs'), vm = require('node:vm');
 const ctx = vm.createContext({assert:require('node:assert/strict'), window:{},
   document:{getElementById:()=>null}, emit:text=>process.stdout.write(text)});
-for (const file of ['core/storage','core/state','tasks/index','views/tools/index',
+for (const file of ['core/storage','core/state','tasks/index','tasks/progression','views/tools/index','views/tools/recognitionReview',
                     'views/tools/fightChart','views/tools/fightHeat','views/tools/fightRanking','views/tools/fightBreakdown','views/tools/fightStats',
                     'views/tools/infrastReview','views/tools/runRecovery','views/tools/runTrends',
                     'views/tools/infrastInsights','views/tools/runHistory','views/tools/records']) {
@@ -227,6 +227,32 @@ click('reset'); assert.equal(controls[0].value,''); assert.equal(exported().leng
 change('source','tool'); assert.equal(exported().length,1);
 resetRunHistory(); assert.equal(exported().length,17);
 assert.equal(JSON.stringify(snapshot),before);
+""")
+
+    def test_growth_receipt_levels_reasons_and_run_boundaries(self):
+        self.check_js(r"""
+const a = {run_id:sample.id,name:'<甲>',role:'Caster',result:'Success'};
+const actions = [{...a,result_detail:'Completed',training_mastery:[0,2,0]},
+                 {...a,result:'Failed',result_detail:'ResourceInsufficient',elite:2},
+                 {...a,result:'Skipped',result_detail:'TrainingRoomBusy'},
+                 {...a,result_detail:'AlreadySatisfied',skill_mastery:[1,0,0]},
+                 {...a,run_id:'c'.repeat(32),result_detail:'Completed',skill_level:7}];
+const row = {...a,actions,result_detail:'Completed',skill_level:7,elite:2,skill_mastery:[1,2,0]};
+snapshot.progress = {one:row};
+const before=JSON.stringify(snapshot);
+const linked=renderLinkedReceipts(snapshot,sample.id);
+for (const word of ['&lt;甲&gt;（术师）','失败 · 材料不足','跳过 · 训练室被占用','技能 1 专精 · 已确认 1',
+                    '技能 2 专精 · 已启动训练 2']) assert.ok(linked.includes(word),word);
+assert.doesNotMatch(linked,/技能等级 7|精英化 2|<甲>|training_mastery|Completed/);
+const table=renderProgressRecords([row]);
+for (const word of ['最近结果','历次培养回执','精英化 2','技能等级 7','已启动训练 2']) assert.ok(table.includes(word),word);
+assert.doesNotMatch(table,/skill_level|skill_mastery|<甲>|已确认 2/);
+assert.equal(JSON.stringify(snapshot),before);
+const legacy=renderProgressRecords([{...a,role:'private',result_detail:'private',skill_mastery:[0,1,0]},
+  {name:'乙',result:'constructor',result_detail:'__proto__',skill_level:true,elite:7}]);
+assert.match(legacy,/仅有历史汇总/);assert.match(legacy,/未确认/);
+assert.doesNotMatch(legacy,/private|constructor|__proto__|精英化 7|已确认/);
+assert.doesNotMatch(JSON.stringify(exported()),/甲|training_mastery|skill_mastery|Caster/);
 """)
 
     def test_linked_partial_costs_retries_and_omissions(self):
