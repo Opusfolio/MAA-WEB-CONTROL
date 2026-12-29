@@ -186,6 +186,56 @@ class InventoryFormTests(unittest.TestCase):
         assert.deepEqual(task.params.targets.map(t=>t.item_id),['30012']);
         ''')
 
+    def test_collapsed_material_survives_reordering_and_name_normalization(self):
+        self.run_js(r'''
+        rows=[makeRow({item_id:'源岩'}), makeRow({item_id:'30012'})];
+        collectTaskForm();
+        rows[0].open=false;
+        await editInventoryTargets(button('up','1'));
+        assert.equal(saves,1);
+        assert.equal(rows[1].fields.item_id.value,'30011');
+        assert.equal(rows[1].open,false);
+        assert.notEqual(rows[0].open,false);
+        ''')
+
+    def test_folding_keeps_data_and_clear_requires_current_confirmed_task(self):
+        self.run_js(r'''
+        rows=[makeRow(),makeRow({item_id:'30012',quantity:87})];
+        elements.stockMedicine.checked=true;
+        collectTaskForm();
+        const original=JSON.stringify(task.params);
+        const html=renderDepotMaintainGeneral(task.params,escapeHtmlFallback);
+        assert.match(html,/data-inventory-row="1" open/);
+        assert.match(html,/源岩 · 1-7 · 目标 10/);
+        assert.doesNotMatch(html,/<b>/);
+        form.querySelectorAll=document.querySelectorAll;
+        await editInventoryTargets(button('collapse'));
+        assert.ok(rows.every(r=>r.open===false));
+        assert.deepEqual(collectDepotMaintainParams(),task.params);
+        await editInventoryTargets(button('expand'));
+        assert.ok(rows.every(r=>r.open));
+        let accepts=0;
+        globalThis.window={confirm(msg){assert.match(msg,/2 项/);accepts++;return false;}};
+        await editInventoryTargets(button('clear'));
+        assert.equal(accepts,1);assert.equal(saves,0);
+        const profile=state.profile;
+        for(const change of [()=>profileEditVersion++,()=>selected={},()=>lock=true,()=>version='changed',
+          ()=>state.profile={...profile},()=>task.params.targets[0].quantity++,()=>draft=makeRow()]){
+          window.confirm=()=>{change();return true;};
+          await editInventoryTargets(button('clear'));
+          assert.equal(task.params.targets.length,2);assert.equal(saves,0);
+          state.profile=profile;version='original';profileEditVersion=1;selected=task;lock=false;
+          task.params=JSON.parse(original);draft=null;
+        }
+        window.confirm=()=>true;
+        draft=makeRow();await editInventoryTargets(button('clear'));assert.equal(saves,0);
+        draft=null;lock=true;await editInventoryTargets(button('clear'));assert.equal(saves,0);
+        lock=false;await editInventoryTargets(button('clear'));assert.equal(saves,1);
+        assert.deepEqual(task.params,{...JSON.parse(original),targets:[]});
+        await editInventoryTargets(button('clear'));assert.equal(saves,1);
+        assert.doesNotMatch(renderDepotMaintainGeneral(task.params,escapeHtmlFallback),/data-inventory-action="clear"/);
+        ''')
+
     def test_preview_read_only_scoped_and_rejects_stale_response(self):
         self.run_js(r'''
         rows=[makeRow()];collectTaskForm();const original=JSON.stringify(task.params);

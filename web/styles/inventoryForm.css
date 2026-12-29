@@ -7,6 +7,15 @@
   font-variant-numeric: tabular-nums;
 }
 
+.inventoryForm [data-inventory-row] { min-width: 0; border-top: 1px solid var(--line); }
+.inventoryForm [data-inventory-row] summary {
+  color: var(--info-fg);
+  font-weight: 600;
+  cursor: pointer;
+  padding: 8px 0;
+}
+.inventoryForm [data-inventory-row] summary small { font-weight: 400; }
+.inventoryForm [data-inventory-action="clear"] { color: var(--danger-fg); margin-left: auto; }
 .inventoryForm fieldset {
   min-width: 0;
   margin: 0;

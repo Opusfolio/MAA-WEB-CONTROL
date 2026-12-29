@@ -136,13 +136,21 @@ function inventoryBudget(p, row) {
   return `本项有效上限：${caps.join(" · ")} · 临期药剂${expiry}`;
 }
 
+function inventoryRowLabel(name, stage, quantity) {
+  return `${name || "未选材料"} · ${stage || "未选关卡"} · 目标 ${inventoryNumber(quantity, "") || "待核对"}`;
+}
+
 function inventoryRow(p, row, index, names, escape) {
   const draft = index === null;
   const item = typeof row.item_id === "string" || Number.isSafeInteger(row.item_id) ? String(row.item_id).trim() : "";
   const stage = typeof row.stage === "string" && !/[\r\n]/.test(row.stage) ? row.stage : "";
   const action = (key, label, disabled = false) => `<button type="button" data-inventory-action="${key}" ${draft ? "" : `data-row-index="${index}"`} ${disabled ? "disabled" : ""}>${label}</button>`;
-  return `<fieldset ${draft ? "data-inventory-draft" : `data-inventory-row="${index}"`}>
-    <legend>${draft ? "新目标 · 确认后加入末尾" : `目标 ${index + 1}`}</legend>
+  const heading = draft ? '<fieldset data-inventory-draft><legend>新目标 · 确认后加入末尾</legend>' :
+    `<details data-inventory-row="${index}" open>
+      <summary>#${index + 1} <span data-inventory-label>${escape(inventoryRowLabel(names.get(item) || item, stage, row.quantity))}</span>
+        <small data-inventory-budget>${inventoryBudget(p, row)}</small>
+      </summary>`;
+  return `${heading}
     <div class="inventoryGrid">
       <label>材料 <span data-inventory-name>${escape(names.get(item) || "")}</span><input type="text" list="inventoryItems" data-stock-field="item_id" value="${escape(item)}" placeholder="名称或材料 ID" autocomplete="off" /></label>
       <label>保持数量<input type="text" inputmode="numeric" data-stock-field="quantity" value="${inventoryNumber(row.quantity, "")}" placeholder="1–${inventoryQuantityLimit(item)}" /></label>
@@ -152,11 +160,10 @@ function inventoryRow(p, row, index, names, escape) {
       ${inventoryCheck(`use_${key}`, `本项用${label}`, row[`use_${key}`])}
       <label>${label}上限<input type="text" inputmode="numeric" data-stock-field="${key}" value="${inventoryNumber(row[key], 0)}" placeholder="0–999" /></label>
     </div>`).join("")}</div>
-    <small data-inventory-budget>${inventoryBudget(p, row)}</small>
+    ${draft ? `<small data-inventory-budget>${inventoryBudget(p, row)}</small>` : ""}
     <div class="inventoryActions">${draft ? action("confirm", "确认添加") + action("cancel", "取消") :
       action("up", "上移", index === 0) + action("down", "下移", index === p.targets.length - 1) + action("remove", "删除本行")}</div>
-    ${draft ? '<div role="alert" data-inventory-error></div>' : ""}
-  </fieldset>`;
+    ${draft ? '<div role="alert" data-inventory-error></div></fieldset>' : "</details>"}`;
 }
 
 function renderDepotMaintainGeneral(p, escapeHtml) {
@@ -185,6 +192,11 @@ function renderDepotMaintainGeneral(p, escapeHtml) {
     <div data-inventory-result role="status"></div>
     ${inventoryPresetButtons(p, escapeHtml)}
     <small>默认依次补足开放且不足的目标。按名称或代码筛选后选择候选，也可直接填材料 ID 和关卡代码。请核对关卡是否掉落对应材料。</small>
+    ${rows.length ? `<div class="inventoryActions">
+      <button type="button" data-inventory-action="collapse">全部收起</button>
+      <button type="button" data-inventory-action="expand">全部展开</button>
+      <button type="button" data-inventory-action="clear">清空目标</button>
+    </div>` : ""}
     ${rows.map((row, index) => inventoryRow(p, row || {}, index, names, escapeHtml)).join("")}
     <button type="button" data-inventory-action="add" ${broken || rows.length >= 100 ? "disabled" : ""}>添加材料目标</button>
   </div>`;
@@ -245,18 +257,25 @@ function syncInventoryBudget(row, p) {
   row.querySelector('[data-stock-field="quantity"]').placeholder = `1–${inventoryQuantityLimit(item)}`;
   const label = row.querySelector("[data-inventory-budget]");
   const name = row.querySelector("[data-inventory-name]");
+  const summary = row.querySelector("[data-inventory-label]");
   name.textContent = "";
   try {
     const target = collectInventoryRow(row);
     name.textContent = dropOptions().map(normalizeOption).find(o => o.value === target.item_id)?.label || "";
+    if (summary) summary.textContent = inventoryRowLabel(name.textContent || target.item_id, target.stage, target.quantity);
     label.textContent = inventoryBudget(p, target);
-  } catch (error) { label.textContent = error.message; }
+  } catch (error) {
+    if (summary) summary.textContent = "请核对目标";
+    label.textContent = error.message;
+  }
 }
 
-function syncInventoryForm() {
+function syncInventoryForm(input) {
   const form = $("inventoryForm");
   if (!form) return;
   form.querySelector("[data-inventory-result]").textContent = "";
+  const edited = input?.closest?.("[data-inventory-row]");
+  if (edited) return syncInventoryBudget(edited, selectedTask().params);
   for (const row of form.querySelectorAll("[data-inventory-row],[data-inventory-draft]")) syncInventoryBudget(row, selectedTask().params);
 }
 
@@ -319,11 +338,49 @@ async function previewInventory(button, task) {
   }
 }
 
+function redrawInventoryTargets() {
+  // Keep collapsed targets by material even when insertions or removals
+  // change their row numbers. This is local UI state only.
+  const collapsed = new Set();
+  const itemId = row => normalizeDropValue(row.querySelector('[data-stock-field="item_id"]').value.trim());
+  for (const row of document.querySelectorAll("[data-inventory-row]")) {
+    if (row.open === false) collapsed.add(itemId(row));
+  }
+  renderEditor();
+  if (collapsed.size) {
+    for (const row of document.querySelectorAll("[data-inventory-row]")) {
+      if (collapsed.has(itemId(row))) row.open = false;
+    }
+  }
+  renderTasks();
+  scheduleSave();
+}
+
+function clearInventoryTargets(button, task, form) {
+  const targets = task.params.targets;
+  if (!Array.isArray(targets) || !targets.length) return;
+  const version = profileEditVersion, profile = state.profile, original = JSON.stringify(task.params);
+  const values = taskFormValues();
+  if (values !== lastTaskForm) throw Error("请先完成本次编辑，再清空目标。");
+  const message = `确认清空本任务的全部 ${targets.length} 项材料目标？将自动保存，保留任务开关、补足设置和识别记录。\n目标为空时不能运行库存保持，请添加新目标或停用此任务。`;
+  if (!window.confirm(message) || !button.isConnected || button.disabled || isProfileEditingLocked() ||
+      state.currentView !== "basement" || state.profile !== profile || task !== selectedTask() ||
+      task.type !== "DepotMaintain" || form !== $("inventoryForm") || version !== profileEditVersion ||
+      taskFormValues() !== values || JSON.stringify(task.params) !== original || form.querySelector("[data-inventory-draft]")) return;
+  task.params.targets = [];
+  redrawInventoryTargets();
+  $("inventoryForm").querySelector('[data-inventory-action="add"]').focus();
+}
+
 async function editInventoryTargets(button) {
   const task = selectedTask();
   if (task?.type !== "DepotMaintain" || isProfileEditingLocked() || button.disabled || !button.isConnected || state.currentView !== "basement") return;
   const action = button.dataset.inventoryAction;
   const form = $("inventoryForm");
+  if (action === "collapse" || action === "expand") {
+    for (const row of form.querySelectorAll("[data-inventory-row]")) row.open = action === "expand";
+    return;
+  }
   const request = form.inventoryRequest = Symbol();
   const draft = form.querySelector("[data-inventory-draft]");
   try {
@@ -333,6 +390,7 @@ async function editInventoryTargets(button) {
       return;
     }
     if (draft && action !== "confirm" && action !== "add") throw new Error("请先确认添加或取消新目标。");
+    if (action === "clear") return clearInventoryTargets(button, task, form);
     const review = form.querySelector("[data-inventory-preset-review]");
     const activities = form.querySelector("[data-inventory-activities]");
     const activity = button.dataset.activity === "true";
@@ -379,9 +437,7 @@ async function editInventoryTargets(button) {
       collectTaskForm();
       const current = task.params.targets || [];
       task.params.targets = [...current, ...changes.additions];
-      renderEditor();
-      renderTasks();
-      scheduleSave();
+      redrawInventoryTargets();
       $("inventoryForm").querySelector(`[data-inventory-row="${current.length}"] input`)?.focus();
       return;
     }
@@ -417,11 +473,10 @@ async function editInventoryTargets(button) {
     }
     if (!untouched) collectTaskForm();
     task.params.targets = rows;
-    renderEditor();
-    renderTasks();
-    scheduleSave();
+    redrawInventoryTargets();
     const updated = $("inventoryForm");
-    (updated.querySelector(`[data-inventory-row="${Math.min(index, rows.length - 1)}"] input`) || updated.querySelector('[data-inventory-action="add"]')).focus();
+    const next = updated.querySelector(`[data-inventory-row="${Math.min(index, rows.length - 1)}"]`);
+    (next?.querySelector?.(next.open ? "input" : "summary") || updated.querySelector('[data-inventory-action="add"]')).focus();
   } catch (error) {
     if (draft) draft.querySelector("[data-inventory-error]").textContent = error.message;
     else showError(error);

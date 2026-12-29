@@ -147,7 +147,7 @@ function onTaskEditorChange(event) {
       lastTaskForm = taskFormValues();
     }
     if (selectedTask()?.type === "DepotMaintain") {
-      syncInventoryForm();
+      syncInventoryForm(event.target);
       lastTaskForm = taskFormValues();
     }
     if (selectedTask()?.type === "Infrast") {

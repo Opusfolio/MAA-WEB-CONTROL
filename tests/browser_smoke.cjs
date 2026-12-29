@@ -2124,9 +2124,18 @@ async function exercise() {
       !inventoryResult().includes('临期药 5 天')) throw Error('Inventory activity medicine window');
   if (!inventoryResult().includes('不按 0') || !inventoryResult().includes('预计顺序：#2') || profileEditVersion!==stockVersion) throw Error('Invalid inventory projection');
   await inspect('inventory saved preview');
+  const stockDetails = () => Array.from(document.querySelectorAll('details[data-inventory-row]'));
+  inventoryButton('collapse');
+  if (stockDetails().length!==2 || stockDetails().some(row=>row.open) || !inventoryResult().includes('缺 9') ||
+      profileEditVersion!==stockVersion || !stockDetails()[1].querySelector('summary').textContent.includes('目标 40') ||
+      !stockDetails()[1].querySelector('summary').textContent.includes('药剂 2')) throw Error('Inventory fold changed a plan');
+  await inspect('inventory folded targets');
+  inventoryButton('expand');
+  if (stockDetails().some(row=>!row.open) || profileEditVersion!==stockVersion) throw Error('Inventory expand changed a plan');
   inventoryButton('remove');
   if (stockRows().length!==1 || inventoryResult()) throw Error('Stale inventory result after deletion');
   const beforePreset = profileEditVersion;
+  inventoryButton('collapse');
   inventoryButton('preset');
   const presetReview = () => document.querySelector('[data-inventory-preset-review]').textContent;
   if (!presetReview().includes('5000000') || !presetReview().includes('8 次') || stockRows().length!==1) throw Error('Preset preview missing');
@@ -2137,6 +2146,7 @@ async function exercise() {
   inventoryButton('applyPreset');
   if (stockRows().length!==2 || stockRows()[1].quantity!==5000000 || stockRows()[1].use_medicine ||
       stockRows()[1].use_stone || stockRows()[0].medicine!==2) throw Error('Preset changed an existing budget');
+  if (stockDetails()[0].open || !stockDetails()[1].open) throw Error('Inventory preset lost folded state');
   inventoryButton('preset');
   if (!document.querySelector('[data-inventory-action="applyPreset"]').disabled || !presetReview().includes('重复')) throw Error('Duplicated inventory preset');
   inventoryButton('cancelPreset');
@@ -2156,6 +2166,20 @@ async function exercise() {
   await until(()=>stockRows().length===5);
   if (stockRows()[4].quantity!==200 || stockRows()[4].stage!=='EA-7' || stockRows()[2].quantity!==20 ||
       !document.querySelector('#stockActivity').checked) throw Error('Activity preset overwrote existing settings');
+  inventoryButton('expand');
+  const qty = stockDetails()[4].querySelector('[data-stock-field="quantity"]');
+  setValue(qty,'234');
+  if (!stockDetails()[4].querySelector('summary').textContent.includes('目标 234')) throw Error('Stale inventory row label');
+  const beforeClear = profileEditVersion, stockConfirm = window.confirm;
+  try {
+    window.confirm=message=>{if(!message.includes('5 项'))throw Error('Wrong inventory clear count');return false;};
+    inventoryButton('clear');
+    if (stockRows().length!==5 || profileEditVersion!==beforeClear) throw Error('Cancelled inventory clear');
+    window.confirm=()=>true;
+    inventoryButton('clear');
+    if (stockRows().length || stockDetails().length || !document.querySelector('#stockActivity').checked ||
+        document.activeElement?.dataset.inventoryAction!=='add') throw Error('Inventory clear changed task settings');
+  } finally {window.confirm=stockConfirm;}
   UI_OPTIONS.inventory_presets = originalPresets;
   const customTask = {id:'candidates',name:'自定义任务',type:'Custom',enabled:false,
     params:{custom_tasks:'First，Second',params:{preserved:true}}};

@@ -43,7 +43,7 @@ function wireBasementView() {
     if (selectedTask()?.type === "OperProgress") refreshProgressionPreview();
     if (selectedTask()?.type === "Custom") syncCustomSummary(event.target);
     if (selectedTask()?.type === "SwitchTheme") syncSwitchThemeForm(event.target);
-    if (selectedTask()?.type === "DepotMaintain" && !handleInventoryDraft(event.target)) syncInventoryForm();
+    if (selectedTask()?.type === "DepotMaintain" && !handleInventoryDraft(event.target)) syncInventoryForm(event.target);
   });
   addListener("#taskEditor", "click", onTaskEditorClick);
   basementWired = true;
