@@ -99,6 +99,10 @@
 
 参照 [StageManager 的关卡开放与掉落提示](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Services/StageManager.cs) 和 [SideStoryActivity 的合成玉效率](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Models/MaaApi/SideStoryActivity.cs)。提示按单关时间覆盖活动时间，兼容旧的大小写字段。资源全开时列出全部常驻资源关，剿灭提醒仍按星期。合成玉效率支持小数或科学计数法，异常值不会产生普通材料推荐。最低版本仅作提示，未改动用户手填关卡。
 
+### 像素画的转换与分组
+
+参照 [dev-v2 PixelPaintHelper](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Helper/PixelPaintHelper.cs) 实现自动去边、格内采样、插画优先、不抖动、蛇形 Floyd–Steinberg、Atkinson 和白格过滤。预览保留白色，发给 [v6.23.5 绘制插件](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/MiniGame/PixelPaintTaskPlugin.cpp) 的每组坐标按行从左到右排列。旧接口仍接受布尔型 `dither`，未指定新选项时保留白色且不去边。旧版的抖动、采样与滤镜效果会改变，请重新预览。尚未实现桌面端的自由取景、文字生成和逐格编辑，未验证实机绘制。
+
 ### 小游戏分类与关联活动
 
 对照 [StageManager 的活动解析与今日提示](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Services/StageManager.cs) 和 [桌面工具箱分组](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UI/ToolboxViewModel.cs)，保留 Web 旧版无日期条目，带时间的条目按区服本地日历筛选。支持分类、活动关联和最低核心版本，动态条目发起前复查配置身份与资源内容，核对后按 [v6.23.5 Custom](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/Interface/CustomTask.cpp) 发送一个任务名。未加载桌面语言包，缺少显示文本时以节点名代替。仍需游戏资源支持对应节点。

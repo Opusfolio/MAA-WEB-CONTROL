@@ -311,7 +311,10 @@ class ToolRequest(BaseModel):
 class ImageToolRequest(BaseModel):
     image_base64: str = Field(max_length=12_000_000)
     fit: Literal["cover", "contain", "stretch"] = "cover"
-    dither: bool = False
+    # 旧客户端按布尔值传抖动选项，并依赖整张画布（含白色）都绘制。
+    dither: bool | Literal["none", "illustration", "floyd_steinberg", "atkinson"] = False
+    paint_white: bool = True
+    trim_border: bool = False
     brightness: float = Field(default=1, ge=0, le=3)
     contrast: float = Field(default=1, ge=0, le=3)
     saturation: float = Field(default=1, ge=0, le=3)

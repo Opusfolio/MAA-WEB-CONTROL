@@ -966,6 +966,27 @@ async function exercise() {
   for (let i=0;i<10;i++) {
     click(`[data-tools-tab="${i}"]`);
     await inspect('tools-' + i);
+    if (i===8) {
+      const pixelField = key=>document.querySelector(`[data-pixel-field="${key}"]`);
+      if (pixelField('dither').value!=='illustration' || pixelField('paint_white').checked ||
+          !pixelField('trim_border').checked) throw Error('Pixel paint defaults');
+      pixelField('dither').value='atkinson';
+      pixelField('dither').dispatchEvent(new Event('change',{bubbles:true}));
+      click('[data-pixel-field="paint_white"]');
+      click('[data-pixel-field="trim_border"]');
+      if (PIXEL_STATE.dither!=='atkinson' || !PIXEL_STATE.paint_white || PIXEL_STATE.trim_border) throw Error('Pixel paint settings lost');
+      click('[data-pixel-reset]');
+      const png=document.createElement('canvas');
+      png.width=png.height=24;
+      Object.assign(PIXEL_STATE,{preview:png.toDataURL(),groups:[]});
+      renderToolsView();
+      if (pixelField('dither').value!=='illustration' || pixelField('paint_white').checked ||
+          !pixelField('trim_border').checked || !document.querySelector('[data-modern-tool="pixel_paint"]').disabled ||
+          !document.querySelector('[data-pixel-summary]').textContent.includes('跳过白色 576 格')) throw Error('Empty pixel paint review');
+      await inspect('pixel paint white preview');
+      click('[data-pixel-reset]');
+      if (document.querySelector('[data-pixel-summary]') || !document.querySelector('[data-pixel-convert]').disabled) throw Error('Stale pixel preview');
+    }
     if (i===5) {
       const original = UI_OPTIONS.by_client, client = activeClientType();
       const shopPrefs = TOOLS_STATE.eventShopByClient;

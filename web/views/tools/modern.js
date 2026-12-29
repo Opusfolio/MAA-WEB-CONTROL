@@ -1,4 +1,5 @@
-const PIXEL_STATE = {image:"",preview:"",groups:null,fit:"cover",dither:false,brightness:1,contrast:1,saturation:1,swipe:true,grid_delay:0,generation:0};
+const PIXEL_DEFAULTS = Object.freeze({fit:"cover",dither:"illustration",paint_white:false,trim_border:true,brightness:1,contrast:1,saturation:1});
+const PIXEL_STATE = {...PIXEL_DEFAULTS,image:"",preview:"",groups:null,swipe:true,grid_delay:0,generation:0};
 const STRONGHOLD_STATE = {mode: "badge", target: 3, runs: 60, attempts: 0};
 
 function availableMiniGames() {
@@ -160,17 +161,32 @@ function renderModernTools() {
 }
 
 function renderPixelPaint() {
+  const count = PIXEL_STATE.groups?.reduce((total,group)=>total+group.points.length,0) || 0;
+  const modes = [
+    {value:"illustration",label:"插画优先"},
+    {value:"none",label:"不抖动"},
+    {value:"floyd_steinberg",label:"Floyd–Steinberg（蛇形）"},
+    {value:"atkinson",label:"Atkinson"}
+  ];
   return `<div class="toolsScroll">
     <p>上传图片后转换为游戏 24×24 / 40 色像素画。先检查预览，再手动进入游戏像素编辑器开始绘制；不会自动打开或保存其他作品。</p>
-    <label>图片<input id="pixelSource" type="file" accept="image/png,image/jpeg,image/webp"/></label>
+    <label>${PIXEL_STATE.image ? "已载入图片，可重新选择" : "图片"}<input id="pixelSource" type="file" accept="image/png,image/jpeg,image/webp"/></label>
+    <label><input data-pixel-field="trim_border" type="checkbox" ${checked(PIXEL_STATE.trim_border)}/>裁去透明和近白边缘（24×24 原图保留边缘）</label>
     <label>构图<select data-pixel-field="fit">${selectOptions([{value:"cover",label:"裁剪填满"},{value:"contain",label:"完整保留留白"},{value:"stretch",label:"拉伸"}],PIXEL_STATE.fit,escapeHtml)}</select></label>
-    <label><input data-pixel-field="dither" type="checkbox" ${checked(PIXEL_STATE.dither)}/>Floyd–Steinberg 抖动</label>
+    <label>色彩转换<select data-pixel-field="dither">${selectOptions(modes,PIXEL_STATE.dither,escapeHtml)}</select></label>
     ${[["brightness","亮度"],["contrast","对比度"],["saturation","饱和度"]].map(([key,label])=>`<label>${label}<input data-pixel-field="${key}" type="number" min="0" max="3" step="0.1" value="${PIXEL_STATE[key]}"/></label>`).join("")}
-    <button type="button" data-pixel-convert ${PIXEL_STATE.image ? "" : "disabled"}>转换并预览</button>
-    ${PIXEL_STATE.preview ? `<img class="pixelPreview" src="${PIXEL_STATE.preview}" width="288" height="288" alt="24×24 游戏色板预览"/>` : ""}
+    <label><input data-pixel-field="paint_white" type="checkbox" ${checked(PIXEL_STATE.paint_white)}/>绘制白色格（覆盖原底色）</label>
+    <div class="buttonRow">
+      <button type="button" data-pixel-reset>恢复图像参数</button>
+      <button type="button" data-pixel-convert ${PIXEL_STATE.image ? "" : "disabled"}>转换并预览</button>
+    </div>
+    ${PIXEL_STATE.preview ? `<p data-pixel-summary>绘制 ${count} 格 · ${PIXEL_STATE.groups.length} 色 · 跳过白色 ${576-count} 格</p>
+      ${count<576 ? "<p>预览中的白色格会保留游戏画布上的原色。</p>" : ""}
+      ${count===0 ? "<p>没有可绘制的格子，请更换图片或勾选绘制白色格。</p>" : ""}
+      <img class="pixelPreview" src="${escapeHtml(PIXEL_STATE.preview)}" width="288" height="288" alt="24×24 游戏色板预览"/>` : ""}
     <label><input data-pixel-field="swipe" type="checkbox" ${checked(PIXEL_STATE.swipe)}/>连续滑动绘制</label>
     <label>每格额外等待（毫秒）<input data-pixel-field="grid_delay" type="number" min="0" max="5000" value="${PIXEL_STATE.grid_delay}"/></label>
-    <button type="button" data-modern-tool="pixel_paint" ${PIXEL_STATE.groups ? "" : "disabled"}>按预览绘制</button>
+    <button type="button" data-modern-tool="pixel_paint" ${count ? "" : "disabled"}>按预览绘制</button>
     <button type="button" data-modern-tool="stop">停止当前任务</button>
   </div>`;
 }
@@ -185,13 +201,18 @@ async function readImageFile(file) {
   });
 }
 
-async function loadPixelSource(file) {
-  if (!file) return;
-  const generation = ++PIXEL_STATE.generation;
-  PIXEL_STATE.image = "";
+function invalidatePixelPreview() {
+  PIXEL_STATE.generation++;
   PIXEL_STATE.groups = null;
   PIXEL_STATE.preview = "";
   renderToolsView();
+  return PIXEL_STATE.generation;
+}
+
+async function loadPixelSource(file) {
+  if (!file) return;
+  PIXEL_STATE.image = "";
+  const generation = invalidatePixelPreview();
   const image = await readImageFile(file);
   if (generation !== PIXEL_STATE.generation) return;
   PIXEL_STATE.image = image;
@@ -199,13 +220,35 @@ async function loadPixelSource(file) {
 }
 
 async function convertPixelPaint() {
-  const {image,fit,dither,brightness,contrast,saturation} = PIXEL_STATE;
-  const generation = ++PIXEL_STATE.generation;
-  const result = await api("/api/tools/pixel/preview",{method:"POST",body:JSON.stringify({image_base64:image,fit,dither,brightness,contrast,saturation})});
+  const {image,fit,dither,brightness,contrast,saturation,paint_white,trim_border} = PIXEL_STATE;
+  if (!image) return;
+  const generation = invalidatePixelPreview();
+  const result = await api("/api/tools/pixel/preview",{method:"POST",body:JSON.stringify({
+    image_base64:image,fit,dither,brightness,contrast,saturation,paint_white,trim_border
+  })});
   if (generation !== PIXEL_STATE.generation) return;
+  if (!validPixelPreview(result,paint_white)) throw new Error("像素画预览和绘制数据不一致，请重新转换。");
   PIXEL_STATE.groups = result.groups;
   PIXEL_STATE.preview = result.preview;
   renderToolsView();
+}
+
+function validPixelPreview(result,paintWhite) {
+  if (!Array.isArray(result?.groups) || result.groups.length>40 ||
+      typeof result.preview!=="string" || !/^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(result.preview)) return false;
+  const colors = new Set(), cells = new Set();
+  for (const group of result.groups) {
+    if (!Number.isInteger(group?.color) || group.color<0 || group.color>=40 || colors.has(group.color) ||
+        (!paintWhite && group.color===3) || !Array.isArray(group.points) || !group.points.length) return false;
+    colors.add(group.color);
+    for (const point of group.points) {
+      if (!Array.isArray(point) || point.length!==2 || !point.every(v=>Number.isInteger(v) && v>=0 && v<24)) return false;
+      const index = point[1]*24+point[0];
+      if (cells.has(index)) return false;
+      cells.add(index);
+    }
+  }
+  return cells.size===result.painted_cells && 576-cells.size===result.skipped_white && (!paintWhite || cells.size===576);
 }
 
 async function runModernTool(tool) {
@@ -213,7 +256,9 @@ async function runModernTool(tool) {
     await api("/api/tools/stop",{method:"POST"});
     return;
   }
-  if (!window.confirm(tool === "pixel_paint" ? "确认已进入游戏像素编辑器，并按当前预览覆盖画布？" : "确认在游戏中执行此操作？合成和升潜可能消耗现有材料。")) return;
+  if (tool === "pixel_paint" && (!PIXEL_STATE.preview || !PIXEL_STATE.groups?.length)) throw new Error("请先转换图片并确认有可绘制的格子。");
+  const paintPrompt = PIXEL_STATE.paint_white ? "确认已进入游戏像素编辑器，并按预览覆盖整张画布？" : "确认已进入游戏像素编辑器，并按预览绘制？白色格将保留原色。";
+  if (!window.confirm(tool === "pixel_paint" ? paintPrompt : "确认在游戏中执行此操作？合成和升潜可能消耗现有材料。")) return;
   const params = tool === "auto_potential" ? {use_normal_token:Boolean($("potentialNormalToken")?.checked)} :
     tool === "pixel_paint" ? {groups:PIXEL_STATE.groups,swipe:PIXEL_STATE.swipe,grid_delay:PIXEL_STATE.grid_delay} : {};
   const result = await api("/api/tools/run",{method:"POST",body:JSON.stringify({tool,params,profile_name:state.profile?.name || ""})});

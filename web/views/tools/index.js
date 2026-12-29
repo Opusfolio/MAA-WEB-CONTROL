@@ -397,6 +397,11 @@ function onToolsClick(event) {
     runModernTool(modern.dataset.modernTool).catch(showError);
     return;
   }
+  if (event.target.closest("[data-pixel-reset]")) {
+    Object.assign(PIXEL_STATE,PIXEL_DEFAULTS);
+    invalidatePixelPreview();
+    return;
+  }
   if (event.target.closest("[data-pixel-convert]")) {
     convertPixelPaint().catch(showError);
     return;
@@ -454,13 +459,9 @@ function onToolsChange(event) {
   }
   if (event.target.dataset.pixelField) {
     const key = event.target.dataset.pixelField;
+    if (!Object.hasOwn(PIXEL_DEFAULTS,key) && !["swipe","grid_delay"].includes(key)) return;
     PIXEL_STATE[key] = event.target.type === "checkbox" ? event.target.checked : event.target.type === "number" ? Number(event.target.value) : event.target.value;
-    if (!["swipe","grid_delay"].includes(key)) {
-      PIXEL_STATE.generation++;
-      PIXEL_STATE.groups = null;
-      PIXEL_STATE.preview = "";
-      renderToolsView();
-    }
+    if (Object.hasOwn(PIXEL_DEFAULTS,key)) invalidatePixelPreview();
     return;
   }
   if (event.target.id === "paramInfrastFileSelect") return;
