@@ -373,6 +373,32 @@ class ExecutionLedgerTest(unittest.TestCase):
         self.assertEqual(data['routine_receipts'][-1]['run_id'], key)
         self.assertEqual(data['recruit_receipts'][0]['run_id'], key)
 
+    def test_mastery_start_is_an_action_but_not_a_confirmed_level(self):
+        self.start("OperProgress", plans=[dict(name="甲", role="Medic", skill_mastery=[2, 1, 0])])
+        base = dict(name="甲", role="Medic", result="Success")
+
+        def send(reason, levels, **fields):
+            self.emit(20003, what="OperProgressDetail", details={
+                **base, "result_detail": reason, "skill_mastery": levels, **fields})
+
+        for reason, levels in (("PrerequisiteTraining", [2, 0, 0]), ("Completed", [1, 0, 0]),
+                               ("AlreadySatisfied", [1, 0, 0]), ("AlreadySatisfied", [0, 0, 3]),
+                               ("Completed", [2, 1, 0]), ("Completed", [0, True, 0]),
+                               ("PrerequisiteTraining", []), ("Completed", [0, 0, 0])):
+            send(reason, levels)
+        send("PrerequisiteTraining", [1, 0, 0], elite=1)
+        self.assertNotIn("progress", self.ledger.snapshot(self.profile))
+        send("PrerequisiteTraining", [1, 0, 0])
+        self.assertEqual(self.ledger.missing_evidence(self.ledger._bindings[1]), "")
+        send("Completed", [2, 0, 0])
+        item = self.ledger.snapshot(self.profile)["progress"]["Medic:甲"]
+        self.assertNotIn("skill_mastery", item)
+        self.assertEqual([a["training_mastery"] for a in item["actions"]], [[1, 0, 0], [2, 0, 0]])
+        send("AlreadySatisfied", [0, 3, 0])
+        stored = ExecutionLedger(self.path, EventBus()).snapshot(self.profile)["progress"]["Medic:甲"]
+        self.assertEqual(stored["skill_mastery"], [0, 3, 0])
+        self.assertEqual(stored["actions"][-1]["skill_mastery"], [0, 3, 0])
+
     def test_progress_aggregates_actions_and_separates_roles(self):
         self.start("OperProgress", plans=[dict(name="阿米娅", role="Caster", elite=2, skill_level=7, skill_mastery=[1, 3, 0]),
                                          dict(name="阿米娅", role="Warrior", elite=1)])

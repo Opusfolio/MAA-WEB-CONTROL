@@ -76,6 +76,27 @@ function reviewStockTarget(row, convert, items, labels) {
   return `${labels.get(id) || id} · 目标 ${row.quantity} · ${status}`;
 }
 
+function reviewMasterySlot(receipt, slot) {
+  if (!receipt) return {};
+  const valid = levels => Array.isArray(levels) && levels.length === 3 &&
+    levels.every(n => reviewNumber(n, 0, 3)) && levels[slot] > 0;
+  // Older ledgers merged starts into skill_mastery. A later elite or skill
+  // receipt must never promote that aggregate to proof of completed training.
+  const actions = Array.isArray(receipt.actions) ? receipt.actions.slice(-30) : [];
+  for (const action of actions.reverse()) {
+    if (action?.name !== receipt.name || action.role !== receipt.role || action.result !== "Success") continue;
+    const levels = action.training_mastery ?? action.skill_mastery;
+    if (!valid(levels)) continue;
+    if (action.result_detail === "AlreadySatisfied" && !Object.hasOwn(action, "training_mastery")) {
+      return {level:levels[slot]};
+    }
+    if (action.result_detail === "PrerequisiteTraining") return {note:`已启动前置专精 ${levels[slot]}`};
+    if (action.result_detail === "Completed") return {note:`已启动训练 ${levels[slot]}`};
+    return {note:"训练状态未知"};
+  }
+  return valid(receipt.skill_mastery) ? {note:"仅有历史汇总，训练状态未知"} : {};
+}
+
 function reviewPlan(plan, plans, operators, roster, progress, forms) {
   const issue = progressionError(plan, plans.filter(other => other !== plan), operators);
   if (issue) return `培养目标仍需复核：${issue}`;
@@ -102,21 +123,22 @@ function reviewPlan(plan, plans, operators, roster, progress, forms) {
   const receipt = receipts.length === 1 ? receipts[0] : null;
   // Never promote a result label, a failed action or a zero-filled mastery slot to evidence.
   const success = receipt?.result === "Success" &&
-    (receipt.result_detail == null || ["AlreadySatisfied", "Completed"].includes(receipt.result_detail)) ? receipt : null;
-  const mastery = success?.skill_mastery;
+    (receipt.result_detail == null || ["AlreadySatisfied", "Completed", "PrerequisiteTraining"].includes(receipt.result_detail)) ? receipt : null;
   const evidence = [];
-  function compare(label, goal, scanned, recorded) {
+  function compare(label, goal, scanned, recorded, note) {
     if (!goal) return;
     const values = [];
     if (scanned !== undefined) values.push(`识别 ${scanned}`);
     if (recorded !== undefined) values.push(`回执 ${recorded}`);
     const reached = values.length && op?.own !== false && [scanned, recorded].every(n => n === undefined || n >= goal);
-    evidence.push(`${label}：${values.join(" / ") || "未知"}，${reached ? "已达到" : "仍需复核"}`);
+    evidence.push(`${label}：${values.join(" / ") || note || "未知"}，${reached ? "已达到" : "仍需复核"}`);
   }
   compare("精英化", plan.elite, op?.elite, reviewNumber(success?.elite, 1, 2) ? success.elite : undefined);
   compare("技能等级", plan.skill_level, undefined, reviewNumber(success?.skill_level, 2, 7) ? success.skill_level : undefined);
-  plan.skill_mastery?.forEach((n, i) => compare(`技能 ${i + 1} 专精`, n, undefined,
-    Array.isArray(mastery) && mastery.length === 3 && mastery.every(v => reviewNumber(v, 0, 3)) && mastery[i] ? mastery[i] : undefined));
+  plan.skill_mastery?.forEach((n, i) => {
+    const slot = reviewMasterySlot(success, i);
+    compare(`技能 ${i + 1} 专精`, n, undefined, slot.level, slot.note);
+  });
   const stamp = receipt ? ` · 本地回执 ${reviewTime(receipt.updated_at)}${success ? "" : "（未成功）"}` : "";
   return `${progressionSummary(plan)} · ${ownership}${stamp}\n${evidence.join("；")}`;
 }

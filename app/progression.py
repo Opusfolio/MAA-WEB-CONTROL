@@ -101,13 +101,34 @@ def progress_action(detail: dict, plans: list[dict]) -> dict | None:
     action = dict(name=name, role=role, result=result, result_detail=reason if reason in _DETAILS else None)
     if result != "Success":
         return action
-    if reason is not None and reason not in ("AlreadySatisfied", "Completed"):
+    if reason is not None and reason not in ("AlreadySatisfied", "Completed", "PrerequisiteTraining"):
         return None
+    levels = detail.get("skill_mastery")
+    if reason == "PrerequisiteTraining" or (reason and "skill_mastery" in detail):
+        # v6.23.5 reports one skill at a time. Completed starts training at
+        # the target level. Only AlreadySatisfied reads a level already held.
+        goals = plan.get("skill_mastery")
+        if ("elite" in detail or "skill_level" in detail or not isinstance(goals, list) or len(goals) != 3
+                or not isinstance(levels, list) or len(levels) != 3
+                or not all(type(n) is int and 0 <= n <= 3 for n in levels) or sum(n > 0 for n in levels) != 1):
+            return None
+        slot = next(i for i, n in enumerate(levels) if n)
+        reported, goal = levels[slot], goals[slot]
+        if type(goal) is not int or not 1 <= goal <= 3:
+            return None
+        if reason == "AlreadySatisfied" and reported >= goal:
+            action["skill_mastery"] = levels.copy()
+        elif ((reason == "Completed" and reported == goal)
+              or (reason == "PrerequisiteTraining" and reported < goal)):
+            action["training_mastery"] = levels.copy()
+        else:
+            return None
+        return action
     for key, minimum in (("elite", 1), ("skill_level", 2)):
         value = detail.get(key)
         if type(value) is int and minimum <= value <= plan.get(key, 0):
             action[key] = value
-    levels = detail.get("skill_mastery")
+    # Keep the historical aggregate for older callbacks without a reason.
     if (isinstance(levels, list) and len(levels) == 3 and any(levels)
             and all(type(n) is int and 0 <= n <= goal
                     for n, goal in zip(levels, plan.get("skill_mastery", [0, 0, 0])))):

@@ -27,7 +27,8 @@ const data = {identity:'secret',inventory:{trusted:true,updated_at:time,
     items:{30011:0,30012:9,30013:6,3212:1,'path/file':33},unscanned_items:['30013']},
   operbox:{synced_at:time,own:[{id:'char_a',name:'<甲>',own:true,elite:2,level:90,free:'private'}],
     not_own:[{id:'char_b',name:'乙',own:false}]},
-  progress:{'Caster:<甲>':{name:'<甲>',role:'Caster',result:'Success',skill_level:7,skill_mastery:[0,2,0],updated_at:time}}};
+  progress:{'Caster:<甲>':{name:'<甲>',role:'Caster',result:'Success',skill_level:7,skill_mastery:[0,2,0],updated_at:time,
+    actions:[{name:'<甲>',role:'Caster',result:'Success',result_detail:'AlreadySatisfied',skill_mastery:[0,2,0]}]}}};
 const original=JSON.stringify([state,TOOLS_STATE,data]);
 let html='', downloads=0, blob;
 const document={querySelector(){return null},createElement(kind){assert.equal(kind,'a');return {click(){downloads++}}}};
@@ -65,6 +66,27 @@ class RecognitionReviewTest(unittest.TestCase):
         assert.match(html,/干员未识别/);assert.doesNotMatch(html,/回执 7|识别 2/);
         data.progress['Caster:<甲>'].result='Success';data.progress['Caster:<甲>'].role='Medic';
         renderToolsView();assert.doesNotMatch(html,/回执 7/);
+        ''')
+
+    def test_training_starts_do_not_become_completed_after_unrelated_actions(self):
+        self.js(r'''
+        const row=data.progress['Caster:<甲>'];
+        const base={name:row.name,role:row.role,result:'Success'};
+        const actual=row.actions[0];
+        const check=()=>{renderToolsView();assert.doesNotMatch(html,/技能 2 专精：[^；\n]*已达到/)};
+        row.result_detail='PrerequisiteTraining';
+        row.actions=[{...base,result_detail:row.result_detail,training_mastery:[0,1,0]}];
+        check();assert.match(html,/已启动前置专精 1，仍需复核/);
+        row.result_detail='Completed';
+        row.actions.push({...base,result_detail:'Completed',training_mastery:[0,2,0]});
+        check();assert.match(html,/已启动训练 2，仍需复核/);
+        row.actions=[{...base,result_detail:'Completed',skill_mastery:[0,2,0]},
+          {...base,result_detail:'AlreadySatisfied',elite:2},{...actual,role:'Warrior'}];
+        row.result_detail='AlreadySatisfied';
+        check();assert.match(html,/已启动训练 2，仍需复核/);
+        row.actions=[];check();assert.match(html,/仅有历史汇总/);
+        row.actions=[{...actual,result_detail:null}];check();
+        row.actions.push(actual);renderToolsView();assert.match(html,/技能 2 专精：回执 2，已达到/);
         ''')
 
     def test_plan_matches_confirmed_form_only(self):
