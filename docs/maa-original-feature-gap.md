@@ -101,7 +101,9 @@
 
 ### 像素画的转换与分组
 
-参照 [dev-v2 PixelPaintHelper](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Helper/PixelPaintHelper.cs) 实现自动去边、格内采样、插画优先、不抖动、蛇形 Floyd–Steinberg、Atkinson 和白格过滤。预览保留白色，发给 [v6.23.5 绘制插件](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/MiniGame/PixelPaintTaskPlugin.cpp) 的每组坐标按行从左到右排列。旧接口仍接受布尔型 `dither`，未指定新选项时保留白色且不去边。旧版的抖动、采样与滤镜效果会改变，请重新预览。尚未实现桌面端的自由取景、文字生成和逐格编辑，未验证实机绘制。
+参照 [dev-v2 PixelPaintHelper](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Helper/PixelPaintHelper.cs) 实现自动去边、格内采样、插画优先、不抖动、蛇形 Floyd–Steinberg、Atkinson 和白格过滤。预览保留白色，发给 [v6.23.5 绘制插件](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/MiniGame/PixelPaintTaskPlugin.cpp) 的每组坐标按行从左到右排列。旧接口仍接受布尔型 `dither`，未指定新选项时保留白色且不去边。旧版的抖动、采样与滤镜效果会改变，请重新预览。
+
+对照 [工具箱的拖放与粘贴](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UI/ToolboxViewModel.cs) 和 [绘制回调](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Main/AsstProxy.cs)。Web 只响应导入区域内的主动粘贴，直接使用浏览器提供的图片文件或纯文本。字图使用浏览器字体绘制，笔画可能与桌面版有差异。日志用色块显示当前色号，文字保持主题默认颜色。尚未实现自由取景，未验证实机绘制。
 
 ### 小游戏分类与关联活动
 

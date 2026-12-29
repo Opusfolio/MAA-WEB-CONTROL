@@ -78,9 +78,12 @@ function renderLogItem(item) {
   // a valid LOG_LEVEL_CLASS key, so that lookup was always undefined.
   const rawLevel = item.raw?.level;
   const levelClass = rawLevel ? (LOG_LEVEL_CLASS[rawLevel] || "") : "";
+  const color = item.raw?.pixel_color;
+  const swatch = item.raw?.what==="PixelPaintProgress" && typeof color==="string" && /^#[\da-f]{6}$/i.test(color)
+    ? `<span class="pixelLogSwatch" aria-hidden="true" style="background-color:${color}"></span>` : "";
   return `<div class="maaLogItem ${logEscape(item.color_key)}${levelClass ? ` ${levelClass}` : ""}">
     <div class="maaLogItemBody">
-      <div class="maaLogItemLine">${renderLogContent(item.content)}</div>
+      <div class="maaLogItemLine">${swatch}${renderLogContent(item.content)}</div>
       ${renderLogTooltipButton(item)}
     </div>
   </div>`;

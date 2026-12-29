@@ -733,6 +733,21 @@ class OfficialMaaAdapter:
                 text += "\n" + json.dumps(values, ensure_ascii=False)
             ls.append(text, color_key="ErrorLogBrush" if d.get("result") == "Failed" else "InfoLogBrush", raw=raw_detail)
             return
+        if extra_what == "PixelPaintProgress":
+            from .image_tools import GRID_SIZE, PIXEL_PALETTE
+
+            done, total, color = d.get("done"), d.get("total"), d.get("color")
+            if type(done) is not int or type(total) is not int or not 0 <= done <= total <= GRID_SIZE ** 2 or total == 0:
+                ls.append("像素画进度数据无效", color_key="WarningLogBrush", raw=raw_detail)
+            elif done == total:
+                ls.append("像素画完成", color_key="SuccessLogBrush", raw=raw_detail)
+            else:
+                text = f"像素画 {done}/{total}"
+                if type(color) is int and 0 <= color < len(PIXEL_PALETTE):
+                    raw_detail = {**raw_detail, "pixel_color": "#%02x%02x%02x" % PIXEL_PALETTE[color]}
+                    text += f" · 色号 {color}"
+                ls.append(text, color_key="InfoLogBrush", raw=raw_detail)
+            return
         if extra_what in EXTRA_INFO_MESSAGES:
             keys = ("name", "facility", "itemName", "quantity", "count", "reason", "stage", "status", "phase", "tags", "tag", "message", "done", "total", "color")
             visible = {key: d[key] for key in keys if key in d}
@@ -1272,7 +1287,6 @@ EXTRA_INFO_MESSAGES = {
     "AnnihilationEntryNotFound": "未找到剿灭入口，本次跳过",
     "VisitFriendsFailed": "拜访好友未完成",
     "MaterialSynthesis": "材料合成进度",
-    "PixelPaintProgress": "像素画进度",
 }
 
 SWITCH_THEME_RESULT_LOGS = {

@@ -60,4 +60,9 @@
   background-color: color-mix(in srgb, var(--panel) 82%, transparent);
 }
 .pixelPreview { display: block; image-rendering: pixelated; max-width: 100%; border: 1px solid var(--line); margin: 12px 0; }
+.pixelImport { padding: 10px; border: 1px dashed var(--line); border-radius: 6px; }
+.pixelImport label, .pixelImport .buttonRow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pixelImport input { min-width: 0; max-width: 100%; }
+.pixelImport [data-pixel-source-status] { margin-top: 8px; }
+.pixelImport img { vertical-align: middle; image-rendering: pixelated; }
 .toolsScroll > label { display: block; margin: 8px 0; }

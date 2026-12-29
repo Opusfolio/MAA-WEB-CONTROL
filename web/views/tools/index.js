@@ -177,6 +177,7 @@ function wireToolsView() {
   root.addEventListener("click", onToolsClick);
   root.addEventListener("change", onToolsChange);
   root.addEventListener("input", onToolsInput);
+  wirePixelSource(root);
   wireRecruitCalc(root);
   toolsWired = true;
 }
@@ -397,6 +398,8 @@ function onToolsClick(event) {
     runModernTool(modern.dataset.modernTool).catch(showError);
     return;
   }
+  if (event.target.closest("[data-pixel-text]")) return loadPixelText($("pixelText")?.value);
+  if (event.target.closest("[data-pixel-clear]")) return clearPixelSource();
   if (event.target.closest("[data-pixel-reset]")) {
     Object.assign(PIXEL_STATE,PIXEL_DEFAULTS);
     invalidatePixelPreview();
@@ -473,6 +476,7 @@ function onToolsChange(event) {
 }
 
 function onToolsInput(event) {
+  if (event.target.id === "pixelText") return editPixelText(event.target);
   if (event.target.dataset.eventShop === "text") return updateEventShop(event.target);
   if (event.target.dataset.operFind !== undefined) return updateOperPage(event.target);
   const time = event.target.dataset.toolsTime;

@@ -96,6 +96,59 @@ class PixelPaintTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ImageToolRequest(image_base64="fixture", **opts)
 
+    def test_pixel_callbacks_show_bounded_progress_and_only_complete_on_valid_counts(self):
+        from unittest.mock import Mock
+        from app.events import EventBus
+        from app.logs import MaaLogService
+        from app.maa_adapter import OfficialMaaAdapter
+
+        logs = MaaLogService(EventBus())
+        adapter = Mock(_log_service=logs)
+        for done, total, color in [(1, 20, 4), (2, 20, -1), (20, 20, 3),
+                                   (1, 0, 0), (577, 577, 0), (True, 1, 0), (3, 2, 1)]:
+            payload = {"details": {"done": done, "total": total, "color": color}}
+            OfficialMaaAdapter._append_extra_info_log(adapter, "PixelPaintProgress", payload, {"what": "PixelPaintProgress"})
+        items = [item for card in logs.cards() for item in card["items"]]
+        self.assertEqual(items[0]["content"], "像素画 1/20 · 色号 4")
+        self.assertEqual(items[0]["raw"]["pixel_color"], "#d32f36")
+        self.assertEqual(items[1]["content"], "像素画 2/20")
+        self.assertNotIn("pixel_color", items[1]["raw"])
+        self.assertEqual((items[2]["content"], items[2]["color_key"]), ("像素画完成", "SuccessLogBrush"))
+        self.assertEqual([item["color_key"] for item in items[3:]], ["WarningLogBrush"] * 4)
+
+    @unittest.skipUnless(shutil.which("node"), "node is not available")
+    def test_stale_file_cannot_replace_a_later_source_or_restore_cleared_data(self):
+        script = r"""
+        const fs=require("fs"),vm=require("vm"),assert=require("node:assert/strict");
+        let readers=[];
+        const ctx={renderToolsView:()=>{},FileReader:class {
+          readAsDataURL(file) {this.result=file.data; readers.push(this);}
+        }};
+        vm.createContext(ctx);
+        const run=source=>vm.runInContext(source,ctx);
+        for (const file of ["modern","pixelSource"]) run(fs.readFileSync("web/views/tools/"+file+".js","utf8"));
+        (async()=>{
+          const pixel=run("PIXEL_STATE");
+          assert.deepEqual(Array.from(run("pixelGraphemes('A\\u0301BCDE')")),["A\u0301","B","C","D"]);
+          const first=run("loadPixelSource({type:'image/png',size:1,data:'first'})");
+          const second=run("loadPixelSource({type:'image/png',size:1,data:'second'})");
+          readers[1].onload();await second;
+          readers[0].onload();await first;
+          assert.equal(pixel.image,"second");
+          const third=run("loadPixelSource({type:'image/png',size:1,data:'third'})");
+          run("clearPixelSource()");
+          readers[2].onload();await third;
+          assert.equal(pixel.image,"");
+          assert.equal(pixel.groups,null);
+          await assert.rejects(run("loadPixelSource({type:'text/html',size:10})"));
+          await assert.rejects(run("loadPixelSource({type:'image/png',size:8388609})"));
+          assert.equal(readers.length,3);
+        })().catch(e=>{console.error(e);process.exitCode=1;});
+        """
+        completed = subprocess.run(["node", "-e", script], cwd=Path(__file__).resolve().parents[1],
+                                   capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+
     @unittest.skipUnless(shutil.which("node"), "node is not available")
     def test_browser_rechecks_preview_before_dispatch(self):
         script = r"""

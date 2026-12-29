@@ -58,6 +58,15 @@
   min-width: 0;
 }
 
+.pixelLogSwatch {
+  display: inline-block;
+  width: .8em;
+  height: .8em;
+  margin-right: .35em;
+  border: 1px solid currentColor;
+  border-radius: 2px;
+}
+
 .maaLogItemLine {
   min-width: 0;
   white-space: pre-wrap;

@@ -1,5 +1,5 @@
 const PIXEL_DEFAULTS = Object.freeze({fit:"cover",dither:"illustration",paint_white:false,trim_border:true,brightness:1,contrast:1,saturation:1});
-const PIXEL_STATE = {...PIXEL_DEFAULTS,image:"",preview:"",groups:null,swipe:true,grid_delay:0,generation:0};
+const PIXEL_STATE = {...PIXEL_DEFAULTS,image:"",text:"",sourceVersion:0,preview:"",groups:null,swipe:true,grid_delay:0,generation:0};
 const STRONGHOLD_STATE = {mode: "badge", target: 3, runs: 60, attempts: 0};
 
 function availableMiniGames() {
@@ -170,7 +170,18 @@ function renderPixelPaint() {
   ];
   return `<div class="toolsScroll">
     <p>上传图片后转换为游戏 24×24 / 40 色像素画。先检查预览，再手动进入游戏像素编辑器开始绘制；不会自动打开或保存其他作品。</p>
-    <label>${PIXEL_STATE.image ? "已载入图片，可重新选择" : "图片"}<input id="pixelSource" type="file" accept="image/png,image/jpeg,image/webp"/></label>
+    <div class="pixelImport" data-pixel-import tabindex="0" role="group" aria-label="导入图片或文字">
+      <label>选择图片<input id="pixelSource" type="file" accept="image/png,image/jpeg,image/webp"/></label>
+      <p>可拖入图片，或点此区域粘贴图片或文字。文字只取前 4 个字符。</p>
+      <div class="buttonRow">
+        <input id="pixelText" type="text" maxlength="128" autocomplete="off" placeholder="输入文字" aria-label="像素画文字" value="${escapeHtml(PIXEL_STATE.text)}"/>
+        <button type="button" data-pixel-text>生成字图</button>
+        <button type="button" data-pixel-clear>清除素材</button>
+      </div>
+      <div data-pixel-source-status role="status">${PIXEL_STATE.image ? (PIXEL_STATE.text ?
+        `已生成字图 <img width="48" height="48" alt="文字原图" src="${escapeHtml(PIXEL_STATE.image)}"/>` : "已载入图片") :
+        PIXEL_STATE.text ? "请点击生成字图。" : "尚未载入素材"}</div>
+    </div>
     <label><input data-pixel-field="trim_border" type="checkbox" ${checked(PIXEL_STATE.trim_border)}/>裁去透明和近白边缘（24×24 原图保留边缘）</label>
     <label>构图<select data-pixel-field="fit">${selectOptions([{value:"cover",label:"裁剪填满"},{value:"contain",label:"完整保留留白"},{value:"stretch",label:"拉伸"}],PIXEL_STATE.fit,escapeHtml)}</select></label>
     <label>色彩转换<select data-pixel-field="dither">${selectOptions(modes,PIXEL_STATE.dither,escapeHtml)}</select></label>
@@ -180,10 +191,10 @@ function renderPixelPaint() {
       <button type="button" data-pixel-reset>恢复图像参数</button>
       <button type="button" data-pixel-convert ${PIXEL_STATE.image ? "" : "disabled"}>转换并预览</button>
     </div>
-    ${PIXEL_STATE.preview ? `<p data-pixel-summary>绘制 ${count} 格 · ${PIXEL_STATE.groups.length} 色 · 跳过白色 ${576-count} 格</p>
+    ${PIXEL_STATE.preview ? `<div data-pixel-preview><p data-pixel-summary>绘制 ${count} 格 · ${PIXEL_STATE.groups.length} 色 · 跳过白色 ${576-count} 格</p>
       ${count<576 ? "<p>预览中的白色格会保留游戏画布上的原色。</p>" : ""}
       ${count===0 ? "<p>没有可绘制的格子，请更换图片或勾选绘制白色格。</p>" : ""}
-      <img class="pixelPreview" src="${escapeHtml(PIXEL_STATE.preview)}" width="288" height="288" alt="24×24 游戏色板预览"/>` : ""}
+      <img class="pixelPreview" src="${escapeHtml(PIXEL_STATE.preview)}" width="288" height="288" alt="24×24 游戏色板预览"/></div>` : ""}
     <label><input data-pixel-field="swipe" type="checkbox" ${checked(PIXEL_STATE.swipe)}/>连续滑动绘制</label>
     <label>每格额外等待（毫秒）<input data-pixel-field="grid_delay" type="number" min="0" max="5000" value="${PIXEL_STATE.grid_delay}"/></label>
     <button type="button" data-modern-tool="pixel_paint" ${count ? "" : "disabled"}>按预览绘制</button>
@@ -211,10 +222,16 @@ function invalidatePixelPreview() {
 
 async function loadPixelSource(file) {
   if (!file) return;
-  PIXEL_STATE.image = "";
-  const generation = invalidatePixelPreview();
-  const image = await readImageFile(file);
-  if (generation !== PIXEL_STATE.generation) return;
+  clearPixelSource();
+  const version = PIXEL_STATE.sourceVersion;
+  let image;
+  try {
+    image = await readImageFile(file);
+  } catch (error) {
+    if (version === PIXEL_STATE.sourceVersion) throw error;
+    return;
+  }
+  if (version !== PIXEL_STATE.sourceVersion) return;
   PIXEL_STATE.image = image;
   renderToolsView();
 }

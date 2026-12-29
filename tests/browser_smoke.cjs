@@ -986,6 +986,36 @@ async function exercise() {
       await inspect('pixel paint white preview');
       click('[data-pixel-reset]');
       if (document.querySelector('[data-pixel-summary]') || !document.querySelector('[data-pixel-convert]').disabled) throw Error('Stale pixel preview');
+      const importArea=()=>document.querySelector('[data-pixel-import]');
+      const pasteText = new DataTransfer();
+      pasteText.setData('text/plain','A\u0301BCD5');
+      importArea().dispatchEvent(new ClipboardEvent('paste',{clipboardData:pasteText,bubbles:true,cancelable:true}));
+      if (PIXEL_STATE.text!=='A\u0301BCD' || !PIXEL_STATE.image.startsWith('data:image/png;base64,')) throw Error('Pixel grapheme paste');
+      const sourceText=document.querySelector('#pixelText');
+      sourceText.value='明日方舟图';
+      sourceText.dispatchEvent(new Event('input',{bubbles:true}));
+      if (PIXEL_STATE.image || !document.querySelector('[data-pixel-convert]').disabled) throw Error('Draft can run stale pixel job');
+      click('[data-pixel-text]');
+      const textImage=document.querySelector('[data-pixel-source-status] img');
+      await textImage.decode();
+      if (textImage.naturalWidth!==24 || textImage.naturalHeight!==24 || PIXEL_STATE.text!=='明日方舟') throw Error('Wide pixel text layout');
+      await inspect('pixel paint local text import');
+      const transfer = new DataTransfer();
+      const blob=await new Promise(resolve=>png.toBlob(resolve));
+      transfer.items.add(new File([blob],'local.png',{type:'image/png'}));
+      transfer.setData('text/plain','must not win');
+      importArea().dispatchEvent(new ClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true}));
+      await until(()=>PIXEL_STATE.image && !PIXEL_STATE.text);
+      if (PIXEL_STATE.image!==png.toDataURL()) throw Error('File did not win over clipboard text');
+      click('[data-pixel-clear]');
+      importArea().dispatchEvent(new DragEvent('drop',{dataTransfer:transfer,bubbles:true,cancelable:true}));
+      await until(()=>PIXEL_STATE.image);
+      click('[data-pixel-clear]');
+      if (PIXEL_STATE.image || PIXEL_STATE.preview || PIXEL_STATE.groups || PIXEL_STATE.text) throw Error('Pixel source was retained');
+      const logItem={content:'像素画 2/20',raw:{what:'PixelPaintProgress',pixel_color:'#d32f36'}};
+      if (!renderLogItem(logItem).includes('pixelLogSwatch')) throw Error('Missing pixel color swatch');
+      logItem.raw.pixel_color='#abc" onclick="bad';
+      if (renderLogItem(logItem).includes('pixelLogSwatch')) throw Error('Untrusted pixel color accepted');
     }
     if (i===5) {
       const original = UI_OPTIONS.by_client, client = activeClientType();
