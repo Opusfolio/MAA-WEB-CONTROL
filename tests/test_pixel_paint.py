@@ -75,6 +75,53 @@ class PixelPaintTest(unittest.TestCase):
         self.assertEqual(illustration["groups"][0], {"color": 0, "points": [[10, 9]]})
         self.assertEqual([g["color"] for g in illustration["groups"]], [0, 11])
 
+    def test_post_trim_frame_and_full_frame_backwards_compatibility(self):
+        image = Image.new("RGB", (136, 88), "white")
+        image.paste(PIXEL_PALETTE[0], (12, 8, 60, 72))
+        image.paste(PIXEL_PALETTE[4], (60, 8, 108, 72))
+        self.assertEqual(preview(image), preview(image, view=[0, 0, 1]))
+        for fit in ("cover", "stretch", "contain"):
+            result = preview(image, trim_border=True, view=[.7, .4, .2], fit=fit)
+            self.assertEqual(result["frame_bounds"], [12, 8, 108, 72])
+            self.assertEqual(result["view"], [.7, .4, .2])
+            self.assertEqual([g["color"] for g in result["groups"]], [4])
+        left = preview(image, trim_border=True, view=[0, 0, .05])
+        self.assertEqual([g["color"] for g in left["groups"]], [0])
+        exact = Image.new("RGB", (24, 24), "white")
+        exact.putpixel((1, 2), PIXEL_PALETTE[0])
+        self.assertEqual(preview(exact, view=[.9, .9, .1]), preview(exact))
+        self.assertIsNone(preview(exact)["frame_bounds"])
+
+    def test_preview_endpoint_validates_view_and_never_dispatches(self):
+        import tempfile
+        from unittest.mock import AsyncMock
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from app.api import create_api_router
+        from app.events import EventBus
+        from app.runner import DryRunMaaAdapter, MaaRunnerService
+        from app.scheduler import SchedulerService
+        from app.storage import ProfileStore
+
+        with tempfile.TemporaryDirectory() as folder:
+            root, events = Path(folder), EventBus()
+            runner = MaaRunnerService(DryRunMaaAdapter(), events)
+            runner.run_external = AsyncMock()
+            app = FastAPI()
+            app.include_router(create_api_router(ProfileStore(root / "profiles"), runner, events,
+                                                  scheduler=SchedulerService(events, root / "timer.json")))
+            with TestClient(app) as client:
+                url = "/api/tools/pixel/preview"
+                data = encoded(Image.new("RGBA", (64, 64)))
+                for view in ([.2, 0, .9], [0, 0, .04], [0, 0, 0], [False, 0, 1], ["0", 0, 1], [1, 1], None):
+                    r = client.post(url, json={"image_base64": data, "view": view})
+                    self.assertIn(r.status_code, (400, 422), view)
+                r = client.post(url, json={"image_base64": data, "view": [0, .95, .05], "paint_white": False})
+                self.assertEqual(r.status_code, 200)
+                self.assertEqual(r.json()["view"], [0, .95, .05])
+                self.assertEqual(r.json()["groups"], [])
+                runner.run_external.assert_not_called()
+
     def test_dither_direction_weights_compatibility_and_swipe_order(self):
         image = Image.new("RGB", (24, 24), (123, 157, 199))
         fs, atkinson = (preview(image, dither=mode) for mode in ("floyd_steinberg", "atkinson"))
@@ -163,6 +210,7 @@ class PixelPaintTest(unittest.TestCase):
         vm.createContext(context);
         const run=source=>vm.runInContext(source,context);
         run(fs.readFileSync("web/views/tools/modern.js","utf8"));
+        run(fs.readFileSync("web/views/tools/pixelFrame.js","utf8"));
         (async()=>{
           const pixel=run("PIXEL_STATE");
           Object.assign(pixel,{image:"test",swipe:false,grid_delay:23});
@@ -179,6 +227,18 @@ class PixelPaintTest(unittest.TestCase):
           await run("convertPixelPaint()");
           await run("runModernTool('pixel_paint')");
           assert.equal(confirms,1);
+          pixel.view=run("pixelFrameView([0,0,1],.5)");
+          await assert.rejects(run("convertPixelPaint()"));
+          assert.deepEqual(request.view,[.25,.25,.5]);
+          assert.equal(pixel.groups,null);
+          response={...response,frame_bounds:[0,0,64,64],view:[0,0,1]};
+          await assert.rejects(run("convertPixelPaint()"));
+          response.view=request.view;
+          await run("convertPixelPaint()");
+          assert.ok(pixel.groups);
+          assert.deepEqual(Array.from(run("pixelFrameView([.25,.25,.5],.001,4,-3)")),[.95,0,.05]);
+          assert.deepEqual(Array.from(run("pixelFrameView([.25,.25,.5],10)")),[0,0,1]);
+          run("resetPixelFrame()");
           for (const group of [{color:3,points:[[0,0]]},{color:1,points:[[24,0]]},
                                {color:1,points:[[0,0],[0,0]]},{color:41,points:[[0,0]]}]) {
             response={...response,groups:[group]};

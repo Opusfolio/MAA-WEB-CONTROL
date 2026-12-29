@@ -1012,6 +1012,30 @@ async function exercise() {
       await until(()=>PIXEL_STATE.image);
       click('[data-pixel-clear]');
       if (PIXEL_STATE.image || PIXEL_STATE.preview || PIXEL_STATE.groups || PIXEL_STATE.text) throw Error('Pixel source was retained');
+      const raw=document.createElement('canvas');
+      raw.width=raw.height=64;
+      raw.getContext('2d').fillRect(0,0,32,64);
+      Object.assign(PIXEL_STATE,{image:raw.toDataURL(),frameBounds:[0,0,64,64],
+        preview:png.toDataURL(),groups:[{color:0,points:[[0,0]]}]});
+      renderToolsView();
+      click('[data-pixel-frame] summary');
+      const framing=document.querySelector('[data-pixel-frame] canvas');
+      await until(()=>framing.getContext('2d').getImageData(245,50,1,1).data[0]===255);
+      click('[data-frame-step="in"]');
+      if (PIXEL_STATE.view[2]!==.9 || PIXEL_STATE.groups || PIXEL_STATE.preview ||
+          !document.querySelector('[data-modern-tool="pixel_paint"]').disabled || document.querySelector('[data-pixel-preview]')) {
+        throw Error('Framing did not revoke old drawing');
+      }
+      framing.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true}));
+      if (Math.abs(PIXEL_STATE.view[0]-.1)>1e-6) throw Error('Keyboard framing bounds');
+      framing.dispatchEvent(new WheelEvent('wheel',{deltaY:-5,cancelable:true}));
+      if (Math.abs(PIXEL_STATE.view[2]-.81)>1e-6) throw Error('Wheel zoom');
+      await inspect('pixel local framing');
+      click('[data-frame-step="reset"]');
+      if (PIXEL_STATE.view.join()!=='0,0,1' || !PIXEL_STATE.image) throw Error('Lost source on frame reset');
+      click('[data-frame-step="in"]');
+      click('[data-pixel-clear]');
+      if (PIXEL_STATE.frameBounds || PIXEL_STATE.view.join()!=='0,0,1') throw Error('Source leaked framing');
       const logItem={content:'像素画 2/20',raw:{what:'PixelPaintProgress',pixel_color:'#d32f36'}};
       if (!renderLogItem(logItem).includes('pixelLogSwatch')) throw Error('Missing pixel color swatch');
       logItem.raw.pixel_color='#abc" onclick="bad';

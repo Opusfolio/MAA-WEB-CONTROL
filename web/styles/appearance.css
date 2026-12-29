@@ -65,4 +65,10 @@
 .pixelImport input { min-width: 0; max-width: 100%; }
 .pixelImport [data-pixel-source-status] { margin-top: 8px; }
 .pixelImport img { vertical-align: middle; image-rendering: pixelated; }
+.pixelFrame { margin-block: 8px; }
+.pixelFrame summary { cursor: pointer; padding-block: 12px; }
+.pixelFrame canvas { display: block; width: min(100%,288px); height: auto; border: 1px solid var(--line); cursor: grab; touch-action: none; }
+.pixelFrame canvas:active { cursor: grabbing; }
+.pixelFrame .buttonRow { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.pixelFrame .buttonRow button { min-width: 48px; min-height: 44px; }
 .toolsScroll > label { display: block; margin: 8px 0; }

@@ -308,6 +308,9 @@ class ToolRequest(BaseModel):
     profile_name: str = ""
 
 
+FrameFraction = Annotated[float, Field(strict=True, ge=0, le=1, allow_inf_nan=False)]
+
+
 class ImageToolRequest(BaseModel):
     image_base64: str = Field(max_length=12_000_000)
     fit: Literal["cover", "contain", "stretch"] = "cover"
@@ -315,6 +318,8 @@ class ImageToolRequest(BaseModel):
     dither: bool | Literal["none", "illustration", "floyd_steinberg", "atkinson"] = False
     paint_white: bool = True
     trim_border: bool = False
+    # 去边图上的左上角和等比取景尺寸，旧版默认使用完整画幅。
+    view: tuple[FrameFraction, FrameFraction, FrameFraction] = (0, 0, 1)
     brightness: float = Field(default=1, ge=0, le=3)
     contrast: float = Field(default=1, ge=0, le=3)
     saturation: float = Field(default=1, ge=0, le=3)

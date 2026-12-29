@@ -1,5 +1,6 @@
 const PIXEL_DEFAULTS = Object.freeze({fit:"cover",dither:"illustration",paint_white:false,trim_border:true,brightness:1,contrast:1,saturation:1});
-const PIXEL_STATE = {...PIXEL_DEFAULTS,image:"",text:"",sourceVersion:0,preview:"",groups:null,swipe:true,grid_delay:0,generation:0};
+const PIXEL_STATE = {...PIXEL_DEFAULTS,image:"",text:"",sourceVersion:0,preview:"",groups:null,swipe:true,grid_delay:0,generation:0,
+  view:[0,0,1],frameBounds:null};
 const STRONGHOLD_STATE = {mode: "badge", target: 3, runs: 60, attempts: 0};
 
 function availableMiniGames() {
@@ -187,6 +188,7 @@ function renderPixelPaint() {
     <label>色彩转换<select data-pixel-field="dither">${selectOptions(modes,PIXEL_STATE.dither,escapeHtml)}</select></label>
     ${[["brightness","亮度"],["contrast","对比度"],["saturation","饱和度"]].map(([key,label])=>`<label>${label}<input data-pixel-field="${key}" type="number" min="0" max="3" step="0.1" value="${PIXEL_STATE[key]}"/></label>`).join("")}
     <label><input data-pixel-field="paint_white" type="checkbox" ${checked(PIXEL_STATE.paint_white)}/>绘制白色格（覆盖原底色）</label>
+    ${PIXEL_STATE.frameBounds ? renderPixelFrame() : ""}
     <div class="buttonRow">
       <button type="button" data-pixel-reset>恢复图像参数</button>
       <button type="button" data-pixel-convert ${PIXEL_STATE.image ? "" : "disabled"}>转换并预览</button>
@@ -212,10 +214,23 @@ async function readImageFile(file) {
   });
 }
 
-function invalidatePixelPreview() {
+function discardPixelResult(container) {
   PIXEL_STATE.generation++;
   PIXEL_STATE.groups = null;
   PIXEL_STATE.preview = "";
+  if (container) {
+    container.querySelector("[data-pixel-preview]")?.remove();
+    container.querySelector('[data-modern-tool="pixel_paint"]').disabled = true;
+  }
+}
+
+function resetPixelFrame() {
+  PIXEL_STATE.view = [0,0,1];
+  PIXEL_STATE.frameBounds = null;
+}
+
+function invalidatePixelPreview() {
+  discardPixelResult();
   renderToolsView();
   return PIXEL_STATE.generation;
 }
@@ -237,14 +252,22 @@ async function loadPixelSource(file) {
 }
 
 async function convertPixelPaint() {
-  const {image,fit,dither,brightness,contrast,saturation,paint_white,trim_border} = PIXEL_STATE;
+  const {image,fit,dither,brightness,contrast,saturation,paint_white,trim_border,view} = PIXEL_STATE;
   if (!image) return;
   const generation = invalidatePixelPreview();
   const result = await api("/api/tools/pixel/preview",{method:"POST",body:JSON.stringify({
-    image_base64:image,fit,dither,brightness,contrast,saturation,paint_white,trim_border
+    image_base64:image,fit,dither,brightness,contrast,saturation,paint_white,trim_border,view
   })});
   if (generation !== PIXEL_STATE.generation) return;
   if (!validPixelPreview(result,paint_white)) throw new Error("像素画预览和绘制数据不一致，请重新转换。");
+  const bounds = result.frame_bounds;
+  if (bounds!=null && (!Array.isArray(bounds) || bounds.length!==4 ||
+      !bounds.every(v=>Number.isSafeInteger(v) && v>=0) || bounds[0]>=bounds[2] || bounds[1]>=bounds[3])) {
+    throw new Error("图片边界无效，请重新载入。");
+  }
+  if (view[2]!==1 && (!bounds || !Array.isArray(result.view) || result.view.length!==3 ||
+      !view.every((v,i)=>v===result.view[i]))) throw new Error("当前服务未按所选取景转换，请重置取景。");
+  PIXEL_STATE.frameBounds = bounds ?? null;
   PIXEL_STATE.groups = result.groups;
   PIXEL_STATE.preview = result.preview;
   renderToolsView();

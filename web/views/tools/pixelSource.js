@@ -80,16 +80,17 @@ function pixelTextImage(chars) {
 function editPixelText(input) {
   // Keep keyboard focus while revoking an older preview or pending file read.
   PIXEL_STATE.sourceVersion++;
-  PIXEL_STATE.generation++;
-  Object.assign(PIXEL_STATE,{text:input.value,image:"",preview:"",groups:null});
+  Object.assign(PIXEL_STATE,{text:input.value,image:""});
   const container = input.closest(".toolsScroll");
+  resetPixelFrame();
+  discardPixelResult(container);
+  container.querySelector("[data-pixel-frame]")?.remove();
   container.querySelector("[data-pixel-source-status]").textContent = input.value ? "请点击生成字图。" : "尚未载入素材";
-  container.querySelector("[data-pixel-preview]")?.remove();
   container.querySelector("[data-pixel-convert]").disabled = true;
-  container.querySelector('[data-modern-tool="pixel_paint"]').disabled = true;
 }
 
 function clearPixelSource() {
+  resetPixelFrame();
   PIXEL_STATE.sourceVersion++;
   PIXEL_STATE.image="";
   PIXEL_STATE.text="";
@@ -100,6 +101,7 @@ function loadPixelText(value) {
   try {
     const chars = pixelGraphemes(value);
     const image = pixelTextImage(chars);
+    resetPixelFrame();
     PIXEL_STATE.sourceVersion++;
     PIXEL_STATE.image=image;
     PIXEL_STATE.text=chars.join("");

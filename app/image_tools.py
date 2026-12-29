@@ -82,14 +82,13 @@ _ATKINSON = [(dx, dy, 1 / 8) for dx, dy in ((1, 0), (2, 0), (-1, 1), (0, 1), (1,
 _FLOYD = [(dx, dy, .6 * weight / 16) for dx, dy, weight in ((1, 0, 7), (-1, 1, 3), (0, 1, 5), (1, 1, 1))]
 
 
-def _trim_border(image: Image.Image) -> Image.Image:
+def _content_bounds(image: Image.Image) -> tuple[int, int, int, int]:
     # 逐通道生成掩码，避免把大图解包成 Python 像素列表。
     darkest = ImageChops.darker(image.getchannel("R"), image.getchannel("G"))
     darkest = ImageChops.darker(darkest, image.getchannel("B"))
     content = darkest.point(lambda v: 255 if v < 250 else 0)
     opaque = image.getchannel("A").point(lambda v: 255 if v >= 16 else 0)
-    box = ImageChops.darker(content, opaque).getbbox()
-    return image.crop(box) if box and box != (0, 0, *image.size) else image
+    return ImageChops.darker(content, opaque).getbbox() or (0, 0, *image.size)
 
 
 def _rgb(pixel):
@@ -112,24 +111,26 @@ def _sample(image, x, y):
     return lerp(row(y0), row(y1), y - y0)
 
 
-def _cells(image: Image.Image, fit: str):
+def _cells(image: Image.Image, fit: str, view: tuple[float, float, float]):
     if image.size == (GRID_SIZE, GRID_SIZE):
         # 手工准备的像素图跳过去边、缩放和插值。
         for y in range(GRID_SIZE):
             for x in range(GRID_SIZE):
                 yield [_rgb(image.getpixel((x, y)))]
         return
-    width, height = image.size
+    x0, y0, scale = view
+    width, height = image.width * scale, image.height * scale
+    cx, cy = (x0 + scale / 2) * image.width, (y0 + scale / 2) * image.height
     if fit == "contain":
-        width = height = max(image.size)
+        width = height = max(width, height)
     elif fit == "cover":
-        width = height = min(image.size)
+        width = height = min(width, height)
     dx, dy = width / GRID_SIZE, height / GRID_SIZE
     nx, ny = min(4, math.ceil(dx)), min(4, math.ceil(dy))
     for y in range(GRID_SIZE):
-        top = (image.height - height) / 2 + y / GRID_SIZE * height
+        top = cy - height / 2 + y / GRID_SIZE * height
         for x in range(GRID_SIZE):
-            left = (image.width - width) / 2 + x / GRID_SIZE * width
+            left = cx - width / 2 + x / GRID_SIZE * width
             yield [_sample(image, left + (i + .5) / nx * dx, top + (j + .5) / ny * dy)
                    for j in range(ny) for i in range(nx)]
 
@@ -195,7 +196,12 @@ def _diffuse(pixels: list[list[float]], mode: str) -> list[int]:
 
 def pixel_paint(data: str, *, fit: str = "cover", dither: bool | str = False,
                 brightness: float = 1, contrast: float = 1, saturation: float = 1,
-                paint_white: bool = True, trim_border: bool = False) -> dict[str, Any]:
+                paint_white: bool = True, trim_border: bool = False,
+                view: tuple[float, float, float] = (0, 0, 1)) -> dict[str, Any]:
+    if (not isinstance(view, (tuple, list)) or len(view) != 3
+            or not all(type(v) in (int, float) and 0 <= v <= 1 for v in view)
+            or view[2] < .05 or max(view[:2]) + view[2] > 1 + 1e-9):
+        raise ValueError("取景范围须在去边后的图片内，取景尺寸为原图的 5%–100%")
     if fit not in ("cover", "contain", "stretch"):
         raise ValueError("无效构图模式")
     if isinstance(dither, bool):
@@ -213,9 +219,12 @@ def pixel_paint(data: str, *, fit: str = "cover", dither: bool | str = False,
         return [_clip(luma + (v - luma) * saturation) for v in values]
 
     image = _decode_rgba(data)
+    bounds = (0, 0, *image.size)
     if trim_border and image.size != (GRID_SIZE, GRID_SIZE):
-        image = _trim_border(image)
-    cells = _cells(image, fit)
+        bounds = _content_bounds(image)
+        if bounds != (0, 0, *image.size):
+            image = image.crop(bounds)
+    cells = _cells(image, fit, view)
     if dither == "illustration":
         labels = _illustration([adjust(rgb) for rgb in cell] for cell in cells)
     else:
@@ -242,4 +251,6 @@ def pixel_paint(data: str, *, fit: str = "cover", dither: bool | str = False,
     result.resize((288, 288), Image.Resampling.NEAREST).save(out, "PNG")
     return {"preview": "data:image/png;base64," + base64.b64encode(out.getvalue()).decode(),
             "painted_cells": painted, "skipped_white": len(labels) - painted,
+            "frame_bounds": None if image.size == (GRID_SIZE, GRID_SIZE) else list(bounds),
+            "view": [0, 0, 1] if image.size == (GRID_SIZE, GRID_SIZE) else list(view),
             "groups": [{"color": color, "points": points} for color, points in sorted(groups.items())]}

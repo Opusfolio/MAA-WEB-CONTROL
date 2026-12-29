@@ -160,6 +160,9 @@ function persistToolsState() {
 function renderToolsView() {
   const root = $("toolsViewRoot");
   if (!root) return;
+  const previous = TOOLS_STATE.tab===8 ? root.querySelector("[data-pixel-import]")?.closest(".toolsScroll") : null;
+  const frameOpen = previous?.querySelector("[data-pixel-frame]")?.open || false;
+  const scrollTop = previous?.scrollTop || 0;
   const unavailable = toolsUnavailable();
   root.innerHTML = `
     <section class="toolsPanel">
@@ -168,6 +171,12 @@ function renderToolsView() {
       <div class="toolsContent">${renderToolTab()}</div>
     </section>
   `;
+  if (TOOLS_STATE.tab===8) {
+    const panel=root.querySelector("[data-pixel-frame]");
+    if (panel) wirePixelFrame(panel,frameOpen);
+    const scroll=root.querySelector(".toolsScroll");
+    if (scroll) scroll.scrollTop=scrollTop;
+  }
 }
 
 function wireToolsView() {
@@ -402,6 +411,7 @@ function onToolsClick(event) {
   if (event.target.closest("[data-pixel-clear]")) return clearPixelSource();
   if (event.target.closest("[data-pixel-reset]")) {
     Object.assign(PIXEL_STATE,PIXEL_DEFAULTS);
+    resetPixelFrame();
     invalidatePixelPreview();
     return;
   }
@@ -464,6 +474,7 @@ function onToolsChange(event) {
     const key = event.target.dataset.pixelField;
     if (!Object.hasOwn(PIXEL_DEFAULTS,key) && !["swipe","grid_delay"].includes(key)) return;
     PIXEL_STATE[key] = event.target.type === "checkbox" ? event.target.checked : event.target.type === "number" ? Number(event.target.value) : event.target.value;
+    if (key==="trim_border") resetPixelFrame();
     if (Object.hasOwn(PIXEL_DEFAULTS,key)) invalidatePixelPreview();
     return;
   }
