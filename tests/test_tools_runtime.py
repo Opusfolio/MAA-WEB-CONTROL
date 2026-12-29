@@ -100,6 +100,27 @@ class CallbackParsingTest(unittest.TestCase):
         self.assertEqual(_parse_depot_items({"data": "not-json"}), [])
         self.assertEqual(_parse_depot_items({}), [])
 
+    def test_depot_legacy_display_and_partial_progress(self):
+        from app.maa_adapter import OfficialMaaAdapter
+        from app.depot_receipts import depot_counts
+
+        old = {"arkplanner": {"object": {"items": [{"id": "30011", "have": "7"}]}}}
+        self.assertEqual(_parse_depot_items(old)[0]["count"], 7)
+        self.assertIsNone(depot_counts(old.get("data")))
+        for data in (None, "no", {}, {"A": True}, {"A": 1, "B": "3"}, '{"A":4,"A":3}'):
+            self.assertEqual(_parse_depot_items({**old, "data": data}), [])
+        old["arkplanner"]["object"]["items"].append({"id": "30011", "have": 3})
+        self.assertEqual(_parse_depot_items(old), [])
+        adapter = MagicMock()
+        for flag, data, done, title in [(False, {"A": 3}, False, "仓库识别中"), ("false", {"A": 3}, False, "仓库识别中"),
+                                        (True, {"A": 0}, True, "仓库识别完成"), (True, {}, False, "未确认库存")]:
+            details = {"details": {"done": flag, "data": data}}
+            OfficialMaaAdapter._append_extra_info_log(adapter, "DepotInfo", details, {})
+            log = adapter._log_service.append.call_args
+            self.assertIn(title, log.args[0])
+            self.assertIs(log.kwargs["tooltip"]["done"], done)
+            self.assertIs(adapter._publish_callback_event.call_args.args[0].detail["done"], done)
+
     def test_operbox_not_owned_is_derived_from_all_opers(self):
         own, not_own = _split_oper_box({
             "done": True,

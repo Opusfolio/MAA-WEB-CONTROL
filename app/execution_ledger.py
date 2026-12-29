@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, Callable, Iterator
 from uuid import uuid4
 
 from .batch_receipts import BatchReceipts
+from .depot_receipts import depot_counts
 from .events import EventBus
 from .fight_attempts import medicine_count
 from .fight_targets import FightReceipts, StockReading, complete_drop_list, read_inventory, read_stock, settled_unit
@@ -603,14 +604,10 @@ class ExecutionLedger:
                 state["inventory"] = {"trusted": False, "items": {}}
                 changed = True
             elif message == 20003 and what == "DepotInfo" and detail.get("done") is True:
-                items = detail.get("data")
-                if isinstance(items, str):
-                    items = json.loads(items)
-                if (core_id in self._depot_pending or not isinstance(items, dict) or not items
-                        or any(not isinstance(k, str) or not k or type(v) is not int or not 0 <= v <= 2147483647
-                               for k, v in items.items())):
+                items = depot_counts(detail.get("data"))
+                if core_id in self._depot_pending or items is None:
                     raise ValueError("仓库识别缺少完整物品映射或数量不是非负整数")
-                self._depot_pending[core_id] = dict(items)
+                self._depot_pending[core_id] = items
             elif message == 10002 and core_id in self._depot_pending and not self._error:
                 items = self._depot_pending.pop(core_id)
                 self._fight_receipts.rescan(self._stock_steps)

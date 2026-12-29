@@ -14,6 +14,7 @@ from .callback_privacy import decode_callback_details, login_callback, offline_s
 from .callback_safety import CallbackBarrier, require_native_bool
 from .connection_diagnostics import ConnectionDiagnostics, public_connection
 from .copilot_logs import append_copilot_log, missing_operators, public_copilot_file
+from .depot_receipts import depot_log_counts
 from .events import EventBus
 from .execution_ledger import profile_identity
 from .fight_logs import FightLog
@@ -879,22 +880,26 @@ class OfficialMaaAdapter:
         if extra_what in {"SanityBeforeStage", "FightTimes", "UseMedicine", "PenguinId"}:
             return  # FightLog handles these measurements. Never display PenguinId.
 
-        # MaaCore 发的是 DepotInfo，details = {done, data: "<{itemId: count} 的 JSON 字符串>"}
-        # （DepotRecognitionTask.cpp:57-75）
         if extra_what in {"DepotInfo", "Depot"}:
             items = _parse_depot_items(d)
-            done = bool(d.get("done", False))
+            final = d.get("done") is True
+            done = final and bool(items)
+            title = "仓库识别中"
+            if final:
+                title = "仓库识别回执为空或格式异常，未确认库存"
+                if items:
+                    title = "仓库识别完成" if "data" in d and extra_what == "DepotInfo" else "旧版仓库回执（仅供查看）"
             if items:
                 lines = [f"{item.get('itemName') or item['itemId']} × {item['count']}" for item in items[:30]]
-                text = "仓库识别完成:\n" + "\n".join(lines)
+                text = title + "\n" + "\n".join(lines)
                 if len(items) > 30:
                     text += f"\n...共 {len(items)} 种"
             else:
-                text = "仓库识别完成（无物品）" if done else "仓库识别中…"
+                text = title
             ls.append(text, color_key="InfoLogBrush", split_mode="Before",
                       tooltip={"kind": "depot", "items": items, "done": done}, raw=raw_detail)
             self._publish_callback_event(EventRecord.now(
-                "maa.tools.depot", "仓库识别完成" if done else "仓库识别中", level="info",
+                "maa.tools.depot", title, level="warning" if final and not items else "info",
                 detail={"done": done, "items": items},
             ))
             return
@@ -1359,29 +1364,14 @@ def _item_id_to_name_map() -> dict[str, str]:
 
 
 def _parse_depot_items(details: Any) -> list[dict[str, Any]]:
-    """DepotInfo.details["data"] 是 {"itemId": count} 的 JSON 字符串。"""
+    """Display only. The ledger separately requires a complete modern receipt."""
     if not isinstance(details, dict):
         return []
-    raw = details.get("data")
-    data: Any = raw
-    if isinstance(raw, str):
-        try:
-            data = json.loads(raw) if raw.strip() else {}
-        except json.JSONDecodeError:
-            return []
-    if not isinstance(data, dict):
+    data = depot_log_counts(details)
+    if data is None:
         return []
     names = _item_id_to_name_map()
-    items: list[dict[str, Any]] = []
-    for item_id, count in data.items():
-        try:
-            quantity = int(count)
-        except (TypeError, ValueError):
-            continue
-        if quantity < 0:  # 原版会过滤未识别项
-            continue
-        items.append({"itemId": str(item_id), "count": quantity, "itemName": names.get(str(item_id), "")})
-    return items
+    return [{"itemId": key, "count": count, "itemName": names.get(key, "")} for key, count in data.items()]
 
 
 def _split_oper_box(details: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:

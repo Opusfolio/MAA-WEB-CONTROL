@@ -102,7 +102,8 @@ class ExecutionLedgerTest(unittest.TestCase):
         self.assertFalse(self.ledger.snapshot(self.profile)["inventory"]["trusted"])
 
     def test_missing_or_empty_depot_data_never_becomes_trusted(self):
-        for data in (None, {}, {"30011": -1}, {"30011": True}):
+        for data in (None, {}, {"30011": -1}, {"30011": True}, {" 30011": 3}, {"a": 1, "b": 1.5},
+                     '{"30011": 3, "30011": 4}', {"a": 2147483648}):
             with self.subTest(data=data):
                 self.ledger.begin(self.profile)
                 self.start("Depot")
