@@ -80,13 +80,13 @@ PERMANENT_STAGE_TIPS = [
     {"days": [0], "tip": "周日了，记得打剿灭哦~"},
     {"resource": True, "days": [2, 4, 6, 0], "tip": "CE-6: 龙门币"},
     {"resource": True, "days": [1, 4, 6, 0], "tip": "AP-5: 红票"},
-    {"resource": True, "days": [2, 3, 5, 0], "tip": "CA-5: 技能"},
+    {"resource": True, "days": [2, 3, 5, 0], "tip": "CA-5: 技能", "stock": "CA-5"},
     {"resource": True, "days": [], "tip": "LS-6: 经验"},
     {"resource": True, "days": [1, 3, 5, 6], "tip": "SK-5: 碳"},
-    {"resource": True, "days": [1, 4, 5, 0], "tip": "PR-A-1/2: 奶&盾芯片"},
-    {"resource": True, "days": [1, 2, 5, 6], "tip": "PR-B-1/2: 术&狙芯片"},
-    {"resource": True, "days": [3, 4, 6, 0], "tip": "PR-C-1/2: 先&辅芯片"},
-    {"resource": True, "days": [2, 3, 6, 0], "tip": "PR-D-1/2: 近&特芯片"},
+    {"resource": True, "days": [1, 4, 5, 0], "tip": "PR-A-1/2: 奶&盾芯片", "stock": "PR-A-1/2"},
+    {"resource": True, "days": [1, 2, 5, 6], "tip": "PR-B-1/2: 术&狙芯片", "stock": "PR-B-1/2"},
+    {"resource": True, "days": [3, 4, 6, 0], "tip": "PR-C-1/2: 先&辅芯片", "stock": "PR-C-1/2"},
+    {"resource": True, "days": [2, 3, 6, 0], "tip": "PR-D-1/2: 近&特芯片", "stock": "PR-D-1/2"},
 ]
 
 
@@ -465,13 +465,13 @@ def _stage_option(stage: dict[str, Any]) -> dict[str, str]:
 
 
 def _load_stage_tips(source: Path, client_type: str, *, now_utc: datetime | None = None,
-                     core_version: str = "") -> dict[str, Any]:
+                     core_version: str = "", stock: dict[str, int] | None = None) -> dict[str, Any]:
     now = _aware_utc(now_utc)
     client = normalize_client_type(client_type)
     client_data = _stage_client_data(source, client)
-    lines = _activity_tip_lines(source, client_data, now, core_version)
+    lines = _activity_tip_lines(source, client_data, now, core_version, stock)
     resource_line = _resource_collection_tip_line(client_data.get("resourceCollection"), now)
-    lines.extend(_permanent_stage_tip_lines(_maa_day_of_week(client, now), bool(resource_line)))
+    lines.extend(_permanent_stage_tip_lines(_maa_day_of_week(client, now), bool(resource_line), stock))
     if resource_line:
         lines.insert(0, resource_line)
     return {"title": TODAY_STAGE_TITLE, "lines": lines, "text": "\n".join([TODAY_STAGE_TITLE, *lines])}
@@ -511,7 +511,8 @@ def orundum_rate(stage: dict) -> str | None:
         return None
 
 
-def _activity_tip_lines(source: Path, client_data: dict[str, Any], now: datetime, version: str = "") -> list[str]:
+def _activity_tip_lines(source: Path, client_data: dict[str, Any], now: datetime, version: str = "",
+                        stock: dict[str, int] | None = None) -> list[str]:
     groups = client_data.get("sideStoryStage")
     if not isinstance(groups, dict):
         return []
@@ -558,7 +559,11 @@ def _activity_tip_lines(source: Path, client_data: dict[str, Any], now: datetime
             elif rate:
                 lines.append(f"{code}: {rate} 合成玉/理智")
             elif type(drop) in (str, int) and drop:
-                lines.append(f"{code}: {item_names.get(str(drop), str(drop))}")
+                key = str(drop)
+                suffix = ""
+                if stock is not None and re.fullmatch("[1-9][0-9]{0,15}", key):
+                    suffix = f"（库存 {stock.get(key, '未知')}）"
+                lines.append(f"{code}: {item_names.get(key, key)}{suffix}")
     return lines
 
 
@@ -570,12 +575,35 @@ def _resource_collection_tip_line(value: Any, now: datetime) -> str:
     return f"[{tip}] 剩余天数: {_days_left_text(expire_time, now)}"
 
 
-def _permanent_stage_tip_lines(day_of_week: int, all_resources: bool = False) -> list[str]:
-    return [
-        str(item["tip"])
-        for item in PERMANENT_STAGE_TIPS
-        if not item["days"] or day_of_week in item["days"] or (all_resources and item.get("resource"))
-    ]
+_CHIP_GROUPS = {
+    "PR-A-1/2": ("326", "323"), "PR-B-1/2": ("325", "324"),
+    "PR-C-1/2": ("321", "327"), "PR-D-1/2": ("322", "328"),
+}
+
+
+def _permanent_stage_tip_lines(day_of_week: int, all_resources: bool = False,
+                              stock: dict[str, int] | None = None) -> list[str]:
+    lines = []
+    for item in PERMANENT_STAGE_TIPS:
+        if item["days"] and day_of_week not in item["days"] and not (all_resources and item.get("resource")):
+            continue
+        tip = item["tip"]
+        lines.append(tip)
+        if not stock:
+            continue
+        code = item.get("stock")
+        if code == "CA-5":
+            books = ("3301", "3302", "3303")
+            if any(key in stock for key in books):
+                lines.append("库存 · 卷 1/2/3：" + " / ".join(str(stock.get(k, "未知")) for k in books))
+        elif code in _CHIP_GROUPS:
+            groups = [(label, [prefix + digit for prefix in _CHIP_GROUPS[code]])
+                      for digit, label in (("1", "芯片"), ("2", "芯片组"), ("3", "双芯片"))]
+            if any(key in stock for _, keys in groups for key in keys):
+                lines.append("库存 · " + " · ".join(
+                    label + " " + "/".join(str(stock.get(key, "未知")) for key in keys)
+                    for label, keys in groups))
+    return lines
 
 
 def _activity_is_open(value: Any, now: datetime) -> bool:

@@ -38,13 +38,15 @@ def get_maa_version_info(
     }
 
 
-def read_core_version(adapter: Any) -> str:
+def read_core_version(adapter: Any, *, load_if_missing: bool = True) -> str:
     asst_cls = _resolve_asst_cls(adapter)
     if asst_cls is None:
         return MISSING_VERSION
     version = _call_get_version(asst_cls)
     if version:
         return version
+    if not load_if_missing:
+        return MISSING_VERSION
     _load_core(adapter, asst_cls)
     return _call_get_version(asst_cls) or MISSING_VERSION
 

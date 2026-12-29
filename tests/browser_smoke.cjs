@@ -200,6 +200,13 @@ function mockApi(url, request) {
     slot.snapshot_id=(++snapshotWrites).toString(16).padStart(32,'0');
     return schedule;
   }
+  if (query === 'profiles/offline/stage-tips') {
+    const headers = Object.fromEntries(Object.entries(request.headers).map(([key,v])=>[key.toLowerCase(),v]));
+    assert.equal(request.method,'GET');assert.equal(headers['if-match'],profileTag());
+    assert.ok(!headers['x-maa-start-token'] && !headers['x-maa-confirmation']);
+    return {client_type:'Official',as_of:'2026-12-24T00:16:10Z',scanned_at:'2026-12-23T01:01:01+00:00',
+      lines:['EX-1: <img>（库存 0）','PR-D-1/2: 近&特芯片','库存 · 芯片 8/未知 · 芯片组 1/7 · 双芯片 0/0']};
+  }
   if (request.method !== 'GET') {
     if (query === 'fight/stage-preview') {
       const body = JSON.parse(request.postData);
@@ -1610,6 +1617,15 @@ async function exercise() {
   await flushProfileSave();
   if (state.profile.hidden_builtins.length || JSON.stringify(state.profile.tasks)!==oldTasks) throw Error('Task list not restored');
   await inspect('undo built-in');
+  const tipPanel = document.querySelector('#stageTipsBlock');
+  const stockVersionBefore = profileEditVersion;
+  click('[data-stage-stock]');
+  await until(()=>tipPanel.textContent.includes('隐藏库存'));
+  if (tipPanel.querySelector('img') || !tipPanel.textContent.includes('库存 0') ||
+      !tipPanel.textContent.includes('8/未知') || profileEditVersion!==stockVersionBefore) throw Error('Invalid stage stock preview');
+  await inspect('today inventory tips');
+  click('[data-stage-stock]');
+  if (tipPanel.textContent.includes('8/未知') || profileEditVersion!==stockVersionBefore) throw Error('Stage stock not dismissed');
   click('[data-task-select="0"]');
   click('[data-setting-mode="general"]');
   const beforeSwitch = JSON.stringify(state.profile);

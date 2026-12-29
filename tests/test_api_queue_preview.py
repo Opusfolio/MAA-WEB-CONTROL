@@ -1,4 +1,5 @@
 """Integration suite: no app.main, deployment data, socket or real adapter."""
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -257,6 +258,64 @@ class PreviewEndpointTest(unittest.TestCase):
                          dict(item_id='30011',count=None,scanned=None))
         self.assertEqual(before,self.files())
         self.runner.adapter.connect.assert_not_awaited()
+
+    def test_today_tips_use_one_confirmed_scan_and_only_relevant_materials(self):
+        window = dict(UtcStartTime="2000/01/01 00:00:00", UtcExpireTime="2100/01/01 00:00:00")
+        group = {"Activity":window, "Stages":[{"Value":"EA-1","Drop":"30011"}, {"Value":"EA-2","Drop":"30012"},
+                                               {"Value":"EA-3","Drop":"30013","OrundumEfficiency":"1.25"}]}
+        path = self.root / "resource/gui/StageActivityV2.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"Official":{"sideStoryStage":{"a":group}, "resourceCollection":window}}))
+        self.open_app()
+        profile, tag = self.store.load_versioned("daily")
+        stock = {"30011":0, "30012":89, "30013":34567, "30014":98765,
+                 "3301":1,"3302":2,"3303":3, "3261":6,"3231":7,"3262":8,"3232":9,"3263":0}
+        ledger = self.runner.ledger
+        record = dict(trusted=True,updated_at="2020-01-02T03:04:05+00:00",items=stock,unscanned_items=["30012"])
+        ledger._data["profiles"][profile_identity(profile)] = dict(inventory=record)
+        before = self.files(), repr(ledger._data), self.runner.guard.start_token
+        def query():
+            return self.client.get("/api/profiles/daily/stage-tips", headers={"If-Match":tag})
+        with patch.object(ledger,"confirmed_inventory",wraps=ledger.confirmed_inventory) as read, \
+                patch("app.maa_versions._load_core",side_effect=AssertionError):
+            result = query()
+            read.assert_called_once_with(profile)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.headers["cache-control"], "no-store")
+        body = result.json()
+        self.assertEqual(set(body), {"client_type","as_of","scanned_at","lines"})
+        self.assertEqual(body["scanned_at"], record["updated_at"])
+        self.assertIn("EA-1: 30011（库存 0）", body["lines"])
+        self.assertIn("EA-2: 30012（库存 未知）", body["lines"])
+        self.assertIn("EA-3: 1.25 合成玉/理智", body["lines"])
+        self.assertIn("库存 · 卷 1/2/3：1 / 2 / 3",body["lines"])
+        self.assertIn("库存 · 芯片 6/7 · 芯片组 8/9 · 双芯片 0/未知",body["lines"])
+        for text in ("34567","98765","private-name","30014"):
+            self.assertNotIn(text, str(body["lines"]))
+        self.assertEqual(before,(self.files(),repr(ledger._data),self.runner.guard.start_token))
+        for stamp in ("2500-01-01T00:00:00Z", "invalid"):
+            record["updated_at"] = stamp
+            data = query().json()
+            self.assertIsNone(data["scanned_at"])
+            self.assertNotIn("库存",str(data["lines"]))
+
+    def test_today_tips_refuse_stale_profile_and_intervening_run(self):
+        self.open_app()
+        _,tag=self.store.load_versioned("daily")
+        url = "/api/profiles/daily/stage-tips"
+        self.assertEqual(self.client.get(url).status_code, 412)
+        self.assertEqual(self.client.get(url,headers={"If-Match":"obsolete"}).status_code,412)
+        def between(*args,**kwargs):
+            self.runner.guard.begin()
+            self.runner.guard.finish()
+            return {"lines":[]}
+        def changed(*args,**kwargs):
+            self.profile.tasks.pop()
+            self.store.save(self.profile)
+            return {"lines":[]}
+        for fn, code in ((between,409),(changed,412)):
+            with patch("app.api._load_stage_tips",side_effect=fn):
+                self.assertEqual(self.client.get(url,headers={"If-Match":tag}).status_code,code)
 
     def test_material_projection_reads_once_filters_counts_and_does_not_publish(self):
         self.open_app()

@@ -95,6 +95,8 @@
 
 ### 今日关卡小提示
 
+按照 [桌面端的 DropGroups 和活动库存展示](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Services/StageManager.cs)，提供只读 `GET /api/profiles/{name}/stage-tips`。读取前后核对配置版本和运行状态，只从当前身份的可信库存中展示今日关卡对应的材料、三卷技巧概要、芯片及成品。不会把库存写入全局选项。核对不会发起设备识别，也不会为查询版本而加载未加载的核心。
+
 参照 [StageManager 的关卡开放与掉落提示](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Services/StageManager.cs) 和 [SideStoryActivity 的合成玉效率](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Models/MaaApi/SideStoryActivity.cs)。提示按单关时间覆盖活动时间，兼容旧的大小写字段。资源全开时列出全部常驻资源关，剿灭提醒仍按星期。合成玉效率支持小数或科学计数法，异常值不会产生普通材料推荐。最低版本仅作提示，未改动用户手填关卡。
 
 ### 小游戏分类与关联活动

@@ -13,14 +13,20 @@ def material_items(request: dict) -> list[str]:
     return items
 
 
-def material_stock(identity: str, items: list[str], counts: dict[str, int] | None,
-                   scanned: str | None, now: datetime) -> dict:
+def inventory_scan_time(counts: dict[str, int] | None, scanned: str | None, now: datetime) -> str | None:
     # confirmed_inventory has already rejected pending/uncertain batches and
     # unscanned items. Also reject future baselines, e.g. after clock rollback.
     stamp = datetime.fromisoformat(scanned) if scanned else None
-    trusted = bool(counts and stamp and stamp.tzinfo and stamp <= now)
+    if counts and stamp and stamp.tzinfo and stamp <= now:
+        return stamp.astimezone(timezone.utc).isoformat()
+    return None
+
+
+def material_stock(identity: str, items: list[str], counts: dict[str, int] | None,
+                   scanned: str | None, now: datetime) -> dict:
+    stamp = inventory_scan_time(counts, scanned, now)
     return {
         'identity': identity, 'as_of': now.astimezone(timezone.utc).isoformat(),
-        'scanned_at': stamp.astimezone(timezone.utc).isoformat() if trusted else None,
-        'rows': [{'item_id': key, 'count': counts.get(key) if trusted else None} for key in items],
+        'scanned_at': stamp,
+        'rows': [{'item_id': key, 'count': counts.get(key) if stamp and counts else None} for key in items],
     }

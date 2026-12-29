@@ -336,6 +336,7 @@ function scheduleSave() {
 }
 
 function bumpProfileEditVersion() {
+  if (typeof resetStageStock === "function") resetStageStock();
   if (typeof closeMaterialPlanner === "function") closeMaterialPlanner();
   if (typeof closeSanityPlanner === "function") closeSanityPlanner();
   if (typeof dismissInfrastSchedule === "function") dismissInfrastSchedule();

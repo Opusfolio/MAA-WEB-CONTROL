@@ -39,6 +39,7 @@ function isRunnerBusy(value = state.runnerState) {
 }
 
 function syncRunnerControls() {
+  if (typeof syncStageStock === "function") syncStageStock();
   if (typeof syncMaterialPlanner === "function") syncMaterialPlanner();
   const runButton = $("runButton");
   const busy = isRunnerBusy();

@@ -32,7 +32,7 @@ from .logs import MaaLogService
 from .mapper import TaskMappingError, task_to_append_call
 from .manual_queue import ManualQueueError, ManualSourceChanged, prepare_manual
 from .manual_review import ManualPlanChanged, ManualReview
-from .material_plan import material_items, material_stock
+from .material_plan import inventory_scan_time, material_items, material_stock
 from .stage_advice import stage_advice, stage_data
 from .inference import inference_config_error, read_inference_config, save_inference_config
 from .image_tools import pixel_paint, background_image
@@ -70,7 +70,7 @@ from .models import (
     UpdateRequest,
 )
 from .notifications import NotificationService
-from .options import build_ui_options, reviewed_activity_game
+from .options import _load_stage_tips, build_ui_options, reviewed_activity_game
 from .profile_import import ImportChanged, check_new_target, check_unbound, stage_import
 from .profile_portable import PortableError, export_template
 from .progress_service import ProgressService
@@ -89,7 +89,7 @@ from .tools_state import read_completed_roster, read_tools_state, write_tools_st
 from .update_service import UpdateService
 from .web_releases import ReleaseBusy, ReleaseError, ReleaseLimited, ReleaseProxyError, WebReleaseChecks
 from .web_self_update import WebConflict, WebSelfUpdate
-from .maa_versions import get_maa_version_info
+from .maa_versions import get_maa_version_info, read_core_version
 
 
 class PrivateValidationRoute(APIRoute):
@@ -401,6 +401,38 @@ def create_api_router(
             raise HTTPException(status_code=400, detail="无法核对库存来源。") from exc
         return {"item_id": item_id, "count": reading.count if reading else None,
                 "scanned": reading.scanned if reading else None}
+
+    @router.get("/profiles/{name}/stage-tips")
+    async def stage_stock_tips(name: str, response: Response, if_match: str | None = Header(default=None)):
+        """Render a fresh calendar with a single profile-scoped, confirmed stock snapshot."""
+        response.headers["Cache-Control"] = "no-store"
+        if not if_match:
+            raise HTTPException(412, "请先载入当前配置版本。")
+        try:
+            profile = store.load(name, expected=if_match)
+            if profile.name != name:
+                raise ProfileConflict()
+            generation = runner.guard.start_token
+            if runner.is_running() or generation is None:
+                raise HTTPException(409, "执行中或待复核，暂不能核对库存。")
+            client = normalize_client_type(profile.adb.client_type)
+            root = resolve_maa_root(adapter=runner.adapter, project_root=project_root)
+            counts, scanned = runner.ledger.confirmed_inventory(profile) if runner.ledger else (None, None)
+            now = datetime.now(timezone.utc)
+            stamp = inventory_scan_time(counts, scanned, now)
+            version = read_core_version(runner.adapter, load_if_missing=False)
+            tips = await asyncio.to_thread(_load_stage_tips, root, client, now_utc=now, core_version=version,
+                                           stock=counts if stamp else None)
+            store.load(name, expected=if_match)
+            if runner.is_running() or runner.guard.start_token != generation:
+                raise HTTPException(409, "运行状态已变化，请重新核对。")
+            return {"client_type": client, "as_of": now.isoformat(), "scanned_at": stamp, "lines": tips["lines"]}
+        except ProfileConflict as exc:
+            raise HTTPException(412, "配置版本已变化，请重新载入。") from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(404, "找不到配置。") from exc
+        except (OSError, TypeError, ValueError, RecursionError, OverflowError) as exc:
+            raise HTTPException(400, "无法核对关卡或库存。") from exc
 
     @router.post("/profiles/{name}/material-stock")
     async def read_material_stock(name: str, request: dict[str, Any], response: Response,
