@@ -14,7 +14,7 @@ const fs = require('node:fs'), vm = require('node:vm');
 const ctx = vm.createContext({assert:require('node:assert/strict'), window:{},
   document:{getElementById:()=>null}, emit:text=>process.stdout.write(text)});
 for (const file of ['core/storage','core/state','views/tools/index','views/tools/fightRanking',
-                    'views/tools/fightChart','views/tools/fightStats']) {
+                    'views/tools/fightChart','views/tools/fightHeat','views/tools/fightStats']) {
   vm.runInContext(fs.readFileSync('web/'+file+'.js','utf8'), ctx, {filename:file});
 }
 vm.runInContext(fs.readFileSync(0,'utf8'), ctx);
@@ -291,6 +291,51 @@ assert.equal(fightChartValue(chart().buckets.at(-1)),'0');
 assert.doesNotMatch(results.innerHTML,/fightLine|NaN|undefined/);
 change('stage','1-7');
 assert.equal(fightChartValue(chart().buckets.at(-1)),'无记录');
+""")
+
+    def test_heatmap_quartiles_and_leap_year_exclude_unknown_and_future_days(self):
+        self.check_js(r"""
+const today='2024-03-01';
+const samples=[0,1,2,3,4,10,1000,999].map((sanity,i)=>({...row,sanity,sanity_known:sanity!==1000,
+  day:fightDatePlus('2024-02-24',i)}));
+samples.push({...row,day:'2024-02-29',sanity:90});
+const entries=fightSessions(samples);
+const data=fightHeatData(entries,'2024',null,today);
+assert.equal(data.count,366);assert.equal(data.lead,0);
+assert.equal(fightHeatData(entries,'2023',null,today).lead,6);
+assert.equal(fightHeatData(entries,'2025',null,today),null);
+assert.deepEqual(data.cuts,[2,3,4]);
+assert.deepEqual([...data.daily.values()].map(b=>b.level),[0,1,1,2,3,4,'unknown']);
+assert.equal(data.daily.get('2024-02-29').value,100);
+const html=fightHeatGrid(entries,'2024',null,today);
+assert.match(html,/2024-02-29 · 理智 100/);assert.doesNotMatch(html,/2024-03-02/);
+const item={id:'a',name:'<img>'};
+assert.equal(fightHeatData(entries,'2024',item,today).daily.get('2024-02-29').level,'unknown');
+assert.doesNotMatch(fightHeatGrid(entries,'2024',item,today),/<img>/);
+""")
+
+    def test_day_zoom_and_return_require_current_visible_data(self):
+        self.check_js(r"""
+const today='2025-01-06',resultsNode={};
+const button={dataset:{},closest:()=>({querySelectorAll:()=>[],querySelector:key=>key==='[data-fight-results]' ? resultsNode : null})};
+const zoom=(fightAction,reportDate,source=reports)=>{
+  button.dataset={fightAction,reportDate};
+  onFightStatsClick({target:{closest:()=>button}},source,today,8);
+};
+change('period','year');change('stage','1-7');change('item','a');change('heat','2025');
+zoom('heatDay','2025-01-06');
+zoom('heatDay','2025-01-05',[]);
+zoom('heatDay','2024-12-30');
+assert.equal(snapshot().filter.period,'year');
+zoom('heatDay','2025-01-05');
+assert.equal(snapshot().filter.period,'day');assert.equal(snapshot().total.battles,3);
+assert.match(resultsNode.innerHTML,/返回年度热力图/);
+zoom('heatBack');assert.equal(snapshot().filter.period,'year');
+assert.equal(snapshot().total.battles,6);
+assert.equal(snapshot().focus.id,'a');assert.equal(snapshot().filter.stage,'1-7');
+assert.match(resultsNode.innerHTML,/年度作战热力图/);
+zoom('heatDay','2025-01-05');resetFightStats();zoom('heatBack');
+assert.equal(snapshot().filter.stage,'');assert.equal(snapshot().focus,undefined);
 """)
 
     def test_empty_bad_rows_and_consumable_only(self):

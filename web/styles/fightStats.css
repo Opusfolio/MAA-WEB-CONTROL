@@ -33,6 +33,45 @@
 .fightChart svg .fightLine { stroke: currentColor; fill: currentColor; stroke-width: 2px; pointer-events: none; }
 .fightChartLegend { display: flex; gap: 8px; flex-wrap: wrap; font-size: 12px; }
 .fightChart summary { cursor: pointer; padding: 8px 0; }
+.fightHeatGrid {
+  --heat-size: 30px;
+  display: flex;
+  gap: 3px;
+  overflow-x: auto;
+  padding: 4px 0 10px;
+  scroll-padding-inline: calc(var(--heat-size) + 6px);
+}
+.fightHeatWeek {
+  display: grid;
+  flex: none;
+  grid-template-columns: var(--heat-size);
+  grid-auto-rows: var(--heat-size);
+  gap: 3px;
+  text-align: center;
+  font-size: 11px;
+}
+.fightHeatAxis { position: sticky; left: 0; background: var(--panel-2); z-index: 1; }
+.fightHeatWeek > * { display: grid; place-items: center; }
+.fightHeatBlank { color: var(--text-secondary); opacity: .65; }
+.fightHeatWeek button {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  font: inherit;
+  padding: 0;
+  border: 1px solid var(--blue);
+  background: var(--control-bg);
+}
+.fightHeatWeek button:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
+.fightHeatWeek [data-level="unknown"] { border: 1px dashed var(--warning-fg); }
+.fightHeatWeek [data-level="1"] { background: #dcf1fb; color: #133751; }
+.fightHeatWeek [data-level="2"] { background: #8cd3f2; color: #092c40; }
+.fightHeatWeek [data-level="3"] { background: #166aa5; color: white; }
+.fightHeatWeek [data-level="4"] { background: #073963; color: white; }
+@media (max-width: 640px), (pointer: coarse) {
+  .fightHeatGrid { --heat-size: 44px; }
+}
 .fightNav span { font-size: 12px; color: var(--text-secondary); overflow-wrap: anywhere; }
 .fightFilters :is(input, select) {
   width: 100%;

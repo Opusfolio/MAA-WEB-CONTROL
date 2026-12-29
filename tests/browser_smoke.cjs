@@ -1340,6 +1340,17 @@ async function exercise() {
       if(document.querySelector('[data-fight-filter="to"]').value!=='2026-12-24' ||
          !document.querySelector('[data-fight-action="next"]').disabled) throw Error('Wrong server game day');
       await inspect('fight year navigation');
+      filter('[data-fight-filter="heat"]','2026');
+      const heatDate='[data-report-date="2026-12-24"]';
+      if(document.querySelector(heatDate)?.dataset.level!=='unknown' || document.querySelector('.fightChart')) throw Error('Bad annual heat map');
+      click(heatDate);
+      if(document.querySelector('[data-fight-filter="period"]').value!=='day' ||
+         document.querySelectorAll('.fightChart .fightBar').length!==24) throw Error('Bad heat drilldown');
+      click('[data-fight-action="heatBack"]');
+      if(document.activeElement!==document.querySelector(heatDate) ||
+         document.querySelector('[data-fight-filter="from"]').value!=='2026-01-01') throw Error('Heat selection lost');
+      await inspect('annual fight heat map');
+      filter('[data-fight-filter="heat"]','');
       click('[data-fight-action="clearDates"]');
       for(const [period,label] of [['all','筛选期间'],['week','2026-12-21'],['month','2026-12']]) {
         filter('[data-fight-filter="period"]',period);

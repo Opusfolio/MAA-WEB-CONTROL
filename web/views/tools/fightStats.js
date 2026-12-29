@@ -2,8 +2,10 @@
 const fightPeriods = { day: "游戏日", week: "游戏周（周一开始）", month: "游戏月", year: "游戏年", all: "不分期" };
 const fightPeriodTitles = { day: "作战日报", week: "作战周报", month: "作战月报", year: "作战年报", all: "期间汇总" };
 const fightMetrics = { battles: "场次", rounds: "轮次", sanity: "理智", medicine: "药剂", expiring_medicine: "临期药", stone: "源石" };
-let fightFilter, fightItem;
+let fightFilter, fightItem, fightHeatYear, fightHeatReturn;
 function resetFightStats() {
+  fightHeatYear = "";
+  fightHeatReturn = null;
   fightItem = "";
   fightFilter = { period: "day", from: "", to: "", stage: "" };
 }
@@ -220,6 +222,10 @@ function fightMaterialPanel(stats) {
 }
 
 function fightResults(sessions, today, offset) {
+  if (!sessions.length) {
+    fightHeatYear = "";
+    fightHeatReturn = null;
+  }
   const stats = buildFightStats(sessions);
   if (!stats.focus) fightItem = "";
   const { from, to, period } = stats.filter;
@@ -236,12 +242,13 @@ function fightResults(sessions, today, offset) {
   const metrics = rows => rows.map(row => [marked(row.label, row), `${row.battles} / ${row.rounds}`, fightValue(row, "sanity"),
     ["medicine", "expiring_medicine", "stone"].map(k => fightValue(row, k)).join(" / ")]);
   const columns = ["场次 / 轮次", "理智", "药剂 / 临期药 / 源石"];
-  return `${fightNavigation(today)}<dl class="fightTotals" aria-label="筛选合计">${summary}</dl>
+  return `${fightHeatReturn ? '<button type="button" data-fight-action="heatBack">返回年度热力图</button>' : ""}
+    ${fightNavigation(today)}<dl class="fightTotals" aria-label="筛选合计">${summary}</dl>
     ${stats.total.uncertain_rounds ? '<p class="fightWarning">结算待核：轮次、关卡或掉落回执不一致。标记项和合计仅为回执小计，可能重复或缺失。</p>' : ""}
     ${stats.total.unknown.length ? '<p class="fightWarning">存在未知消耗，仅汇总已知部分，不按零估算。</p>' : ""}
     ${actions}
     ${fightMaterialPanel(stats)}
-    ${fightChart(stats,sessions,today,offset)}
+    ${fightTrendPanel(stats,sessions,today,offset)}
     ${stats.focus ? fightRanking(stats,sessions) : ""}
     ${fightTable("periods", fightPeriodTitles[period], [fightPeriods[period], ...columns], metrics(stats.periods))}
     ${fightTable("stages", "关卡汇总", ["关卡", ...columns], metrics(stats.stages))}
@@ -270,14 +277,18 @@ function renderFightStats(reports, today, offset) {
 function onFightStatsChange(event, reports, today, offset) {
   const { dataset, value } = event.target;
   const key = dataset.fightFilter;
-  if (key !== "item" && !Object.hasOwn(fightFilter, key)) return false;
+  if (key !== "item" && key !== "heat" && !Object.hasOwn(fightFilter, key)) return false;
   if (key === "period" && !Object.hasOwn(fightPeriods, value)) return false;
   if ((key === "from" || key === "to") && value && !validFightDay(value)) return false;
   if (key === "item") fightItem = value;
-  else fightFilter[key] = value;
+  else if (key === "heat") fightHeatYear = value;
+  else {
+    fightHeatReturn = null;
+    fightFilter[key] = value;
+  }
   const root = event.target.closest(".fightStats");
   root.querySelector("[data-fight-results]").innerHTML = fightResults(fightSessions(reports),today,offset);
-  if (key === "item") root.querySelector('[data-fight-filter="item"]')?.focus?.({preventScroll:true});
+  if (key === "item" || key === "heat") root.querySelector(`[data-fight-filter="${key}"]`)?.focus?.({preventScroll:true});
   return true;
 }
 
@@ -285,7 +296,9 @@ function onFightStatsClick(event, reports, today, offset) {
   const button = event.target.closest("[data-fight-action]");
   if (!button) return false;
   const action = button.dataset.fightAction;
-  if (action === "reset") {
+  if (action === "heatDay" || action === "heatBack") {
+    fightHeatAction(button,reports,today,offset);
+  } else if (action === "reset") {
     resetFightStats();
     button.closest(".fightStats").outerHTML = renderFightStats(reports,today,offset);
   } else if (action === "csv" || action === "json") {
@@ -294,6 +307,7 @@ function onFightStatsClick(event, reports, today, offset) {
   } else {
     const range = fightRangeAction(action,today);
     if (!range) return true;
+    fightHeatReturn = null;
     Object.assign(fightFilter,range);
     const root = button.closest(".fightStats");
     for (const key of ["from","to"]) root.querySelector(`[data-fight-filter="${key}"]`).value = range[key];
