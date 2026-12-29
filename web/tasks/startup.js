@@ -28,6 +28,15 @@ function startUpSwitchNote(p, client, profileClient) {
   return "换号时须勾选「开始唤醒」，并将它排在所有有效任务之首。留空不换号。";
 }
 
+function startUpConnectionChoice(value) {
+  // selectOptions 会补回列表以外的旧值。只映射通用和已移除的预设，保留其它自定义值。
+  const key = String(value || "").replace(/\s/g, "").toLowerCase();
+  if (!key || ["general", "ldplayer", "雷电模拟器", "mumuemulator12", "mumu模拟器", "mumuemulator", "mumu"].includes(key)) {
+    return CONNECTION_PRESETS[0];
+  }
+  return value;
+}
+
 function renderStartUpGeneral(p, escapeHtml) {
   const profileClient = typeof state !== "undefined" && state.profile?.adb?.client_type;
   const client = canonicalClientType(p.client_type || profileClient || activeClientType());
@@ -55,7 +64,7 @@ function renderStartUpGeneral(p, escapeHtml) {
       ${checkRow("start_game_enabled", "是否启动客户端", p.start_game_enabled ?? false)}
       <label for="paramClientType">客户端类型（与当前配置同步）</label><select id="paramClientType">${selectOptions(clientTypeOptionsList(), client, escapeHtml)}</select>
       ${unsupportedLine("自动检测连接", "已改到「设置 → 连接设置 → 自动检测连接」按钮，那里会真正扫描 adb 设备。")}
-      <span>连接配置</span><select id="paramConnection">${selectOptions(CONNECTION_PRESETS, p.connection || "雷电模拟器", escapeHtml)}</select>
+      <span>连接配置</span><select id="paramConnection">${selectOptions(CONNECTION_PRESETS, startUpConnectionChoice(p.connection), escapeHtml)}</select>
       <span>触控模式</span><select id="paramTouchMode">${selectOptions(TOUCH_MODES, p.touch_mode, escapeHtml)}</select>
     </div>
   `;
@@ -136,8 +145,12 @@ function collectStartUpParams(previous = {}) {
   // defaults, trim old commands or change touch mode on an existing profile.
   const start = $("start_game_enabled");
   if (start && start.checked !== Boolean(previous.start_game_enabled)) params.start_game_enabled = start.checked;
+  const connection = $("paramConnection");
+  if (connection && startUpConnectionChoice(connection.value) !== startUpConnectionChoice(previous.connection)) {
+    params.connection = startUpConnectionChoice(connection.value);
+  }
   for (const [key, id, fallback] of [
-    ["connection", "paramConnection", "雷电模拟器"], ["touch_mode", "paramTouchMode", TOUCH_MODES[0]],
+    ["touch_mode", "paramTouchMode", TOUCH_MODES[0]],
     ["startup_retry_times", "paramStartupRetryTimes", 1],
     ["startup_retry_command_a", "paramStartupRetryCommandA", ""], ["startup_retry_wait_a_seconds", "paramStartupRetryWaitA", 60],
     ["startup_retry_command_b", "paramStartupRetryCommandB", ""], ["startup_retry_wait_b_seconds", "paramStartupRetryWaitB", 60]

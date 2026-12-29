@@ -81,7 +81,7 @@
 | `Depot` / `OperBox` / 公招识别 | 已覆盖 | 回调解析已按 MaaCore 真实字段重写，结果落盘 `data/tools_state.json` |
 | `Gacha` / `MiniGame` | 部分覆盖 | 通过 `Custom.task_names` 发起；MiniGame 列表仍是硬编码 |
 | `SingleStep` / `VideoRecognition` | 未覆盖 | 无 UI / API / mapper 白名单 |
-| 连接与实例选项 | 部分覆盖 | TouchMode/DeploymentWithPause/AdbLite/KillAdbOnExit/ClientType/ADB 重启均已实现；MuMu 增强未接入 |
+| 连接与实例选项 | 部分覆盖 | TouchMode/DeploymentWithPause/AdbLite/KillAdbOnExit/ClientType/ADB 重启均已实现，连接设置仅提供通用 ADB |
 | 定时执行 / 后置动作 | 已覆盖 | 8 个槽位 + `run_command` 后置命令（`docker stop redroid` 场景） |
 | 外部通知 | 部分覆盖 | 通用 Webhook（POST/PUT + 自定义头）已实现；SMTP/ServerChan/Bark 等专用渠道未接入 |
 | 远程控制协议 | 暂未接入 | 只有占位 UI，无轮询/汇报执行器 |
@@ -121,7 +121,6 @@
 - 基建：轮换计划（具体计划请写进自定义基建配置文件）
 - 公招：最大加急次数（`RecruitTask.cpp:52` 标 `[[maybe_unused]]`，上游同样无效）
 - 开始唤醒：自动检测连接（已迁到「设置 → 连接设置 → 自动检测连接」按钮，那里会真正扫描 adb 设备）
-- 连接设置：MuMu 截图增强 / 网络桥接（需要 Windows 原生 DLL）
 
 **桌面端专属，浏览器天然做不到**：托盘图标与最小化到托盘、隐藏关闭按钮、窗口标题滚动、开机自启、启动后最小化、系统通知弹窗、软件渲染、热键、GPU 推理、背景图与主题/语言切换、开始前/结束后脚本、运行时阻止休眠。
 

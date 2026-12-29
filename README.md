@@ -2,7 +2,7 @@
 
 在浏览器中配置和运行 [MaaAssistantArknights](https://github.com/MaaAssistantArknights/MaaAssistantArknights)（MAA）任务。你可以在电脑上编排每日队列，在手机上查看执行状态，也可以让 Linux 主机按计划启动 redroid、等待 ADB 就绪并运行指定配置。
 
-[快速开始](#快速开始) · [0.4.2 发行说明](docs/release-042.md) · [使用指南](docs/user-guide.md) · [部署手册](docs/deployment-redroid-ubuntu.md) · [Web 自更新](docs/web-update.md) · [开发与测试](#开发与测试)
+[快速开始](#快速开始) · [0.4.3 发行说明](docs/release-043.md) · [使用指南](docs/user-guide.md) · [部署手册](docs/deployment-redroid-ubuntu.md) · [Web 自更新](docs/web-update.md) · [开发与测试](#开发与测试)
 
 本仓库是 [KlN-4096/MAA-WEB-CONTROL](https://github.com/KlN-4096/MAA-WEB-CONTROL) 的独立维护分支，非 MAA 官方项目。可从 [GitHub Releases](https://github.com/Opusfolio/MAA-WEB-CONTROL/releases/latest) 下载稳定版。Web 与 MaaCore 分别编号；当前面向 **MaaCore v6.23.5** 开发，不代表已通过该版本的实机验收。
 
@@ -57,12 +57,12 @@
 
 ### 1. 获取源码
 
-**安装稳定版**：从发行页下载标准附件 `MAA-WEB-CONTROL-0.4.2.zip`，按[发行说明](docs/release-042.md)核对摘要，解压到新目录，进入包含启动脚本的目录。程序不包含 MaaCore、游戏资源或用户配置。从 0.3 或 Beta 1 首次迁移需停服和完整备份，不能直接覆盖旧目录。
+**安装稳定版**：从发行页下载标准附件 `MAA-WEB-CONTROL-0.4.3.zip`，按[发行说明](docs/release-043.md)核对摘要，解压到新目录，进入包含启动脚本的目录。程序不包含 MaaCore、游戏资源或用户配置。从 0.3 或 Beta 1 首次迁移需停服和完整备份，不能直接覆盖旧目录。
 
 **从 Git 获取同一版源码**：指定发行标签并保留完整历史。Git 工作树不能在线替换程序。
 
 ```bash
-git clone --branch v0.4.2 https://github.com/Opusfolio/MAA-WEB-CONTROL.git
+git clone --branch v0.4.3 https://github.com/Opusfolio/MAA-WEB-CONTROL.git
 cd MAA-WEB-CONTROL
 ```
 

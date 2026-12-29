@@ -24,14 +24,6 @@ function syncSettingsFromProfile() {
   SETTINGS_STATE.killAdbOnExit = Boolean(adb.kill_adb_on_exit);
   if (typeof adb.allow_adb_restart === "boolean") SETTINGS_STATE.allowAdbRestart = adb.allow_adb_restart;
   if (typeof adb.allow_adb_hard_restart === "boolean") SETTINGS_STATE.allowAdbHardRestart = adb.allow_adb_hard_restart;
-  SETTINGS_STATE.connectConfig = profileConnectPreset(adb.connect_config) || SETTINGS_STATE.connectConfig;
-  const ld = adb.ld_player_extras;
-  if (ld && typeof ld === "object") {
-    if (typeof ld.enabled === "boolean") SETTINGS_STATE.ldExtrasEnabled = SETTINGS_STATE.connectConfig === "LDPlayer" && ld.enabled;
-    if (typeof ld.path === "string" && ld.path) SETTINGS_STATE.ldExtrasPath = ld.path;
-    if (typeof ld.manual_index === "boolean") SETTINGS_STATE.ldManualIndex = ld.manual_index;
-    if (Number.isInteger(ld.index)) SETTINGS_STATE.ldExtrasIndex = Math.max(0, ld.index);
-  }
   const startup = firstTaskParams("StartUp");
   if (startup) {
     SETTINGS_STATE.autoDetectConnection = startup.auto_detect ?? SETTINGS_STATE.autoDetectConnection;
@@ -54,12 +46,6 @@ function touchModeLabel(value) {
   return TOUCH_MODE_LABELS[text.toLowerCase()] || text;
 }
 
-function profileConnectPreset(connectConfig) {
-  if (typeof connectConfig === "string") return connectConfig;
-  if (!connectConfig || typeof connectConfig !== "object" || Array.isArray(connectConfig)) return "";
-  return connectConfig.preset || connectConfig.name || connectConfig.config || "";
-}
-
 function firstTaskParams(type) {
   return state.profile?.tasks?.find((task) => task.type === type)?.params || null;
 }
@@ -78,27 +64,25 @@ function applySettingsToProfile() {
   state.profile.adb.kill_adb_on_exit = Boolean(SETTINGS_STATE.killAdbOnExit);
   state.profile.adb.allow_adb_restart = Boolean(SETTINGS_STATE.allowAdbRestart);
   state.profile.adb.allow_adb_hard_restart = Boolean(SETTINGS_STATE.allowAdbHardRestart);
-  state.profile.adb.connect_config = { preset: SETTINGS_STATE.connectConfig };
-  state.profile.adb.ld_player_extras = ldPlayerExtrasPayload();
+  // Only replace a missing or retired preset. Preserve unrelated custom settings.
+  const config = state.profile.adb.connect_config || {};
+  const current = config.name || config.config || config.preset;
+  if (!current || startUpConnectionChoice(current) === CONNECTION_PRESETS[0]) {
+    state.profile.adb.connect_config = { ...config, preset: "General" };
+    for (const key of ["name", "config"]) {
+      if (config[key] && startUpConnectionChoice(config[key]) === CONNECTION_PRESETS[0]) {
+        state.profile.adb.connect_config[key] = "General";
+      }
+    }
+  }
   const startup = firstTaskParams("StartUp");
   if (startup) {
     startup.client_type = clientType;
-    startup.connection = SETTINGS_STATE.connectConfig;
+    startup.connection = startUpConnectionChoice(startup.connection);
     startup.auto_detect = SETTINGS_STATE.autoDetectConnection;
     startup.detect_every_time = SETTINGS_STATE.detectEveryTime;
     startup.touch_mode = SETTINGS_STATE.touchMode;
   }
-}
-
-function ldPlayerExtrasPayload() {
-  // 切到别的连接配置时只关闭 enabled，路径与实例编号必须保留，否则切回来就没了。
-  const enabled = SETTINGS_STATE.connectConfig === "LDPlayer" && SETTINGS_STATE.ldExtrasEnabled;
-  return {
-    enabled,
-    path: SETTINGS_STATE.ldExtrasPath || "",
-    manual_index: Boolean(SETTINGS_STATE.ldManualIndex),
-    index: Number.parseInt(SETTINGS_STATE.ldExtrasIndex, 10) || 0,
-  };
 }
 
 let settingsSaveTimer = 0;

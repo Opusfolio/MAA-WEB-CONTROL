@@ -128,9 +128,7 @@
   color: var(--text);
 }
 
-.maaLogItem.InfoLogBrush,
-.maaLogItem.LdSpecialScreenshot,
-.maaLogItem.MuMuSpecialScreenshot {
+.maaLogItem.InfoLogBrush {
   border-left-color: #31a8ff;
   color: var(--info-fg);
 }

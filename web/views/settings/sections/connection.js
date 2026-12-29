@@ -1,6 +1,4 @@
 function renderConnectionSection() {
-  const isLd = SETTINGS_STATE.connectConfig === "LDPlayer";
-  const isMumu = SETTINGS_STATE.connectConfig === "MuMuEmulator12";
   const detectResult = SETTINGS_STATE.adbDetectResult || "";
   return settingsColumn(`
     <div class="settingsInlinePair">
@@ -9,17 +7,10 @@ function renderConnectionSection() {
     </div>
     ${detectResult ? `<p class="settingsLineText ${SETTINGS_STATE.adbDetectLevel || ""}">${escapeHtml(detectResult)}</p>` : ""}
     ${fieldRow("连接配置", selectBox([
-      { label: "雷电模拟器", value: "LDPlayer" },
-      { label: "MuMu 模拟器", value: "MuMuEmulator12" },
       { label: "通用", value: "General" }
     ], SETTINGS_STATE.connectConfig, "connectConfig"), "", "settingsControlXL")}
     ${fieldRow("连接地址", textBox(SETTINGS_STATE.adbAddress, "settingsControlXL", "adbAddress"), "写入当前 profile.adb.address")}
     ${fieldRow("ADB 路径", textBox(SETTINGS_STATE.adbPath, "settingsControlXL", "adbPath"))}
-    ${isLd ? checkLine("启用 LD 截图增强模式", true, "启用后可解锁 LDExtras 高速截图。", "ldExtrasEnabled") : ""}
-    ${isLd && SETTINGS_STATE.ldExtrasEnabled ? fieldRow("LD 安装路径", textBox(SETTINGS_STATE.ldExtrasPath, "settingsControlXXL", "ldExtrasPath"), "雷电模拟器安装目录，含 ldopengl64.dll") : ""}
-    ${isLd && SETTINGS_STATE.ldExtrasEnabled ? checkLine("手动填写「实例编号」", false, "", "ldManualIndex") : ""}
-    ${isLd && SETTINGS_STATE.ldExtrasEnabled && SETTINGS_STATE.ldManualIndex ? fieldRow("实例编号", numberBox(String(SETTINGS_STATE.ldExtrasIndex), "settingsControlS", "ldExtrasIndex")) : ""}
-    ${isMumu ? `<p class="settingsGlobalTip">MuMu 截图增强 / 网络桥接依赖 Windows 原生 DLL，Web 版<span class="unsupportedBadge">暂未接入</span></p>` : ""}
     ${fieldRow("触控模式", selectBox(["Minitouch（默认）", "MaaTouch（实验功能）", "ADB Input（不推荐使用）", "MaaFramework（实验功能）"], SETTINGS_STATE.touchMode, "touchMode"))}
     <div class="settingsInlinePair">${checkLine("退出时释放 ADB", false, "", "killAdbOnExit")}${checkLine("使用 ADB Lite（实验性功能）", false, "", "adbLiteEnabled")}</div>
     ${checkLine("连接失败后重启 ADB Server", true, "MaaCore 第一次连接失败时自动执行 adb kill-server 后重试。", "allowAdbRestart")}

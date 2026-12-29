@@ -73,6 +73,12 @@ class RedroidApiTest(unittest.TestCase):
 
 
 class AdbApiTest(unittest.TestCase):
+    def test_detection_keeps_general_adb_without_retired_probes(self):
+        from app.api import ADB_PROBE_PORTS
+
+        self.assertIn(5555, ADB_PROBE_PORTS)
+        self.assertTrue({5557, 7555, 16384}.isdisjoint(ADB_PROBE_PORTS))
+
     def test_adb_devices_reports_configured_profile_device(self):
         with tempfile.TemporaryDirectory() as directory:
             store = ProfileStore(Path(directory))
@@ -102,7 +108,7 @@ class AdbApiTest(unittest.TestCase):
         class ScreenshotAdapter:
             screenshot_benchmark = {
                 "kind": "screenshot",
-                "method": "LDExtras",
+                "method": "RawBySocket",
                 "cost": 41,
                 "alternatives": [{"method": "RawByNc", "cost": "931"}],
             }
@@ -123,7 +129,7 @@ class AdbApiTest(unittest.TestCase):
         payload = response.json()
         self.assertTrue(payload["ok"])
         self.assertEqual(payload["size"], 3)
-        self.assertEqual(payload["benchmark"]["method"], "LDExtras")
+        self.assertEqual(payload["benchmark"]["method"], "RawBySocket")
         self.assertEqual(payload["benchmark"]["alternatives"][0]["cost"], "931")
 
 

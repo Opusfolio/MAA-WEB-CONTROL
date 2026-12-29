@@ -8,6 +8,18 @@ from app.models import Profile, TaskDefinition
 
 
 class DefaultProfilesTest(unittest.TestCase):
+    def test_old_emulator_profiles_load_as_general_without_native_extensions(self):
+        for key in ("preset", "config", "name"):
+            for value in ("LDPlayer", "雷电模拟器", "MuMuEmulator12", "MuMu 模拟器", " mumu "):
+                profile = Profile.model_validate({
+                    "name": "legacy",
+                    "adb": {"connect_config": {key: value}, "ld_player_extras": {"enabled": True, "path": "old"}},
+                    "tasks": [{"id": "wake", "type": "StartUp", "params": {"connection": value}}],
+                })
+                self.assertEqual(profile.adb.connect_config, {key: "General"})
+                self.assertNotIn("ld_player_extras", profile.adb.model_dump())
+                self.assertEqual(profile.tasks[0].params["connection"], "通用模式")
+
     def test_build_default_profiles_returns_expected_profiles(self):
         profiles = build_default_profiles()
 
@@ -37,6 +49,7 @@ class DefaultProfilesTest(unittest.TestCase):
                     self.assertEqual(task.params, capabilities[task.type]["default_params"], task.id)
 
         self.assertIs(capabilities["StartUp"]["default_params"]["auto_update_game"], False)
+        self.assertEqual(capabilities["StartUp"]["default_params"]["connection"], "通用模式")
         fight = capabilities["Fight"]["default_params"]
         self.assertEqual(fight["stage_plan"], [""])
         self.assertEqual(fight["stage"], "")

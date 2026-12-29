@@ -63,8 +63,7 @@ def _tasks(profile: dict) -> dict[str, dict]:
     adb = profile.get("adb", {})
     _fields(adb, address=str, adb_path=str, client_type=str, touch_mode=str, deployment_with_pause=bool,
             adb_lite_enabled=bool, kill_adb_on_exit=bool, allow_adb_restart=bool, allow_adb_hard_restart=bool,
-            connect_config=dict, ld_player_extras=dict)
-    _fields(adb.get("ld_player_extras", {}), enabled=bool, path=str, manual_index=bool, index=int)
+            connect_config=dict)
     tasks = {}
     for task in profile.get("tasks", []):
         _fields(task, enabled=bool, name=str, params=dict, strategy=dict)

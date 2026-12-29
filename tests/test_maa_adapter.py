@@ -491,13 +491,13 @@ class OfficialMaaAdapterTest(unittest.IsolatedAsyncioTestCase):
             payload = {
                 "what": "FastestWayToScreencap",
                 "details": {
-                    "method": "LDExtras",
+                    "method": "RawBySocket",
                     "cost": 41,
                     "alternatives": [
                         {"method": "RawByNc", "cost": "931"},
                         {"method": "RawWithGzip", "cost": "1086"},
                         {"method": "Encode", "cost": "3411"},
-                        {"method": "LDExtras", "cost": "41"},
+                        {"method": "RawBySocket", "cost": "41"},
                     ],
                 },
             }
@@ -506,17 +506,17 @@ class OfficialMaaAdapterTest(unittest.IsolatedAsyncioTestCase):
 
         tooltip = {
             "kind": "screenshot",
-            "method": "LDExtras",
+            "method": "RawBySocket",
             "cost": 41,
             "alternatives": [
                 {"method": "RawByNc", "cost": "931"},
                 {"method": "RawWithGzip", "cost": "1086"},
                 {"method": "Encode", "cost": "3411"},
-                {"method": "LDExtras", "cost": "41"},
+                {"method": "RawBySocket", "cost": "41"},
             ],
         }
         log_event = [event for event in events.recent() if event.type == "maa.log.item"][-1]
-        self.assertEqual(log_event.message, "最快截图耗时: 41ms (LDExtras)")
+        self.assertEqual(log_event.message, "最快截图耗时: 41ms (RawBySocket)")
         self.assertEqual(log_event.detail["tooltip"], tooltip)
         self.assertEqual(adapter.screenshot_benchmark, tooltip)
 

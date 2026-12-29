@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from typing import Annotated, Any, Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
 from .profile_metadata import display_label
 
@@ -21,11 +21,11 @@ RunnerStateName = Literal[
 ]
 
 
-class LdPlayerExtras(BaseModel):
-    enabled: bool = False
-    path: str = ""
-    manual_index: bool = False
-    index: int = 0
+def retired_connection(value: object) -> bool:
+    # Accept old exports without passing retired presets to MaaCore.
+    return isinstance(value, str) and "".join(value.split()).casefold() in {
+        "ldplayer", "雷电模拟器", "mumuemulator12", "mumu模拟器", "mumuemulator", "mumu",
+    }
 
 
 class AdbConfig(BaseModel):
@@ -39,7 +39,14 @@ class AdbConfig(BaseModel):
     allow_adb_restart: bool = True
     allow_adb_hard_restart: bool = False
     connect_config: dict[str, Any] = Field(default_factory=dict)
-    ld_player_extras: LdPlayerExtras = Field(default_factory=LdPlayerExtras)
+
+    @field_validator("connect_config")
+    @classmethod
+    def normalize_connection(cls, config: dict[str, Any]) -> dict[str, Any]:
+        for key in ("name", "config", "preset"):
+            if retired_connection(config.get(key)):
+                config[key] = "General"
+        return config
 
 
 class TaskDefinition(BaseModel):
@@ -51,6 +58,13 @@ class TaskDefinition(BaseModel):
     strategy: dict[str, Any] = Field(default_factory=dict)
 
     model_config = ConfigDict(extra="allow")
+
+    @field_validator("params")
+    @classmethod
+    def normalize_startup(cls, params: dict[str, Any], info: ValidationInfo) -> dict[str, Any]:
+        if info.data.get("type") == "StartUp" and retired_connection(params.get("connection")):
+            return {**params, "connection": "通用模式"}
+        return params
 
 
 class Profile(BaseModel):

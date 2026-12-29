@@ -44,7 +44,7 @@ MAA 原生 UI 不是“页面直接调用 Core”，而是分成四层：
   - 在 [2501](</mnt/e/Project/C/MaaAssistantArknights/src/MaaWpfGui/Main/AsstProxy.cs:2501>) 查找“明日方舟”窗口。
   - 在 [2568](</mnt/e/Project/C/MaaAssistantArknights/src/MaaWpfGui/Main/AsstProxy.cs:2568>) 调 `AsstAttachWindow`。
 - 分支 2，ADB 模式：
-  - 在 [2601](</mnt/e/Project/C/MaaAssistantArknights/src/MaaWpfGui/Main/AsstProxy.cs:2601>) 和 [2605](</mnt/e/Project/C/MaaAssistantArknights/src/MaaWpfGui/Main/AsstProxy.cs:2605>) 设置 MuMu/LDPlayer extras。
+  - 在 [2601](</mnt/e/Project/C/MaaAssistantArknights/src/MaaWpfGui/Main/AsstProxy.cs:2601>) 和 [2605](</mnt/e/Project/C/MaaAssistantArknights/src/MaaWpfGui/Main/AsstProxy.cs:2605>) 设置桌面模拟器专用扩展，Web 版不调用。
   - 在 [2649](</mnt/e/Project/C/MaaAssistantArknights/src/MaaWpfGui/Main/AsstProxy.cs:2649>) 先写 `ClientType` 实例选项。
   - 在 [2651](</mnt/e/Project/C/MaaAssistantArknights/src/MaaWpfGui/Main/AsstProxy.cs:2651>) 调原生 `AsstConnect`。
   - 自动探测和回退地址在 [2707](</mnt/e/Project/C/MaaAssistantArknights/src/MaaWpfGui/Main/AsstProxy.cs:2707>)。

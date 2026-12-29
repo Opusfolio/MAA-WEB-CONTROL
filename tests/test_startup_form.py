@@ -45,6 +45,25 @@ class StartUpFormTest(unittest.TestCase):
                                 cwd=Path(__file__).resolve().parents[1], timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_connection_choices_hide_removed_presets_without_rewriting_unedited_tasks(self):
+        self.check_js(r"""
+          assert.equal(defaultParams('StartUp').connection, '通用模式');
+          const select = add('paramConnection', '通用模式');
+          for (const connection of [undefined, 'General', 'LDPlayer', 'MuMuEmulator12', '雷电模拟器', 'MuMu 模拟器']) {
+            task.params = {connection};
+            const html = manifest();
+            assert.doesNotMatch(html, /雷电|LDPlayer|MuMu/);
+            assert.match(html, /<option value="通用模式" selected>/);
+            assert.deepEqual(collectStartUpParams(task.params), {});
+          }
+          task.params = {connection:'custom-preset'};
+          assert.match(manifest(), /<option value="custom-preset" selected>/);
+          select.value = 'custom-preset';
+          assert.deepEqual(collectStartUpParams(task.params), {});
+          select.value = '蓝叠模拟器';
+          assert.deepEqual(collectStartUpParams(task.params), {connection:'蓝叠模拟器'});
+        """)
+
     def test_masked_value_is_escaped_once_and_never_part_of_the_notes(self):
         self.check_js(r"""
           task.params={account_name:'"><img src=x>PRIVATE',account:'STALE'};
@@ -104,7 +123,7 @@ class StartUpFormTest(unittest.TestCase):
     def test_account_and_advanced_edits_preserve_sparse_fields_and_legacy_connection(self):
         self.check_js(r"""
           task.params={account_name:'OLD',client_type:'官服',startup_retry_command_a:'  leg\nacy  '};
-          input.value='OLD';add('paramClientType','Official');add('paramConnection','雷电模拟器');
+          input.value='OLD';add('paramClientType','Official');add('paramConnection','通用模式');
           add('paramTouchMode',TOUCH_MODES[0]);add('start_game_enabled','').checked=false;add('auto_update_game','').checked=false;
           renderEditor();input.value='  NEW  ';change(input);
           assert.deepEqual(task.params,{account_name:'NEW',client_type:'官服',startup_retry_command_a:'  leg\nacy  '});

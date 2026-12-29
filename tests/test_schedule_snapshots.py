@@ -17,7 +17,7 @@ def profile():
     return {
         "name": "daily", "description": "测试", "hidden_builtins": [],
         "adb": {"address": "127.0.0.1:5555", "client_type": "Official", "adb_path": "adb",
-                "connect_config": {"name": "General"}, "ld_player_extras": {"index": 0, "enabled": False}},
+                "connect_config": {"name": "General"}},
         "tasks": [
             {"id": "wake", "type": "StartUp", "enabled": True,
              "params": {"account": SECRET, "client_type": "Official", "start_game_enabled": True}},
@@ -108,7 +108,7 @@ class RecordsTest(unittest.TestCase):
             self.assert_invalid(make_snapshot, index, profile())
         for bad in (None, [], {}, {"name": " "}, {"name": []}, {"name": "daily", "tasks": {}},
                     {"name": "daily", "adb": {"address": []}}, {"name": "daily", "hidden_builtins": [1]},
-                    {"name": "daily", "adb": {"ld_player_extras": {"index": True}}}):
+                    {"name": "daily", "adb": {"connect_config": []}}):
             self.assert_invalid(make_snapshot, 0, bad)
         task = {"id": SECRET, "type": "Fight"}
         for tasks in ([task, task], [None], [{}], [{"id": SECRET}], [{"type": SECRET}],
@@ -204,7 +204,7 @@ class IdentityTest(unittest.TestCase):
 
     def test_connection_changes_include_nested_device_selection(self):
         for field, value in (("address", SECRET), ("adb_path", SECRET), ("client_type", "Bilibili"),
-                             ("connect_config", {"name": SECRET}), ("ld_player_extras", {"index": 2})):
+                             ("connect_config", {"name": SECRET}), ("connect_config", {"preset": SECRET})):
             source = profile()
             source["adb"][field] = value
             self.assertTrue(snapshot_identity_changed(profile(), source))

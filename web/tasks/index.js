@@ -30,7 +30,7 @@ const STARTUP_CLIENT_TYPES = [
   { label: "韩服 (YostarKR)", value: "YoStarKR" },
   { label: "繁中服 (txwy)", value: "txwy" }
 ];
-const CONNECTION_PRESETS = ["通用模式", "蓝叠模拟器", "MuMu 模拟器", "雷电模拟器", "应用宝模拟器", "Android 虚拟设备（AVD）", "夜神模拟器", "逍遥模拟器", "PC 端", "WSA 旧版本", "兼容模式", "第二分辨率", "通用模式（屏蔽异常输出）"];
+const CONNECTION_PRESETS = ["通用模式", "蓝叠模拟器", "应用宝模拟器", "Android 虚拟设备（AVD）", "夜神模拟器", "逍遥模拟器", "PC 端", "WSA 旧版本", "兼容模式", "第二分辨率", "通用模式（屏蔽异常输出）"];
 const TOUCH_MODES = ["Minitouch（默认）", "MaaTouch（实验功能）", "ADB Input（不推荐使用）", "MaaFramework（实验功能）"];
 const INFRAST_MODES = ["常规模式", "队列轮换", "自定义基建配置"];
 const DRONE_OPTIONS = ["不使用无人机", "贸易站-龙门币", "贸易站-合成玉", "制造站-经验书", "制造站-赤金", "制造站-源石碎片", "制造站-芯片组"];
@@ -240,7 +240,7 @@ function builtinDefaultParams(type) {
     has_times_limited: false, times: 99999, series: 0, report_to_penguin: false, penguin_id: ""
   };
   if (type === "Custom") return { task_names: [] };
-  if (type === "StartUp") return { client_type: "Official", start_game_enabled: true, auto_update_game: false, connection: "雷电模拟器", touch_mode: "Minitouch（默认）" };
+  if (type === "StartUp") return { client_type: "Official", start_game_enabled: true, auto_update_game: false, connection: CONNECTION_PRESETS[0], touch_mode: "Minitouch（默认）" };
   if (type === "Recruit") return {
     auto_expedited: false, refresh: true, force_refresh: true, confirm_3: true, confirm_4: true,
     max_times: 4, report_to_penguin: false, penguin_id: ""

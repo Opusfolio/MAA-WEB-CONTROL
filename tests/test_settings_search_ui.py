@@ -14,14 +14,14 @@ function load(name) { run(fs.readFileSync(name + '.js', 'utf8')); }
 run(`
   const window = globalThis;
   const state = {currentView:'settings', profiles:[]};
-  const MaaStorage = {readObject: () => null};
+  const localStorage = {getItem: () => null};
   const escapeHtml = String, appUrl = String;
   const profileSession = {labelDraft:'private-draft', conflict:true};
   const schedulerBindings = [], schedulerLegacy = true, schedulerValidationMessage = '';
   const schedulerHistory = [], schedulerHistoryError = '';
   const schedulerEditingBlocked = () => false, timerWeekdays = t => t.weekdays;
 `);
-load('state'); load('helpers'); load('search');
+load('../../core/storage'); load('state'); load('helpers'); load('search');
 '''
 
 DOM = r'''
@@ -96,7 +96,7 @@ class SettingsSearchTests(unittest.TestCase):
         self.node(r'''
 for (const {key} of run('SETTINGS_SECTIONS')) load('sections/' + key);
 run(`
-  Object.assign(SETTINGS_STATE, {maaAdapterType:'official', ldManualIndex:true,
+  Object.assign(SETTINGS_STATE, {maaAdapterType:'official',
     proxyType:'http', emulatorLaunchEnabled:true});
   const sections = settingsSearchResults('  ');
   assert.equal(sections.length, SETTINGS_SECTIONS.length);
@@ -116,6 +116,38 @@ run(`
       assert(tags.some(tag => tag.split(/[\\s>]+/).some(token => token === attr || token.startsWith(attr + '='))), key + ': ' + selector);
     }
   }
+`);
+''')
+
+    def test_only_general_connection_is_offered_even_with_old_profile_and_cache(self):
+        self.node(r'''
+load('../../tasks/index'); load('../../tasks/startup'); load('profileSync'); load('sections/connection');
+run(`
+  let cache = {connectConfig:'LDPlayer',ldExtrasPath:'old',mumuBridge:true,adbPath:'adb'};
+  localStorage.getItem = () => JSON.stringify(cache);
+  localStorage.setItem = (_, value) => { cache = JSON.parse(value); };
+  assert(!Object.hasOwn(restoreSettingsState(), 'connectConfig'));
+  assert.deepEqual(cache, {adbPath:'adb'});
+  assert.equal(settingsSearchResults('General')[0].selector, '[data-settings-field="connectConfig"]');
+  for (const term of ['雷电', 'LDPlayer', 'MuMu', 'LD 截图增强']) {
+    assert.equal(settingsSearchResults(term).length, 0);
+  }
+  for (const preset of ['LDPlayer', 'MuMuEmulator12']) {
+    state.profile = {adb:{connect_config:{preset}}};
+    syncSettingsFromProfile();
+    assert.equal(SETTINGS_STATE.connectConfig, 'General');
+    const html = renderConnectionSection();
+    assert(html.includes('<option value="General" selected>通用</option>'));
+    assert.doesNotMatch(html, /雷电|LDPlayer|MuMu|ldExtras/);
+    applySettingsToProfile();
+    assert.equal(state.profile.adb.connect_config.preset, 'General');
+    assert(!Object.hasOwn(state.profile.adb, 'ld_player_extras'));
+  }
+  state.profile = {adb:{connect_config:{preset:'custom'}}, tasks:[{type:'StartUp',params:{connection:'蓝叠模拟器'}}]};
+  syncSettingsFromProfile();
+  applySettingsToProfile();
+  assert.equal(state.profile.adb.connect_config.preset, 'custom');
+  assert.equal(state.profile.tasks[0].params.connection, '蓝叠模拟器');
 `);
 ''')
 

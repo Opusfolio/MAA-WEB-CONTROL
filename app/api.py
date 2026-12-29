@@ -1700,8 +1700,8 @@ def _parse_adb_devices(output: str) -> list[tuple[str, str]]:
     return devices
 
 
-# 常见模拟器的 ADB 端口（雷电 5555/5557、MuMu 7555、夜神 62001、逍遥 21503、蓝叠 5555…）
-ADB_PROBE_PORTS = [5555, 5556, 5557, 5558, 7555, 16384, 21503, 21513, 59865, 62001, 62025]
+# 保留通用 ADB 和其他模拟器的本机端口。
+ADB_PROBE_PORTS = [5555, 5556, 5558, 21503, 21513, 59865, 62001, 62025]
 
 
 def _detect_adb_devices(profile: Profile | None) -> dict[str, Any]:

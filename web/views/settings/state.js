@@ -11,15 +11,10 @@ const SETTINGS_CONDITIONAL_FIELDS = new Set([
   "forceStart",
   "customConfig",
   "autoDetectConnection",
-  "connectConfig",
   "useCardLog",
   "proxyType",
   "updateSource",
   "maaAdapterType",
-  "ldExtrasEnabled",
-  "ldManualIndex",
-  "mumuExtrasEnabled",
-  "mumuBridge",
   "emulatorLaunchEnabled"
 ]);
 const SETTINGS_PERSISTED_FIELDS = [
@@ -32,7 +27,6 @@ const SETTINGS_PERSISTED_FIELDS = [
   "blockSleep",
   "blockSleepScreenOn",
   "enablePenguin",
-  "connectConfig",
   "adbAddress",
   "adbPath",
   "touchMode",
@@ -43,12 +37,6 @@ const SETTINGS_PERSISTED_FIELDS = [
   "allowAdbHardRestart",
   "autoDetectConnection",
   "detectEveryTime",
-  "ldExtrasEnabled",
-  "ldManualIndex",
-  "ldExtrasPath",
-  "ldExtrasIndex",
-  "mumuExtrasEnabled",
-  "mumuBridge",
   "useTray",
   "useCardLog",
   "updateSource",
@@ -110,7 +98,7 @@ const SETTINGS_STATE = {
   blockSleep: true,
   blockSleepScreenOn: true,
   enablePenguin: false,
-  connectConfig: "LDPlayer",
+  connectConfig: "General",
   adbAddress: "127.0.0.1:5555",
   adbPath: "adb",
   touchMode: "Minitouch（默认）",
@@ -121,12 +109,6 @@ const SETTINGS_STATE = {
   allowAdbHardRestart: false,
   autoDetectConnection: false,
   detectEveryTime: true,
-  ldExtrasEnabled: true,
-  ldManualIndex: false,
-  ldExtrasPath: "",
-  ldExtrasIndex: 0,
-  mumuExtrasEnabled: true,
-  mumuBridge: false,
   useTray: true,
   useCardLog: true,
   logThumbnailMax: 100,
@@ -213,10 +195,6 @@ function restoreSettingsState() {
     "killAdbOnExit",
     "allowAdbRestart",
     "allowAdbHardRestart",
-    "ldExtrasEnabled",
-    "ldManualIndex",
-    "mumuExtrasEnabled",
-    "mumuBridge",
     "useTray",
     "useCardLog",
     "forceGithub",
@@ -229,8 +207,7 @@ function restoreSettingsState() {
     "achievementPopupDisabled",
     "achievementPopupAutoClose"
   ].forEach((field) => MaaStorage.copyBoolean(parsed, restored, field));
-  ["clientType", "connectConfig", "adbAddress", "adbPath", "touchMode", "updateChannel", "updateSource", "proxyType", "maaAdapterType", "maaCoreDir", "ldExtrasPath"].forEach((field) => MaaStorage.copyString(parsed, restored, field));
-  if (Number.isInteger(parsed.ldExtrasIndex)) restored.ldExtrasIndex = Math.max(0, parsed.ldExtrasIndex);
+  ["clientType", "adbAddress", "adbPath", "touchMode", "updateChannel", "updateSource", "proxyType", "maaAdapterType", "maaCoreDir"].forEach((field) => MaaStorage.copyString(parsed, restored, field));
   if (parsed?.logThumbnailMax !== undefined) restored.logThumbnailMax = clampNumber(parsed.logThumbnailMax, 1, 9999, SETTINGS_STATE.logThumbnailMax);
   if (Array.isArray(parsed.timers)) restored.timers = restoreTimers(parsed.timers);
   MaaStorage.copyBoolean(parsed, restored, "emulatorLaunchEnabled");
@@ -254,10 +231,10 @@ function restoreSettingsState() {
 
 function readSettingsStorage() {
   const parsed = MaaStorage.readObject(SETTINGS_STORAGE_KEY, null);
-  if (parsed && ("notification" in parsed || "proxyAddress" in parsed || "mirrorChyanCdk" in parsed)) {
-    delete parsed.notification;
-    delete parsed.proxyAddress;
-    delete parsed.mirrorChyanCdk;
+  // Drop obsolete device settings as well as credentials from earlier versions.
+  const obsolete = Object.keys(parsed || {}).filter(key => !SETTINGS_PERSISTED_FIELDS.includes(key));
+  if (obsolete.length) {
+    for (const key of obsolete) delete parsed[key];
     MaaStorage.writeObject(SETTINGS_STORAGE_KEY, parsed);
   }
   return parsed;

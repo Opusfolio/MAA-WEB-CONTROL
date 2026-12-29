@@ -20,7 +20,7 @@ from .image_codec import encode_log_preview
 from .inference import prepare_inference, read_inference_config
 from .login_screen import is_wake_screen, wake_template
 from .logs import MaaLogService
-from .models import AppendCall, EventRecord, InferenceConfig, Profile
+from .models import AppendCall, EventRecord, InferenceConfig, Profile, retired_connection
 from .recruit_recognition import parse_recruit_combinations as _parse_recruit_combinations
 from .resource_paths import normalize_client_type, resource_incremental_roots
 from .runner import DryRunMaaAdapter, MaaAdapter
@@ -87,7 +87,7 @@ class OfficialMaaAdapter:
         self._resource_roots = (core_dir,)
         self._python_dir = python_dir
         self._user_dir = user_dir
-        self._connect_config = connect_config
+        self._connect_config = "General" if retired_connection(connect_config) else connect_config
         self._asst_cls = asst_cls
         self._asst: Any | None = None
         self._callback: Any | None = None
@@ -404,7 +404,6 @@ class OfficialMaaAdapter:
         self._asst = instance
         self._callback = callback
         try:
-            self._set_connection_extras(profile, asst_cls)
             self._set_instance_options(profile)
         except Exception as exc:
             raise RuntimeError(f"MaaCore connect failed for ADB address: {profile.adb.address}") from exc
@@ -483,18 +482,6 @@ class OfficialMaaAdapter:
         if self._log_service is not None:
             color_key = "WarningLogBrush" if level == "warning" else "MessageLogBrush"
             self._log_service.append(message, color_key=color_key)
-
-    def _set_connection_extras(self, profile: Profile, asst_cls: type[Any]) -> None:
-        ld = profile.adb.ld_player_extras
-        if not ld.enabled or not ld.path:
-            return
-        set_extras = getattr(asst_cls, "set_connection_extras", None)
-        if not callable(set_extras):
-            return
-        index = ld.index if ld.manual_index else _ld_index_from_address(profile.adb.address)
-        pid = _ld_player_pid(ld.path, index)
-        extras: dict[str, Any] = {"path": ld.path, "index": index, "pid": pid}
-        set_extras("LDPlayer", extras)
 
     def _set_instance_options(self, profile: Profile) -> None:
         setter = getattr(self._asst, "set_instance_option", None)
@@ -680,7 +667,7 @@ class OfficialMaaAdapter:
         text = f"最快截图耗时: {cost}ms ({method})"
         self._log_service.append(
             text,
-            color_key="LdSpecialScreenshot",
+            color_key="InfoLogBrush",
             tooltip=benchmark,
             raw=raw_detail,
         )
@@ -1548,45 +1535,6 @@ def _line_from_value(value: Any) -> str:
     return str(value)
 
 
-def _ld_index_from_address(address: str) -> int:
-    """Derive LDPlayer instance index from ADB address (mirrors WPF GetEmulatorIndex)."""
-    if not address:
-        return 0
-    try:
-        if address.startswith("emulator-"):
-            return (int(address[9:]) - 5554) // 2
-        if address.startswith("127.0.0.1:"):
-            return (int(address[10:]) - 5555) // 2
-    except (ValueError, IndexError):
-        pass
-    return 0
-
-
 def _looks_like_tcp_adb_address(address: str) -> bool:
     host, sep, port = address.rpartition(":")
     return bool(host and sep and port.isdigit())
-
-
-def _ld_player_pid(ld_path: str, index: int) -> int:
-    """Call ldconsole.exe list2 to get the PID of the LDPlayer instance (mirrors WPF GetEmulatorPid)."""
-    import subprocess
-    ldconsole = os.path.join(ld_path, "ldconsole.exe")
-    if not os.path.exists(ldconsole):
-        return 0
-    try:
-        result = subprocess.run(
-            [ldconsole, "list2"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            creationflags=0x08000000 if sys.platform == "win32" else 0,  # CREATE_NO_WINDOW
-        )
-        for line in result.stdout.splitlines():
-            parts = line.split(",")
-            if len(parts) >= 6 and parts[0].strip().isdigit() and int(parts[0].strip()) == index:
-                pid_str = parts[5].strip()
-                if pid_str.isdigit():
-                    return int(pid_str)
-    except Exception:
-        pass
-    return 0

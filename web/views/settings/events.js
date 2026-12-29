@@ -256,8 +256,8 @@ const SETTINGS_NUMBER_RANGES = {
   logThumbnailMax: [1, 9999],
   taskTimeoutMinutes: [0, 999],
   emulatorLaunchWait: [0, 300],
-  ldExtrasIndex: [0, 99]
-  ,backgroundOpacity:[0,100],backgroundBlur:[0,40]
+  backgroundOpacity: [0, 100],
+  backgroundBlur: [0, 40]
 };
 
 function settingsFieldValue(field, target) {
