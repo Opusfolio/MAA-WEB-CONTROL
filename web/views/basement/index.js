@@ -41,6 +41,7 @@ function wireBasementView() {
     resetFightStock(event.target);
     if (isProfileEditingLocked()) return;
     if (selectedTask()?.type === "OperProgress") refreshProgressionPreview();
+    if (selectedTask()?.type === "SwitchTheme") syncSwitchThemeForm(event.target);
     if (selectedTask()?.type === "DepotMaintain" && !handleInventoryDraft(event.target)) syncInventoryForm();
   });
   addListener("#taskEditor", "click", onTaskEditorClick);

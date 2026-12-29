@@ -634,7 +634,7 @@ class MaaRunnerService:
                 self.ledger.begin(self._profile or profile, run_id=self._status.run_id)
             if (not any(c.params.get("enable") is not False for c in calls)
                     and any(task.enabled and task.type in ("Fight", "Infrast", "Mall", "Award", "Roguelike",
-                                                           "OperProgress", "DepotMaintain") for task in profile.tasks)):
+                                                           "OperProgress", "DepotMaintain", "SwitchTheme") for task in profile.tasks)):
                 run_post_action = False
                 self._stop("今日没有已启用且可执行的任务。")
                 await self._fire_run_event("stopped", "今日没有已启用且可执行的任务。")

@@ -338,17 +338,6 @@ function renderJsonParams(p, escapeHtmlFn) {
   return `<label>参数 JSON<textarea id="taskParamsInput">${escapeHtmlFn(formatJson(p))}</textarea></label>`;
 }
 
-function renderSwitchThemeGeneral(p, escapeHtmlFn) {
-  const names = Array.isArray(p.themes) ? p.themes.join("\n") : "";
-  return `
-    <div class="maaParams wideForm">
-      <label for="paramSwitchThemeNames">候选主题</label>
-      <textarea id="paramSwitchThemeNames" class="wideInput" rows="4" placeholder="夜间">${escapeHtmlFn(names)}</textarea>
-      <p class="formNote">填写游戏内显示的主题名，每行一个。填多个时随机选一个，留空则跳过。</p>
-    </div>
-  `;
-}
-
 function renderCloseDownGeneral(p, escapeHtmlFn) {
   const clientType = canonicalClientType(p.client_type || activeClientType());
   return `
@@ -403,7 +392,7 @@ function collectParams(type, previous) {
   if (type === "Award") return collectAwardParams(previous);
   if (type === "Roguelike") return collectRoguelikeParams(previous);
   if (type === "Reclamation") return collectReclamationParams(previous);
-  if (type === "SwitchTheme") return { themes: valueOf("paramSwitchThemeNames", "").split(/\r?\n/).map((name) => name.trim()).filter(Boolean) };
+  if (type === "SwitchTheme") return collectSwitchThemeParams();
   if (type === "OperProgress") return collectOperProgressParams(previous);
   if (type === "DepotMaintain") return collectDepotMaintainParams();
   if (type === "CloseDown") return collectCloseDownParams();

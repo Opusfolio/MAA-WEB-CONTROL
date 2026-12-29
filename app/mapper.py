@@ -211,6 +211,8 @@ def _single_append_call(
         themes = params.get("themes", [])
         if not isinstance(themes, list) or any(not isinstance(theme, str) for theme in themes):
             raise TaskMappingError("更换主题的 themes 必须是字符串列表。")
+        if any(re.search(r"[\r\n\0]", theme.strip()) for theme in themes):
+            raise TaskMappingError("每个游戏主题名须为单行且不能含空字符。")
         params = {
             "themes": [name for theme in themes if (name := theme.strip())],
             "enable": params.get("enable", True),
@@ -311,6 +313,15 @@ def profile_to_append_calls(
                                        source_dir=source_dir, client_type=client, now=now)
             if call is not None:
                 calls.append(call)
+            continue
+        if task.enabled and task.type == "SwitchTheme":
+            # The desktop queue omits empty candidate lists. Keep the raw
+            # task mapper compatible with the Core's explicit skip callback.
+            call = task_to_append_call(task)
+            if call and call.params["themes"] and call.params.get("enable") is not False:
+                calls.append(call)
+            elif report_stage:
+                report_stage("更换主题已跳过，未填写有效候选或任务内开关已关闭。")
             continue
         if task.enabled and task.type == "UserDataUpdate":
             interval = _userdata_interval(task.params)

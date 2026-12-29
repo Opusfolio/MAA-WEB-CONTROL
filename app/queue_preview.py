@@ -154,6 +154,15 @@ def _describe(call: AppendCall, state: dict, day: str, root: Path, now: datetime
         return "skipped", "核心任务开关已关闭"
     if kind == "Fight":
         return "ready", _fight(p, budget, warnings) + reporting_summary(p)
+    if kind == "SwitchTheme":
+        names = p.get("themes", [])
+        if not names:
+            return "skipped", "未填写候选主题，核心跳过更换"
+        count = len(set(names))
+        detail = "固定使用一个主题" if count == 1 else f"共 {count} 种主题，随机抽取一项"
+        if count != len(names):
+            detail += f" · {len(names)} 项含重复名称，每项单独参与抽取"
+        return "conditional", detail + " · 未找到目标时不改选"
     if kind == "DepotMaintain":
         return "conditional", _inventory(p, budget)
     if kind == "Mall":
@@ -303,8 +312,10 @@ def queue_preview(profile: Profile, calls: list[AppendCall], *, state: dict, sou
         if not matching:
             if goal:
                 why = goal.describe()
-            elif task.type in ("OperProgress", "DepotMaintain") and task.params.get("enable") is False:
+            elif task.type in ("OperProgress", "DepotMaintain", "SwitchTheme") and task.params.get("enable") is False:
                 why = "任务内开关关闭"
+            elif task.type == "SwitchTheme":
+                why = "未填写候选主题"
             elif task.type == "Roguelike":
                 why = "任务内开关关闭" if task.params.get("enable") is False else "指定探索次数为 0"
             elif task.type == "Fight" and task.params.get("times") in (0, "0") and fight_limit(task.params, UNLIMITED_TASK_TIMES) == 0:
@@ -327,7 +338,7 @@ def queue_preview(profile: Profile, calls: list[AppendCall], *, state: dict, sou
         warnings.append("多项信用任务共用同一身份的当日回执；只有设为每日一次的动作会跳过，购物不受日限保护。")
     action = post_action.type
     if not any(row["status"] != "skipped" for row in rows) and any(
-            row["type"] in ("Roguelike", "OperProgress", "DepotMaintain") for row in rows):
+            row["type"] in ("Roguelike", "OperProgress", "DepotMaintain", "SwitchTheme") for row in rows):
         action = "none"
     if switching(calls):
         warnings.append("只检查本次换号唤醒链的回执，不验证游戏内实际账号。请确认登录名片段唯一。")

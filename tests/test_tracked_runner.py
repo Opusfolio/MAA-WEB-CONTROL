@@ -583,6 +583,18 @@ class TrackedRunnerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.ledger.snapshot(single), {})
         self.assertEqual([call.type for call in self.adapter.calls], ["StartUp", "Fight"])
 
+    async def test_empty_theme_candidates_do_not_connect_or_run_post_action(self):
+        self.runner._execute_post_action = AsyncMock()
+        task = TaskDefinition(id="theme", type="SwitchTheme", params={"themes": ["  "]})
+        status = await self.run_profile([task])
+        self.assertEqual(status.state, "Stopped")
+        self.assertFalse(self.adapter.is_connected)
+        self.assertEqual(self.adapter.calls, [])
+        self.runner._execute_post_action.assert_not_awaited()
+        status = await self.run_profile([task, TaskDefinition(id="award", type="Award")])
+        self.assertEqual(status.state, "Completed")
+        self.assertEqual(self.adapter.batches, [["Award"]])
+
     async def test_switch_only_and_dynamically_skipped_rest_do_not_invoke_post_action(self):
         self.runner._execute_post_action = AsyncMock()
         wake = TaskDefinition(id="w", type="StartUp", params={"account": "test"})

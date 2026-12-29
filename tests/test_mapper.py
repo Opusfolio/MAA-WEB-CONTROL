@@ -569,6 +569,22 @@ class TaskMapperTest(unittest.TestCase):
                 call = task_to_append_call(task)
                 self.assertEqual(call.params, {"themes": [], "enable": True})
 
+    def test_switch_theme_queue_omits_empty_candidates_but_preserves_duplicate_weights(self):
+        messages = []
+        profile = Profile(name="daily", tasks=[
+            TaskDefinition(id="empty", type="SwitchTheme", params={"themes": ["   "]}),
+            TaskDefinition(id="off", type="SwitchTheme", params={"themes": ["one"], "enable": False}),
+            TaskDefinition(id="weighted", type="SwitchTheme", params={"themes": [" 夜间 ", "银凇", "夜间"]}),
+            TaskDefinition(id="close", type="CloseDown"),
+        ])
+        calls = profile_to_append_calls(profile, report_stage=messages.append)
+        self.assertEqual([call.task_id for call in calls], ["weighted", "close"])
+        self.assertEqual(calls[0].params["themes"], ["夜间", "银凇", "夜间"])
+        self.assertEqual(len(messages), 2)
+        for name in ("A\nB", "A\rB", "A\0B"):
+            with self.subTest(name=name), self.assertRaises(TaskMappingError):
+                task_to_append_call(TaskDefinition(id="bad", type="SwitchTheme", params={"themes": [name]}))
+
     def test_switch_theme_rejects_invalid_candidate_types(self):
         for themes in ("夜间", ["日间", 1], None):
             with self.subTest(themes=themes), self.assertRaisesRegex(TaskMappingError, "themes"):

@@ -633,6 +633,21 @@ input[type="checkbox"] {
 .wideForm .toggleRow .inlineCheck { flex-shrink: 0; }
 .wideForm .subLine { overflow-wrap: anywhere; }
 
+.themeChoices [hidden] { display: none; }
+.themeChoices > *, .themeChoices .themeChoice { min-width: 0; }
+.themeChoices .themeToolbar,
+.themeChoices .themeChoice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+.themeChoices .themeChoice { margin-bottom: 8px; }
+.themeChoices .themeChoice input[type="text"],
+.themeChoices .wideInput { width: 100%; min-width: 0; }
+.themeChoices button, .themeChoices input { min-height: 44px; min-width: 44px; }
+.themeChoices [data-theme-edit="add"] { width: 100%; }
+
 .infrastForm {
   gap: 9px;
 }

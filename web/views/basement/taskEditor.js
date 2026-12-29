@@ -11,7 +11,7 @@ function canLeaveTaskEditor() {
 function taskFormValues() {
   const controls = $("taskEditor")?.querySelectorAll?.("input,select,textarea");
   return controls ? JSON.stringify(Array.from(controls).filter(c => c.id !== "fightStageDraft" && !c.hasAttribute?.("data-stock-total")
-    && !c.closest?.("[data-progress-draft], [data-inventory-draft]"))
+    && !c.hasAttribute?.("data-theme-name") && !c.closest?.("[data-progress-draft], [data-inventory-draft]"))
     .map(c => [c.id, c.value, c.checked])) : null;
 }
 
@@ -84,6 +84,7 @@ function onTaskEditorChange(event) {
     return;
   }
   if (selectedTask()?.type === "DepotMaintain" && handleInventoryDraft(event.target)) return;
+  if (selectedTask()?.type === "SwitchTheme") syncSwitchThemeForm(event.target);
   if (selectedTask()?.type === "OperProgress" && event.target.closest?.("[data-progress-draft]")) {
     refreshProgressionPreview();
     return;
@@ -189,6 +190,8 @@ function onTaskEditorClick(event) {
     return;
   }
   const accountAction = event.target.closest("[data-startup-account]");
+  const theme = event.target.closest("[data-theme-edit]");
+  if (theme && selectedTask()?.type === "SwitchTheme") return editSwitchTheme(theme);
   if (accountAction && selectedTask()?.type === "StartUp") return editStartUpAccount(accountAction);
   const recruit = event.target.closest("[data-recruit-action]");
   if (recruit && selectedTask()?.type === "Recruit") return editRecruit(recruit);

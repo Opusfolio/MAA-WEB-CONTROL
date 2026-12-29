@@ -34,7 +34,7 @@ class FrontendTaskListTest(unittest.TestCase):
               scheduleSave: () => {},
             };
             vm.createContext(context);
-            for (const file of ["web/core/state.js", "web/tasks/index.js", "web/views/basement/taskList.js"]) {
+            for (const file of ["web/core/state.js", "web/tasks/index.js", "web/tasks/switchTheme.js", "web/views/basement/taskList.js"]) {
               vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: file });
             }
             vm.runInContext(`
@@ -51,6 +51,22 @@ class FrontendTaskListTest(unittest.TestCase):
               const saved = JSON.parse(JSON.stringify(task));
               assert.equal(JSON.stringify(saved.params), '{"themes":["夜间","银凇<&"]}');
               assert.ok(renderGeneral(saved, escapeHtml).includes("夜间\\n银凇&lt;&amp;</textarea>"));
+              const markup = renderGeneral(saved, escapeHtml);
+              assert.ok(markup.includes('value="银凇&lt;&amp;"') && !markup.includes('银凇<&'));
+              assert.equal((markup.match(/data-theme-name/g)||[]).length,2);
+              assert.match(switchThemeSummary(["A","B","A"]),/共 2 种.*3 项.*重复/);
+              assert.match(switchThemeSummary(["A","A"]),/固定使用.*重复/);
+              assert.match(switchThemeSummary([]),/跳过/);
+              assert.ok(renderSwitchThemeGeneral({themes:new Array(12).fill("day")},escapeHtml)
+                .includes('id="themeIndividual" hidden'));
+              for(const themes of [null, "one", [1], ["a\\nb"], ["z\\0x"]]) {
+                assert.match(renderSwitchThemeGeneral({themes},escapeHtml),/原候选列表格式无效/);
+              }
+              $("paramSwitchThemeNames").hasAttribute = key => key === "data-invalid";
+              $("paramSwitchThemeNames").value = "";
+              collectTaskEditor(saved);
+              assert.equal(saved.params.themes.length, 2);
+              delete $("paramSwitchThemeNames").hasAttribute;
               $("paramSwitchThemeNames").value = "";
               collectTaskEditor(saved);
               assert.equal(JSON.stringify(saved.params), '{"themes":[]}');

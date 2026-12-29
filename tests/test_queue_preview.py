@@ -63,6 +63,19 @@ class ProjectionTest(unittest.TestCase):
         self.assertEqual(result["budget"], dict(medicine=2, stone=1, expiring=False, recruit=0,
                          expedited=False, shopping=True, unlimited=False, unknown=False))
 
+    def test_switch_theme_preview_distinguishes_entries_and_distinct_names(self):
+        draft = profile(task("t", "SwitchTheme"))
+        result = self.preview(draft, [], action="run_command")
+        self.assertEqual(result["rows"][0]["status"], "skipped")
+        self.assertIn("未填写候选主题", result["rows"][0]["detail"])
+        self.assertEqual(result["post_action"], "无")
+        for names, expected in [([], "跳过"), (["private-a"], "固定使用"),
+                                (["private-a", "private-b"], "共 2 种主题"),
+                                (["private-a", "private-a", "private-b"], "3 项含重复名称")]:
+            row = self.preview(draft, [call("t", "SwitchTheme", themes=names)])["rows"][0]
+            self.assertIn(expected, row["detail"])
+            self.assertEqual(row["status"], "conditional" if names else "skipped")
+
     def test_reclamation_shows_active_strategy_and_warns_without_item_names(self):
         def preview(**params):
             result = self.preview(profile(task("ra", "Reclamation")), [call("ra", "Reclamation", **params)])
