@@ -86,6 +86,10 @@
 
 对照 [桌面端代码识别](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UI/CopilotViewModel.cs)、[作业集数据模型](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Helper/CopilotHelper.cs) 和 [站点地址](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Constants/MaaUrls.cs)，支持 `prts://123` 单作业和 `prts://s123`、`s123` 作业集。作业集仅在普通列表中导入，先预览再逐项加载。编号限 1–9 位正整数，清单最多 64 项。已模拟检查中止、顺序、过期响应和部分失败，未调用真实作业站。
 
+### 仓库查看
+
+对照 dev-v2 工具箱 DepotResultDate.CompareTo 按资源排序号排列，再按 ID 排序。支持按名称、ID、养成材料和库存数量查找。保留核心识别顺序可选，不把未识别的物品补成零。
+
 ### 干员识别与同名形态
 
 公招候选排序对照桌面端 UpdateRecruitResult，同星时只对保底四星以上组合和一星候选参考潜能。Web 保留全组潜能标注和关注功能，缺失或重复的干员编号不会当作未拥有。

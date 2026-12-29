@@ -11,6 +11,79 @@ function depotItemMap(items) {
   return result;
 }
 
+// The grid is only a view of the last completed scan. Sort copies so
+// planning, history comparison and exports keep the full snapshot.
+function depotBrowseRows(items,options,filter) {
+  const map=depotItemMap(items);
+  if (!map) return null;
+  const ids=options?.report_item_order;
+  const order=new Map((Array.isArray(ids)?ids:[]).map((id,i)=>[id,i]));
+  const materials=new Set(Array.isArray(options?.report_material_ids)?options.report_material_ids:[]);
+  const names=new Map();
+  for (const item of Array.isArray(options?.drops)?options.drops:[]) {
+    if (item?.value && typeof item.label==="string") names.set(item.value,item.label);
+  }
+  const norm=text=>String(text??"").normalize("NFKC").trim().toLowerCase();
+  const query=norm(filter.text);
+  const rows=[];
+  for (const [itemId,item] of map) {
+    const label=names.get(itemId);
+    const itemName=typeof item.itemName==="string" && item.itemName.trim() ? item.itemName : label || itemId;
+    if (query && ![itemName,itemId,label].some(s=>norm(s).includes(query))) continue;
+    if (filter.kind==="material" && !materials.has(itemId)) continue;
+    if (filter.kind==="zero" && item.count!==0) continue;
+    if (filter.kind==="positive" && item.count===0) continue;
+    rows.push({itemId,itemName,count:item.count});
+  }
+  const priority=item=>order.get(item.itemId)??Infinity;
+  const compare=(a,b)=>{
+    const x=a.itemId.toUpperCase(),y=b.itemId.toUpperCase();
+    return x<y ? -1 : x>y ? 1 : 0;
+  };
+  if (filter.sort!=="scan") rows.sort((a,b)=>{
+    const diff=filter.sort==="less" ? a.count-b.count : filter.sort==="more" ? b.count-a.count : 0;
+    return diff || priority(a)-priority(b) || compare(a,b);
+  });
+  return rows;
+}
+
+function depotBrowseResult(filter) {
+  const client=typeof activeClientType==="function" ? activeClientType() : "";
+  const options=typeof UI_OPTIONS!=="undefined" ? UI_OPTIONS?.by_client?.[client] : null;
+  const rows=depotBrowseRows(TOOLS_STATE.depotItems,options,filter);
+  if (!rows) return '<p role="alert">库存记录异常，请重新识别。</p>';
+  const status=filter.kind==="material" && !options?.report_material_ids?.length ? "当前区服没有养成材料分类资料" :
+    `匹配 ${rows.length} / ${TOOLS_STATE.depotItems.length} 种物品`;
+  return `<p role="status">${status}</p>
+    <div class="cardGrid depotGrid" aria-label="仓库识别结果">${rows.map(renderDepotItem).join("")}</div>`;
+}
+
+function renderDepotBrowse() {
+  return `<section class="depotBrowse" aria-label="查找库存">
+    <div class="depotFilters">
+      <input type="search" maxlength="128" data-depot-query aria-label="查找库存物品" placeholder="物品名或 ID">
+      <select data-depot-kind aria-label="库存范围"><option value="">全部物品</option>
+        <option value="material">养成材料</option><option value="positive">数量大于零</option><option value="zero">数量为零</option></select>
+      <select data-depot-order aria-label="库存顺序"><option value="game">游戏内顺序</option>
+        <option value="less">数量从少到多</option><option value="more">数量从多到少</option><option value="scan">识别顺序</option></select>
+      <button type="button" data-depot-clear>清除筛选</button>
+    </div>
+    <p class="formNote">只筛选下方库存，完整导出和上次对比不受影响。数量为零仅指明确识别为零的物品。</p>
+    <div data-depot-results>${depotBrowseResult({})}</div>
+  </section>`;
+}
+
+function updateDepotBrowse(control) {
+  const root=control.closest(".depotBrowse");
+  if (!root || !control.isConnected || TOOLS_STATE.tab!==2 || !toolsReady()) return;
+  const query=root.querySelector("[data-depot-query]"), kind=root.querySelector("[data-depot-kind]");
+  const order=root.querySelector("[data-depot-order]");
+  if (control.dataset.depotClear!==undefined) {
+    query.value=""; kind.value=""; order.value="game"; query.focus();
+  }
+  root.querySelector("[data-depot-results]").innerHTML=depotBrowseResult({text:query.value,kind:kind.value,sort:order.value});
+}
+
 function depotChanges(current, previous) {
   const before = depotItemMap(previous?.items);
   const after = depotItemMap(current?.items);

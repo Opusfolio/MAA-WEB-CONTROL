@@ -1261,6 +1261,17 @@ async function exercise() {
       if(JSON.stringify(s.operOwnList)!==prior || document.activeElement!==document.querySelector('[data-oper-local]')) throw Error('Local roster contamination');
     }
     if (i===2 && !document.querySelector('.toolsContent').textContent.includes('+4')) throw Error('Missing saved depot diff');
+    if (i===2) {
+      const search=document.querySelector('[data-depot-query]');
+      search.focus();search.value='３００１１';search.dispatchEvent(new Event('input',{bubbles:true}));
+      if(!document.querySelector('.depotGrid').textContent.includes('源岩') || document.activeElement!==search) throw Error('Depot search');
+      const kind=document.querySelector('[data-depot-kind]');
+      kind.value='zero';kind.dispatchEvent(new Event('change',{bubbles:true}));
+      if(document.querySelector('.depotItem') || !document.querySelector('.depotDiff').textContent.includes('+4')) throw Error('Depot view altered diff');
+      click('[data-depot-clear]');
+      if(!document.querySelector('.depotItem') || document.activeElement!==search) throw Error('Depot clear');
+      await inspect('depot search and order');
+    }
     if (i===1 || i===2) {
       const downloads=[], saved=window.downloadTextFile;
       try {

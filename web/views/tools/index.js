@@ -308,7 +308,7 @@ function renderOperBoxTool() {
 function renderDepotTool() {
   const items = TOOLS_STATE.depotItems;
   const depotGrid = items.length
-    ? `<div class="cardGrid depotGrid" aria-label="仓库识别结果">${items.map(renderDepotItem).join("")}</div>`
+    ? renderDepotBrowse()
     : `<div class="cardGrid depotGrid emptyResultPanel" aria-label="仓库识别结果">${emptyResult("还没有识别结果，点右下角「开始识别」。")}</div>`;
   return `
     <div class="toolsGrid resultTool">
@@ -329,8 +329,9 @@ function renderDepotTool() {
 
 function renderDepotItem(item) {
   const name = escapeHtml(item.itemName || item.itemId || "未知");
-  const count = item.count != null ? item.count : 0;
-  return `<div class="depotItem"><span class="depotItemName">${name}</span><span class="depotItemCount">${count}</span></div>`;
+  const id = item.itemId===item.itemName ? "" : `<small>${escapeHtml(item.itemId)}</small>`;
+  return `<div class="depotItem"><span class="depotItemName" title="${name}">${name}</span>${id}
+    <span class="depotItemCount">${escapeHtml(item.count)}</span></div>`;
 }
 
 function renderGachaTool() {
@@ -461,6 +462,8 @@ function onToolsClick(event) {
     return;
   }
   const fileView = event.target.closest("[data-oper-local]");
+  const clearDepot = event.target.closest("[data-depot-clear]");
+  if (clearDepot) return updateDepotBrowse(clearDepot);
   if (fileView) return openOperFile(fileView);
   const download = event.target.closest("[data-snapshot-export]");
   if (download) return exportToolSnapshot(download);
@@ -516,6 +519,7 @@ function onToolsClick(event) {
 }
 
 function onToolsChange(event) {
+  if (event.target.dataset.depotKind!==undefined || event.target.dataset.depotOrder!==undefined) return updateDepotBrowse(event.target);
   if (event.target.dataset.eventShop !== undefined) return updateEventShop(event.target);
   if (["operRarity","operRole","operProgress","operSort"].some(k=>event.target.dataset[k]!==undefined)) return updateOperPage(event.target);
   if (typeof handleRecordControl === "function" && handleRecordControl(event, "change")) return;
@@ -554,6 +558,7 @@ function onToolsChange(event) {
 }
 
 function onToolsInput(event) {
+  if (event.target.dataset.depotQuery!==undefined) return updateDepotBrowse(event.target);
   if (event.target.dataset.secretStat !== undefined) {
     const index = Number(event.target.dataset.secretStat);
     if (!Number.isInteger(index) || !SECRET_STATS[index]) return;

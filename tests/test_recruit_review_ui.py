@@ -142,6 +142,29 @@ class RecruitReviewTest(unittest.TestCase):
         }
         """)
 
+    def test_depot_sort_search_and_filters_preserve_the_complete_snapshot(self):
+        self.check_js(r"""
+        const items=[{itemId:'B',itemName:'<img>',count:0},{itemId:'b2',itemName:'新材料',count:3},
+          {itemId:'a',count:2},{itemId:'A1',itemName:'已知',count:3}];
+        const before=JSON.stringify(items);
+        const options={report_item_order:['b2','a'],report_material_ids:['a'],drops:[{value:'a',label:'源岩'}]};
+        const list=filter=>depotBrowseRows(items,options,filter).map(r=>r.itemId).join();
+        assert.equal(list({}),'b2,a,A1,B');
+        assert.equal(list({sort:'less'}),'B,a,b2,A1');
+        assert.equal(list({sort:'more'}),'b2,A1,a,B');
+        assert.equal(list({sort:'scan'}),'B,b2,a,A1');
+        assert.equal(list({kind:'material',text:'源岩'}),'a');
+        assert.equal(list({kind:'positive',text:'ｂ'}),'b2');
+        assert.equal(list({kind:'zero'}),'B');
+        assert.equal(JSON.stringify(items),before);
+        TOOLS_STATE.depotItems=items;TOOLS_STATE.depotDone=true;
+        assert.doesNotMatch(depotBrowseResult({}),/<img>/);
+        assert.equal(snapshotFile('depot','csv').count,4);
+        for(const bad of [[...items,items[0]],[{itemId:'a',count:null}],[{itemId:'x',count:'<img>'}]]) {
+          assert.equal(depotBrowseRows(bad,options,{}),null);
+        }
+        """)
+
     def test_full_snapshot_copy_is_explicit_and_rejects_stale_profiles(self):
         self.check_js(r"""
         TOOLS_STATE.tab=1;state.currentView='tools';
