@@ -232,7 +232,7 @@ function renderTooltipContent(data) {
   if (!data || typeof data !== "object") return `<div class="tooltipRow">${escapeHtml(String(data))}</div>`;
   const KIND_LABELS = {
     stage_drops: "掉落统计", recruit_tags: "公招Tags", recruit_result: "公招结果",
-    facility: "设施", infrast_assignment: "排班核对", screenshot: "截图方式"
+    facility: "设施", infrast_assignment: "排班核对", screenshot: "截图方式", blackflow_route: "黑流路线预估"
   };
   const kind = data.kind;
   if (kind === "screenshot") return renderScreenshotTooltip(data, KIND_LABELS.screenshot);

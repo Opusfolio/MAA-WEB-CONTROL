@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 
+from .blackflow_logs import append_blackflow_log
 from .logs import MaaLogService
 from .roguelike_policy import DIFFICULTY, THEMES
 
@@ -83,6 +84,9 @@ def append_roguelike_log(log: MaaLogService, message: int, outer: dict, raw: dic
             if base in _NODES:
                 text = "探索节点 · " + _NODES[base]
     elif message != 20003:
+        return
+    elif isinstance(what, str) and what.startswith("BlackFlow"):
+        append_blackflow_log(log, what, values, raw)
         return
     elif what == "RoguelikeSettlement":
         text, split = _settlement(values, theme), True

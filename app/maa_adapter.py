@@ -654,7 +654,8 @@ class OfficialMaaAdapter:
                 self._fight_log = FightLog()
             elif message in (20001, 20003):
                 self._fight_log.observe(self._log_service, message, details, detail)
-            if details.get("taskchain") == "Roguelike" and message in (20001, 20002, 20003):
+            if (details.get("taskchain") == "Roguelike" and message in (20001, 20002, 20003)
+                    or message == 20003 and not details.get("taskchain") and sub_what == "BlackFlowStartRun"):
                 task_id = details.get("taskid")
                 theme = self._roguelike_themes.get(task_id, "") if type(task_id) is int else ""
                 append_roguelike_log(self._log_service, message, details, detail, theme)
@@ -1307,7 +1308,6 @@ EXTRA_INFO_MESSAGES = {
     "RecruitPreservedTag": "公招保留命中标签的槽位",
     "RecruitPermitReserved": "公招：招聘许可达到保留阈值",
     "RecruitPermitCountRecognitionFailed": "招聘许可数量识别失败，本次跳过三星招募",
-    "BlackFlowStartRun": "黑流树海开局进度",
     "BlackFlowScrapTradeAborted": "黑流树海交易终止",
     "AnnihilationEntryNotFound": "未找到剿灭入口，本次跳过",
     "VisitFriendsFailed": "拜访好友未完成",

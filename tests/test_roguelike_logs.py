@@ -1,4 +1,6 @@
 """Fixture replay for Roguelike display only. No game or screenshot calls."""
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -26,6 +28,71 @@ class RogueLogTest(unittest.IsolatedAsyncioTestCase):
 
     def data(self, what, task_id=1, **values):
         self.adapter._handle_callback(20003, dict(taskid=task_id, taskchain="Roguelike", what=what, details=values))
+
+    def test_blackflow_rewards_and_strategy_are_not_a_second_settlement(self):
+        self.data("BlackFlowStrategyStarted", profile="start_run_animals")
+        self.data("BlackFlowStartRun", status="reward_missed", rewards=["甲", None, "乙"])
+        self.data("BlackFlowStartRun", status="reward_unrecognized", rewards=[])
+        self.data("BlackFlowStrategyResult", outcome="start_run_prepared",
+                  termination_reason="start_run_prepared", succeeded=True)
+        self.assertEqual(len(self.items),4)
+        self.assertIn("准备局", self.items[0]["content"])
+        self.assertIn("未命中", self.items[1]["content"])
+        self.assertIn("支援页识别：甲、乙", self.items[1]["content"])
+        self.assertEqual(self.items[2]["color_key"],"ErrorLogBrush")
+        self.assertIn("下一局将使用目标难度和分队", self.items[3]["content"])
+        self.assertNotIn("通关", repr(self.items))
+        self.data("BlackFlowStrategyResult", outcome="scrap_trade_aborted",
+                  termination_reason="scrap_trade_purchase_failed", succeeded=False)
+        self.assertEqual(self.items[-1]["color_key"],"WarningLogBrush")
+        self.assertIn("购买失败",self.items[-1]["content"])
+        self.adapter._handle_callback(20003,dict(what="BlackFlowStartRun", details={"status":"completed"}))
+        self.assertEqual(self.items[-1]["color_key"],"SuccessLogBrush")
+
+    def test_blackflow_plan_keeps_predictions_separate_from_real_moves(self):
+        self.data("BlackFlowRoutingDecision", floor=2, movement="walk", node_type="scrap_shop",
+                  action_points_before=7, action_points_after=8, safety_margin=-1, exact_cost=2,
+                  safe_requirement=8, eligible_candidates=0, total_candidates=4, planned_route_steps=["PRIVATE"])
+        item = self.items[-1]
+        self.assertIn("第 2 层 · 徒步前往秘境行商 · 行动力 7 → 预计 8 · 安全余量 -1",item["content"])
+        self.assertEqual(item["tooltip"],{"kind":"blackflow_route","移动消耗":2,"安全所需行动力":8,"可选数":0,"候选数":4})
+        self.assertNotIn("PRIVATE",repr(item))
+        self.data("BlackFlowRoutingDecision", movement="rogue_6_scrap_M_01", node_name="节点甲",
+                  safety_margin=-536870911, safe_requirement=536870911, exact_cost=True)
+        self.assertIn("使用加工品前往节点甲 · 未找到安全路径", self.items[-1]["content"])
+        self.assertIsNone(self.items[-1]["tooltip"])
+        self.data("BlackFlowRoutingWarning", code="preview_cost_changed")
+        self.assertIn("预览消耗发生变化",self.items[-1]["content"])
+        self.data("BlackFlowRoutingWarning", code=["private"])
+        self.assertEqual(self.items[-1]["color_key"],"WarningLogBrush")
+
+    def test_blackflow_milestones_and_inventory_status_are_phase_specific(self):
+        self.data("BlackFlowMilestoneChanged",status="inactive",milestone_id="investment_shop")
+        self.data("BlackFlowInventoryCleanup",status="unknown")
+        self.assertEqual(self.items,[])
+        for state, color in (("available","Info"),("missed","Warning"),("impossible","Warning"),("satisfied","Success")):
+            self.data("BlackFlowMilestoneChanged",status=state,milestone_id="investment_shop")
+            self.assertEqual(self.items[-1]["color_key"],color+"LogBrush")
+            self.assertIn("第一层商店投资", self.items[-1]["content"])
+        self.data("BlackFlowInventoryCleanup",status="discarded",name="零件甲")
+        self.assertIn("已丢弃零件 · 零件甲",self.items[-1]["content"])
+        self.data("BlackFlowInventoryCleanup",status="failed")
+        self.assertEqual(self.items[-1]["color_key"],"ErrorLogBrush")
+
+    @unittest.skipUnless(shutil.which("node"), "node is not available")
+    def test_blackflow_route_tooltip(self):
+        script = """
+        const fs=require("fs"),vm=require("vm"),assert=require("assert/strict");
+        const c=vm.createContext({window:{},console});
+        for(const name of ["core/storage","core/state","shared/logEvents"])
+          vm.runInContext(fs.readFileSync("web/"+name+".js","utf8"),c);
+        const tooltip=c.renderTooltipContent({kind:"blackflow_route","移动消耗":0,"可选数":"<img>"});
+        assert.match(tooltip,/黑流路线预估/);
+        assert.match(tooltip,/移动消耗.*>0</);
+        assert.match(tooltip,/&lt;img&gt;/);
+        """
+        subprocess.run(["node","-"],input=script,encoding="utf-8",check=True,timeout=15,
+                       cwd=Path(__file__).resolve().parents[1])
 
     def test_nodes_completion_and_abort_are_distinct_and_chain_scoped(self):
         self.process("StartExplore")
