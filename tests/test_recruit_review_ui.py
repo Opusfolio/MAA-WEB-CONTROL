@@ -165,6 +165,22 @@ class RecruitReviewTest(unittest.TestCase):
         }
         """)
 
+    def test_confirmed_depot_gains_are_view_only_and_ignore_unbased_deltas(self):
+        self.check_js(r"""
+        const items=[{itemId:'1',count:0},{itemId:'2',count:2}];
+        const filter={sort:'more',gains:true};
+        const read=gains=>depotBrowseRows(items,null,filter,gains).map(r=>[r.itemId,r.count]);
+        assert.deepEqual(read({'1':3}),[['1',3],['2',2]]);
+        for(const invalid of [null,{'1':1,'3':9},{'1':-1},{'1':true},{'2':Number.MAX_SAFE_INTEGER}])
+          assert.deepEqual(read(invalid),[['2',2],['1',0]]);
+        assert.equal(depotBrowseRows(items,null,{...filter,kind:'zero'},{'1':3}).length,0);
+        Object.assign(TOOLS_STATE,{depotItems:items,depotGains:{'1':3},depotDone:true});
+        assert.match(depotBrowseResult(filter),/已确认掉落 \+3/);
+        assert.doesNotMatch(depotBrowseResult({}),/已确认掉落/);
+        assert.equal(JSON.parse(buildDepotExportText('lolicon'))['1'],0);
+        assert.equal(items[0].count,0);
+        """)
+
     def test_full_snapshot_copy_is_explicit_and_rejects_stale_profiles(self):
         self.check_js(r"""
         TOOLS_STATE.tab=1;state.currentView='tools';

@@ -104,6 +104,7 @@ const TOOLS_STATE = {
   miniRunning: false,
   miniDropdownOpen: false,
   depotItems: [],
+  depotGains: null,
   depotDone: false,
   operOwnList: [],
   operNotOwnList: [],
@@ -317,6 +318,7 @@ function renderDepotTool() {
       ${snapshotExportBar("depot")}
       <div class="toolsScroll">
         <button type="button" data-material-open aria-haspopup="dialog" aria-controls="materialDialog">材料规划</button>
+        <button type="button" data-depot-refresh>刷新仓库记录</button>
         ${renderDepotDiff(TOOLS_STATE.depotSnapshot)}${depotGrid}</div>
       <div class="toolButtonRow wide">
         <button class="toolBigButton" type="button" data-tools-action="exportArkplanner"${unavailableAttr("tools")}>导出至企鹅物流刷图规划</button>
@@ -331,7 +333,8 @@ function renderDepotItem(item) {
   const name = escapeHtml(item.itemName || item.itemId || "未知");
   const id = item.itemId===item.itemName ? "" : `<small>${escapeHtml(item.itemId)}</small>`;
   return `<div class="depotItem"><span class="depotItemName" title="${name}">${name}</span>${id}
-    <span class="depotItemCount">${escapeHtml(item.count)}</span></div>`;
+    <span class="depotItemCount">${escapeHtml(item.count)}</span>
+    ${item.gain ? `<small>扫描 ${item.count-item.gain} · 已确认掉落 +${item.gain}</small>` : ""}</div>`;
 }
 
 function renderGachaTool() {
@@ -463,6 +466,7 @@ function onToolsClick(event) {
   }
   const fileView = event.target.closest("[data-oper-local]");
   const clearDepot = event.target.closest("[data-depot-clear]");
+  if (event.target.closest("[data-depot-refresh]") && TOOLS_STATE.tab===2 && toolsReady()) return loadToolsStateFromServer();
   if (clearDepot) return updateDepotBrowse(clearDepot);
   if (fileView) return openOperFile(fileView);
   const download = event.target.closest("[data-snapshot-export]");
@@ -519,7 +523,7 @@ function onToolsClick(event) {
 }
 
 function onToolsChange(event) {
-  if (event.target.dataset.depotKind!==undefined || event.target.dataset.depotOrder!==undefined) return updateDepotBrowse(event.target);
+  if (["depotKind","depotOrder","depotGains"].some(k=>event.target.dataset[k]!==undefined)) return updateDepotBrowse(event.target);
   if (event.target.dataset.eventShop !== undefined) return updateEventShop(event.target);
   if (["operRarity","operRole","operProgress","operSort"].some(k=>event.target.dataset[k]!==undefined)) return updateOperPage(event.target);
   if (typeof handleRecordControl === "function" && handleRecordControl(event, "change")) return;
@@ -855,7 +859,7 @@ async function loadToolsStateFromServer() {
     toolsIdentity = "";
     Object.assign(TOOLS_STATE, {
       secretStats: ["","",""],
-      depotItems: [], depotSnapshot: null, depotDone: false, depotSyncTime: "", depotInfo: TOOL_TEXT.depotTip,
+      depotItems: [], depotSnapshot: null, depotGains: null, depotDone: false, depotSyncTime: "", depotInfo: TOOL_TEXT.depotTip,
       operOwnList: [], operNotOwnList: [], operDone: false, operSyncTime: "", operInfo: TOOL_TEXT.operTip,
       recruitTags: [], recruitCombinations: [], recruitSpecialTag: "", recruitSyncTime: "", recruitInfo: TOOL_TEXT.recruitTip
     });
@@ -875,6 +879,7 @@ async function loadToolsStateFromServer() {
     toolsIdentity = data.identity;
     if (typeof initMiniPreferences==="function") initMiniPreferences(data);
     TOOLS_STATE.depotSnapshot = data.depot || null;
+    TOOLS_STATE.depotGains = data.depot_gains ?? null;
     TOOLS_STATE.depotItems = [];
     TOOLS_STATE.depotSyncTime = "";
     TOOLS_STATE.depotDone = Boolean(data.depot);

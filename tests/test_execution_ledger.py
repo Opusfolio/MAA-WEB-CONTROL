@@ -88,6 +88,36 @@ class ExecutionLedgerTest(unittest.TestCase):
         self.assertNotIn("previous", data["previous"])
         self.assertEqual(read_tools_state(root), {})
 
+    def test_depot_gains_require_same_scan_verified_drop_and_terminal(self):
+        root = self.ledger._tools_root = Path(self.temp.name)
+        identity = profile_identity(self.profile)
+        self.depot(1, {"30011": 4, "3401": 2, "event": 1})
+        depot = read_tools_state(root, identity=identity)["depot"]
+        self.assertEqual(self.ledger.depot_gains(identity, depot), {})
+        self.start("Fight", 2)
+        self.emit(20003, 2, what="FightTimes", details={"series": 1, "sanity_cost": 6})
+        ids = ["30011", "30012", "3401", "event"]
+        self.emit(20003, 2, what="StageDrops", details={
+            "stage": {"stageCode": "1-7"}, "cur_times": 1,
+            "drops": [{"itemId": key, "quantity": 2} for key in ids],
+            "stats": [{"itemId": key, "quantity": 999, "addQuantity": 2} for key in ids]})
+        self.assertIsNone(self.ledger.depot_gains(identity, depot))
+        self.emit(10002, 2)
+        restored = ExecutionLedger(self.path, EventBus())
+        self.assertEqual(restored.depot_gains(identity, depot), {"30011": 2})
+        self.assertEqual(read_tools_state(root, identity=identity)["depot"], depot)
+        self.assertIsNone(restored.depot_gains("different", depot))
+        for patch in ({"scan_id": "other"}, {"synced_at": "old"}, {"items": []}, {"items": depot["items"][:1]*3}):
+            self.assertIsNone(restored.depot_gains(identity, {**depot, **patch}))
+        self.depot(3, {"30011": 4, "3401": 2, "event": 1})
+        self.assertIsNone(self.ledger.depot_gains(identity, depot))  # timestamp reused
+        latest = read_tools_state(root, identity=identity)["depot"]
+        self.assertEqual(self.ledger.depot_gains(identity, latest), {})
+        self.start("Fight", 4)
+        self.emit(20003, 4, what="StageDrops", details={"drops": [{"itemId": "30011", "quantity": 1}]})
+        self.emit(10002, 4)
+        self.assertIsNone(self.ledger.depot_gains(identity, latest))
+
     def test_two_depots_bound_before_first_run_do_not_restore_failed_snapshot(self):
         for core_id in (1, 2):
             self.ledger.bind(core_id, AppendCall(task_id=str(core_id), type="Depot", params={}))

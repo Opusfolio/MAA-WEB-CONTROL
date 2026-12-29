@@ -13,9 +13,17 @@ function depotItemMap(items) {
 
 // The grid is only a view of the last completed scan. Sort copies so
 // planning, history comparison and exports keep the full snapshot.
-function depotBrowseRows(items,options,filter) {
+function validDepotGains(items,gains) {
+  if (!gains || typeof gains!=="object" || Array.isArray(gains)) return false;
+  const map=depotItemMap(items);
+  return !!map && Object.entries(gains).every(([id,n])=>map.has(id) && Number.isSafeInteger(n) && n>0 &&
+    Number.isSafeInteger(map.get(id).count+n));
+}
+
+function depotBrowseRows(items,options,filter,gains=null) {
   const map=depotItemMap(items);
   if (!map) return null;
+  const include=filter.gains && validDepotGains(items,gains);
   const ids=options?.report_item_order;
   const order=new Map((Array.isArray(ids)?ids:[]).map((id,i)=>[id,i]));
   const materials=new Set(Array.isArray(options?.report_material_ids)?options.report_material_ids:[]);
@@ -31,9 +39,11 @@ function depotBrowseRows(items,options,filter) {
     const itemName=typeof item.itemName==="string" && item.itemName.trim() ? item.itemName : label || itemId;
     if (query && ![itemName,itemId,label].some(s=>norm(s).includes(query))) continue;
     if (filter.kind==="material" && !materials.has(itemId)) continue;
-    if (filter.kind==="zero" && item.count!==0) continue;
-    if (filter.kind==="positive" && item.count===0) continue;
-    rows.push({itemId,itemName,count:item.count});
+    const gain=include && Object.hasOwn(gains,itemId) ? gains[itemId] : 0;
+    const count=item.count+gain;
+    if (filter.kind==="zero" && count!==0) continue;
+    if (filter.kind==="positive" && count===0) continue;
+    rows.push({itemId,itemName,count,gain});
   }
   const priority=item=>order.get(item.itemId)??Infinity;
   const compare=(a,b)=>{
@@ -50,7 +60,7 @@ function depotBrowseRows(items,options,filter) {
 function depotBrowseResult(filter) {
   const client=typeof activeClientType==="function" ? activeClientType() : "";
   const options=typeof UI_OPTIONS!=="undefined" ? UI_OPTIONS?.by_client?.[client] : null;
-  const rows=depotBrowseRows(TOOLS_STATE.depotItems,options,filter);
+  const rows=depotBrowseRows(TOOLS_STATE.depotItems,options,filter,TOOLS_STATE.depotGains);
   if (!rows) return '<p role="alert">库存记录异常，请重新识别。</p>';
   const status=filter.kind==="material" && !options?.report_material_ids?.length ? "当前区服没有养成材料分类资料" :
     `匹配 ${rows.length} / ${TOOLS_STATE.depotItems.length} 种物品`;
@@ -59,7 +69,12 @@ function depotBrowseResult(filter) {
 }
 
 function renderDepotBrowse() {
+  const gains=TOOLS_STATE.depotGains;
+  const valid=validDepotGains(TOOLS_STATE.depotItems,gains);
+  const count=valid ? Object.keys(gains).length : 0;
   return `<section class="depotBrowse" aria-label="查找库存">
+    ${count ? `<label class="toolCheck"><input type="checkbox" data-depot-gains>计入本次扫描后已确认的作战掉落（${count} 种）</label>` :
+      `<p class="formNote">${valid ? "当前扫描后暂无可列出的掉落增量。" : "没有与本次扫描匹配的完整结算，仅显示扫描值。"}</p>`}
     <div class="depotFilters">
       <input type="search" maxlength="128" data-depot-query aria-label="查找库存物品" placeholder="物品名或 ID">
       <select data-depot-kind aria-label="库存范围"><option value="">全部物品</option>
@@ -68,7 +83,7 @@ function renderDepotBrowse() {
         <option value="less">数量从少到多</option><option value="more">数量从多到少</option><option value="scan">识别顺序</option></select>
       <button type="button" data-depot-clear>清除筛选</button>
     </div>
-    <p class="formNote">只筛选下方库存，完整导出和上次对比不受影响。数量为零仅指明确识别为零的物品。</p>
+    <p class="formNote">仅影响下方库存卡片，导出和上次对比仍用扫描值。掉落仅含有扫描基准的物品，按刷新时的账本计算，不含游戏外操作。数量为零仅指明确识别为零的物品。</p>
     <div data-depot-results>${depotBrowseResult({})}</div>
   </section>`;
 }
@@ -78,10 +93,11 @@ function updateDepotBrowse(control) {
   if (!root || !control.isConnected || TOOLS_STATE.tab!==2 || !toolsReady()) return;
   const query=root.querySelector("[data-depot-query]"), kind=root.querySelector("[data-depot-kind]");
   const order=root.querySelector("[data-depot-order]");
+  const toggle=root.querySelector("[data-depot-gains]");
   if (control.dataset.depotClear!==undefined) {
     query.value=""; kind.value=""; order.value="game"; query.focus();
   }
-  root.querySelector("[data-depot-results]").innerHTML=depotBrowseResult({text:query.value,kind:kind.value,sort:order.value});
+  root.querySelector("[data-depot-results]").innerHTML=depotBrowseResult({text:query.value,kind:kind.value,sort:order.value,gains:toggle?.checked});
 }
 
 function depotChanges(current, previous) {

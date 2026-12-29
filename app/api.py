@@ -1026,6 +1026,12 @@ def create_api_router(
             result = await asyncio.to_thread(read_tools_state, project_root, identity=identity)
         except (ValueError, OSError) as exc:
             raise HTTPException(status_code=500, detail="工具状态读取失败，请检查数据文件。") from exc
+        if identity and identity != tools_identity(profile_name, if_match):
+            raise HTTPException(status_code=409, detail="配置已变化，请重新读取识别结果。")
+        if identity and runner.ledger is not None and "depot" in result:
+            gains = runner.ledger.depot_gains(identity, result["depot"])
+            if gains is not None:
+                result["depot_gains"] = gains
         return {**result, "identity": identity} if identity else result
 
     @router.put("/tools/state")

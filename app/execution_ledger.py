@@ -338,6 +338,37 @@ class ExecutionLedger:
             return read_stock(record.get("inventory"), item_id)
         return None
 
+    def depot_gains(self, identity: str, depot: Any) -> dict[str, int] | None:
+        """Only derive display deltas against the very same published scan."""
+        if not identity or not self.available or self._error or not isinstance(depot, dict):
+            return None
+        record = self._data["profiles"].get(identity)
+        inventory = record.get("inventory") if isinstance(record, dict) else None
+        counts, _ = read_inventory(inventory)
+        scan_id = depot.get("scan_id")
+        if (counts is None or not isinstance(scan_id, str) or not scan_id
+                or inventory.get("scan_id") != scan_id or inventory.get("updated_at") != depot.get("synced_at")):
+            return None
+        rows = depot.get("items")
+        if not isinstance(rows, list) or len(rows) != len(counts):
+            return None
+        gains = {}
+        seen = set()
+        for row in rows:
+            if not isinstance(row, dict):
+                return None
+            key, base = row.get("itemId"), row.get("count")
+            if (not isinstance(key, str) or key not in counts or key in seen
+                    or type(base) is not int or not 0 <= base <= counts[key]):
+                return None
+            seen.add(key)
+            # Match desktop UpdateDepotFromDrops exclusions. A new ID
+            # without a scanned baseline is never treated as starting at 0.
+            if (key.isascii() and key.isdecimal() and len(key) <= 10 and int(key) <= 2147483647
+                    and key not in {"3401", "3112", "3113", "3114", "5001"} and counts[key] > base):
+                gains[key] = counts[key] - base
+        return gains
+
     def confirmed_inventory(self, profile: Profile) -> tuple[dict[str, int] | None, str | None]:
         record = self._data["profiles"].get(profile_identity(profile))
         if self.available and not self._error and isinstance(record, dict):
@@ -621,7 +652,9 @@ class ExecutionLedger:
                                              item_names=self._item_names() if self._item_names else None)
                     except (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError):
                         saved = False
-                    if saved is not True:
+                    if saved is True:
+                        state["inventory"]["scan_id"] = f"{self._run}:{core_id}"
+                    else:
                         saved = False
                         self._publication_errors.add(call.task_id)
                         self._events.emit("ledger.error", "仓库历史未保存，识别周期未更新，请检查工具存储。", level="error")

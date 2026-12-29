@@ -16,7 +16,7 @@ from app.fight_targets import StockReading
 from app.models import PostAction, Profile, TaskDefinition
 from app.runner import DryRunMaaAdapter, MaaRunnerService
 from app.storage import ProfileStore
-from app.tools_state import record_recognition, write_tools_state
+from app.tools_state import record_depot, record_recognition, write_tools_state
 
 
 class PreviewEndpointTest(unittest.TestCase):
@@ -123,6 +123,28 @@ class PreviewEndpointTest(unittest.TestCase):
         self.runner.ledger=None
         self.assertFalse(self.client.get(url).json()['ledger_available'])
         self.assertEqual(len(self.client.get(url).json()['runs']),1)
+
+    def test_tool_state_presents_only_in_scope_confirmed_depot_deltas(self):
+        self.open_app()
+        identity = profile_identity(self.profile)
+        stamp = '2026-12-20T10:30:00+00:00'
+        self.assertTrue(record_depot(self.root, identity, 'scan', {'30011': 2}, stamp))
+        inventory = {'trusted': True, 'updated_at': stamp, 'scan_id': 'scan', 'items': {'30011': 5}}
+        self.runner.ledger._data["profiles"][identity] = {"inventory": inventory}
+        url = '/api/tools/state?profile_name=daily'
+        data = self.client.get(url).json()
+        self.assertEqual(data['depot_gains'], {'30011': 3})
+        self.assertEqual(data['depot']['items'][0]['count'], 2)
+        self.assertNotIn('inventory', data)
+        self.assertNotIn('depot_gains', self.client.get('/api/tools/state').json())
+        for field in ['pending_batch','uncertain_drops']:
+            inventory[field] = True
+            self.assertNotIn('depot_gains', self.client.get(url).json())
+            inventory.pop(field)
+        inventory.pop('scan_id')
+        self.assertNotIn('depot_gains', self.client.get(url).json())
+        self.runner.ledger = None
+        self.assertNotIn('depot_gains', self.client.get(url).json())
 
     def test_execution_game_day_uses_the_saved_server_reset(self):
         self.profile.adb.client_type = 'YoStarJP'

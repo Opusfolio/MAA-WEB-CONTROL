@@ -511,7 +511,7 @@ function mockApi(url, request) {
       operbox:{own:[{id:'tester',own:true,potential:4,name:'模拟干员'}],not_own:[{id:'other',own:false,name:'模拟另一位'}],synced_at:'2026-12-23'},
       recruit:{tags:['治疗'],synced_at:'2026-12-23',result:[{tags:['治疗'],level:3,opers:[
         {id:'tester',level:4,name:'模拟干员'},{id:'other',level:3,name:'模拟另一位'}]}]},
-      depot:{items:[{itemId:'30011',itemName:'源岩',count:23}],
+      depot_gains:{30011:6},depot:{items:[{itemId:'30011',itemName:'源岩',count:23}],
       synced_at:'2026-01-02',previous:{items:[{itemId:'30011',itemName:'源岩',count:19}],synced_at:'2026-01-01'}}},
     version:{web_version:webVersion,core_version:'v6.23.3',resource_version:'offline',update:{rollback:{rollback_available:false},
       resource:{ok:false,source:'Github',stage:'check',reason:'http',http_status:403,attempts:1,message:'请求被拒绝，请核对更新源。'},
@@ -1270,6 +1270,10 @@ async function exercise() {
       if(document.querySelector('.depotItem') || !document.querySelector('.depotDiff').textContent.includes('+4')) throw Error('Depot view altered diff');
       click('[data-depot-clear]');
       if(!document.querySelector('.depotItem') || document.activeElement!==search) throw Error('Depot clear');
+      click('[data-depot-gains]');
+      if(!document.querySelector('.depotItem').textContent.includes('已确认掉落 +6') ||
+          document.querySelector('.depotItemCount').textContent!=='29' ||
+          !document.querySelector('.depotDiff').textContent.includes('+4')) throw Error('Wrong scan and gain separation');
       await inspect('depot search and order');
     }
     if (i===1 || i===2) {
@@ -1282,7 +1286,7 @@ async function exercise() {
           click('[data-snapshot-export]');
           const item=downloads.at(-1);
           if (!item?.file.endsWith('.'+type) || !item.text.includes(i===1?'模拟另一位':'源岩') ||
-              item.text.includes('simulation') || (i===2 && (!item.text.includes('23') || item.text.includes('19')))) {
+              item.text.includes('simulation') || (i===2 && (!item.text.includes('23') || item.text.includes('19') || item.text.includes('29')))) {
             throw Error('Unexpected exported tool snapshot');
           }
           if(type==='json' && JSON.parse(item.text).length!==2) throw Error('Incomplete operator list');
