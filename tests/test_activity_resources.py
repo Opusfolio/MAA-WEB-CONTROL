@@ -4,7 +4,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from app.options import activity_medicine_days, fight_series_max, stage_availability
+from app.options import activity_medicine_days, build_ui_options, fight_series_max, stage_availability
 
 
 class ActivityResourceTest(unittest.TestCase):
@@ -58,6 +58,27 @@ class ActivityResourceTest(unittest.TestCase):
                 with self.subTest(client=client, at=now):
                     self.assertEqual(activity_medicine_days(self.root, client, now), days)
                     self.assertEqual(stage_availability(self.root, client, now.astimezone(timezone.utc))["CE-6"], ce_open)
+
+    def test_closed_stage_choices_follow_game_day_and_exclude_expired_activities(self):
+        reset = datetime(2026, 11, 8, 20, tzinfo=timezone.utc)
+        expired = {"UtcStartTime": "2026/11/01 00:00:00", "UtcExpireTime": "2026/11/02 00:00:00"}
+        event = {"Activity": expired, "Stages": [{"Value": "XX-1"}]}
+        data = {"sideStoryStage": {"event": event}}
+        self.write("cache/gui/StageActivityV2.json", {"Official": data})
+        for instant, expected in [(reset - timedelta(seconds=1), False), (reset, True)]:
+            options = build_ui_options(self.root, now_utc=instant)
+            for client, values in options["by_client"].items():
+                opened = {s["value"] for s in values["stages"]}
+                closed = {s["value"] for s in values["closed_stages"]}
+                self.assertFalse(closed & opened)
+                self.assertNotIn("XX-1", closed | opened)
+                calendar = stage_availability(self.root, client, instant)
+                self.assertEqual(closed, {v for v, live in calendar.items() if not live} - {"XX-1"})
+                if client in ("Official", "Bilibili"):
+                    self.assertEqual("CE-6" in closed, expected)
+        data["resourceCollection"] = {"UtcStartTime": "2026/11/07 00:00:00", "UtcExpireTime": "2026/11/10 00:00:00"}
+        self.write("cache/gui/StageActivityV2.json", {"Official": data})
+        self.assertEqual(build_ui_options(self.root, now_utc=reset)["closed_stages"], [])
 
     def test_strict_48_hour_boundary_and_client_week(self):
         # Sunday 20:00 UTC = Monday 04:00 CN; still Sunday on EN.

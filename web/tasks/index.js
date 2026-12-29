@@ -237,7 +237,8 @@ function builtinDefaultParams(type) {
   if (type === "Fight") return {
     stage: "", stage_plan: [""], use_alternate_stage: false, use_remaining_sanity_stage: false,
     use_medicine: false, medicine: 0, use_stone: false, stone: 0, use_expiring_medicine: false, use_activity_expire: false,
-    has_times_limited: false, times: 99999, series: 0, report_to_penguin: false, penguin_id: ""
+    has_times_limited: false, times: 99999, series: 0, hide_series: false, hide_unavailable_stage: false,
+    report_to_penguin: false, penguin_id: ""
   };
   if (type === "Custom") return { task_names: [] };
   if (type === "StartUp") return { client_type: "Official", start_game_enabled: true, auto_update_game: false, connection: CONNECTION_PRESETS[0], touch_mode: "Minitouch（默认）" };
@@ -441,13 +442,14 @@ function timeRow(id, value, disabled = false) {
   return `<div class="timeRow"><input id="${id}h" type="number" value="${hour || "09"}"${disabledAttr} /><span>:</span><input id="${id}m" type="number" value="${minute || "00"}"${disabledAttr} /></div>`;
 }
 
-function stageSelect(value, index, manual, removable, escapeHtmlFn, count, alternatesOff) {
+function stageSelect(value, index, params, escapeHtmlFn, count) {
   const position = index + 1;
+  const removable = count > 1, alternatesOff = params.use_alternate_stage === false;
   const label = index === 0 ? "首选" : alternatesOff ? "停用" : "备选";
   const field = `class="stagePlanSelect" name="paramStagePlan" aria-label="第 ${position} 项${label}关卡"`;
-  const control = manual
+  const control = params.custom_stage_code
     ? `<input ${field} value="${escapeHtmlFn(value === "CurrentStage" ? "当前/上次" : value)}" />`
-    : `<select ${field}>${stageOptions(value, escapeHtmlFn)}</select>`;
+    : `<select ${field}>${selectOptions(fightStageOptions(params, value), value, escapeHtmlFn)}</select>`;
   const action = (id, text, title, disabled = false) => `<button type="button" data-stage-action="${id}" data-stage-index="${index}"
     title="${title}" aria-label="${title}"${disabled ? " disabled" : ""}>${text}</button>`;
   const actions = removable ? `<div class="fightStageActions">
@@ -461,18 +463,24 @@ function stageSelect(value, index, manual, removable, escapeHtmlFn, count, alter
   </div>`;
 }
 
-function stageOptions(current, escapeHtmlFn) {
-  return selectOptions(stageOptionsList(), normalizeStageValue(current), escapeHtmlFn);
+function fightStageOptions(params, current) {
+  const opened = stageOptionsList();
+  const closed = (activeClientOptions() || UI_OPTIONS)?.closed_stages;
+  if (!Array.isArray(closed)) return opened;
+  // 旧任务未保存显示偏好时仍按当日过滤，已选的轮换关卡始终保留。
+  const extra = closed.filter(item => params.hide_unavailable_stage === false || item.value === current)
+    .map(({label, value}) => ({value, label: `${label}（${value}，今日未开放）`}));
+  return [...opened, ...extra];
 }
 
 // 草稿不带 paramStagePlan 名称，未确认时不能被表单收集为「当前/上次」。
-function openFightStageDraft(manual) {
+function openFightStageDraft(params = {}) {
   const list = $("fightStageList");
   if (!list) return;
   if (!$("fightStageDraft")) {
-    const field = manual
+    const field = params.custom_stage_code
       ? '<input class="stagePlanSelect" id="fightStageDraft" placeholder="输入关卡名" />'
-      : `<select class="stagePlanSelect" id="fightStageDraft">${selectOptions([{ label: "请选择关卡", value: "" }, ...stageOptionsList()], "", escapeHtmlFallback)}</select>`;
+      : `<select class="stagePlanSelect" id="fightStageDraft">${selectOptions([{ label: "请选择关卡", value: "" }, ...fightStageOptions(params)], "", escapeHtmlFallback)}</select>`;
     list.insertAdjacentHTML("beforeend", `<div class="fightStageDraft">
       <label for="fightStageDraft">新候选 · 确认后添加到末尾</label>${field}
       <div class="fightStageActions">

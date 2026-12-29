@@ -473,6 +473,8 @@ function mockApi(url, request) {
       resource:{ok:false,source:'Github',stage:'check',reason:'http',http_status:403,attempts:1,message:'请求被拒绝，请核对更新源。'},
       checked_at:'2026-12-24T12:00:00Z',core:{source:'MaaApi',current:'v6.23.3',latest:'v6.23.5',has_update:true}}},
     options:{resource:{default_client:'Official'},mall:{operators:['讯使','嘉维尔','坚雷']},
+      stages:[{value:'CurrentStage',label:'当前/上次'},{value:'1-7',label:'1-7'}],
+      closed_stages:[{value:'CE-6',label:'龙门币-6/5'}],
       drops:[{value:'',label:'不选择'},{value:'30011',label:'源岩'},{value:'30012',label:'固源岩'}],
       recruit:{tags:[{value:'治疗',label:'治疗'},{value:'支援机械',label:'支援机械'}]}},
     'update/web/state':{current:webVersion,instance:'standalone',managed:false,allow_preview:true,can_configure:false,can_check:true,
@@ -1476,6 +1478,21 @@ async function exercise() {
   await flushProfileSave();
   click('[data-task-select="3"]');
   const selectedFight = () => state.profile.tasks[3].params;
+  if (document.querySelector('[name="paramStagePlan"] option[value="CE-6"]')) throw Error('Legacy stage filter');
+  click('[data-setting-mode="advanced"]');
+  click('#hide_series');
+  click('#hide_unavailable_stage');
+  click('[data-setting-mode="general"]');
+  if (document.querySelector('#paramSeries') || selectedFight().series!==1) throw Error('Hidden series changed');
+  click('[data-stage-action="add"]');
+  if (!document.querySelector('#fightStageDraft option[value="CE-6"]')?.textContent.includes('今日未开放')) throw Error('Closed stage missing');
+  click('[data-stage-action="cancel"]');
+  click('[data-setting-mode="advanced"]');
+  click('#hide_series');
+  click('#hide_unavailable_stage');
+  click('[data-setting-mode="general"]');
+  if (document.querySelector('#paramSeries')?.value!=='1' || selectedFight().stage!=='') throw Error('Fight display preferences changed the plan');
+  await flushProfileSave();
   const originalFight = JSON.stringify(selectedFight());
   const readGap='[data-fight-stock="read"]', fillGap='[data-fight-stock="apply"]';
   click('.fightStock summary');

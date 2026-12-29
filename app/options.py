@@ -120,8 +120,10 @@ def build_ui_options(
 
 def _build_client_options(source: Path, client_type: str, *, now_utc: datetime | None = None) -> dict[str, Any]:
     resource_client = resource_client_type(client_type)
+    stages, closed_stages = _load_stage_options(source, resource_client, now_utc=now_utc)
     return {
-        "stages": _load_stage_options(source, resource_client, now_utc=now_utc),
+        "stages": stages,
+        "closed_stages": closed_stages,
         "stage_tips": _load_stage_tips(source, resource_client, now_utc=now_utc),
         "drops": _load_drop_options(source, resource_client),
         "copilot": {"files": _load_copilot_files(source)},
@@ -260,16 +262,25 @@ def _collect_start_operators(value: Any) -> list[str]:
     return []
 
 
-def _load_stage_options(source: Path, client_type: str, *, now_utc: datetime | None = None) -> list[dict[str, str]]:
+def _load_stage_options(
+    source: Path, client_type: str, *, now_utc: datetime | None = None,
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
     now = _aware_utc(now_utc)
     client_data = _stage_client_data(source, client_type)
     day_of_week = _maa_day_of_week(client_type, now)
     resource_collection_open = _activity_is_open(client_data.get("resourceCollection"), now)
-    return _unique_options([
-        dict(DEFAULT_STAGE_OPTION),
-        *_load_activity_stages(client_data, now),
-        *_load_permanent_stages(day_of_week, resource_collection_open),
-    ])
+    opened = [dict(DEFAULT_STAGE_OPTION), *_load_activity_stages(client_data, now)]
+    closed = []
+    for stage in PERMANENT_STAGES:
+        if stage.get("hidden"):
+            continue
+        if _permanent_stage_is_open(stage, day_of_week, resource_collection_open):
+            opened.append(_stage_option(stage))
+        else:
+            closed.append(_stage_option(stage))
+    # 只补充按周轮换的常驻关。活动可能临时开放同名关卡，开放状态优先。
+    open_values = {option["value"] for option in opened}
+    return _unique_options(opened), [option for option in closed if option["value"] not in open_values]
 
 
 def _stage_client_data(source: Path, client_type: str) -> dict[str, Any]:
@@ -338,14 +349,6 @@ def activity_stage_records(client_data: dict[str, Any]) -> Iterator[tuple[Any, d
             value = stage.get("Value") or stage.get("Display")
             if value:
                 yield value, stage, activity
-
-
-def _load_permanent_stages(day_of_week: int, resource_collection_open: bool) -> list[dict[str, str]]:
-    return [
-        _stage_option(stage)
-        for stage in PERMANENT_STAGES
-        if _permanent_stage_is_open(stage, day_of_week, resource_collection_open)
-    ]
 
 
 def _permanent_stage_is_open(stage: dict[str, Any], day_of_week: int, resource_collection_open: bool) -> bool:

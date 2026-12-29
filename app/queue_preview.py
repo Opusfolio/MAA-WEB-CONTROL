@@ -58,6 +58,8 @@ def _fight(p: dict, budget: dict, warnings: list[str]) -> str:
         limit = f"指定 {times} 次"
     series = p.get("series", 0)
     parts = [stage, limit, {0: "自动倍率", -1: "不切换倍率"}.get(series, f"{series} 倍代理")]
+    if p.get("DrGrandet") and p.get("stone", 0) > 0:
+        parts.append("饿朗台模式（碎石前等待理智恢复）")
     if p.get("drops"):
         parts.append("掉落目标 " + "、".join(f"{key} × {n}" for key, n in p["drops"].items()))
         if len(p["drops"]) > 1:

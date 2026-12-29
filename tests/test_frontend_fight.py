@@ -144,6 +144,39 @@ class FrontendFightTest(unittest.TestCase):
           }
         """)
 
+    def test_hidden_series_preserved_and_incompatible_series_repairable(self):
+        self.check_js(r"""
+          task.params = {series:4, hide_series:true};
+          assert.doesNotMatch(renderFightGeneral(task.params, escapeHtml), /id="paramSeries"/);
+          elements.paramTimes = {value:'9'};
+          collectTaskForm();
+          assert.equal(task.params.series, 4);
+          assert.equal(task.params.hide_series, true);
+          task.params.series = 10;
+          const form = renderFightGeneral(task.params, escapeHtml);
+          assert.match(form, /id="paramSeries"/);
+          assert.match(form, /id="fightSeriesWarning"/);
+          setTaskFormOptions({fight:{series_max:10}});
+          assert.doesNotMatch(renderFightGeneral(task.params, escapeHtml), /id="paramSeries"/);
+        """)
+
+    def test_grandet_reads_and_updates_core_and_web_fields(self):
+        self.check_js(r"""
+          for (const params of [{DrGrandet:true}, {dr_grandet:true}, {DrGrandet:true, dr_grandet:false}]) {
+            task.params = params;
+            assert.match(renderFightAdvanced(params,escapeHtml), /id="dr_grandet"[^>]* checked/);
+            elements.dr_grandet = {checked:false};
+            collectTaskForm();
+            for (const key of ['dr_grandet','DrGrandet']) {
+              assert.equal(Object.hasOwn(task.params,key), Object.hasOwn(params,key));
+              if (Object.hasOwn(params,key)) assert.equal(task.params[key],false);
+            }
+            assert.equal(task.params.use_stone, undefined);
+          }
+          assert.doesNotMatch(renderFightAdvanced({DrGrandet:false,dr_grandet:true}, escapeHtml),
+                              /id="dr_grandet"[^>]* checked/);
+        """)
+
     def test_weekly_candidates_are_per_task_and_use_game_days(self):
         self.check_js(r"""
           const other = {type:'Fight',params:{weekly_schedule:true,weekly_plan:{1:['1-7']}}};

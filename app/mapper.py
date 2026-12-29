@@ -387,6 +387,8 @@ def _map_startup(params: dict[str, Any]) -> None:
 
 
 def _map_fight(params: dict[str, Any]) -> None:
+    params.pop("hide_series", None)
+    params.pop("hide_unavailable_stage", None)
     _apply_custom_annihilation(params)
     _map_fight_resources(params)
     _map_fight_reporting(params)
@@ -414,7 +416,10 @@ def _map_fight_resources(params: dict[str, Any]) -> None:
         params["stone"] = (_require_int(params.get("stone", 0), 0, 999, "源石数量")
                            if params.get("use_stone", True) is True else 0)
     params["series"] = _require_int(params.get("series", 0), -1, 10, "代理倍率")
-    params["DrGrandet"] = bool(params.get("DrGrandet", params.get("dr_grandet", False)))
+    grandet = params.get("DrGrandet", params.pop("dr_grandet", False))
+    if not isinstance(grandet, bool):
+        raise TaskMappingError("饿朗台模式必须是布尔值。")
+    params["DrGrandet"] = grandet
     # MaaCore FightTask::set_params 优先读 medicine_expire_days，只有该键缺失时才回退到
     # 已废弃的 expiring_medicine（且只区分 0/非 0）。原版 WPF 也只下发 medicine_expire_days。
     params["medicine_expire_days"] = _medicine_expire_days(params)

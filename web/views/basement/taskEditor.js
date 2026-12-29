@@ -254,7 +254,7 @@ function updateStagePlan(button) {
   if (task?.type !== "Fight" || isProfileEditingLocked() || button.disabled || button.isConnected === false) return;
   if (state.settingMode === "advanced" || (state.currentView && state.currentView !== "basement")) return;
   const { stageAction: action, stageIndex } = button.dataset;
-  if (action === "add") return openFightStageDraft(task.params?.custom_stage_code);
+  if (action === "add") return openFightStageDraft(task.params);
   const draft = $("fightStageDraft");
   if (action === "cancel") {
     draft?.closest(".fightStageDraft").remove();

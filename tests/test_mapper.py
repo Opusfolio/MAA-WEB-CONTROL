@@ -178,6 +178,20 @@ class TaskMapperTest(unittest.TestCase):
         self.assertEqual(call.params["stone"], 1)
         self.assertEqual(call.params["times"], 3)
 
+    def test_fight_display_preferences_and_grandet_alias_do_not_reach_core(self):
+        for fields, expected in [({"DrGrandet": True}, True), ({"dr_grandet": True}, True),
+                                 ({"DrGrandet": False, "dr_grandet": True}, False)]:
+            params = dict(fields, stage="1-7", hide_series=True, hide_unavailable_stage=False, series=4)
+            task = TaskDefinition(id="fight", type="Fight", params=params)
+            call = task_to_append_call(task)
+            self.assertIs(call.params["DrGrandet"], expected)
+            self.assertEqual(call.params["series"], 4)
+            self.assertFalse({"hide_series", "hide_unavailable_stage", "dr_grandet"} & call.params.keys())
+            self.assertEqual(task.params, params)
+        for field in ("DrGrandet", "dr_grandet"):
+            with self.assertRaisesRegex(TaskMappingError, "饿朗台"):
+                task_to_append_call(TaskDefinition(id="fight", type="Fight", params={field: "false"}))
+
     def test_fight_drop_item_id_passes_through(self):
         task = TaskDefinition(id="fight", type="Fight", params={"use_drops": True, "drop": "30011", "drop_count": 2})
 

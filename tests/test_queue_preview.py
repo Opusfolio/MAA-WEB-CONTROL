@@ -63,6 +63,12 @@ class ProjectionTest(unittest.TestCase):
         self.assertEqual(result["budget"], dict(medicine=2, stone=1, expiring=False, recruit=0,
                          expedited=False, shopping=True, unlimited=False, unknown=False))
 
+    def test_grandet_preview_only_with_a_stone_budget(self):
+        for stone, grandet in [(0, True), (1, False), (1, True)]:
+            result = self.preview(profile(task("a", "Fight")), [call("a", "Fight", stone=stone, DrGrandet=grandet)])
+            self.assertEqual("饿朗台" in result["rows"][0]["detail"], bool(stone and grandet))
+            self.assertEqual(result["budget"]["stone"], stone)
+
     def test_limited_and_unknown_budgets_never_cancel_one_another(self):
         result = self.preview(profile(task("a", "Fight"), task("b", "Fight"), task("r", "Recruit"), task("x", "Custom")), [
             call("a", "Fight", stage="SSReopen-AB", medicine_expire_days=2, times=2),

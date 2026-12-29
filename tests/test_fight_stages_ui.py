@@ -71,6 +71,31 @@ class FightStagesUITest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
 
+    def test_closed_stages_respect_task_filter_and_never_change_stored_candidates(self):
+        self.check_js(r"""
+          const opened = [{value:'1-7',label:'1-7'}];
+          const closed = [{value:'CE-6',label:'龙门币'}, {value:'AP-5',label:'红票'}];
+          setTaskFormOptions({by_client:{Official:{stages:opened,closed_stages:closed},
+                                         YoStarEN:{stages:opened,closed_stages:[]}}});
+          const task = mount({stage_plan:['CE-6','1-7'], hide_unavailable_stage:true});
+          assert.match(html, /value="CE-6" selected>龙门币（CE-6，今日未开放）/);
+          assert.equal(html.match(/今日未开放/g).length, 1);
+          click('add');
+          assert.doesNotMatch(draftHTML, /今日未开放/);
+          click('cancel');
+          task.params.hide_unavailable_stage = false;
+          renderEditor();
+          assert.equal(html.match(/今日未开放/g).length, 4);
+          click('add');
+          assert.match(draftHTML, /value="AP-5">红票（AP-5，今日未开放）/);
+          assert.equal(stageOptionsList().length, 1);
+          state.profile.adb = {client_type:'YoStarEN'};
+          renderEditor();
+          assert.doesNotMatch(html, /今日未开放|红票/);
+          assert.deepEqual(task.params.stage_plan, ['CE-6','1-7']);
+          assert.equal(saves, 0);
+        """)
+
     def test_empty_plan_and_disabled_backups_when_applying_week(self):
         self.check_js(r"""
           const task = mount({stage:'1-7', stage_plan:[], weekly_schedule:true});

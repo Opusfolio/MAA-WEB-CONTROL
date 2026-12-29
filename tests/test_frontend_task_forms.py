@@ -202,6 +202,7 @@ class FrontendTaskFormTest(unittest.TestCase):
             {
                 "use_activity_expire": True,
                 "hide_series": True,
+                "hide_unavailable_stage": False,
                 "allow_stone_save": True,
                 "weekly_schedule": True,
                 "use_remaining_sanity_stage": True,
@@ -214,9 +215,10 @@ class FrontendTaskFormTest(unittest.TestCase):
 
         self.assertTrue(params["use_activity_expire"])
         self.assertTrue(params["weekly_schedule"])
+        self.assertTrue(params["hide_series"])
+        self.assertIs(params["hide_unavailable_stage"], False)
         self.assertNotIn("use_activity_expire", run_collect({}, "collectFightParams()"))
         for dead in (
-            "hide_series",
             "allow_stone_save",
             "use_remaining_sanity_stage",
             "expiring_medicine_count",

@@ -100,13 +100,14 @@ function renderFightGeneral(p, escapeHtml) {
       ${checkNumberRow("use_stone", `使用源石*${hint(FIGHT_TOOLTIPS.once, escapeHtml)}`, "paramStone", p.use_stone ?? (p.stone > 0), p.stone, 0)}
       ${checkNumberRow("has_times_limited", `指定次数${hint(FIGHT_TOOLTIPS.onceAsNull, escapeHtml)}`, "paramTimes", limited, p.times, 6)}
       ${renderFightDrops(p, escapeHtml)}
-      <div class="paramRow"><span>代理倍率${hint(FIGHT_TOOLTIPS.series, escapeHtml)}</span><select id="paramSeries">${seriesOptions(p.series, escapeHtml)}</select></div>
+      ${p.hide_series === true && validFightSeries(p.series ?? 0) ? "" : `
+      <div class="paramRow"><span>代理倍率${hint(FIGHT_TOOLTIPS.series, escapeHtml)}</span><select id="paramSeries">${seriesOptions(p.series, escapeHtml)}</select></div>`}
       ${validFightSeries(p.series ?? 0) ? "" : `<p id="fightSeriesWarning" class="formNote" role="alert">原代理倍率不适用于当前资源，请重新选择（最高 ${fightSeriesMax()} 倍）。</p>`}
       <div id="fightSeriesAdvice">${typeof fightSeriesAdvice === "function" ? fightSeriesAdvice(p) : ""}</div>
       <div class="stageBlock fightStageBlock">
         <div class="stageLabel"><span>${useAlternate ? "候选关卡" : "关卡指定"}</span>${addButton}</div>
         <div id="fightStageList" class="stagePlanList ${useAlternate ? "bordered" : ""}">
-          ${stagePlan.map((stage, index) => stageSelect(stage, index, p.custom_stage_code, stagePlan.length > 1, escapeHtml, stagePlan.length, p.use_alternate_stage === false)).join("")}
+          ${stagePlan.map((stage, index) => stageSelect(stage, index, p, escapeHtml, stagePlan.length)).join("")}
         </div>
         <div id="fightStageAdvice" aria-live="polite">${fightStageAdvice(p)}</div>
       </div>
@@ -172,12 +173,12 @@ function renderFightAdvanced(p, escapeHtml) {
         { label: "龙门外环", value: "LungmenOutskirts@Annihilation" },
         { label: "龙门市区", value: "LungmenDowntown@Annihilation" }
       ], p.annihilation_stage || "Annihilation", escapeHtml)}</select></div>
-      ${checkRow("dr_grandet", "饿朗台模式", p.dr_grandet)}
+      ${checkRow("dr_grandet", `饿朗台模式${hint("仅在已允许使用源石时生效。碎石前等待下一点理智恢复，不会自动启用源石。", escapeHtml)}`, (p.DrGrandet ?? p.dr_grandet) === true)}
       ${checkRow("use_expiring_medicine", "无限吃 N 小时内过期的理智药", p.use_expiring_medicine ?? (p.medicine_expire_days > 0))}
       <div class="subLine">└ <select id="paramMedicineExpireHours">${selectOptions(MEDICINE_EXPIRE_OPTIONS, expireHours, escapeHtml)}</select></div>
       ${unsupportedLine("过期理智药使用上限", "MaaCore 已废弃 expiring_medicine，改用上面的「N 小时内过期」时限控制。")}
       ${checkRow("use_activity_expire", `活动结束前 48 小时使用当周过期的理智药${hint("此开关独立生效。与普通临期药同时开启时，取两者中较长的有效期限。", escapeHtml)}`, p.use_activity_expire)}
-      ${unsupportedRow("隐藏代理倍率", "原版 WPF 的界面显示开关，不影响实际执行。")}
+      ${checkRow("hide_series", `隐藏代理倍率${hint("沿用已设置的倍率。超出当前资源上限时仍会显示倍率供修正。", escapeHtml)}`, p.hide_series === true)}
       ${unsupportedRow("允许使用源石保存状态", "原版 WPF 的界面行为开关，MaaCore 不消费。")}
       ${checkRow("report_to_penguin", "上报 PenguinStats 掉落数据", p.report_to_penguin)}
       <div class="subLine"><span>企鹅物流 ID（留空自动）</span><input id="paramPenguinId" class="wideInput" value="${escapeHtml(p.penguin_id || "")}" /></div>
@@ -186,7 +187,7 @@ function renderFightAdvanced(p, escapeHtml) {
       ${checkRow("custom_stage_code", `手动输入关卡名${hint(FIGHT_TOOLTIPS.customStage, escapeHtml)}`, p.custom_stage_code)}
       ${unsupportedLine("过期关卡重置为", "原版 WPF 的关卡列表重置策略，不参与任务执行。")}
       ${checkRow("use_alternate_stage", "使用备选关卡", p.use_alternate_stage ?? (p.stage_plan?.length > 1))}
-      ${unsupportedLine("下拉框中隐藏当日不开关卡", "关卡下拉已按当日（04:00 日切）自动过滤，无需该开关。")}
+      ${checkRow("hide_unavailable_stage", `下拉框中隐藏当日不开关卡${hint("按当前服务器 04:00 换日。可取消勾选来预排轮换关卡，已选项会保留，执行时仍跳过未开放关卡。", escapeHtml)}`, p.hide_unavailable_stage !== false)}
       ${renderFightWeek(p, escapeHtml)}
       <strong class="sectionTitle">以下选项为多任务共用</strong>
       ${checkRow("auto_restart", `游戏掉线时自动重连${hint("对应 MaaCore Fight.client_type：开启后掉线会自动重启客户端并继续作战。", escapeHtml)}`, p.auto_restart ?? true)}
@@ -229,7 +230,14 @@ function collectFightParams(previous) {
 
   addBool(params, "custom_annihilation", "custom_annihilation");
   addValue(params, "annihilation_stage", "paramAnnihilationStage", "Annihilation");
-  addBool(params, "dr_grandet", "dr_grandet");
+  if (previous && Object.hasOwn(previous, "DrGrandet")) {
+    addBool(params, "DrGrandet", "dr_grandet");
+    if (Object.hasOwn(previous, "dr_grandet")) addBool(params, "dr_grandet", "dr_grandet");
+  } else {
+    addBool(params, "dr_grandet", "dr_grandet");
+  }
+  addBool(params, "hide_series", "hide_series");
+  addBool(params, "hide_unavailable_stage", "hide_unavailable_stage");
   addBool(params, "use_expiring_medicine", "use_expiring_medicine");
   addBool(params, "use_activity_expire", "use_activity_expire");
   addValue(params, "medicine_expire_hours", "paramMedicineExpireHours", "48h");
