@@ -53,6 +53,10 @@
 
 [稳定版 v6.23.5](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/Miscellaneous/OperBoxRecognitionTask.cpp) 和 [dev-v2](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaCore/Task/Miscellaneous/OperBoxRecognitionTask.cpp) 都按名称标记总表的拥有状态。对照 [桌面端工具箱](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UI/ToolboxViewModel.cs)，Web 使用实际识别到的形态 ID，允许总表额外标记同名形态。仍拒绝缺失原 ID、名称不符或无对应识别记录的其他干员。名单支持分页、搜索和星级筛选，未引入一图流练度同步。
 
+### 工具箱导出
+
+对照 [官方工具箱导出选项](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UI/ToolboxViewModel.cs) 和 [干员字段定义](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Models/OperBoxData.cs)，Web 增加干员名单和库存的 CSV、Markdown 下载，以及干员 JSON 下载与复制。按本次快照导出，不根据资源表推断遗漏的角色，缺失练度留空。未包含一图流的技能与模组扩展字段。
+
 ### 关键接口变化
 
 - `GET/POST/DELETE /api/access`：检查、登录、注销；启用鉴权时用 Bearer 或有效会话。高风险执行另有 HTTP 428 一次性挑战，不能靠保存配置永久批准。

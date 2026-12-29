@@ -252,8 +252,9 @@ function renderRecruitLevel(level) {
 function renderOperBoxTool() {
   return `
     <div class="toolsGrid resultTool">
-      ${syncLine("上次同步时间", TOOLS_STATE.operSyncTime)}
-      <p class="toolsInfo centered">${escapeHtml(TOOLS_STATE.operInfo)}</p>
+      <div>${syncLine("上次同步时间", TOOLS_STATE.operSyncTime)}
+        <p class="toolsInfo centered">${escapeHtml(TOOLS_STATE.operInfo)}</p></div>
+      ${snapshotExportBar("oper")}
       ${renderOperTabs()}
       <div class="toolButtonRow">
         <button class="toolBigButton" type="button" data-tools-action="copyOper"${unavailableAttr("tools")}>复制筛选名单</button>
@@ -270,8 +271,9 @@ function renderDepotTool() {
     : `<div class="cardGrid depotGrid emptyResultPanel" aria-label="仓库识别结果">${emptyResult("还没有识别结果，点右下角「开始识别」。")}</div>`;
   return `
     <div class="toolsGrid resultTool">
-      ${syncLine("上次同步时间", TOOLS_STATE.depotSyncTime)}
-      <p class="toolsInfo centered">${escapeHtml(TOOLS_STATE.depotInfo)}</p>
+      <div>${syncLine("上次同步时间", TOOLS_STATE.depotSyncTime)}
+        <p class="toolsInfo centered">${escapeHtml(TOOLS_STATE.depotInfo)}</p></div>
+      ${snapshotExportBar("depot")}
       <div class="toolsScroll">
         <button type="button" data-material-open aria-haspopup="dialog" aria-controls="materialDialog">材料规划</button>
         ${renderDepotDiff(TOOLS_STATE.depotSnapshot)}${depotGrid}</div>
@@ -361,6 +363,8 @@ function renderSecretFrontOptions() {
 }
 
 function onToolsClick(event) {
+  const download = event.target.closest("[data-snapshot-export]");
+  if (download) return exportToolSnapshot(download);
   const page = event.target.closest("[data-oper-page]");
   if (page) return updateOperPage(page);
   if (typeof handleRecordControl === "function" && handleRecordControl(event, "click")) return;

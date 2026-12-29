@@ -987,6 +987,23 @@ async function exercise() {
       Object.assign(s,saved);persistToolsState();renderToolsView();
     }
     if (i===2 && !document.querySelector('.toolsContent').textContent.includes('+4')) throw Error('Missing saved depot diff');
+    if (i===1 || i===2) {
+      const downloads=[], saved=window.downloadTextFile;
+      try {
+        window.downloadTextFile=(text,file)=>downloads.push({text,file});
+        const format=document.querySelector('.snapshotExport select');
+        for(const type of (i===1 ? ['csv','md','json'] : ['csv','md'])) {
+          format.value=type;
+          click('[data-snapshot-export]');
+          const item=downloads.at(-1);
+          if (!item?.file.endsWith('.'+type) || !item.text.includes(i===1?'模拟另一位':'源岩') ||
+              item.text.includes('simulation') || (i===2 && (!item.text.includes('23') || item.text.includes('19')))) {
+            throw Error('Unexpected exported tool snapshot');
+          }
+          if(type==='json' && JSON.parse(item.text).length!==2) throw Error('Incomplete operator list');
+        }
+      } finally { window.downloadTextFile=saved; }
+    }
     if (i===2 || i===6) {
       const before=JSON.stringify(state.profile), version=profileEditVersion, token=state.runnerStartToken;
       const confirm=window.confirm, download=window.downloadTextFile, exports=[];

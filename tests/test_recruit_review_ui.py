@@ -11,7 +11,7 @@ const fs = require('node:fs'), vm = require('node:vm');
 const ctx = vm.createContext({assert:require('node:assert/strict'), window:{}, URLSearchParams,
   document:{getElementById:()=>null, querySelector:()=>null, querySelectorAll:()=>[]}});
 for (const file of ['core/storage','core/state','views/tools/index','views/tools/operatorRoster','views/tools/recruitCalc',
-                    'views/tools/recruitReview','views/tools/records']) {
+                    'views/tools/recruitReview','views/tools/records','views/tools/depotDiff','views/tools/snapshotExport']) {
   vm.runInContext(fs.readFileSync('web/'+file+'.js','utf8'), ctx, {filename:file});
 }
 vm.runInContext('(async()=>{'+fs.readFileSync(0, 'utf8')+'})()',ctx)
@@ -43,6 +43,58 @@ class RecruitReviewTest(unittest.TestCase):
         result = subprocess.run(["node", "-e", BOOT], input=FIXTURE + script, cwd=Path(__file__).resolve().parents[1],
                                 capture_output=True, encoding="utf-8", timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_downloads_only_contain_public_snapshot_fields_and_guard_table_labels(self):
+        self.check_js(r"""
+        const s=TOOLS_STATE;
+        const raw={id:'=12',name:'=SUM("x")|<img>[link](a)',rarity:6,elite:0,level:80,potential:6,own:true,
+                   hidden:'secret',skills:[{id:'secret'}]};
+        s.operOwnList=[raw];
+        s.operNotOwnList=[{id:'other',name:'未拥有',own:false,level:90,potential:6},
+                          {id:'alt',name:raw.name,own:false}];
+        operBrowse().text='no matches';s.operListTab='notHave';
+        const before=JSON.stringify(s);
+        const file=snapshotFile('oper','json');
+        assert.equal(file.count,2);assert.equal(file.text,snapshotFile('oper','copy').text);
+        assert.deepEqual(JSON.parse(file.text),[
+          {id:raw.id,name:raw.name,rarity:6,elite:0,level:80,potential:6,own:true},
+          {id:'other',name:'未拥有',own:false}]);
+        const csv=snapshotFile('oper','csv').text;
+        assert.ok(csv.startsWith('\ufeff'));assert.ok(csv.includes('"\'=SUM(""x"")'));
+        assert.ok(csv.includes('"\'=12"'));assert.doesNotMatch(csv,/secret|private/);
+        const md=snapshotFile('oper','md').text;
+        assert.match(md,/&#124;.*&#60;img&#62;/);assert.doesNotMatch(md,/<img>|\[link\]|secret/);
+        assert.ok(md.split('\n').every(line=>line.split('|').length===9));
+        assert.equal(JSON.stringify(s),before);
+        s.operNotOwnList[0].id=raw.id;
+        assert.throws(()=>snapshotFile('oper','json'),/异常/);
+        s.operDone=false;assert.throws(()=>snapshotFile('oper','json'),/识别/);
+        s.depotDone=true;s.depotItems=[{itemId:'a',itemName:'＠a',count:0,other:'secret'}];
+        assert.match(snapshotFile('depot','csv').text,/'＠a/);
+        assert.match(snapshotFile('depot','md').text,/\| a \| ＠a \| 0 \|/);
+        assert.throws(()=>snapshotFile('depot','json'));
+        s.depotItems.push({...s.depotItems[0]});assert.throws(()=>snapshotFile('depot','csv'));
+        s.depotItems=[{itemId:'a',count:-1}];assert.throws(()=>snapshotFile('depot','md'));
+        """)
+
+    def test_full_snapshot_copy_is_explicit_and_rejects_stale_profiles(self):
+        self.check_js(r"""
+        TOOLS_STATE.tab=1;state.currentView='tools';
+        const downloads=[],copies=[],notices=[];
+        globalThis.downloadTextFile=(text,name)=>downloads.push(name);
+        globalThis.copyTextToClipboard=async text=>{copies.push(JSON.parse(text));return false;};
+        globalThis.showNotice=message=>notices.push(message);
+        let value='copy';
+        const btn={isConnected:true,disabled:false,dataset:{snapshotExport:'oper'},
+          closest:()=>({querySelector:()=>({value})})};
+        await exportToolSnapshot(btn);
+        assert.equal(copies[0].length,3);assert.equal(downloads.length,0);assert.match(notices.pop(),/剪贴板/);
+        value='csv';await exportToolSnapshot(btn);assert.equal(downloads.length,1);
+        profileSession.pending=true;await exportToolSnapshot(btn);profileSession.pending=false;
+        btn.isConnected=false;await exportToolSnapshot(btn);btn.isConnected=true;
+        login.account='other';await exportToolSnapshot(btn);
+        assert.equal(downloads.length,1);assert.equal(pending.length,0);
+        """)
 
     def test_roster_paging_search_and_copy_include_matches_beyond_first_200(self):
         self.check_js(r"""

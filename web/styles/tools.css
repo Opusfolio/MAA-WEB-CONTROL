@@ -195,6 +195,24 @@
   gap: 10px;
 }
 
+.snapshotExport {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.snapshotExport span { flex: 1 1 172px; color: var(--muted); }
+.snapshotExport select { min-width: 0; max-width: 100%; }
+.snapshotExport button { min-width: 52px; }
+@media (max-width: 760px), (pointer: coarse) {
+  .snapshotExport :is(select,button) { min-height: 44px; }
+  .snapshotExport select { flex: 1; }
+  .snapshotExport span { flex-basis: 100%; }
+}
+
 .nestedToolPanel,
 .cardGrid {
   min-height: 0;

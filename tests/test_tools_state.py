@@ -159,7 +159,7 @@ const ctx = vm.createContext({window:{}, state, MaaStorage:{readObject:()=>null}
   api: (url, options) => new Promise(resolve => pending.push({url, options, resolve})),
   escapeHtml: String, unavailableAttr: () => '', $: () => null
 });
-for (const file of ['web/views/tools/depotDiff.js','web/views/tools/index.js']) {
+for (const file of ['web/views/tools/depotDiff.js','web/views/tools/snapshotExport.js','web/views/tools/index.js']) {
   vm.runInContext(fs.readFileSync(file, 'utf8'), ctx);
 }
 const tools = vm.runInContext('TOOLS_STATE', ctx);
