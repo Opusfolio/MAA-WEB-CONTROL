@@ -113,6 +113,8 @@
 
 ### 小游戏分类与关联活动
 
+按 [StageManager 常驻菜单](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Services/StageManager.cs) 和 [工具箱的专用入口分派](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UI/ToolboxViewModel.cs)，生息演算复用单任务预览，像素画、合成、升潜与诅咒藏品跳至各自的核对页面。活动接口拒绝将这些工具作为普通活动节点派发。[v6.23.5 诅咒藏品资源](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/resource/tasks/MiniGame/CursedRelic.json) 包含未命中后放弃并重试的流程，已加入确认提示。只测试页面跳转和请求参数。
+
 对照 [StageManager 的活动解析与今日提示](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Services/StageManager.cs) 和 [桌面工具箱分组](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UI/ToolboxViewModel.cs)，保留 Web 旧版无日期条目，带时间的条目按区服本地日历筛选。支持分类、活动关联和最低核心版本，动态条目发起前复查配置身份与资源内容，核对后按 [v6.23.5 Custom](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/Interface/CustomTask.cpp) 发送一个任务名。未加载桌面语言包，缺少显示文本时以节点名代替。仍需游戏资源支持对应节点。
 
 ### 小游戏的配置偏好

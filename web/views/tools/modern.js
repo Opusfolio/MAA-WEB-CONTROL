@@ -3,11 +3,24 @@ const PIXEL_STATE = {...PIXEL_DEFAULTS,image:"",text:"",sourceVersion:0,preview:
   view:[0,0,1],frameBounds:null};
 const STRONGHOLD_STATE = {mode: "badge", target: 3, runs: 60, attempts: 0};
 
+// Keep one editor and one execution path for each parameterized tool. In particular,
+// calendar entries for pixel painting cannot be run as a bare Custom task.
+const MINI_LINKS = [
+  {value:"Reclamation",label:"生息演算",destination:"reclamation",category:"常驻玩法",
+    tip:"选择当前配置里的生息演算任务，可单独预览运行范围，也可打开任务编辑主题、策略和组装参数。"},
+  {value:"MiniGame@AutoRaisePotential@Begin",label:"自动升潜",destination:"auto_potential",category:"常驻功能",
+    tip:"请先进入干员列表。前往「合成与升潜」检查普通信物选项，确认后再开始。"},
+  {value:"MiniGame@MaterialSynthesis@Begin",label:"材料合成",destination:"material_synthesis",category:"常驻功能",
+    tip:"请从培养缺料弹窗进入加工站合成页。前往「合成与升潜」核对操作。"},
+  {value:"MiniGame@CursedRelic@Begin",label:"诅咒藏品",destination:"cursed_relic",category:"常驻功能",
+    tip:"从傀影肉鸽主菜单可见「探索」时开始。未找到目标时会放弃本次探索并重试。"}
+];
+
 function availableMiniGames() {
   const permanent = new Set(["SS@Store@Begin","GreenTicket@Store@Begin","YellowTicket@Store@Begin","RA@Store@Begin","MiniGame@SecretFront",STRONGHOLD_GAME]);
   const base = MINI_GAMES.filter(item => permanent.has(item.value)).map(item => ({
     ...item, category: item.value.includes("@Store@") ? "常驻功能" : "常驻玩法"
-  }));
+  })).concat(MINI_LINKS.map(item=>({...item})));
   const calendar = activeClientOptions()?.tools?.mini_games;
   const games = new Map();
   for (const item of Array.isArray(calendar) ? calendar : []) {
@@ -17,9 +30,55 @@ function availableMiniGames() {
       if (item.enabled === false) Object.assign(fixed, {enabled:false,tip:item.tip});
       continue;
     }
-    games.set(item.value, {...item, calendar:item});
+    const pixel = ["MiniGame@PixelPaint","MiniGame@PixelPaint@Begin"].includes(item.value);
+    games.set(item.value, {...item, calendar:item,destination:pixel ? "pixel_paint" : ""});
   }
   return [...games.values(), ...base];
+}
+
+function reclamationLinks() {
+  return (state.profile?.tasks || []).flatMap((task,index)=>{
+    if (task.type!=="Reclamation") return [];
+    const label=`${index+1}. ${task.name || "生息演算"} · ${task.params?.theme || "沙洲遗闻"}`;
+    return [{index,label,stamp:JSON.stringify([task.id,label,task.params?.mode,task.params?.strategy])}];
+  });
+}
+
+function miniLinkPanel(item) {
+  const ra=item.destination==="reclamation";
+  const rows=ra ? reclamationLinks() : [];
+  const options=rows.map(row=>`<option value="${row.index}" data-ra-stamp="${escapeHtml(row.stamp)}">${escapeHtml(row.label)}</option>`);
+  return `<div class="toolsScroll miniLinkPanel">
+    <p class="miniTip">${escapeHtml(miniGameTip(item))}</p>
+    ${ra ? rows.length ? `<label>配置中的任务<select data-ra-choice>${options.join("")}</select></label>
+      <button type="button" data-mini-open="preview" ${item.enabled===false ? "disabled" : ""}>预览单次运行</button>` :
+      "<p>当前配置还没有生息演算任务，请在一键长草中添加。</p>" : ""}
+  </div>`;
+}
+
+function openMiniDestination(button) {
+  const item=availableMiniGames().find(row=>row.value===TOOLS_STATE.miniGame);
+  const panel=button.closest(".miniGameTool");
+  if (!item?.destination || !panel || panel.dataset.destination!==item.destination || item.enabled===false ||
+      TOOLS_STATE.miniRunning || (item.calendar && panel.querySelector("[data-mini-snapshot]")?.dataset.miniSnapshot!==
+      JSON.stringify([activeClientType(),item.calendar]))) throw Error("所选小游戏已变化，请重新选择。");
+  if (item.destination==="reclamation") {
+    const selected=panel.querySelector("[data-ra-choice]")?.selectedOptions?.[0];
+    const rows=reclamationLinks();
+    const target=rows.find(row=>row.index===Number(selected?.value) && row.stamp===selected.dataset.raStamp);
+    const preview=button.dataset.miniOpen==="preview";
+    if (!target && (rows.length || selected || preview)) throw Error("生息演算任务已变化，请重新选择。");
+    if (!navigateToView("basement")) throw Error("无法打开一键长草，请先处理当前编辑。");
+    if (!target) return;
+    selectTaskIndex(target.index);
+    if (preview) openManualQueue({scope:"single",index:target.index,preview:true});
+    return;
+  }
+  const pixel=item.destination==="pixel_paint";
+  setToolsTab(pixel ? 8 : 7);
+  const control=pixel ? $("pixelSource") : document.querySelector(`[data-modern-tool="${item.destination}"]`);
+  control?.scrollIntoView({block:"center"});
+  control?.focus({preventScroll:true});
 }
 
 function miniGameTip(selected) {
@@ -178,7 +237,7 @@ function renderModernTools() {
     <h3>自动升潜</h3><p>手动进入干员列表后运行。默认不使用普通信物补足中坚信物。日志会逐位报告是否发现可提升的潜能，实际消耗请在游戏中核实。</p>
     <label><input id="potentialNormalToken" type="checkbox"/>允许消耗普通信物</label>
     <button type="button" data-modern-tool="auto_potential">开始升潜</button>
-    <h3>诅咒藏品</h3><p>进入对应活动界面后运行，活动和区服是否适配以当前核心资源为准。</p>
+    <h3>诅咒藏品</h3><p>请在傀影肉鸽主菜单可见「探索」时开始。将尝试获取「维多利亚王冠」，未命中时会放弃本次探索并重试。请先核对存档。</p>
     <button type="button" data-modern-tool="cursed_relic">开始任务</button>
     <button type="button" data-modern-tool="stop">停止当前任务</button>
   </div>`;
@@ -320,11 +379,24 @@ async function runModernTool(tool) {
     return;
   }
   if (tool === "pixel_paint" && (!PIXEL_STATE.preview || !PIXEL_STATE.groups?.length)) throw new Error("请先转换图片并确认有可绘制的格子。");
-  const paintPrompt = PIXEL_STATE.paint_white ? "确认已进入游戏像素编辑器，并按预览覆盖整张画布？" : "确认已进入游戏像素编辑器，并按预览绘制？白色格将保留原色。";
-  if (!window.confirm(tool === "pixel_paint" ? paintPrompt : "确认在游戏中执行此操作？合成和升潜可能消耗现有材料。")) return;
   const params = tool === "auto_potential" ? {use_normal_token:Boolean($("potentialNormalToken")?.checked)} :
     tool === "pixel_paint" ? {groups:PIXEL_STATE.groups,swipe:PIXEL_STATE.swipe,grid_delay:PIXEL_STATE.grid_delay} : {};
-  const result = await api("/api/tools/run",{method:"POST",body:JSON.stringify({tool,params,profile_name:state.profile?.name || ""})});
+  const prompts={
+    pixel_paint:PIXEL_STATE.paint_white ? "确认已进入游戏像素编辑器，并按预览覆盖整张画布？" : "确认已进入游戏像素编辑器，并按预览绘制？白色格将保留原色。",
+    material_synthesis:"确认已从培养缺料弹窗进入加工站，并允许递归合成所需材料？这会消耗原料。",
+    auto_potential:params.use_normal_token ? "确认自动升潜？中坚信物不足时将消耗普通信物。" : "确认在干员列表自动升潜？不会用普通信物补足中坚信物。",
+    cursed_relic:"确认从傀影肉鸽主菜单尝试获取维多利亚王冠？未命中时会放弃当次探索并重试。"
+  };
+  if (!Object.hasOwn(prompts,tool)) throw new Error("无法识别的小工具。");
+  if (!window.confirm(prompts[tool])) return;
+  const identity=toolsIdentity, generation=PIXEL_STATE.generation;
+  const beforeStart=()=>{
+    if (!toolsReady() || toolsIdentity!==identity || !state.profile?.name) throw Error("当前配置已变化，请重新载入后核对。");
+    if (tool==="pixel_paint" && generation!==PIXEL_STATE.generation) throw Error("像素画预览已变化，请重新核对。");
+  };
+  beforeStart();
+  const result = await api("/api/tools/run",{method:"POST",headers:{"X-MAA-Tools-Identity":identity},beforeStart,
+    body:JSON.stringify({tool,params,profile_name:state.profile.name})});
   if (!result.ok) throw new Error(result.message || "任务启动失败");
   showNotice("任务已启动，进度见右侧日志。","success");
   scheduleRefreshStatus();

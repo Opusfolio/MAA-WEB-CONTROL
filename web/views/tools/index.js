@@ -353,8 +353,11 @@ function renderPeepTool() {
 function renderMiniGameTool() {
   const selected = availableMiniGames().find((item) => item.value === TOOLS_STATE.miniGame);
   const snapshot = selected?.calendar ? JSON.stringify([activeClientType(),selected.calendar]) : "";
+  const destination=selected?.destination || "";
+  const link=destination && !TOOLS_STATE.miniRunning;
+  const label=destination==="reclamation" ? "打开任务" : destination==="pixel_paint" ? "打开像素画" : "打开工具";
   return `
-    <div class="miniGameTool${TOOLS_STATE.miniGame === "SS@Store@Begin" ? " eventShopTool" : ""}">
+    <div class="miniGameTool${TOOLS_STATE.miniGame === "SS@Store@Begin" || destination ? " eventShopTool" : ""}" data-destination="${escapeHtml(destination)}">
       <div class="miniCombo">
         <span class="miniComboTitle">小游戏名称</span>
         <button class="miniComboButton${TOOLS_STATE.miniDropdownOpen ? " open" : ""}" type="button" data-tools-action="toggleMiniDropdown" aria-expanded="${TOOLS_STATE.miniDropdownOpen}" data-mini-snapshot="${escapeHtml(snapshot)}">
@@ -363,9 +366,10 @@ function renderMiniGameTool() {
         ${TOOLS_STATE.miniDropdownOpen ? renderMiniDropdown() : ""}
       </div>
       ${TOOLS_STATE.miniGame === "MiniGame@SecretFront" ? renderSecretFrontOptions() : ""}
-      ${TOOLS_STATE.miniGame === "SS@Store@Begin" ? renderEventShopOptions(selected?.tip) :
+      ${destination ? miniLinkPanel(selected) : TOOLS_STATE.miniGame === "SS@Store@Begin" ? renderEventShopOptions(selected?.tip) :
         TOOLS_STATE.miniGame === STRONGHOLD_GAME ? renderStrongholdOptions() : `<p class="miniTip">${escapeHtml(miniGameTip(selected))}</p>`}
-      <button class="miniStart" type="button" data-tools-action="startMini"${!TOOLS_STATE.miniRunning && (!selected || selected.enabled === false) ? " disabled" : unavailableAttr("tools")}>${TOOLS_STATE.miniRunning ? "Stop!" : "Link Start!"}</button>
+      ${link ? `<button class="miniStart" type="button" data-mini-open="editor" ${selected.enabled===false ? "disabled" : ""}>${label}</button>` :
+      `<button class="miniStart" type="button" data-tools-action="startMini"${!TOOLS_STATE.miniRunning && (!selected || selected.enabled === false) ? " disabled" : unavailableAttr("tools")}>${TOOLS_STATE.miniRunning ? "Stop!" : "Link Start!"}</button>`}
     </div>
   `;
 }
@@ -395,6 +399,11 @@ function renderSecretFrontOptions() {
 }
 
 function onToolsClick(event) {
+  const miniLink=event.target.closest("[data-mini-open]");
+  if (miniLink) {
+    try { openMiniDestination(miniLink); } catch (error) { showError(error); }
+    return;
+  }
   const preference=event.target.closest("[data-mini-pref-action]");
   if (preference) {
     const kind=preference.closest("[data-mini-pref]").dataset.miniPref;
@@ -1003,6 +1012,7 @@ function manageMiniGameTask() {
   try {
     const selected = availableMiniGames().find(item => item.value === TOOLS_STATE.miniGame);
     if (!selected || selected.enabled === false) throw Error("小游戏已不可用，请核对区服和版本后重新选择。");
+    if (selected.destination) throw Error("请打开对应工具，核对参数后再启动。");
     const kind=selected.value===STRONGHOLD_GAME ? "stronghold" : selected.value==="SS@Store@Begin" ? "event_shop" : "";
     if (kind && (MINI_PREFS.records[kind]?.invalid || MINI_PREFS.pending)) throw Error("请先核对小游戏设置，等待读写结束后再启动。");
     if (selected.calendar) {

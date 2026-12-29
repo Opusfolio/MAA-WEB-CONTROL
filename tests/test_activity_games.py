@@ -95,6 +95,15 @@ class ActivityGamesTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 reviewed_activity_game(self.source, params, object(), now_utc=NOW)
 
+    def test_calendar_cannot_bypass_parameterized_tools(self):
+        for name in ("Reclamation", "StrongholdProtocol@Farm@Begin", "MiniGame@PixelPaint@Begin",
+                     "MiniGame@AutoRaisePotential@Begin", "SS@Store@Begin", "MiniGame@PixelPaint",
+                     "MiniGame@SecretFront", "MiniGame@MaterialSynthesis@Begin", "MiniGame@CursedRelic@Begin"):
+            self.write(name)
+            game = self.options()["Official"]["tools"]["mini_games"][0]
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "对应工具"):
+                reviewed_activity_game(self.source, {"client_type":"Official", "game":game}, object(), now_utc=NOW)
+
     def test_tool_route_revalidates_before_submitting_a_single_custom_node(self):
         self.write("MiniGame@Example")
         game = self.options()["Official"]["tools"]["mini_games"][0]
@@ -116,6 +125,67 @@ class ActivityGamesTest(unittest.TestCase):
             self.write([])
             self.assertEqual(client.post(url, json=body, headers=headers).status_code, 400)
             runner.run_external.assert_awaited_once()
+
+    @unittest.skipUnless(shutil.which("node"), "Node missing")
+    def test_typed_menu_links_and_identity_bound_confirmation(self):
+        script = r"""
+        const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+        const context=vm.createContext({assert,window:{},document:{getElementById:()=>null},
+          activeClientType:()=>'Official',activeClientOptions:()=>({tools:{mini_games:[
+            {value:'MiniGame@AutoRaisePotential@Begin',enabled:true},
+            {value:'MiniGame@PixelPaint@Begin',enabled:true}]}})});
+        for (const name of ['core/storage','core/state','views/tools/index','views/tools/modern'])
+          vm.runInContext(fs.readFileSync('web/'+name+'.js','utf8'),context);
+        vm.runInContext(`
+          const requests=[],opened=[],errors=[],confirmed=[];
+          function api(path,opts){requests.push({path,opts});return Promise.resolve({ok:true});}
+          function navigateToView(key){opened.push(key);return true;}
+          function selectTaskIndex(i){opened.push(i);}
+          function openManualQueue(opts){opened.push(opts);}
+          function showNotice(){}
+          function showError(err){errors.push(err.message);}
+          function scheduleRefreshStatus(){}
+          window.confirm=text=>{confirmed.push(text);return true;};
+          state.profile={name:'demo',tasks:[{type:'Fight'},{id:'ra',type:'Reclamation',name:'示例<img>',params:{theme:'沙洲遗闻'}}]};
+          toolsScope=currentToolsScope();toolsIdentity='first';
+          const games=availableMiniGames();
+          assert.equal(games.filter(item=>item.destination==='auto_potential').length,1);
+          for (const item of games.filter(g=>g.destination)) {
+            TOOLS_STATE.miniGame=item.value;TOOLS_STATE.miniRunning=true;
+            manageMiniGameTask();
+            assert.equal(TOOLS_STATE.miniRunning,false);
+            assert.match(errors.shift(),/核对参数/);
+          }
+          assert.equal(requests.length,0);
+          TOOLS_STATE.miniGame='Reclamation';
+          assert.ok(!miniLinkPanel(games.find(g=>g.value==='Reclamation')).includes('<img>'));
+          const raChoice={value:'1',dataset:{raStamp:reclamationLinks()[0].stamp}};
+          const button={dataset:{miniOpen:'preview'},closest:()=>({dataset:{destination:'reclamation'},
+            querySelector:()=>({selectedOptions:[raChoice]})})};
+          openMiniDestination(button);
+          assert.deepEqual(opened,['basement',1,{scope:'single',index:1,preview:true}]);
+          state.profile.tasks[1].type='Fight';
+          assert.throws(()=>openMiniDestination(button),/已变化/);
+          assert.equal(requests.length,0);
+          (async()=>{
+            document.getElementById=()=>({checked:true});
+            await runModernTool('auto_potential');
+            assert.match(confirmed.pop(),/将消耗普通信物/);
+            const request=requests.pop();
+            assert.equal(request.opts.headers['X-MAA-Tools-Identity'],'first');
+            assert.deepEqual(JSON.parse(request.opts.body).params,{use_normal_token:true});
+            toolsIdentity='next';
+            assert.throws(()=>request.opts.beforeStart(),/已变化/);
+            state.profile.name='other';
+            await assert.rejects(runModernTool('cursed_relic'),/已变化/);
+            assert.match(confirmed.pop(),/放弃/);
+            assert.equal(requests.length,0);
+          })()
+        `,context).catch(e=>{console.error(e);process.exitCode=1;});
+        """
+        result = subprocess.run(["node","-"], input=script, capture_output=True, cwd=Path(__file__).resolve().parents[1],
+                                encoding="utf8", timeout=25)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     @unittest.skipUnless(shutil.which("node"), "Node missing")
     def test_web_dispatches_only_the_previewed_game_and_does_not_fall_back(self):

@@ -254,6 +254,12 @@ def reviewed_activity_game(source: Path, params: dict, adapter: Any, *, now_utc:
     _check_game_versions(games, version)
     if reviewed not in games:
         raise ValueError("小游戏已关闭、资源已变化或核心版本不满足要求，请重新载入后核对。")
+    if reviewed["value"] in {
+        "Reclamation", "StrongholdProtocol@Farm@Begin", "MiniGame@SecretFront", "SS@Store@Begin",
+        "MiniGame@PixelPaint", "MiniGame@PixelPaint@Begin", "MiniGame@MaterialSynthesis@Begin",
+        "MiniGame@AutoRaisePotential@Begin", "MiniGame@CursedRelic@Begin",
+    }:
+        raise ValueError("该小游戏需要在对应工具中核对参数，不能作为普通活动节点启动。")
     return reviewed["value"]
 
 
