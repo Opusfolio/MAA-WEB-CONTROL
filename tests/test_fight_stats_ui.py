@@ -13,7 +13,7 @@ BOOT = r"""
 const fs = require('node:fs'), vm = require('node:vm');
 const ctx = vm.createContext({assert:require('node:assert/strict'), window:{},
   document:{getElementById:()=>null}, emit:text=>process.stdout.write(text)});
-for (const file of ['core/storage','core/state','views/tools/index','views/tools/fightStats']) {
+for (const file of ['core/storage','core/state','views/tools/index','views/tools/fightRanking','views/tools/fightStats']) {
   vm.runInContext(fs.readFileSync('web/'+file+'.js','utf8'), ctx, {filename:file});
 }
 vm.runInContext(fs.readFileSync(0,'utf8'), ctx);
@@ -191,6 +191,50 @@ reports[0].sanity_known=false;
 assert.equal(source().per100,200/3); assert.equal(source().cost,null);
 assert.doesNotMatch(renderFightStats([]),/材料来源|&lt;id/);
 assert.equal(snapshot().focus,undefined);
+""")
+
+    def test_history_ranking_includes_zero_drops_but_never_exports_hidden_history(self):
+        self.check_js(r"""
+let client='Official';
+const UI_OPTIONS={by_client:{Official:{report_material_ids:['a']}}};
+function activeClientType() {return client;}
+const sample=(stage,n,sanity=6,day='2024-12-29')=>({...row,stage,day,sanity,drop_rounds:1,
+  drops:n ? {a:{name:'源岩',quantity:n}} : {}});
+reports.splice(0,reports.length,sample('A',0,6,row.day),sample('B',8,1,row.day),
+  sample('C',2,3,row.day),{...sample('D',3,8,row.day),sanity_known:false});
+for(let i=0;i<5;i++)reports.push(sample('A',2),sample('C',2,3),sample('<outside>',2,1));
+change('from',row.day);change('item','a');
+const history=fightRankHistory(fightSessions(reports), new Set(['A','B','C','D']), 'a');
+assert.deepEqual(history.rows.map(r=>[r.stage,r.reliable]),[['C',true],['B',false],['A',false]]);
+assert.equal(history.rows[2].cost,3.6);
+assert.equal(history.rows[2].battles,18);
+assert.equal(history.rows[0].error,0);
+assert.equal(history.rows[1].error,1.96/Math.sqrt(3));
+assert.deepEqual(history.omitted,['D']);
+assert.equal(history.outside.stage,'<outside>');
+assert.match(results.innerHTML,/列表外的历史最优关卡：&lt;outside&gt;/);
+assert.doesNotMatch(results.innerHTML,/<outside>|NaN|Infinity/);
+for (const format of ['json','csv']) {
+  click(format);assert.doesNotMatch(downloads.pop().text,/outside|历史最优/);
+}
+client='Other';
+assert.doesNotMatch(renderFightStats(reports),/历史单件理智排名/);
+client='Official';UI_OPTIONS.by_client.Official.report_material_ids=[];
+assert.doesNotMatch(renderFightStats(reports),/历史单件理智排名/);
+""")
+
+    def test_rank_error_by_segment_and_incomplete_stage_exclusion(self):
+        self.check_js(r"""
+const samples=[0,2,2,2,4].map(quantity=>({quantity,battles:3}));
+assert.ok(Math.abs(fightRankError(samples,10,15)-2.776*Math.sqrt(10)/10)<1e-12);
+assert.equal(fightRankError([{quantity:100,battles:1}],100,1),1.96);
+const data=[{...row,drop_rounds:1}];
+const rank=()=>fightRankHistory(fightSessions(data),new Set(['1-7']),'a');
+assert.equal(rank().rows.length,1);
+for(const extra of [{},{drop_rounds:1,uncertain_rounds:true},{drop_rounds:1,sanity_known:false}]) {
+  data[1]={...row,...extra};
+  assert.equal(rank().rows.length,0);assert.deepEqual(rank().omitted,['1-7']);
+}
 """)
 
     def test_empty_bad_rows_and_consumable_only(self):

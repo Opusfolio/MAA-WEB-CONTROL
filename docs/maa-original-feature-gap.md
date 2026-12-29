@@ -36,6 +36,8 @@
 
 按材料 ID 拆分关卡来源，新增掉落清单轮次计数。空清单可计入场次，缺少清单、旧记录或结算待核时不估算产出效率。此计数仅供报表使用，不改变库存确认或任务判断。
 
+养成材料排名对照 [DailyReportRankRowViewModel](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/a85c5aff0b965341724b39dbf2c84fedd67fd639/src/MaaWpfGui/ViewModels/Items/DailyReportRankRowViewModel.cs)。同一关卡至少有五段记录时按段间掉率波动估算 95% 区间，否则使用泊松近似。只比较当前区服资源明确标为 `MATERIAL` 的物品。Web 历史为留存的结算段，不能与桌面端本地记录合并。
+
 ### 第三方上报对齐
 
 对照 [dev-v2 第三方服务设置](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UserControl/Settings/ThirdPartyServiceSettingsUserControlModel.cs) 和 [公招任务](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/RecruitTaskUserControlModel.cs)，Web 支持在当前配置中批量修改作战与公招的上报开关和 ID。保留单项差异，关闭服务时不下发 ID。批量操作只影响当前已有任务，不覆盖之后新加的任务。尚未接入一图流干员数据 OpenAPI，本轮仅做离线参数验证。

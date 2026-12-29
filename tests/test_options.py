@@ -59,6 +59,9 @@ class ResourceOptionsTest(unittest.TestCase):
 
         self.assertEqual(options["resource"]["root"], str(core))
         self.assertIn("Bilibili", options["by_client"])
+        self.assertEqual(options["by_client"]["Official"]["report_material_ids"], ["30011", "31103"])
+        self.assertEqual(options["by_client"]["YoStarEN"]["report_material_ids"], ["30011"])
+        self.assertEqual(options["by_client"]["YoStarJP"]["report_material_ids"], [])
         self.assertIn({"label": "Bilibili服", "value": "Bilibili"}, options["resource"]["clients"])
         official_stages = options["by_client"]["Official"]["stages"]
         self.assertEqual(
@@ -177,13 +180,13 @@ class ResourceOptionsTest(unittest.TestCase):
 
     def _write_resource_fixture(self, core: Path) -> None:
         self._write_json(core / "resource" / "item_index.json", {
-            "30011": {"name": "源岩"},
-            "31103": {"name": "液化高能气体"},
+            "30011": {"name": "源岩", "classifyType": "MATERIAL"},
+            "31103": {"name": "液化高能气体", "classifyType": "MATERIAL"},
             "31113": {"name": "电极单元"},
             "3213": {"name": "双芯片"},
         })
         self._write_json(core / "resource" / "global" / "YoStarEN" / "resource" / "item_index.json", {
-            "30011": {"name": "Orirock"},
+            "30011": {"name": "Orirock", "classifyType": "MATERIAL"},
         })
         self._write_json(core / "cache" / "gui" / "StageActivityV2.json", {
             "Official": {

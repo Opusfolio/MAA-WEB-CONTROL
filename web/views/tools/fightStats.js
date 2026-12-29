@@ -241,6 +241,7 @@ function fightResults(sessions, today) {
     ${stats.total.unknown.length ? '<p class="fightWarning">存在未知消耗，仅汇总已知部分，不按零估算。</p>' : ""}
     ${actions}
     ${fightMaterialPanel(stats)}
+    ${stats.focus ? fightRanking(stats,sessions) : ""}
     ${fightTable("periods", fightPeriodTitles[period], [fightPeriods[period], ...columns], metrics(stats.periods))}
     ${fightTable("stages", "关卡汇总", ["关卡", ...columns], metrics(stats.stages))}
     ${fightTable("materials", "材料汇总", ["材料名称", "材料 ID", "掉落数量"], stats.materials.map(item => [marked(item.name, item), item.id, item.quantity]))}`;

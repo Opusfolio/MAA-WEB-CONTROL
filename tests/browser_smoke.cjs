@@ -1340,9 +1340,14 @@ async function exercise() {
         filter('[data-fight-filter="period"]',period);
         if(!document.querySelector('[data-fight-summary="periods"]').textContent.includes(label)) throw Error('Wrong stats '+period);
       }
+      const previousCatalog=UI_OPTIONS.by_client;
+      UI_OPTIONS.by_client={[activeClientType()]:{report_material_ids:['30011']}};
       filter('[data-fight-filter="item"]','30011');
       const sources=document.querySelector('[data-fight-summary="sources"]');
       if(!sources?.textContent.includes('100.00') || !sources.textContent.includes('未核实')) throw Error('Invalid source ratios');
+      click('.fightRank summary');
+      if(!document.querySelector('.fightRank[open]')?.textContent.includes('未纳入排名：1-7')) throw Error('Ranking must omit partial sanity');
+      UI_OPTIONS.by_client=previousCatalog;
       await inspect('monthly stats and drops');
       const exported=[], oldDownload=window.downloadTextFile;
       try {
