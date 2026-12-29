@@ -116,6 +116,55 @@ class CopilotReviewTest(unittest.TestCase):
           assert.equal(calls.length,1);assert.equal(copilotEditingLocked(),false);
         """)
 
+    def test_declared_difficulty_import_is_one_shot_and_keeps_normal_then_raid(self):
+        self.js(r"""
+          Object.assign(s,{useCopilotList:true,importDeclaredDifficulty:true});
+          navigator.clipboard={readText:async()=>'0;1;2;3;4'};
+          api=async(url,opts)=>{
+            const code=JSON.parse(opts.body).code,res=source(code);
+            res.info.difficulty=+code;calls.push(url);return res;
+          };
+          await runCopilotAction('pasteSet');
+          assert.deepEqual(s.tasks.map(t=>[t.name,t.raid]),[['0',false],['1',false],['2',true],['3',false],['3',true]]);
+          assert.match(s.batchNotice,/添加普通 3 条、突袭 2 条.*第 5 份/);
+          assert.equal(s.importDeclaredDifficulty,false);
+          assert.equal(restoreCopilotState().importDeclaredDifficulty,undefined);
+          assert.deepEqual(copilotStartPayload().copilot_list.slice(-2),[
+            {filename:'/3.json',is_raid:false},{filename:'/3.json',is_raid:true}]);
+          navigator.clipboard.readText=async()=>'3';
+          await runCopilotAction('pasteSet');
+          assert.equal(s.tasks.length,6);assert.equal(s.tasks.at(-1).raid,false);
+          s.importDeclaredDifficulty=true;setCopilotTab(2);
+          assert.equal(s.importDeclaredDifficulty,false);
+          await runCopilotAction('pasteSet');
+          assert.deepEqual(copilotStartPayload().list,['/3.json']);
+          assert.ok(calls.every(url=>url==='/api/copilot/resolve'));
+        """)
+
+    def test_declared_difficulty_never_splits_a_pair_at_the_limit_or_overrides_manual_choice(self):
+        self.js(r"""
+          const tasks=Array.from({length:63},()=>({name:'A',path:'/a.json',checked:true}));
+          Object.assign(s,{useCopilotList:true,importDeclaredDifficulty:true,tasks});
+          navigator.clipboard={readText:async()=>'3;2'};
+          api=async(url,opts)=>{
+            const code=JSON.parse(opts.body).code,res=source(code);
+            res.info.difficulty=+code;return res;
+          };
+          await importCopilotSources(null,true);
+          assert.match(s.batchNotice,/第 1 份.*64/);
+          assert.equal(s.tasks.length,64);assert.equal(s.tasks.at(-1).name,'2');assert.equal(s.tasks.at(-1).raid,true);
+          for(const flag of [true,-1,'1',null,undefined,{}]) assert.throws(()=>copilotImportModes(flag),/难度/);
+          const choice={...job,copilot_list:[{filename:'/a.json',is_raid:false}]};
+          delete choice.filename;
+          const markup=(difficulty)=>copilotReviewMarkup({...plan,rows:[{...row,is_raid:false,difficulty}]},choice);
+          assert.match(markup(2),/作业声明支持突袭，列表选择了普通/);
+          assert.match(markup(-1),/难度声明无效/);
+          assert.doesNotMatch(markup(3),/请核对难度/);
+          assert.match(copilotDifficultyNotice(1,true),/列表选择了突袭/);
+          assert.equal(choice.copilot_list[0].is_raid,false);
+          s.importDeclaredDifficulty=true;leaveCopilotView();assert.equal(s.importDeclaredDifficulty,false);
+        """)
+
     def test_pasted_codes_must_resolve_before_adding_no_silent_retry(self):
         self.js(r"""
           navigator.clipboard={readText:async()=>'maa://1；bad\nmaa://3'};

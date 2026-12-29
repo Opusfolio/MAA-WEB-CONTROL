@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from app.copilot_files import MAX_FILE, CopilotFileError, decode_document, read_document, save_upload, store_document
 from app.copilot_review import inspect_job, review_copilot
+from app.copilot_resolver import resolve
 
 
 class CopilotFilesTest(unittest.TestCase):
@@ -19,6 +20,21 @@ class CopilotFilesTest(unittest.TestCase):
         self.job = dict(task_type='Copilot', profile_name='daily', filename=str(self.path), copilot_list=[], list=[],
                         use_sanity_potion=False, loop_times=1, formation=False, formation_index=0, ignore_requirements=False,
                         user_additional=[], add_trust=False, support_unit_usage=0, support_unit_name='')
+
+    def test_difficulty_metadata_agrees_with_preview_and_does_not_set_raid(self):
+        request = dict(self.job, filename='', copilot_list=[dict(
+            filename=str(self.path), is_raid=False, nav_name_override='')])
+        for raw, expected in [({}, 0), *[({'difficulty': f}, f) for f in range(4)],
+                              *[({'difficulty': f}, -1) for f in (True, False, 4, -1, 1.0, None, '2', [])]]:
+            with self.subTest(raw=raw):
+                self.path.write_text(json.dumps({**self.doc, **raw}), encoding='utf-8')
+                _, info = resolve(str(self.path), self.root)
+                plan = review_copilot(request, 'v1')
+                row = plan.summary['rows'][0]
+                self.assertEqual(info.difficulty, expected)
+                self.assertEqual(row['difficulty'], expected)
+                self.assertFalse(row['is_raid'])
+                self.assertEqual(plan.sources[0][1], {'is_raid': False})
 
     def test_requirements_are_previewed_without_exposing_arbitrary_fields_or_modifying_files(self):
         req = {'elite': 2, 'skill_level': 10, 'module': 0, 'level': 90, 'module_level': 3, 'potential': 6}

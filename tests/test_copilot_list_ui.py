@@ -76,6 +76,23 @@ class CopilotListTest(unittest.TestCase):
           s.tab=0;s.useCopilotList=false;assert.equal(renderCopilotListEditor(),'');
         """)
 
+    def test_import_choice_is_transient_and_rejects_locked_stale_or_paradox_panels(self):
+        self.run_js(r"""
+          const choose = p=>onCopilotListChange({target:{
+              dataset:{listDifficulty:''},checked:true,closest:()=>p}});
+          const old=panel;
+          renderCopilotView();choose(old);
+          assert.ok(!s.importDeclaredDifficulty);
+          locked=true;choose(panel);locked=false;
+          assert.ok(!s.importDeclaredDifficulty);
+          choose(panel);assert.equal(s.importDeclaredDifficulty,true);
+          renderCopilotView();assert.match(html,/data-list-difficulty checked/);
+          s.tab=2;s.importDeclaredDifficulty=false;renderCopilotView();choose(panel);
+          assert.doesNotMatch(html,/data-list-difficulty/);
+          assert.equal(s.importDeclaredDifficulty,false);
+          assert.equal(writes,0);assert.equal(calls.length,0);
+        """)
+
     def test_move_check_and_focus_without_rewriting_task_metadata(self):
         self.run_js(r"""
           const before=JSON.stringify(s.tasks); panel.querySelector('.clRows').scrollTop=67;

@@ -27,6 +27,16 @@ function copilotVersionNotice(minimum) {
     : `<span>${prefix} · ${read} 已达到版本要求</span>`;
 }
 
+function copilotDifficultyNotice(flags, raid) {
+  if (flags === 0 || flags === undefined) return "";
+  if (![1,2,3].includes(flags)) return '<span class="cpWarn">文件难度声明无效，请手动核对。</span>';
+  const text = "作业声明支持" + ["", "普通", "突袭", "普通和突袭"][flags];
+  if (typeof raid === "boolean" && !(flags & (raid ? 2 : 1))) {
+    return `<strong class="cpDanger">${text}，列表选择了${raid ? "突袭" : "普通"}，请核对难度。</strong>`;
+  }
+  return `<span>${text}</span>`;
+}
+
 function copilotRequestError(error) {
   if ([400,409,412].includes(error.status)) {
     try {
@@ -80,11 +90,12 @@ function copilotReviewMarkup(plan, job) {
     if (row.is_raid !== file.is_raid || (row.nav_name_override ?? "") !== (file.nav_name_override ?? "")) {
       throw Error("导航或难度与核对内容不一致。");
     }
-    return `<li><bdi>${escapeHtml(row.stage)}</bdi>${row.is_raid ? ' · <strong class="cpWarn">突袭</strong>' : ""}
+    return `<li><bdi>${escapeHtml(row.stage)}</bdi>${row.is_raid ? ' · <strong class="cpWarn">突袭</strong>' : row.is_raid === false ? ' · 普通' : ""}
       ${row.nav_name_override ? ` · 导航 ${escapeHtml(row.nav_name_override)}` : ""}
       ${row.duplicate ? '<strong class="cpWarn"> · 内容重复，仍会执行</strong>' : ""}
       <p>声明 ${row.actions} 个动作 · ${row.groups} 个干员组 · 文件标记 ${row.fingerprint}</p>
       ${row.minimum ? `<p>${copilotVersionNotice(row.minimum)}</p>` : ""}
+      ${job.task_type === "Copilot" ? copilotDifficultyNotice(row.difficulty, row.is_raid) : ""}
       ${row.stage_names.length ? `<p>保全关卡：${row.stage_names.map(escapeHtml).join(" → ")}</p>` : ""}
       ${row.direct_inputs ? `<strong class="cpDanger">包含 ${row.direct_inputs} 个点击或滑动动作，请检查来源</strong>` : ""}
       ${row.set_locations ? `<p>设置单位坐标 ${row.set_locations} 次</p>` : ""}

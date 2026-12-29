@@ -114,10 +114,22 @@ function stopCopilotImport() {
   renderCopilotView();
 }
 
+function copilotImportModes(flags) {
+  if (flags === 0 || flags === 1) return [false];
+  if (flags === 2) return [true];
+  if (flags === 3) return [false, true];
+  throw Error("缺少解析结果或难度声明无效，请手动选择难度。");
+}
+
 async function importCopilotSources(files, multiple) {
   if (copilotEditingLocked() || state.currentView !== "copilot") return;
   const s = COPILOT_STATE, tab = s.tab, tasks = s.tasks;
   if (!files && multiple && ![0,2].includes(tab)) return;
+  // Consume this one-shot choice before the first await. It is never persisted.
+  const byDifficulty = tab === 0 && s.useCopilotList && s.importDeclaredDifficulty === true;
+  s.importDeclaredDifficulty = false;
+  let selected = byDifficulty ? tasks.filter(task => task.checked !== false).length : 0;
+  let added = 0, raids = 0;
   const batch = copilotBatch = new AbortController();
   const current = () => copilotBatch === batch && state.currentView === "copilot" && tab === s.tab && tasks === s.tasks && s.idle;
   resetCopilotResolve();
@@ -161,7 +173,15 @@ async function importCopilotSources(files, multiple) {
         }
         if (multiple || s.useCopilotList) {
           if ([0,2].includes(tab)) s.useCopilotList = true;
-          tasks.push({name:info.stage_name || file?.name || basenameWithoutExt(path), path, raid:false, checked:true, nav:""});
+          const modes = byDifficulty ? copilotImportModes(info.difficulty) : [false];
+          if (byDifficulty && selected + modes.length > 64) throw Error("已选作业将超过 64 条，本份未添加。");
+          const name = info.stage_name || file?.name || basenameWithoutExt(path);
+          for (const raid of modes) {
+            tasks.push({name, path, raid, checked:true, nav:""});
+            if (raid) raids++;
+          }
+          selected += modes.length;
+          added += modes.length;
         }
         count++;
         persistCopilotState();
@@ -170,7 +190,8 @@ async function importCopilotSources(files, multiple) {
         errors.push(`第 ${i+1} 份` + (errors.length === 0 ? `（${copilotRequestError(error)}）` : ""));
       }
     }
-    s.batchNotice = `成功 ${count} / ${items.length} 份${errors.length ? `；失败：${errors.join("、")}` : ""}。未启动作业。`;
+    const summary = byDifficulty ? `，添加普通 ${added-raids} 条、突袭 ${raids} 条` : "";
+    s.batchNotice = `成功 ${count} / ${items.length} 份${summary}${errors.length ? `；失败：${errors.join("、")}` : ""}。未启动作业。`;
   } catch (error) {
     if (current()) s.batchNotice = copilotRequestError(error);
   } finally {
@@ -184,6 +205,7 @@ async function importCopilotSources(files, multiple) {
 
 function leaveCopilotView() {
   if (copilotReview?.sending) return false;
+  COPILOT_STATE.importDeclaredDifficulty = false;
   if (copilotReview) closeCopilotReview(copilotReview);
   if (copilotBatch) stopCopilotImport();
   if (COPILOT_STATE.resolveBusy) resetCopilotResolve();

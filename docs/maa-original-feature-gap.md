@@ -41,6 +41,10 @@
 
 对照 [桌面端追加干员编辑器](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UI/CopilotViewModel.cs) 与 [核心的追加干员参数](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaCore/Task/Interface/CopilotTask.cpp)，Web 支持逐行切换技能、删除和批量文本输入。核心此处只读取姓名与技能，未开放追加干员的模组下发。解析和核对时也会比较作业声明的最低版本与页面已读取的核心版本。提示只供参考，切换核心后需要刷新。
 
+### 多作业难度
+
+对照 [桌面端导入逻辑](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UI/CopilotViewModel.cs) 和 [作业难度声明](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/docs/zh-cn/protocol/copilot-schema.md)，普通列表可按文件声明导入普通、突袭或两个难度。为避免额外消耗，按声明导入须单次勾选。核对页显示冲突，传给核心的 `is_raid` 始终取自列表。悖论与保全不展开难度。
+
 ### 关键接口变化
 
 - `GET/POST/DELETE /api/access`：检查、登录、注销；启用鉴权时用 Bearer 或有效会话。高风险执行另有 HTTP 428 一次性挑战，不能靠保存配置永久批准。

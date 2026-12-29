@@ -8,7 +8,7 @@ from urllib import request as urlrequest
 from urllib.error import URLError
 
 from .copilot_files import MAX_FILE, CopilotFileError, decode_document, read_document, store_document
-from .copilot_review import inspect_job
+from .copilot_review import declared_difficulty, inspect_job
 from .models import CopilotInfo, CopilotOperatorInfo
 
 
@@ -135,8 +135,7 @@ def _parse_copilot_metadata(path: Path) -> CopilotInfo:
     info.details = _str(doc.get("details"))
     minimum_required = _str(data.get("minimum_required"))
     info.minimum_required = minimum_required
-    if isinstance(data.get("difficulty"), int):
-        info.difficulty = int(data["difficulty"])
+    info.difficulty = declared_difficulty(data)
     opers_raw = data.get("opers")
     if isinstance(opers_raw, list):
         opers: list[CopilotOperatorInfo] = []

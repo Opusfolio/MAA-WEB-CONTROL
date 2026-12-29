@@ -117,6 +117,12 @@ def _sss_stage(stage: dict) -> tuple[int, int, int]:
     return _actions(stage, sss=True)
 
 
+def declared_difficulty(data: dict) -> int:
+    """Two protocol flags. Keep an invalid declaration distinct from an omitted one."""
+    value = data.get('difficulty', 0)
+    return value if type(value) is int and 0 <= value <= 3 else -1
+
+
 def inspect_job(data: dict, kind: str) -> dict:
     sss = data.get('type') == 'SSS' or 'stages' in data
     if sss != (kind == 'SSSCopilot'):
@@ -154,6 +160,7 @@ def inspect_job(data: dict, kind: str) -> dict:
         raise CopilotFileError('干员与干员组名称重复，请检查编队。')
     return {'stage': stage, 'actions': actions, 'groups': len(groups), 'operators': opers,
             'stage_names': stage_names, 'direct_inputs': inputs, 'set_locations': locations, 'choices': choices,
+            'difficulty': declared_difficulty(data),
             'minimum': _text(data['minimum_required']) if data.get('minimum_required') else ''}
 
 

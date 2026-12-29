@@ -70,6 +70,8 @@ function renderCopilotListEditor() {
     ${copilotListUndo ? `<div class="clUndo">最近移除 ${copilotListUndo.removed.length} 项，仅本页可撤销${button("undo", "撤销")}</div>` : ""}
     ${tasks.length ? `<ol class="clRows">${rows.map(row).join("")}</ol>` : '<small>列表为空，请添加作业或批量导入。</small>'}
     <input id="copilotTaskNameInput" value="${escapeHtml(taskName)}" placeholder="${paradox ? "备注（可选）" : "导航关卡名，留空由核心推导"}" aria-label="${paradox ? "备注" : "覆盖导航关卡名"}" autocomplete="off"${disabled()}>
+    ${paradox ? "" : `<label><input type="checkbox" data-list-difficulty${COPILOT_STATE.importDeclaredDifficulty ? " checked" : ""}${disabled()}>
+      <span>下次导入按作业声明选难度，支持两种时各加一条，未声明按普通。</span></label>`}
     <div class="clActions">
       <button type="button" data-copilot-action="importFiles" title="批量导入本地 JSON（会上传到服务器供 MAA 读取）"${disabled()}>批量导入</button>
       <button type="button" data-copilot-action="addTask" title="${paradox ? "添加作业" : "左键添加普通难度，右键添加突袭难度"}"${disabled()}>${paradox ? "添加作业" : "添加普通"}</button>
@@ -103,6 +105,13 @@ function commitCopilotList(panel, action, index) {
 
 function onCopilotListChange(event) {
   const input = event.target;
+  if (input.dataset.listDifficulty !== undefined) {
+    const panel = input.closest("[data-list-revision]");
+    if (panel && !input.disabled && COPILOT_STATE.tab === 0 && copilotListCurrent(panel)) {
+      COPILOT_STATE.importDeclaredDifficulty = input.checked === true;
+    }
+    return true;
+  }
   if (input.dataset.listCheck === undefined) return false;
   const panel = input.closest("[data-list-revision]");
   const i = Number(input.dataset.listCheck);

@@ -65,6 +65,7 @@ function normalizeCopilotTask(task) {
 
 function normalizeCopilotState() {
   if (![0,2].includes(COPILOT_STATE.tab)) COPILOT_STATE.useCopilotList = false;
+  if (COPILOT_STATE.tab !== 0 || !COPILOT_STATE.useCopilotList) COPILOT_STATE.importDeclaredDifficulty = false;
 }
 
 function setCopilotViewOptions(options) {
@@ -201,6 +202,7 @@ function renderCopilotInfoBlock() {
   const error = info.validation || ((info.operation_type === "SSSCopilot") !== (s.tab === 1) ? "请切换到匹配的作业模式。" : "");
   return `${notice}<div class="copilotInfoLine"><span class="copilotInfoMain">${segments.map(v => escapeHtml(String(v))).join(" · ")}</span><span class="copilotInfoSource">${escapeHtml(source)}</span></div>
     ${info.minimum_required ? `<p>${copilotVersionNotice(info.minimum_required)}</p>` : ""}
+    ${s.tab === 0 ? copilotDifficultyNotice(info.difficulty) : ""}
     ${error ? `<p class="cpDanger">${escapeHtml(error)}</p>` : ""}
     ${info.details ? `<details><summary>作业说明</summary><div class="copilotInfoDetail">${escapeHtml(info.details)}</div></details>` : ""}
     <div class="cpTags">${copilotOperators(opers.slice(0,12), null)}${opers.length > 12 ? `+${opers.length-12}` : ""}</div>`;
