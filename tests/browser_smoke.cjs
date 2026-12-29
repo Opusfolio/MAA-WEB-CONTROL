@@ -140,7 +140,8 @@ function mockApi(url, request) {
     const {copilot_list,profile_name,task_type,...settings}=job;
     return {plan_id:'a'.repeat(64),profile_name,task_type,settings,client_type:'Official',
       rows:copilot_list.map(({filename,...opts},i)=>({...opts,stage:'1-7',fingerprint:'a'.repeat(12),actions:3,groups:1,
-        stage_names:[],minimum:'v6.23.5',duplicate:i>0,direct_inputs:1,set_locations:0,operators:[{name:'模拟干员',skill:0}],
+        stage_names:[],minimum:'v6.23.5',duplicate:i>0,direct_inputs:1,set_locations:0,
+        operators:[{name:'模拟干员',skill:0,requirements:{elite:2,level:90,skill_level:10,module:1}}],
         choices:[{name:'<img src="unexpected">',operators:[{name:'模拟另一位',skill:2},{name:'y'.repeat(62),skill:1}]}]}))};
   }
   if (query==='logs/support' && request.method==='GET') {
@@ -901,6 +902,12 @@ async function exercise() {
       }
     };
     await openReview();await inspect('copilot-review');
+    click('#copilotReviewDialog .cpMatch summary');
+    const match=document.querySelector('#copilotReviewDialog .cpMatch');
+    if (!match.open || !match.textContent.includes('可匹配 1 / 2') || !match.textContent.includes('存在未确认的干员') ||
+        !match.parentElement.textContent.includes('技能等级 10') || match.querySelector('img') || !document.querySelector('#cpStart').disabled)
+      throw Error('Invalid candidate matching or implicit approval');
+    await inspect('copilot match');
     click('#cpClose');
     if(!document.activeElement.matches('.copilotStartButton')) throw Error('Copilot focus not restored');
     await openReview();click('#cpConfirm');click('#cpStart');

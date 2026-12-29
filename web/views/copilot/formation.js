@@ -45,11 +45,81 @@ function copilotRoster() {
   return roster;
 }
 
+// One operator can fill at most one position. Prefer the input order, but
+// allow earlier groups to move to another candidate to cover a later group.
+function copilotMatch(slots, allowed) {
+  const owner = new Map(), selected = Array(slots.length).fill(null);
+  function fill(index, seen) {
+    for (const op of slots[index].operators) {
+      if (seen.has(op.name) || !allowed(op.name)) continue;
+      seen.add(op.name);
+      const other = owner.get(op.name);
+      if (other !== undefined && !fill(other, seen)) continue;
+      owner.set(op.name, index);
+      selected[index] = op;
+      return true;
+    }
+    return false;
+  }
+  slots.forEach((_, index) => fill(index, new Set()));
+  return selected;
+}
+
+function copilotLineup(row, roster) {
+  if (!roster?.size || !row.choices.length) return "";
+  const slots = [...row.operators.map(op => ({name:op.name, operators:[op]})), ...row.choices];
+  const known = copilotMatch(slots, name => roster.get(name) === true);
+  const possible = copilotMatch(slots, name => roster.get(name) !== false);
+  const covered = known.filter(Boolean).length;
+  const short = possible.filter(op => !op).length;
+  const uncertain = slots.some(slot => slot.operators.some(op => roster.get(op.name) == null));
+  const groupRows = slots.map((slot, i) => {
+    const op = known[i];
+    if (i < row.operators.length && op) return "";
+    let status;
+    if (op) status = `${escapeHtml(op.name)} · ${op.skill ? escapeHtml(op.skill) + " 技" : "默认技能"}`;
+    else if (slot.operators.some(item => roster.get(item.name) == null)) status = "存在未确认的干员";
+    else if (slot.operators.some(item => roster.get(item.name))) status = "已有候选与其他位置冲突";
+    else status = "快照中未拥有";
+    return `<div${op ? "" : ' class="cpWarn"'}>${i < row.operators.length ? "固定" : "组"} · <bdi>${escapeHtml(slot.name)}</bdi> → ${status}</div>`;
+  }).join("");
+  return `<details class="cpMatch">
+    <summary>按名称试排 · 可匹配 ${covered} / ${slots.length} 个位置</summary>
+    ${short ? `<p class="cpWarn">${uncertain ? "即使未知干员都可用，仍有" : "有"} ${short} 个位置无法同时匹配。</p>` : ""}
+    ${groupRows}
+    <p>同名干员只占一个位置。仅按识别快照试排，未计入助战、追加干员和练度要求，不会修改编队。</p>
+  </details>`;
+}
+
+function copilotRequirements(op) {
+  const req = op.requirements;
+  if (!req) return "";
+  const labels = [["elite","精英阶段",2], ["level","等级",90], ["skill_level","技能等级",10],
+    ["module","模组编号",5], ["module_level","模组等级",3], ["potential","潜能",6]];
+  const details = [];
+  let invalid = req.invalid;
+  for (const [key, title, max] of labels) {
+    const value = req[key];
+    if (value === undefined || value === -1) continue;
+    if (!Number.isInteger(value) || value < 0 || value > max) {
+      invalid = true;
+      continue;
+    }
+    let note = "";
+    if (key === "module") note = "（" + ["不使用","χ","γ","α","Δ","β"][value] + "）";
+    if (key === "module_level" || key === "potential") note = "（仅展示）";
+    details.push(title + " " + value + note);
+  }
+  if (invalid) details.push("练度要求待核对");
+  return details.length ? " · " + details.join(" / ") : "";
+}
+
 function copilotOperators(ops, roster) {
-  return ops.map(({name, skill}) => {
+  return ops.map(op => {
+    const {name, skill} = op;
     const own = roster?.get(name);
     const tag = !roster ? "" : own === true ? " · 已有" : own === false ? " · 未拥有" : " · 未知";
-    return `<span class="cpOper${own === false ? " cpWarn" : ""}">${escapeHtml(name)} · ${skill ? `${escapeHtml(skill)} 技` : "默认技能"}${tag}</span>`;
+    return `<span class="cpOper${own === false ? " cpWarn" : ""}">${escapeHtml(name)} · ${skill ? `${escapeHtml(skill)} 技` : "默认技能"}${tag}${copilotRequirements(op)}</span>`;
   }).join("");
 }
 

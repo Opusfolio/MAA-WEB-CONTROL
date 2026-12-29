@@ -20,6 +20,26 @@ class CopilotFilesTest(unittest.TestCase):
                         use_sanity_potion=False, loop_times=1, formation=False, formation_index=0, ignore_requirements=False,
                         user_additional=[], add_trust=False, support_unit_usage=0, support_unit_name='')
 
+    def test_requirements_are_previewed_without_exposing_arbitrary_fields_or_modifying_files(self):
+        req = {'elite': 2, 'skill_level': 10, 'module': 0, 'level': 90, 'module_level': 3, 'potential': 6}
+        doc = dict(self.doc, opers=[dict(self.doc['opers'][0], requirements={**req, 'private': 'SECRET'})],
+                   groups=[{'name': '重装', 'opers': [
+                       {'name': 'A', 'requirements': {'elite': True, 'module': -1, 'level': 999}},
+                       {'name': 'B', 'requirements': 'SECRET'},
+                       {'name': 'C', 'requirements': {'level': -1, 'elite': 0}}]}])
+        original = json.dumps(doc).encode()
+        self.path.write_bytes(original)
+        plan = review_copilot(self.job, 'v1')
+        row = inspect_job(doc, 'Copilot')
+        self.assertEqual(row['operators'][0]['requirements'], req)
+        self.assertEqual([op['requirements'] for op in row['choices'][0]['operators']],
+                         [{'invalid': True}, {'invalid': True}, {'elite': 0}])
+        self.assertNotIn('SECRET', json.dumps(row))
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertEqual(plan.summary['rows'][0]['operators'], row['operators'])
+        self.assertNotIn('requirements', plan.summary['settings'])
+        self.assertEqual(plan.sources[0][0], original)
+
     def test_same_filename_different_bytes_cannot_replace_a_previous_upload(self):
         uploads = self.root / 'upload'
         def upload(n):

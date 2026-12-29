@@ -24,6 +24,21 @@ def _text(value: Any, limit: int = 128) -> str:
     return value
 
 
+def _requirements(raw: Any) -> dict:
+    """Preview only explicit numeric requirements without changing the job document."""
+    if not isinstance(raw, dict):
+        return {"invalid": True}
+    limits = {"elite": 2, "level": 90, "skill_level": 10, "module": 5, "module_level": 3, "potential": 6}
+    shown = {}
+    for key, maximum in limits.items():
+        value = raw.get(key, -1)
+        if type(value) is not int or not -1 <= value <= maximum:
+            shown["invalid"] = True
+        elif value != -1:
+            shown[key] = value
+    return shown
+
+
 def _operators(values: Any, *, additional: bool = False) -> list[dict]:
     if not isinstance(values, list) or len(values) > (12 if additional else 128):
         raise CopilotFileError('干员列表格式或数量不正确。')
@@ -38,7 +53,10 @@ def _operators(values: Any, *, additional: bool = False) -> list[dict]:
         key = unicodedata.normalize('NFKC', name).casefold()
         if additional and key in found:
             raise CopilotFileError('追加干员不能重复。')
-        result.append({'name': name, 'skill': skill})
+        operator = {'name': name, 'skill': skill}
+        if not additional and 'requirements' in item:
+            operator['requirements'] = _requirements(item['requirements'])
+        result.append(operator)
         found.add(key)
     return result
 

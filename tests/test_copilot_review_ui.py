@@ -160,6 +160,72 @@ class CopilotReviewTest(unittest.TestCase):
             {...job,task_type:'SSSCopilot'}),/一层/);
         """)
 
+    def test_review_bounds_match_the_job_inspector_before_matching(self):
+        self.js(r"""
+          const ops=n=>Array(n).fill(row.operators[0]);
+          const group=n=>({name:'组',operators:ops(n)});
+          const valid=(fixed,choices)=>validCopilotRow({...row,operators:ops(fixed),choices,groups:choices.length},false);
+          assert.ok(valid(128,[group(128),group(128)]));
+          assert.ok(valid(0,Array(128).fill(group(2))));
+          assert.ok(!valid(129,[]));
+          assert.ok(!valid(0,[group(129)]));
+          assert.ok(!valid(0,Array(129).fill(group(1))));
+          assert.ok(!valid(0,[group(128),group(128),group(1)]));
+        """)
+
+    def test_lineup_reassigns_shared_candidates_respects_fixed_and_reports_ambiguity(self):
+        self.js(r"""
+          const op=(name,skill=1)=>({name,skill});
+          const team={...row,groups:3,choices:[
+            {name:'A',operators:[op('甲'),op('乙'),op('丙',2)]},
+            {name:'B',operators:[op('乙',3)]},
+            {name:'<img src=test>',operators:[op('甲'),op('丁')]}]};
+          const saved=JSON.stringify(team);
+          const roster=new Map([['甲',true],['乙',true],['丙',true],['丁',false]]);
+          const html=copilotLineup(team,roster);
+          assert.match(html,/可匹配 3 \/ 4/);
+          assert.match(html,/A<\/bdi> → 丙 · 2 技/);
+          assert.match(html,/B<\/bdi> → 乙 · 3 技/);
+          assert.match(html,/与其他位置冲突/);
+          assert.match(html,/1 个位置无法同时匹配/);
+          assert.doesNotMatch(html,/<img/);
+          roster.set('丁',null);
+          const unknown=copilotLineup(team,roster);
+          assert.match(unknown,/存在未确认的干员/);
+          assert.doesNotMatch(unknown,/无法同时匹配/);
+          roster.set('丁',true);
+          assert.match(copilotLineup(team,roster),/可匹配 4 \/ 4/);
+          assert.equal(copilotLineup(team,null),'');
+          assert.equal(copilotLineup(team,new Map()),'');
+          assert.equal(copilotLineup(row,roster),'');
+          assert.equal(JSON.stringify(team),saved);
+          const tags=copilotOperators([{name:'甲',skill:2,requirements:{level:80,elite:2,module:0,skill_level:10,
+            potential:'<img>',invalid:true}}],roster);
+          assert.match(tags,/精英阶段 2.*等级 80.*技能等级 10.*模组编号 0（不使用）.*练度要求待核对/);
+          assert.match(copilotRequirements({requirements:{module:4,module_level:3,potential:6}}),
+            /模组编号 4（Δ）.*模组等级 3（仅展示）.*潜能 6（仅展示）/);
+          assert.match(copilotRequirements({requirements:{module:9}}),/练度要求待核对/);
+          assert.doesNotMatch(tags,/<img/);
+        """)
+
+    def test_small_lineups_always_use_each_available_operator_once_at_most(self):
+        self.js(r"""
+          const names=['A','B','C'];
+          function best(slots,index,used) {
+            if(index===slots.length)return 0;
+            let n=best(slots,index+1,used);
+            for(const op of slots[index].operators) if(!used.has(op.name))
+              n=Math.max(n,1+best(slots,index+1,new Set([...used,op.name])));
+            return n;
+          }
+          for(let mask=0;mask<512;mask++) {
+            const slots=names.map((name,i)=>({name,operators:names.filter((_,j)=>mask & (1<<(3*i+j))).map(name=>({name}))}));
+            const hits=copilotMatch(slots,()=>true).filter(Boolean);
+            assert.equal(hits.length,new Set(hits.map(op=>op.name)).size);
+            assert.equal(hits.length,best(slots,0,new Set()));
+          }
+        """)
+
     def test_disconnect_invalidates_pending_displayed_and_approval_retries(self):
         self.js(r"""
           for(const stage of ['loading','ready','sending']) {

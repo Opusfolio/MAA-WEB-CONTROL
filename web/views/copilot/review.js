@@ -14,14 +14,16 @@ function copilotRequestError(error) {
 
 function validCopilotRow(row, sss) {
   const named = item => typeof item?.name === "string" && Boolean(item.name.trim());
-  const operators = list => Array.isArray(list) && list.every(op => named(op) && Number.isInteger(op.skill) && op.skill >= 0 && op.skill <= 3);
+  const operators = list => Array.isArray(list) && list.length <= 128 &&
+    list.every(op => named(op) && Number.isInteger(op.skill) && op.skill >= 0 && op.skill <= 3);
   return typeof row?.stage === "string" && row.stage.trim() && typeof row.fingerprint === "string" &&
     /^[a-f0-9]{12}$/.test(row.fingerprint) && typeof row.duplicate === "boolean" &&
     [row.actions,row.direct_inputs,row.set_locations].every(n => Number.isSafeInteger(n) && n >= 0) &&
     (sss || row.actions > 0) && row.direct_inputs + row.set_locations <= row.actions &&
     Array.isArray(row.stage_names) && sss === Boolean(row.stage_names.length) && row.stage_names.every(name => typeof name === "string" && name.trim()) &&
-    operators(row.operators) && Array.isArray(row.choices) && row.choices.length === row.groups &&
-    row.choices.every(group => named(group) && operators(group.operators) && group.operators.length);
+    operators(row.operators) && Array.isArray(row.choices) && row.choices.length <= 128 && row.choices.length === row.groups &&
+    row.choices.every(group => named(group) && operators(group.operators) && group.operators.length) &&
+    row.choices.reduce((count, group) => count + group.operators.length, 0) <= 256;
 }
 
 function copilotReviewMarkup(plan, job) {
@@ -59,6 +61,7 @@ function copilotReviewMarkup(plan, job) {
       ${row.direct_inputs ? `<strong class="cpDanger">包含 ${row.direct_inputs} 个点击或滑动动作，请检查来源</strong>` : ""}
       ${row.set_locations ? `<p>设置单位坐标 ${row.set_locations} 次</p>` : ""}
       <div class="cpTags">${copilotOperators(row.operators, roster)}</div>
+      ${job.task_type === "Copilot" ? copilotLineup(row, roster) : ""}
       ${row.choices.map(group => `<div class="cpTags">候选组 ${escapeHtml(group.name)}：${copilotOperators(group.operators, roster)}</div>`).join("")}</li>`;
   }).join("");
   const assistance = ["不借助战", "仅补缺", `补缺或指定 ${escapeHtml(job.support_unit_name || "")}`, "补缺或随机"][job.support_unit_usage || 0];
@@ -67,7 +70,7 @@ function copilotReviewMarkup(plan, job) {
     <p>${job.formation ? `自动编队：${job.formation_index ? `第 ${job.formation_index} 队` : "当前队伍"} · ${assistance}${job.add_trust ? " · 补充低信赖" : ""}${job.ignore_requirements ? ' · <strong class="cpWarn">忽略属性要求</strong>' : ""}` : "不启用自动编队"}</p>
     ${extra.length ? `<div class="cpTags">追加 ${copilotOperators(extra, roster)}</div>` : ""}
     <ol>${rows}</ol>
-    <p>${roster ? `按同配置识别快照（${escapeHtml(TOOLS_STATE.operSyncTime)}）精确匹配名称；仅供参考。` : "没有可匹配的完整干员快照，不推测是否拥有。"}不核实技能练度、干员组替代、最低版本或实际界面。</p>
+    <p>${roster?.size ? `按同配置识别快照（${escapeHtml(TOOLS_STATE.operSyncTime)}）精确匹配名称。` : "没有可匹配的完整干员快照，不推测是否拥有。"}练度数据来自作业声明。请另行核对技能、练度、最低版本和实际界面。</p>
     <p class="cpWarn">请核实来源、游戏账号和关卡位置。${job.copilot_list ? "列表不支持跨章节导航。" : job.list ? "悖论列表请从干员列表启动。" : ""}核心可能跳过未知动作；执行可能消耗理智。</p>`;
 }
 
