@@ -44,6 +44,12 @@ def candidates(*pairs, calendar=None, now=NOW):
 
 
 class StageAdviceTest(unittest.TestCase):
+    def test_calendar_does_not_recommend_orundum_stages_for_material_farming(self):
+        for value in ("0.25", 1, "unknown", "1e999999"):
+            data = deepcopy(CALENDAR)
+            data["sideStoryStage"]["a"]["Stages"][0]["orundumEfficiency"] = value
+            self.assertEqual(candidates(calendar=data), [])
+
     def test_calendar_matches_selector_and_exact_window_boundaries(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)

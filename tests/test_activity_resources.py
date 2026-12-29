@@ -3,8 +3,10 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
-from app.options import activity_medicine_days, build_ui_options, fight_series_max, stage_availability
+from app.inventory import activity_inventory_presets
+from app.options import activity_medicine_days, build_ui_options, fight_series_max, orundum_rate, stage_availability
 
 
 class ActivityResourceTest(unittest.TestCase):
@@ -17,6 +19,57 @@ class ActivityResourceTest(unittest.TestCase):
         target = self.root / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(data), encoding="utf-8")
+
+    def test_stage_overrides_and_orundum_tips_follow_the_same_calendar(self):
+        now = datetime(2026, 11, 9, 1, tzinfo=timezone.utc)
+        window = {"UtcStartTime":"2026/11/07 04:00:00", "UtcExpireTime":"2026/11/10 04:00:00", "StageName":"活动"}
+        closed = {**window, "UtcExpireTime":"2026/11/08 04:00:00"}
+        stages = [{"Value":"A-1", "Drop":"30011", "Activity":closed},
+                  {"Value":"A-2", "Drop":"30011", "OrundumEfficiency":" 1.2500e-1 "},
+                  {"Value":"A-3", "orundumEfficiency":2.5},
+                  {"Value":"A-4", "Drop":"30011", "orundumEfficiency":0}]
+        group = {"activity":window, "stages":stages}
+        extra = {"Activity":closed,"Stages":[{"Value":"B-1", "Drop":"30011","activity":window}]}
+        self.write("cache/gui/StageActivityV2.json", {"Official":{"sideStoryStage":{"A":group,"B":extra}}})
+        self.write("resource/item_index.json", {"30011":{"name":"源岩","sortId":1}})
+        options = build_ui_options(self.root, now_utc=now)
+        tips = options["stage_tips"]["text"]
+        self.assertNotIn("A-1:", tips)
+        self.assertIn("A-2: 0.125 合成玉/理智", tips)
+        self.assertIn("A-3: 2.5 合成玉/理智", tips)
+        self.assertIn("A-4: 源岩", tips)
+        self.assertIn("B-1: 源岩", tips)
+        self.assertEqual(tips.count("[活动]"), 1)
+        self.assertIn("A-4", [s["value"] for s in options["stages"]])
+        presets = activity_inventory_presets(self.root,"Official",now_utc=now)["presets"]
+        self.assertEqual([row["stage"] for row in presets[0]["targets"]], ["A-4"])
+
+    def test_full_resource_collection_includes_chip_stages_but_does_not_change_weekday_reminders(self):
+        now = datetime(2026, 11, 9, 1, tzinfo=timezone.utc)
+        event = {"UtcStartTime":"2026/11/08 02:00:00", "UtcExpireTime":"2026/11/09 02:00:00"}
+        self.write("cache/gui/StageActivityV2.json", {"Official":{"resourceCollection":event}})
+        during = build_ui_options(self.root, now_utc=now)["stage_tips"]["text"]
+        after = build_ui_options(self.root, now_utc=now+timedelta(hours=1))["stage_tips"]["text"]
+        for line in ("PR-D-1/2", "CA-5", "CE-6"):
+            self.assertIn(line, during)
+            self.assertNotIn(line, after)
+        self.assertIn("周一", during)
+        self.assertNotIn("周日", during)
+
+    def test_stage_minimum_and_rate_bounds_do_not_claim_a_material(self):
+        valid = {"UtcStartTime":"2026/11/08 02:00:00", "UtcExpireTime":"2026/11/10 02:00:00"}
+        group = {"Activity":valid, "minimumRequired":"6.24.0", "Stages":[
+            {"Value":"EX-1", "Drop":"30011"}, {"Value":"EX-2","MinimumRequired":"v6.23.5","Drop":"30011"},
+            {"Value":"EX-3","MinimumRequired":"???","Drop":"30011"}]}
+        self.write("cache/gui/StageActivityV2.json", {"Official":{"sideStoryStage":{"event":group}}})
+        with patch("app.maa_versions.read_core_version",return_value="v6.23.5"):
+            tips = build_ui_options(self.root,adapter=object(),now_utc=datetime(2026,11,9,tzinfo=timezone.utc))["stage_tips"]["text"]
+        self.assertIn("EX-1: 需要 MaaCore 6.24.0", tips)
+        self.assertIn("EX-2: 30011", tips)
+        self.assertIn("EX-3: 最低核心版本格式无效", tips)
+        for value in (True, "NaN", -1, {}, "1e999999999", "1e-999999999", "1.2.3", "+3"):
+            self.assertIsNone(orundum_rate({"OrundumEfficiency":value}))
+        self.assertEqual(orundum_rate({"OrundumEfficiency":10.00}),"10")
 
     def test_series_stack_and_missing_or_corrupt_resources(self):
         clients = ("Official", "Bilibili", "YoStarEN", "YoStarJP", "YoStarKR", "txwy")

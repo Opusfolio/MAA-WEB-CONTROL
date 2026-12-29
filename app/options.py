@@ -4,6 +4,7 @@ import json
 import re
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
@@ -77,15 +78,15 @@ TODAY_STAGE_TITLE = "今日关卡小提示:"
 PERMANENT_STAGE_TIPS = [
     {"days": [1], "tip": "周一了，可以打剿灭了~"},
     {"days": [0], "tip": "周日了，记得打剿灭哦~"},
-    {"days": [2, 4, 6, 0], "tip": "CE-6: 龙门币"},
-    {"days": [1, 4, 6, 0], "tip": "AP-5: 红票"},
-    {"days": [2, 3, 5, 0], "tip": "CA-5: 技能"},
-    {"days": [], "tip": "LS-6: 经验"},
-    {"days": [1, 3, 5, 6], "tip": "SK-5: 碳"},
-    {"days": [1, 4, 5, 0], "tip": "PR-A-1/2: 奶&盾芯片"},
-    {"days": [1, 2, 5, 6], "tip": "PR-B-1/2: 术&狙芯片"},
-    {"days": [3, 4, 6, 0], "tip": "PR-C-1/2: 先&辅芯片"},
-    {"days": [2, 3, 6, 0], "tip": "PR-D-1/2: 近&特芯片"},
+    {"resource": True, "days": [2, 4, 6, 0], "tip": "CE-6: 龙门币"},
+    {"resource": True, "days": [1, 4, 6, 0], "tip": "AP-5: 红票"},
+    {"resource": True, "days": [2, 3, 5, 0], "tip": "CA-5: 技能"},
+    {"resource": True, "days": [], "tip": "LS-6: 经验"},
+    {"resource": True, "days": [1, 3, 5, 6], "tip": "SK-5: 碳"},
+    {"resource": True, "days": [1, 4, 5, 0], "tip": "PR-A-1/2: 奶&盾芯片"},
+    {"resource": True, "days": [1, 2, 5, 6], "tip": "PR-B-1/2: 术&狙芯片"},
+    {"resource": True, "days": [3, 4, 6, 0], "tip": "PR-C-1/2: 先&辅芯片"},
+    {"resource": True, "days": [2, 3, 6, 0], "tip": "PR-D-1/2: 近&特芯片"},
 ]
 
 
@@ -97,18 +98,17 @@ def build_ui_options(
     now_utc: datetime | None = None,
 ) -> dict[str, Any]:
     source = source_dir or resolve_maa_root(adapter=adapter, project_root=project_root)
+    core_version = ""
+    if adapter is not None:
+        from .maa_versions import read_core_version
+        core_version = read_core_version(adapter)
     by_client = {
-        client["value"]: _build_client_options(source, client["value"], now_utc=now_utc)
+        client["value"]: _build_client_options(source, client["value"], now_utc=now_utc, core_version=core_version)
         for client in CLIENT_OPTIONS
     }
     guides = stronghold_guides(source)
     for client, options in by_client.items():
         options["tools"]["stronghold"] = guides[resource_client_type(client)]
-    core_version = ""
-    if adapter is not None:
-        from .maa_versions import read_core_version
-        core_version = read_core_version(adapter)
-    for options in by_client.values():
         _check_game_versions(options["tools"]["mini_games"], core_version)
     fallback = by_client[DEFAULT_CLIENT_TYPE]
     return {
@@ -123,11 +123,12 @@ def build_ui_options(
     }
 
 
-def _build_client_options(source: Path, client_type: str, *, now_utc: datetime | None = None) -> dict[str, Any]:
+def _build_client_options(source: Path, client_type: str, *, now_utc: datetime | None = None,
+                          core_version: str = "") -> dict[str, Any]:
     resource_client = resource_client_type(client_type)
     return {
         **_load_stage_options(source, resource_client, now_utc=now_utc),
-        "stage_tips": _load_stage_tips(source, resource_client, now_utc=now_utc),
+        "stage_tips": _load_stage_tips(source, resource_client, now_utc=now_utc, core_version=core_version),
         "drops": _load_drop_options(source, resource_client),
         "copilot": {"files": _load_copilot_files(source)},
         "roguelike": {"operators": _load_roguelike_operators(source)},
@@ -426,6 +427,11 @@ def _activity_stage_entries(client_data: dict[str, Any], now: datetime) -> Itera
         yield {"label": str(label), "value": str(value)}, _activity_is_open(activity, now)
 
 
+def activity_group_stages(group: dict) -> list:
+    rows = group.get("Stages", group.get("stages"))
+    return rows if isinstance(rows, list) else []
+
+
 def activity_stage_records(client_data: dict[str, Any]) -> Iterator[tuple[Any, dict, Any]]:
     """Resolve stage overrides once for both the normal selector and read-only advice."""
     side_story = client_data.get("sideStoryStage")
@@ -433,10 +439,10 @@ def activity_stage_records(client_data: dict[str, Any]) -> Iterator[tuple[Any, d
         return
 
     for group in side_story.values():
-        if not isinstance(group, dict) or not isinstance(group.get("Stages"), list):
+        if not isinstance(group, dict):
             continue
         group_activity = group.get("Activity") or group.get("activity")
-        for stage in group["Stages"]:
+        for stage in activity_group_stages(group):
             if not isinstance(stage, dict):
                 continue
             activity = stage.get("Activity") or stage.get("activity") or group_activity
@@ -458,13 +464,14 @@ def _stage_option(stage: dict[str, Any]) -> dict[str, str]:
     return {"label": str(stage["label"]), "value": str(stage["value"])}
 
 
-def _load_stage_tips(source: Path, client_type: str, *, now_utc: datetime | None = None) -> dict[str, Any]:
+def _load_stage_tips(source: Path, client_type: str, *, now_utc: datetime | None = None,
+                     core_version: str = "") -> dict[str, Any]:
     now = _aware_utc(now_utc)
     client = normalize_client_type(client_type)
     client_data = _stage_client_data(source, client)
-    lines = _activity_tip_lines(source, client_data, now)
-    lines.extend(_permanent_stage_tip_lines(_maa_day_of_week(client, now)))
+    lines = _activity_tip_lines(source, client_data, now, core_version)
     resource_line = _resource_collection_tip_line(client_data.get("resourceCollection"), now)
+    lines.extend(_permanent_stage_tip_lines(_maa_day_of_week(client, now), bool(resource_line)))
     if resource_line:
         lines.insert(0, resource_line)
     return {"title": TODAY_STAGE_TITLE, "lines": lines, "text": "\n".join([TODAY_STAGE_TITLE, *lines])}
@@ -480,41 +487,78 @@ def _read_stage_activity_data(source: Path) -> Any:
     )
 
 
-def _activity_tip_lines(source: Path, client_data: dict[str, Any], now: datetime) -> list[str]:
-    side_story = client_data.get("sideStoryStage")
-    if not isinstance(side_story, dict):
+def orundum_rate(stage: dict) -> str | None:
+    """A positive display rate, empty text for materials, or None for unusable data."""
+    raw = stage.get("OrundumEfficiency", stage.get("orundumEfficiency"))
+    if raw is None or raw == "":
+        return ""
+    if type(raw) not in (str, int, float):
+        return None
+    text = str(raw).strip()
+    if len(text) > 96 or not re.fullmatch(r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", text):
+        return None
+    try:
+        amount = Decimal(text)
+        if not amount:
+            return ""
+        # Match the desktop decimal range and bound fixed-point expansion
+        # even when the calendar contains an extreme exponent.
+        if not Decimal("1e-28") <= amount <= Decimal("79228162514264337593543950335"):
+            return None
+        decimal = format(amount, "f")
+        return decimal.rstrip("0").rstrip(".") if "." in decimal else decimal
+    except InvalidOperation:
+        return None
+
+
+def _activity_tip_lines(source: Path, client_data: dict[str, Any], now: datetime, version: str = "") -> list[str]:
+    groups = client_data.get("sideStoryStage")
+    if not isinstance(groups, dict):
         return []
     item_names = _item_names(source)
     lines: list[str] = []
     shown_activities: set[str] = set()
     games = _calendar_games(client_data, now)
-    for group in side_story.values():
+    current = _game_version(version)
+    for group in groups.values():
         if not isinstance(group, dict):
             continue
-        activity = group.get("Activity")
-        if not _activity_is_open(activity, now):
-            continue
-        stage_name = str(activity.get("StageName") or "") if isinstance(activity, dict) else ""
-        expire_time = _parse_activity_time(activity, "UtcExpireTime") if isinstance(activity, dict) else None
-        if stage_name and stage_name not in shown_activities:
-            shown_activities.add(stage_name)
-            lines.append(f"[{stage_name}] 剩余天数: {_days_left_text(expire_time, now)}")
-            lines.extend(f"小工具 → 小游戏 → {game['label']}" for game in games if game["activity"] == stage_name)
-        lines.extend(_activity_stage_drop_lines(group.get("Stages"), item_names))
-    return lines
-
-
-def _activity_stage_drop_lines(stages: Any, item_names: dict[str, str]) -> list[str]:
-    if not isinstance(stages, list):
-        return []
-    lines: list[str] = []
-    for stage in stages:
-        if not isinstance(stage, dict):
-            continue
-        value = stage.get("Value") or stage.get("Display")
-        drop = stage.get("Drop")
-        if value and drop:
-            lines.append(f"{value}: {item_names.get(str(drop), str(drop))}")
+        window = group.get("Activity") or group.get("activity")
+        minimum = group.get("MinimumRequired", group.get("minimumRequired"))
+        stages = activity_group_stages(group)
+        # Keep a heading for activities with games but no named stages.
+        for stage in stages or [{}]:
+            if not isinstance(stage, dict):
+                continue
+            activity = stage.get("Activity") or stage.get("activity") or window
+            if not _activity_is_open(activity, now):
+                continue
+            name = str(activity.get("StageName") or "")
+            if name and name not in shown_activities:
+                shown_activities.add(name)
+                end = _parse_activity_time(activity, "UtcExpireTime")
+                lines.append(f"[{name}] 剩余天数: {_days_left_text(end, now)}")
+                lines.extend(f"小工具 → 小游戏 → {game['label']}" for game in games if game["activity"] == name)
+            code = stage.get("Value") or stage.get("Display")
+            if not isinstance(code, str) or not code.strip():
+                continue
+            required = stage.get("MinimumRequired", minimum)
+            if required:
+                need = _game_version(required) if isinstance(required, str) else None
+                if not need:
+                    lines.append(f"{code}: 最低核心版本格式无效")
+                    continue
+                if not current or current < need:
+                    lines.append(f"{code}: 需要 MaaCore {required} 或以上")
+                    continue
+            rate = orundum_rate(stage)
+            drop = stage.get("Drop")
+            if rate is None:
+                lines.append(f"{code}: 合成玉效率数据无效")
+            elif rate:
+                lines.append(f"{code}: {rate} 合成玉/理智")
+            elif type(drop) in (str, int) and drop:
+                lines.append(f"{code}: {item_names.get(str(drop), str(drop))}")
     return lines
 
 
@@ -526,11 +570,11 @@ def _resource_collection_tip_line(value: Any, now: datetime) -> str:
     return f"[{tip}] 剩余天数: {_days_left_text(expire_time, now)}"
 
 
-def _permanent_stage_tip_lines(day_of_week: int) -> list[str]:
+def _permanent_stage_tip_lines(day_of_week: int, all_resources: bool = False) -> list[str]:
     return [
         str(item["tip"])
         for item in PERMANENT_STAGE_TIPS
-        if not item["days"] or day_of_week in item["days"]
+        if not item["days"] or day_of_week in item["days"] or (all_resources and item.get("resource"))
     ]
 
 

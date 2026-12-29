@@ -14,7 +14,7 @@ import re
 
 from .options import (CLIENT_TIMEZONE_OFFSETS, PERMANENT_STAGES, YJ_DAY_START_HOUR,
                       _activity_is_open, _maa_day_of_week, _parse_activity_time,
-                      _permanent_stage_is_open, _stage_client_data, activity_stage_records)
+                      _permanent_stage_is_open, _stage_client_data, activity_stage_records, orundum_rate)
 from .queue_rules import game_day
 from .resource_paths import normalize_client_type
 
@@ -60,7 +60,7 @@ def open_stages(data: dict, client: str, now: datetime) -> dict[str, Window]:
     for code, stage, activity in activity_stage_records(data):
         if not isinstance(code, str) or not _CODE.fullmatch(code) or not _activity_is_open(activity, now):
             continue
-        drop = stage.get('Drop')
+        drop = stage.get('Drop') if orundum_rate(stage) == "" else None
         window = Window(_parse_activity_time(activity, 'UtcStartTime'), _parse_activity_time(activity, 'UtcExpireTime'),
                         str(drop) if type(drop) in (int, str) else '')
         if code in stages and stages[code] != window:

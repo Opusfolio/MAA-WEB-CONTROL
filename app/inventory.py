@@ -3,7 +3,6 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from datetime import datetime, timezone
-from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -12,23 +11,12 @@ from .fight_targets import valid_item
 from .inventory_presets import inventory_quantity_limit
 from .options import (
     _activity_is_open, _load_activity_stages, _load_drop_options, _read_json, _stage_client_data,
-    calendar_medicine_days, stage_availability,
+    activity_group_stages, calendar_medicine_days, orundum_rate, stage_availability,
 )
 from .resource_paths import CLIENT_OPTIONS, normalize_client_type, resource_client_type
 
 
 CORE_UNLIMITED_TIMES = 2147483647
-
-
-def _material_stage(stage: dict) -> bool:
-    value = stage.get("OrundumEfficiency", stage.get("orundumEfficiency"))
-    if value is None or value == "":
-        return True
-    try:
-        efficiency = Decimal(str(value))
-        return efficiency.is_finite() and efficiency <= 0
-    except InvalidOperation:
-        return False
 
 
 def activity_inventory_presets(source: Path, client: str, *, now_utc: datetime | None = None) -> dict:
@@ -43,14 +31,14 @@ def activity_inventory_presets(source: Path, client: str, *, now_utc: datetime |
         return result
     known = {row["value"] for row in _load_drop_options(source, client) if valid_item(row["value"])}
     for key, group in groups.items():
-        if not isinstance(group, dict) or not isinstance(group.get("Stages"), list):
+        if not isinstance(group, dict):
             continue
         window = group.get("Activity") or group.get("activity")
         if not _activity_is_open(window, now):
             continue
         targets = []
-        for stage in group["Stages"]:
-            if not isinstance(stage, dict) or not _material_stage(stage):
+        for stage in activity_group_stages(group):
+            if not isinstance(stage, dict) or orundum_rate(stage) != "":
                 continue
             if not _activity_is_open(stage.get("Activity") or stage.get("activity") or window, now):
                 continue
