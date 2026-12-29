@@ -465,6 +465,9 @@ function mockApi(url, request) {
     options:{resource:{default_client:'Official'},mall:{operators:['讯使','嘉维尔','坚雷']},
       drops:[{value:'',label:'不选择'},{value:'30011',label:'源岩'},{value:'30012',label:'固源岩'}],
       recruit:{tags:[{value:'治疗',label:'治疗'},{value:'支援机械',label:'支援机械'}]}},
+    'update/web/state':{current:webVersion,instance:'standalone',managed:false,allow_preview:true,can_configure:true,
+      config:{startup:false,scheduled:false,channel:'stable',auto_install:false},revision:'a'.repeat(32),reason:'未托管',
+      snapshot:null,checking:false,phase:'idle',message:'',can_install:false,checked_reason:''},
     capabilities:{}, 'update/config':{}, adapter:{}, inference:{}, remote:{}, notifications:{report_revision:'demo-revision'}
   };
   if (!(query in data)) throw Error('Unmocked API: ' + query);

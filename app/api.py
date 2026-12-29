@@ -12,7 +12,7 @@ from fastapi import APIRouter, Header, HTTPException, Request, Response, WebSock
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 
-from .backup import backup_scope
+from .backup import _document, backup_scope
 from .capabilities import build_capabilities
 from .copilot_files import CopilotFileError, save_upload
 from .copilot_resolver import CopilotResolveError, resolve as resolve_copilot
@@ -87,6 +87,7 @@ from .task_copy import CopyError
 from .tools_state import read_completed_roster, read_tools_state, write_tools_state
 from .update_service import UpdateService
 from .web_releases import ReleaseBusy, ReleaseError, ReleaseLimited, WebReleaseChecks
+from .web_self_update import WebConflict, WebSelfUpdate
 from .maa_versions import get_maa_version_info
 
 
@@ -134,11 +135,12 @@ def create_api_router(
     update_service: UpdateService | None = None,
     remote: RemoteControlService | None = None,
     progress: ProgressService | None = None,
+    web_update: WebSelfUpdate | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api", route_class=PrivateValidationRoute)
     logs = log_service or runner.log_service
     support = SupportPreviews()
-    web_checks = WebReleaseChecks()
+    web_checks = WebReleaseChecks() if web_update is None else None
     if scheduler is not None:
         runner.set_post_action(scheduler.config.post_action)
 
@@ -1193,9 +1195,49 @@ def create_api_router(
             return {}
         return update_service.state
 
+    @router.get('/update/web/state')
+    async def get_web_update(response: Response):
+        response.headers['Cache-Control'] = 'no-store'
+        if web_update is None:
+            raise HTTPException(404, '此实例未启用 Web 更新服务。')
+        return web_update.state()
+
+    async def web_action(request: Request, response: Response, confirm: str, fields: set[str]):
+        response.headers['Cache-Control'] = 'no-store'
+        if web_update is None or not request.scope.get('maa.authenticated'):
+            raise HTTPException(403, '请先启用内置鉴权并登录。')
+        types = request.headers.getlist('content-type')
+        invalid = HTTPException(400, '请重新确认 Web 更新参数。')
+        if request.url.query or len(types) != 1 or types[0].split(';')[0].strip().lower() != 'application/json':
+            raise invalid
+        body = bytearray()
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > 1024:
+                raise invalid
+            body.extend(chunk)
+        try:
+            doc = _document(bytes(body))
+            if doc.pop('confirm', None) != confirm or doc.keys() != fields | {'revision'}:
+                raise invalid
+            if confirm == 'web-settings':
+                return web_update.configure(doc['revision'], doc['config'])
+            return web_update.install(doc['revision'], doc['tag'], doc['sha256'])
+        except ValueError:
+            raise invalid from None
+        except WebConflict as exc:
+            raise HTTPException(409, str(exc)) from None
+
+    @router.put('/update/web/config')
+    async def configure_web_update(request: Request, response: Response):
+        return await web_action(request, response, 'web-settings', {'config'})
+
+    @router.post('/update/web/install', status_code=202)
+    async def install_web_update(request: Request, response: Response):
+        return await web_action(request, response, 'install-web', {'tag', 'sha256'})
+
     @router.post("/update/web/check")
     async def check_web_releases(request: Request, response: Response):
-        """Only this explicit opt-in may query public Web releases, never startup or core checks."""
+        """A manual check is always discovery only, even with unattended installation enabled."""
         response.headers['Cache-Control'] = 'no-store'
         types = request.headers.getlist('content-type')
         invalid = HTTPException(400, '请单独确认检查 Web 公开发行版本。')
@@ -1213,6 +1255,8 @@ def create_api_router(
         except ValueError:
             raise invalid from None
         try:
+            if web_update is not None:
+                return await web_update.check()
             return await asyncio.wait_for(asyncio.to_thread(web_checks.check), timeout=15)
         except ReleaseBusy:
             raise HTTPException(429, '正在查询或距上次检查不足 15 秒。') from None

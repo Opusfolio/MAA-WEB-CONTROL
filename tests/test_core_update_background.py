@@ -17,9 +17,38 @@ from app.models import Profile
 from app.runner import DryRunMaaAdapter, MaaRunnerService
 from app.storage import ProfileStore
 from app.update_service import UpdateService
+from app.version import WEB_VERSION
 
 
 class CoreUpdateBackgroundTest(unittest.TestCase):
+    def test_web_version_is_available_without_loading_the_core_during_maintenance(self):
+        with tempfile.TemporaryDirectory() as directory, patch('app.update_service.get_maa_version_info') as load:
+            service = make_service(Path(directory))
+            with service._version_lock:
+                self.assertEqual(service.version_info(), {'web_version':WEB_VERSION, 'update':{}})
+            service._core_action = {'restart_required':True}
+            self.assertEqual(service.version_info('YoStarEN')['web_version'], WEB_VERSION)
+            self.assertNotIn('core_version', service.version_info('YoStarEN'))
+            load.assert_not_called()
+
+    def test_pending_windows_updater_keeps_web_and_core_maintenance_exclusive(self):
+        async def run(root):
+            service = make_service(root)
+            service._restart_callback = Mock()
+            service._update_core_sync = Mock(return_value={"ok": True, "updater_started": True})
+            result = await service.update_core()
+            self.assertTrue(result["restart_required"])
+            self.assertFalse(result["restart_scheduled"])
+            self.assertTrue(service._core_update_task.done())
+            self.assertTrue(service.blocks_web_restart())
+            self.assertTrue(service._runner.is_running())
+            self.assertFalse(service.start_resource_update()["accepted"])
+            self.assertFalse(service.start_core_update()["accepted"])
+            service._restart_callback.assert_not_called()
+
+        with tempfile.TemporaryDirectory() as directory:
+            asyncio.run(run(Path(directory)))
+
     def test_rollback_requires_confirmation_and_is_exclusive_until_restart(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

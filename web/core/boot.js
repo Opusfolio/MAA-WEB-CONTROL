@@ -265,6 +265,7 @@ function connectEvents() {
     renderRunnerConnection();
     // Reconnect is read-only. Never replay a start, stop or review request.
     refreshRunnerStatus().catch(showError);
+    if (typeof ensureWebUpdateState === "function") ensureWebUpdateState();
   };
   socket.onmessage = (message) => {
     if (eventSocket !== socket) return;

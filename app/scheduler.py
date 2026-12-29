@@ -111,6 +111,17 @@ class SchedulerService:
         if self._read_failed:
             raise SchedulerConflict("定时配置、快照或运行记录损坏，已暂停定时且禁止覆盖。请保留原件并离线核查。")
 
+    def blocks_web_restart(self, now: datetime) -> bool:
+        # Never interrupt an in-flight dispatch (including emulator launch),
+        # or deliberately stop across an imminent host-local timer minute.
+        if self._read_failed or self._dispatches:
+            return True
+        # Use the very same legacy time, weekday, once-only and claim rules as _tick.
+        return self._config.enabled and any(
+            plan_minute(self._config.slots, now + timedelta(minutes=i), self._runtime.fired).dispatch is not None
+            for i in range(4)
+        )
+
     def _check_revision(self, revision: int) -> None:
         self.check_readable()
         if revision != self._config.revision:

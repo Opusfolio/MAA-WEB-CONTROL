@@ -65,7 +65,7 @@ _REQUIRED = PROGRAM_ROOT | {"web/index.html", "web/core/boot.js", "app/__init__.
                             "app/version.py", "app/models.py", "app/run_guard.py", "app/run_reports.py", "app/runner.py",
                             "app/execution_ledger.py", "app/scheduler.py", "app/notifications.py", "app/update_service.py",
                             "app/remote_control.py"}
-DATA_ROOT = {*backup._FIXED, backup._TOOLS, "adapter.json", "runner_config.json", "update_config.json",
+DATA_ROOT = {*backup._FIXED, backup._TOOLS, "adapter.json", "runner_config.json", "update_config.json", "web_update.json",
              "inference.json", "remote_control.json", "run_guard.json", "report_claims.json", "userdata_state.json"}
 EXCLUDED = {"runtime", "update_cache", "copilot_cache", "copilot_upload", "copilot_runs", "resource_overrides"}
 MAX_COUNT = 2048
@@ -95,6 +95,11 @@ def _walk(folder: Path, prefix: str):
         name = prefix + "/" + path.name
         if name == "data/" + LOCK_NAME:
             require(backup._stat(path))
+            continue
+        if name == "data/tools_state.lock":
+            # The tools store locks an empty sibling, not the replaced JSON inode.
+            info = backup._stat(path)
+            require(info and not info.st_size, "工具状态锁不是空文件，请先离线核对。")
             continue
         if name == "app/__pycache__" or (prefix == "data" and path.name in EXCLUDED):
             require(backup._stat(path, directory=True))

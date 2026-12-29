@@ -17,6 +17,7 @@ function renderSettingsView() {
   const settingsContent = root.querySelector(".settingsContent");
   if (settingsContent) settingsContent.addEventListener("scroll", onSettingsScroll, { passive: true });
   syncSettingsEditingLock();
+  if (typeof ensureWebUpdateState === "function") ensureWebUpdateState();
   if ($("timerSnapshotDialog")?.open || $("timerForecastDialog")?.open || $("profileTransferDialog")?.open || $("settingsSearchDialog")?.open ||
       $("quickDialog")?.open || $("supportDialog")?.open) return; // 弹窗关闭时聚焦新渲染的原控件。
   const restored = restoreSettingsFocus(restore);

@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SUITES = """
 access activity_resources resource_overrides backup core_rollback daily_ledger game_update host_commands
 frontend_core_update version_review web_version web_releases web_lock web_build frontend_fight frontend_guards frontend_modern frontend_task_forms
+web_assets web_self_update_ui
 frontend_task_list mobile_layout recruit_calc run_safety scheduler_frontend
 stronghold.StrongholdFrontendTest tools_state queue_preview queue_preview_ui
 profile_versions schedule_policy schedule_forecast post_action_revision run_guard callback_safety

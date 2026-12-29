@@ -21,6 +21,7 @@ from .models import AdbConfig, EventRecord, Profile, UpdateConfig
 from .resource_paths import DEFAULT_CLIENT_TYPE, resolve_maa_root
 from .runner import MaaRunnerService
 from .update_checking import UpdateChecker
+from .version import WEB_VERSION
 from .update_helpers import (
     GITHUB_RESOURCE_ZIP,
     GUI_STAGE_ACTIVITY_URLS,
@@ -90,6 +91,14 @@ class UpdateService:
             result["resource_action"] = dict(self._resource_action)
         return result
 
+    @property
+    def checking(self) -> bool:
+        return self._checking
+
+    def blocks_web_restart(self) -> bool:
+        return bool(self._checking or self._stopping or self._core_action.get('restart_required')
+                    or any(t and not t.done() for t in (self._core_update_task, self._resource_update_task)))
+
     def update_config(self, config: UpdateConfig) -> UpdateConfig:
         self._config = config.model_copy(deep=True)
         self._save_config()
@@ -100,11 +109,11 @@ class UpdateService:
         # Version lookup can implicitly load the native library. Do not wait for
         # downloads on a polling request or expose the new binary to the old process.
         if not self._version_lock.acquire(blocking=False):
-            return {**self._last_versions.get(client_type, {}), "update": self.state}
+            return {**self._last_versions.get(client_type, {}), "web_version": WEB_VERSION, "update": self.state}
         try:
             if (self._core_action.get("state") in {CORE_UPDATE_RUNNING, CORE_UPDATE_RESTARTING}
                     or self._core_action.get("restart_required") or self._resource_action.get("state") == "running"):
-                return {**self._last_versions.get(client_type, {}), "update": self.state}
+                return {**self._last_versions.get(client_type, {}), "web_version": WEB_VERSION, "update": self.state}
             info = get_maa_version_info(self._runner, project_root=self._project_root, client_type=client_type)
             self._last_versions[client_type] = dict(info)
             info["update"] = self.state
@@ -200,7 +209,7 @@ class UpdateService:
             return {"ok": False, "accepted": False, "state": "failed", "message": "服务正在停止，无法启动资源更新"}
         if self._resource_update_task and not self._resource_update_task.done():
             return {**self._resource_action, "existing": True, "message": "资源更新正在进行"}
-        if self._core_action.get("state") == CORE_UPDATE_RESTARTING or (
+        if self._core_action.get("restart_required") or self._core_action.get("state") == CORE_UPDATE_RESTARTING or (
             self._core_update_task and not self._core_update_task.done()
         ):
             return {"ok": False, "accepted": False, "state": "failed", "message": "核心正在更新，请稍后再更新资源"}
@@ -305,6 +314,10 @@ class UpdateService:
         manual: bool,
     ) -> None:
         result = await asyncio.to_thread(self._exclusive_write, self._update_core_sync, client_type, checked, manual)
+        # MAA.Updater.exe waits for this PID. A Web handoff must not restart
+        # underneath it, nor may the new worker load a half-installed core.
+        if result.get("updater_started") is True:
+            result.update(restart_required=True, restart_scheduled=False)
         self._set_core_action({**result, "accepted": False, "existing": False, "state": _core_action_state(result)})
 
     def _handle_core_update_done(self, task: asyncio.Task[None]) -> None:

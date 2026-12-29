@@ -146,6 +146,7 @@ class AccessMiddleware:
                 else:
                     await _respond(send, {"detail": "需要有效的访问令牌。"}, status=401)
                 return
+            scope["maa.authenticated"] = True
             if kind == "websocket" and session is not None:
                 return await session.serve_socket(self.app, scope, receive, send)
         if access:

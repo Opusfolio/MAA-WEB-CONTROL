@@ -557,10 +557,21 @@
   text-align: left;
 }
 .webReleaseReview p { margin: 6px 0; }
-.webReleaseReview > p, .webReleaseReview [data-web-result] { color: var(--muted); }
+.webReleaseReview > p, .webReleaseReview [data-web-options] p, .webReleaseReview [data-web-result] { color: var(--muted); }
 .webReleaseReview strong { color: var(--text); }
 .webReleaseReview .webReleaseWarning { color: var(--warning-fg); }
-.webReleaseActions, .webReleaseActions label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.webReleaseActions, .webReleaseActions label, .webUpdateOptions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.webUpdateOptions label { display: flex; align-items: center; gap: 6px; min-height: 32px; }
+.webUpdateOptions input { flex: none; margin: 0; }
+.webUpdateOptions button { min-height: 44px; padding-inline: 10px; }
+.webReleaseReview [data-web-status]:not(:empty) { margin-block: 8px; color: var(--info-fg); }
+.webReleaseReview [data-web-result] { border-top: 1px solid var(--line-soft); padding-top: 8px; }
+.webReleaseReview code { user-select: all; color: var(--text); }
 .webReleaseActions { margin-block: 10px; }
 .webReleaseActions :is(select,button) { max-width: 100%; min-width: 0; min-height: 44px; padding-inline: 10px; }
 .webReleaseActions button { color: var(--blue-fg); background: var(--blue-soft); }

@@ -68,6 +68,11 @@ def _validate_data(files: dict[str, bytes], *, protected=False) -> None:
             if protected and name == "update_config.json":
                 require(not (config.startup_update_check or config.scheduled_update_check or config.auto_download_update_package
                              or config.auto_install_update_package), "副本仍允许自动更新。")
+        elif name == "web_update.json":
+            from .web_managed import settings
+            web = settings(backup._document(raw))
+            require(not protected or not (web['startup'] or web['scheduled'] or web['auto_install']),
+                    "离线副本仍允许 Web 自动更新。")
         elif name == "remote_control.json":
             # The reporter retries saved results independently of the polling
             # switch. Never carry an outbox forward or mark it delivered here.
@@ -144,6 +149,8 @@ def _protect(files: dict[str, bytes]) -> dict[str, bytes]:
     replace("adapter", adapter="dry-run", core_dir="")
     replace("update_config", startup_update_check=False, scheduled_update_check=False,
             auto_download_update_package=False, auto_install_update_package=False)
+    if "data/web_update.json" in files:
+        replace("web_update", startup=False, scheduled=False, auto_install=False, channel="stable")
     result["data/run_guard.json"] = _json(dict(version=1, phase="review", id=uuid4().hex, reason="unknown",
                                                 since=datetime.now(timezone.utc).isoformat()))
     _validate_data(result, protected=True)

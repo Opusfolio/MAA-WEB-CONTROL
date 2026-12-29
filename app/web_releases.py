@@ -1,6 +1,7 @@
 """Explicit, read-only Web release discovery. No shared updater transport or credentials."""
 from __future__ import annotations
 
+from collections import Counter
 from datetime import datetime, timezone
 import http.client
 import json
@@ -10,6 +11,7 @@ from time import monotonic
 import unicodedata
 
 from .version import WEB_VERSION, release_key, web_build
+from .web_package import MAX_PACKAGE
 
 
 _REPO = 'Opusfolio/MAA-WEB-CONTROL'
@@ -47,12 +49,12 @@ def _remaining(deadline: float) -> float:
     return min(5.0, left)
 
 
-def _read_page(response: http.client.HTTPResponse, connection: http.client.HTTPSConnection,
-               remaining: int, deadline: float) -> bytearray:
+def _read_body(response: http.client.HTTPResponse, connection: http.client.HTTPSConnection,
+               remaining: int, deadline: float, media_types: tuple[str, ...], *, exact=False) -> bytearray:
     if response.status in (403, 429):
         raise ReleaseLimited
     media_type = response.getheader('Content-Type', '').split(';')[0].strip().lower()
-    if response.status != 200 or media_type not in ('application/json', 'application/vnd.github+json'):
+    if response.status != 200 or media_type not in media_types or response.getheader('Content-Range') is not None:
         raise ReleaseError
     if response.getheader('Content-Encoding', 'identity').lower() != 'identity':
         raise ReleaseError
@@ -61,6 +63,8 @@ def _read_page(response: http.client.HTTPResponse, connection: http.client.HTTPS
     if encoding is not None and (size is not None or encoding.lower() != 'chunked'):
         raise ReleaseError
     if size is not None and (not re.fullmatch('[0-9]{1,9}', size) or int(size) > remaining):
+        raise ReleaseError
+    if exact and size is not None and size != str(remaining):
         raise ReleaseError
     raw = bytearray()
     while True:
@@ -73,7 +77,7 @@ def _read_page(response: http.client.HTTPResponse, connection: http.client.HTTPS
         raw.extend(chunk)
         if len(raw) > remaining:
             raise ReleaseError
-    if size is not None and len(raw) != int(size):
+    if (size is not None and len(raw) != int(size)) or (exact and len(raw) != remaining):
         raise ReleaseError
     return raw
 
@@ -88,7 +92,7 @@ def _page(number: int, remaining: int, deadline: float) -> tuple[list, bool, int
             'Accept-Encoding': 'identity', 'X-GitHub-Api-Version': '2022-11-28',
         })
         with connection.getresponse() as response:
-            raw = _read_page(response, connection, remaining, deadline)
+            raw = _read_body(response, connection, remaining, deadline, ('application/json', 'application/vnd.github+json'))
             # Only recognize GitHub's relation markers. Never follow a Link URL.
             links = response.getheader('Link', '')
             relations = set()
@@ -131,21 +135,75 @@ def _publication(row: dict, now: datetime) -> tuple[int, ...]:
     return key
 
 
-def _candidate(row: dict, key: tuple, current: tuple | None) -> dict:
+def _asset_path(asset_id: int) -> str:
+    return f'/repos/{_REPO}/releases/assets/{asset_id}'
+
+
+def _valid_id(value: object) -> bool:
+    return type(value) is int and 0 < value < 2**53
+
+
+def _valid_asset(asset: dict) -> bool:
+    return (isinstance(asset, dict) and asset.keys() == {'id', 'size', 'sha256'}
+            and _valid_id(asset['id'])
+            and type(asset['size']) is int and 0 < asset['size'] <= MAX_PACKAGE
+            and isinstance(asset['sha256'], str) and re.fullmatch('[0-9a-f]{64}', asset['sha256']) is not None)
+
+
+def _attachment(row: dict, ids: Counter) -> dict | None:
+    # Old publications and incomplete uploads remain readable, but cannot authorize a download.
+    uploads = row.get('assets')
+    if not isinstance(uploads, list):
+        return None
+    tag = row['tag_name']
+    name = f'MAA-WEB-CONTROL-{tag[1:]}.zip'
+    match = None
+    for item in uploads:
+        if (not isinstance(item, dict) or not _valid_id(item.get('id'))
+                or not isinstance(item.get('name'), str) or not item['name']):
+            return None
+        if item['name'].casefold() == name.casefold():
+            if match is not None or item['name'] != name:
+                return None
+            match = item
+    if not match or match.get('state') != 'uploaded':
+        return None
+    # Only GitHub's digest for this very asset, never release notes, a sidecar or the ZIP itself.
+    digest = match.get('digest')
+    if not isinstance(digest, str) or not digest.startswith('sha256:'):
+        return None
+    asset = dict(id=match.get('id'), size=match.get('size'), sha256=digest[7:])
+    if not _valid_asset(asset) or ids[asset['id']] != 1:
+        return None
+    api = 'https://api.github.com' + _asset_path(asset['id'])
+    browser = f'https://github.com/{_REPO}/releases/download/{tag}/{name}'
+    if match.get('browser_download_url') != browser or match.get('url', api) != api:
+        return None
+    if any(item.get('browser_download_url') == browser or item.get('url') == api for item in uploads if item is not match):
+        return None
+    return asset
+
+
+def _candidate(row: dict, key: tuple, current: tuple | None, ids: Counter) -> dict:
     notes = (row.get('body') or '').replace('\r\n', '\n').replace('\r', '\n')
     text = ''.join(c if c in '\n\t' or unicodedata.category(c)[0] != 'C' else '\ufffd'
                    for c in notes[:_MAX_NOTES])
     comparison = 'unknown'
     if current is not None:
         comparison = 'newer' if key > current else 'older' if key < current else 'same'
-    return {'tag': row['tag_name'], 'published_at': row['published_at'], 'comparison': comparison,
-            'notes': text, 'truncated': len(notes) > _MAX_NOTES}
+    candidate = {'tag': row['tag_name'], 'published_at': row['published_at'], 'comparison': comparison,
+                 'notes': text, 'truncated': len(notes) > _MAX_NOTES}
+    asset = _attachment(row, ids)
+    if asset:
+        candidate['asset'] = asset
+    return candidate
 
 
 def release_snapshot(rows: list, label: str, now: datetime) -> dict:
     """Compare a complete public feed numerically, not by list position or upload time."""
     build, current = web_build(label)
     versions = {}
+    ids = Counter()
     for row in rows:
         if not isinstance(row, dict) or type(row.get('draft')) is not bool:
             raise ReleaseError
@@ -155,10 +213,12 @@ def release_snapshot(rows: list, label: str, now: datetime) -> dict:
         if key in versions:
             raise ReleaseError
         versions[key] = row
+        if isinstance(row.get('assets'), list):
+            ids.update(item['id'] for item in row['assets'] if isinstance(item, dict) and _valid_id(item.get('id')))
     result = dict(current=label, build=build, checked_at=now.astimezone(timezone.utc).isoformat())
     for channel in ('stable', 'preview'):
         key = max((k for k, row in versions.items() if channel == 'preview' or not row['prerelease']), default=None)
-        result[channel] = _candidate(versions[key], key, current) if key else None
+        result[channel] = _candidate(versions[key], key, current, ids) if key else None
     return result
 
 
@@ -186,12 +246,14 @@ class WebReleaseChecks:
                 remaining -= size
                 _remaining(deadline)
                 if not more and len(page) < _PAGE_SIZE:
-                    return release_snapshot(rows, WEB_VERSION, datetime.now(timezone.utc))
+                    result = release_snapshot(rows, WEB_VERSION, datetime.now(timezone.utc))
+                    _remaining(deadline)
+                    return result
                 advertised = more
             raise ReleaseError  # No partial page sets or stale "latest" fallback.
         except TimeoutError:
-            raise
-        except (OSError, ValueError, TypeError, OverflowError, RecursionError, http.client.HTTPException) as exc:
-            raise ReleaseError from exc
+            raise TimeoutError from None
+        except (OSError, ValueError, TypeError, OverflowError, RecursionError, http.client.HTTPException):
+            raise ReleaseError from None
         finally:
             self._lock.release()

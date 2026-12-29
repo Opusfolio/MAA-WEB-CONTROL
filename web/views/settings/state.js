@@ -309,6 +309,7 @@ function syncSettingsEditingLock() {
   if (typeof syncTimerSnapshotLock === "function") syncTimerSnapshotLock();
   if (typeof syncTimerForecast === "function") syncTimerForecast();
   if (typeof syncProfileTransferLock === "function") syncProfileTransferLock();
+  if (typeof syncWebUpdateButtons === "function" && state.currentView === "settings") syncWebUpdateButtons();
   root.classList.toggle("settingsLocked", locked);
   root.querySelectorAll(SETTINGS_WRITE_SELECTOR).forEach((control) => {
     const data = control.dataset;

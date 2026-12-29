@@ -238,6 +238,8 @@ class VersionReviewTest(unittest.TestCase):
           assert.match(row('loaded'), /v6.23.3.*缓存/);
           assert.match(row('action'), /目标 v6.24.1.*手动重启/);
           assert.match(updateStatusText(), /手动重启/);
+          applyVersionInfo({update:{core_action:{...action,updater_started:true}}});
+          assert.match(row('action'), /停服.*确认安装完成/);
           applyVersionInfo({update:{core_action:{...action,state:'restarting',rollback:true,version:null}}});
           assert.match(row('action'), /回滚.*等待服务重启/);
           assert.doesNotMatch(row('loaded') + row('candidate') + row('action') + row('rollback'), /v6[.]/);

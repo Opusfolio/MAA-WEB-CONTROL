@@ -101,7 +101,7 @@ const SETTINGS_SEARCH_GROUPS = {
   ],
   update: [
     ["", "核心更新 资源更新 回滚 备份 rollback resource"],
-    ["[data-web-channel]", "Web 版本检查", "发行版 稳定版 更新说明 预发布 GitHub Releases Beta RC"],
+    ["[data-web-channel]", "Web 版本检查", "自更新 启动 定时 自动安装 发行版 稳定版 更新说明 预发布 GitHub Releases Beta RC SHA256"],
     ["startupUpdateCheck", "启动时检查更新"],
     ["scheduledUpdateCheck", "定时检查更新"],
     ["autoDownloadUpdatePackage", "自动下载更新包"],
@@ -144,6 +144,10 @@ function setSettingsFoldExpanded(key, expanded) {
   head.setAttribute("aria-expanded", String(expanded));
   const icon = head.querySelector("span");
   if (icon) icon.textContent = expanded ? "⌃" : "⌄";
+  if (key === "update" && typeof ensureWebUpdateState === "function") {
+    if (expanded) ensureWebUpdateState();
+    else clearWebReleases();
+  }
   return {head, body};
 }
 

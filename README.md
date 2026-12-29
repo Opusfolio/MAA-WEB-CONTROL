@@ -2,9 +2,9 @@
 
 在浏览器中配置和运行 [MaaAssistantArknights](https://github.com/MaaAssistantArknights/MaaAssistantArknights)（MAA）任务。你可以在电脑上编排每日队列，在手机上查看执行状态，也可以让 Linux 主机按计划启动 redroid、等待 ADB 就绪并运行指定配置。
 
-[快速开始](#快速开始) · [界面预览](#界面预览) · [使用指南](docs/user-guide.md) · [部署手册](docs/deployment-redroid-ubuntu.md) · [开发与测试](#开发与测试) · [Beta 2–5 验收交接](docs/beta-handoff.md)
+[快速开始](#快速开始) · [0.4.0 发行说明](docs/release-040.md) · [使用指南](docs/user-guide.md) · [部署手册](docs/deployment-redroid-ubuntu.md) · [Web 自更新](docs/web-update.md) · [开发与测试](#开发与测试)
 
-本仓库是 [KlN-4096/MAA-WEB-CONTROL](https://github.com/KlN-4096/MAA-WEB-CONTROL) 的独立维护分支，非 MAA 官方项目。可从 [GitHub Releases](https://github.com/Opusfolio/MAA-WEB-CONTROL/releases) 下载测试版。Web 与 MaaCore 分别编号；当前面向 **MaaCore v6.23.5** 开发，不代表已通过该版本的实机验收。
+本仓库是 [KlN-4096/MAA-WEB-CONTROL](https://github.com/KlN-4096/MAA-WEB-CONTROL) 的独立维护分支，非 MAA 官方项目。可从 [GitHub Releases](https://github.com/Opusfolio/MAA-WEB-CONTROL/releases/latest) 下载稳定版。Web 与 MaaCore 分别编号；当前面向 **MaaCore v6.23.5** 开发，不代表已通过该版本的实机验收。
 
 > [!WARNING]
 > 启动脚本默认监听 `0.0.0.0:8000`。未设置 `MAA_WEB_ACCESS_TOKEN` 时，API 和 WebSocket 不要求登录。**不要直接暴露到公网。** 下方示例只监听本机。
@@ -45,7 +45,7 @@
 
 | 用途 | 要求 |
 | --- | --- |
-| 启动控制台 | Git、Python 3.11 或更高版本、`venv`、`pip` 和现代浏览器 |
+| 启动控制台 | Python 3.11 或更高版本、`venv`、`pip` 和现代浏览器；使用发行附件不需要 Git |
 | 运行真实任务 | 与宿主系统匹配的 MaaCore、资源目录、Python 封装和可连接目标设备的 ADB |
 | Linux + redroid | 额外准备 Docker 和 redroid 容器；仅在需要自动启停时授予服务相应的容器操作权限 |
 | 前端回归测试 | Node.js 和支持 CDP 管道的 Chrome 或 Chromium，普通使用无需安装 |
@@ -56,12 +56,12 @@
 
 ### 1. 获取源码
 
-**试用测试版**：下载发行页附件中的源码 ZIP，解压后进入包含启动脚本的目录。程序不包含 MaaCore、游戏资源或用户配置。升级前请先[备份](docs/user-guide.md#备份恢复与核心回滚)。
+**安装稳定版**：下载发行页的 `MAA-WEB-CONTROL-0.4.0.zip`，按[发行说明](docs/release-040.md)核对摘要，解压到新目录，进入包含启动脚本的目录。程序不包含 MaaCore、游戏资源或用户配置。从 0.3 或 Beta 1 首次迁移需停服和完整备份，不能直接覆盖旧目录。
 
-**跟随开发**：克隆完整仓库，保留 Git 历史和标签。
+**从 Git 获取同一版源码**：指定发行标签并保留完整历史。Git 工作树不能在线替换程序。
 
 ```bash
-git clone https://github.com/Opusfolio/MAA-WEB-CONTROL.git
+git clone --branch v0.4.0 https://github.com/Opusfolio/MAA-WEB-CONTROL.git
 cd MAA-WEB-CONTROL
 ```
 
@@ -154,7 +154,7 @@ MAA_TEST_CHROME=/path/to/chrome node tests/browser_smoke.cjs
 
 在设置页查看 **Web 版本**，或在项目根目录运行 `python -m app.version`。版本由 Git 标签和提交自动生成，启动时读取一次。API、诊断和备份使用同一版本号。提交后重启服务即可看到新编号，不用手改版本文件。
 
-「设置 → 更新设置 → [检查 Web 版本](docs/user-guide.md#检查-web-版本)」经确认后，才由控制台主机直连本项目的 GitHub 发行列表。默认看稳定版，也可包含 Beta / RC。只显示版本和说明，不自动更新 Web，与下方的 MaaCore 和资源更新分开。
+「设置 → 更新设置 → [Web 控制台](docs/user-guide.md#检查-web-版本)」可手动检查、查看说明，或单独启用启动及定时检查。Web 的自动选项默认关闭，不继承 MaaCore 的开关。用[独立托管模式](docs/web-update.md)启动的发行实例可一键校验、备份、安装并重启；新进程未通过检查时回退程序，不回写旧数据。正式实例只装稳定版，测试实例可选 Beta / RC。普通启动、Git 工作树和只读预览不会在线替换程序。
 
 | 源码状态 | Web 版本示例 |
 | --- | --- |

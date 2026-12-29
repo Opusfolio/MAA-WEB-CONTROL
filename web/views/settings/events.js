@@ -1,6 +1,8 @@
 function onSettingsClick(event) {
   const webCheck = event.target.closest("[data-web-check]");
   if (webCheck) return checkWebReleases(webCheck);
+  const webAction = event.target.closest("[data-web-action]");
+  if (webAction) return runWebUpdateAction(webAction);
   if (event.target.closest("[data-settings-search]")) return openSettingsSearch();
   if (event.target.closest("[data-timer-forecast]")) return openTimerForecast();
   const snapshot = event.target.closest("[data-timer-snapshot]");
@@ -49,7 +51,6 @@ function onSettingsClick(event) {
   }
   const toggle = event.target.closest("[data-settings-toggle]");
   if (toggle) {
-    if (toggle.dataset.settingsToggle === "update" && typeof clearWebReleases === "function") clearWebReleases();
     if (toggle.dataset.settingsToggle === "notification" && typeof clearReportPreview === "function") clearReportPreview();
     runSettingsAction("toggleSection", { key: toggle.dataset.settingsToggle });
     return;
@@ -141,6 +142,7 @@ function onSettingsClick(event) {
 
 function onSettingsChange(event) {
   if (event.target.matches("[data-web-channel]")) return selectWebChannel(event.target.value);
+  if (event.target.matches("[data-web-option]")) return editWebUpdateOption(event.target);
   if (event.target.id === "backgroundUpload") {
     uploadBackground(event.target.files?.[0]).catch(showError);
     return;

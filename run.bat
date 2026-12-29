@@ -15,17 +15,17 @@ set "STAMP_FILE=%VENV_DIR%\.maa-web-control-deps"
 
 if not exist "%VENV_PY%" (
   call :find_python
-  if errorlevel 1 exit /b %errorlevel%
+  if errorlevel 1 exit /b !errorlevel!
   call !PYTHON_CMD! -m venv "%VENV_DIR%"
-  if errorlevel 1 exit /b %errorlevel%
+  if errorlevel 1 exit /b !errorlevel!
 )
 
 call :needs_install
 if "%NEED_INSTALL%"=="1" (
   "%VENV_PY%" -m pip install --upgrade pip
-  if errorlevel 1 exit /b %errorlevel%
+  if errorlevel 1 exit /b !errorlevel!
   "%VENV_PY%" -m pip install -e .
-  if errorlevel 1 exit /b %errorlevel%
+  if errorlevel 1 exit /b !errorlevel!
   echo installed>"%STAMP_FILE%"
 )
 

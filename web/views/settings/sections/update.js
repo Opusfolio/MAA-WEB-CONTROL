@@ -33,6 +33,7 @@ function coreActionText(action) {
   const target = reviewVersion(action.version);
   const prefix = target ? `${name}目标 ${target}` : name;
   if (action.state === "failed" || action.ok === false) return `${prefix} · 失败，请核对本机状态`;
+  if (action.updater_started === true) return `${prefix} · 核心更新器已启动，请停服，确认安装完成后再启动 Web`;
   if (action.restart_required === true || action.state === "restarting") {
     const scheduled = action.restart_scheduled === true || action.state === "restarting";
     return `${prefix} · ${scheduled ? "等待服务重启" : "需手动重启服务"}，重启后核对加载版本`;
@@ -75,13 +76,16 @@ function renderUpdateSection() {
   const status = updateStatusText();
   const web = typeof webReleaseResult === "function";
   return settingsColumn(`
-    <section class="webReleaseReview" aria-label="Web 版本检查">
+    <section class="webReleaseReview" aria-label="Web 控制台更新">
       <strong>Web 控制台 · ${escapeHtml(reviewVersion(SETTINGS_STATE.webVersion) || "版本未载入")}</strong>
-      <p>独立检查本项目的 GitHub 发行版。仅手动查询，不使用下方核心的更新渠道和代理。</p>
-      <div class="webReleaseActions"><label>查看范围 <select data-web-channel>
+      <p>从本项目的 GitHub 发行页检查更新，不使用核心的代理或凭据。切换渠道只预览，保存后生效。</p>
+      <div class="webReleaseActions"><label>Web 渠道 <select data-web-channel>
         <option value="stable">仅稳定版</option>
         <option value="preview"${web && webReleases.channel === "preview" ? " selected" : ""}>稳定版及 Beta / RC</option>
-      </select></label><button type="button" data-web-check${!web || webReleases.request ? " disabled" : ""}>检查 Web 版本</button></div>
+      </select></label><button type="button" data-web-check${!web || webCheckBlocked() ? " disabled" : ""}>检查 Web 版本</button>
+      <button type="button" data-web-action="refresh"${!web || webRequestBusy() ? " disabled" : ""}>刷新本地状态</button></div>
+      <div data-web-options>${web ? webUpdateOptions() : ""}</div>
+      <div data-web-status role="status">${web ? webUpdateStatus() : ""}</div>
       <div data-web-result role="status">${web ? webReleaseResult() : "请刷新页面后重试。"}</div>
     </section>
     <p class="settingsGlobalTip">以下是 MaaCore 与资源更新设置，自动检查、下载和安装选项不适用于 Web。</p>

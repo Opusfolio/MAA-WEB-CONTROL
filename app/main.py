@@ -4,6 +4,7 @@ import json
 import os
 import threading
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 
 from fastapi import FastAPI, WebSocket
@@ -31,6 +32,7 @@ from .storage import ProfileStore
 from .update_service import UpdateService
 from .version import WEB_VERSION
 from .web_lock import web_lease
+from .web_self_update import WebSelfUpdate
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -96,17 +98,16 @@ progress = ProgressService(runner.reports, runner.ledger)
 report_delivery = ReportDelivery(notification_service, NoticeClaims(PROJECT_ROOT / 'data' / 'report_claims.json'),
                                  profile_store, runner, scheduler, progress, event_bus)
 remote_service = RemoteControlService(PROJECT_ROOT / "data" / "remote_control.json", profile_store, runner, event_bus)
-try:
-    scheduler.check_readable()
-except SchedulerConflict:
-    pass  # The scheduler already reported the damage; don't seed unknown bindings.
-else:
-    if not remote_service.state["last_error"]:
-        profile_store.ensure_defaults(build_default_profiles(), reserved=(
-            remote_service.config.profile_name, *(slot.profile_name for slot in scheduler.config.slots),
-        ))
 update_service = UpdateService(UPDATE_CONFIG, UPDATE_CACHE, runner, event_bus, restart_callback=_schedule_process_restart)
 
+
+def _web_busy() -> bool:
+    remote = remote_service.state
+    return bool(remote['active_task'] or remote['queued'] or update_service.blocks_web_restart()
+                or scheduler.blocks_web_restart(datetime.now()))
+
+
+web_update = WebSelfUpdate(PROJECT_ROOT, runner, busy=_web_busy, core_checking=lambda: update_service.checking)
 app = FastAPI(title="MAA Web Control", version=WEB_VERSION)
 app.add_middleware(AccessMiddleware)
 app.include_router(create_api_router(
@@ -118,6 +119,7 @@ app.include_router(create_api_router(
     project_root=PROJECT_ROOT,
     notifications=notification_service,
     update_service=update_service,
+    web_update=web_update,
     remote=remote_service,
     progress=progress,
 ))
@@ -125,16 +127,34 @@ app.include_router(create_api_router(
 
 @app.on_event("startup")
 async def on_startup() -> None:
+    if not web_update.managed:
+        start_services()
+
+
+def start_services() -> None:
+    # A managed worker registers these tasks after its HTTP probes. Its event
+    # loop remains gated until the independent supervisor commits the switch.
+    try:
+        scheduler.check_readable()
+    except SchedulerConflict:
+        pass  # The scheduler already reported the damage; don't seed unknown bindings.
+    else:
+        if not remote_service.state["last_error"]:
+            profile_store.ensure_defaults(build_default_profiles(), reserved=(
+                remote_service.config.profile_name, *(slot.profile_name for slot in scheduler.config.slots),
+            ))
     notification_service.start()
     progress.start()
     report_delivery.start()
     scheduler.start()
     update_service.start()
     remote_service.start()
+    web_update.start()
 
 
 @app.on_event("shutdown")
 async def on_shutdown() -> None:
+    await web_update.stop()
     await report_delivery.stop()
     await progress.stop()
     await remote_service.shutdown()
