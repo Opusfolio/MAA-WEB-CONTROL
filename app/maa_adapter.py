@@ -16,6 +16,7 @@ from .connection_diagnostics import ConnectionDiagnostics, public_connection
 from .copilot_logs import append_copilot_log, missing_operators, public_copilot_file
 from .events import EventBus
 from .execution_ledger import profile_identity
+from .fight_logs import FightLog
 from .game_update import load_game_update
 from .host_commands import validate_adb_path
 from .image_codec import encode_log_preview
@@ -98,6 +99,7 @@ class OfficialMaaAdapter:
         self._callback: Any | None = None
         self._events = events
         self._log_service = log_service
+        self._fight_log = FightLog()
         self._callback_events: list[EventRecord] = []
         self._native_lock = asyncio.Lock()
         self._generation = object()
@@ -229,6 +231,7 @@ class OfficialMaaAdapter:
             self._loop = asyncio.get_running_loop()
             self._generation = object()
             self._connection_diagnostics = ConnectionDiagnostics(normalize_client_type(profile.adb.client_type))
+            self._fight_log = FightLog()
             self._screenshot_benchmark = None
             self._thumbnail_epoch = object()
             self._receipts = CallbackBarrier()
@@ -637,6 +640,15 @@ class OfficialMaaAdapter:
         sub_what = _callback_what(details)
         detail = {"message": message, "details": details, "what": sub_what}
 
+        if self._log_service is not None and isinstance(details, dict):
+            if message == 10001:
+                key = details.get("taskid") if details.get("taskchain") == "Fight" else None
+                self._fight_log = FightLog(key if type(key) is int else None)
+            elif message in (3, 10000, 10002, 10004):
+                self._fight_log = FightLog()
+            elif message in (20001, 20003):
+                self._fight_log.observe(self._log_service, message, details, detail)
+
         # ── ConnectionInfo (msg=2): screencap method, connection state, etc. ──
         if message == _MSG_CONNECTION_INFO:
             if sub_what == "FastestWayToScreencap":
@@ -836,13 +848,6 @@ class OfficialMaaAdapter:
                       split_mode="Both", thumbnail={"capture": True, "placeholder": True}, raw=raw_detail)
             return
 
-        if extra_what == "UseMedicine":
-            is_expiring = bool(d.get("is_expiring"))
-            count = int(d.get("count") or 0)
-            label = "临期理智药" if is_expiring else "理智药"
-            ls.append(f"已使用{label} +{count}", color_key="InfoLogBrush", raw=raw_detail)
-            return
-
         if extra_what == "StageQueueStageNotFound":
             ls.append(f"关卡队列未找到 {d.get('stage_code', '')}", color_key="WarningLogBrush", raw=raw_detail)
             return
@@ -860,8 +865,8 @@ class OfficialMaaAdapter:
                       color_key="InfoLogBrush", raw=raw_detail)
             return
 
-        if extra_what in {"SanityBeforeStage", "FightTimes", "PenguinId"}:
-            return  # data-only, no log entry
+        if extra_what in {"SanityBeforeStage", "FightTimes", "UseMedicine", "PenguinId"}:
+            return  # FightLog handles these measurements. Never display PenguinId.
 
         # MaaCore 发的是 DepotInfo，details = {done, data: "<{itemId: count} 的 JSON 字符串>"}
         # （DepotRecognitionTask.cpp:57-75）

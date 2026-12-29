@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from .batch_receipts import BatchReceipts
 from .events import EventBus
+from .fight_attempts import medicine_count
 from .fight_targets import FightReceipts, StockReading, read_inventory, read_stock, settled_unit
 from .infrast_plans import InfrastPlan, native_schedule
 from .mall_policy import daily_for, has_daily_limit
@@ -745,8 +746,9 @@ class ExecutionLedger:
                 pending["series"] = series
             return False
         if message == 20003 and what == "UseMedicine":
-            key = "expiring_medicine" if detail.get("is_expiring") else "medicine"
-            pending[key] += max(0, int(detail.get("count", 0)))
+            if reading := medicine_count(detail):
+                count, expiring = reading
+                pending["expiring_medicine" if expiring else "medicine"] += count
             return False
         if message == 20001 and outer.get("subtask") == "ProcessTask" and str(detail.get("task", "")).split("@")[-1] == "StoneConfirm":
             pending["stone"] += 1

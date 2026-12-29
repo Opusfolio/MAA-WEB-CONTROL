@@ -6,6 +6,14 @@ the player entered combat. Nothing here dispatches, stops or edits a task.
 from __future__ import annotations
 
 
+def medicine_count(values: dict) -> tuple[int, bool] | None:
+    """Decode one UseMedicine receipt for consistent display and reporting."""
+    count, expiring = values.get("count"), values.get("is_expiring", False)
+    if type(count) is not int or not 1 <= count <= 2_147_483_647 or type(expiring) is not bool:
+        return None
+    return count, expiring
+
+
 _COMPLETIONS = {
     'start': ('StartButton1',), 'page': ('UseMedicine',), 'closed': ('CloseStonePage',),
     'exceeded': ('CloseStonePageExceeded', 'Stop', 'StageSNReturnFlag'),

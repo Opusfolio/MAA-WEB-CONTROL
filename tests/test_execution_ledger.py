@@ -252,6 +252,8 @@ class ExecutionLedgerTest(unittest.TestCase):
         self.depot()
         self.start("Fight", 2)
         self.emit(20003, 2, what="FightTimes", details={"series": 6, "sanity_cost": 37})
+        for invalid in ({"count":True}, {"count":"bad"}, {"count":1, "is_expiring":"false"}):
+            self.emit(20003, 2, what="UseMedicine", details=invalid)
         self.emit(20003, 2, what="UseMedicine", details={"count": 2})
         self.emit(20003, 2, what="UseMedicine", details={"count": 1, "is_expiring": True})
         self.emit(20001, 2, subtask="ProcessTask", details={"task": "StoneConfirm"})
