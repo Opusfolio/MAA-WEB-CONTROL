@@ -78,7 +78,7 @@ class ProjectionTest(unittest.TestCase):
         self.assertEqual(result["budget"], dict(medicine=4, stone=2, expiring=True, recruit=4,
                          expedited=True, shopping=False, unlimited=True, unknown=True))
         self.assertEqual(len(result["risks"]), 5)
-        for word in ["不受普通次数", "当前/上次", "不切换倍率", "自动加急（无用券上限）", "临期药", "定时"]:
+        for word in ["不受普通次数", "当前/上次", "不切换倍率", "自动加急（无用券上限）", "临期药期限 2 天", "定时"]:
             self.assertIn(word, str(result))
 
     def test_recruit_choices_not_raw_tags_and_zero_is_not_recognition(self):

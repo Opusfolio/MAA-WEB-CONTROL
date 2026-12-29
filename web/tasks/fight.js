@@ -90,7 +90,7 @@ function fightReopenNote(p) {
 
 function fightPlanPreviewControls() {
   return `<div class="fightPlanPreview">
-    <button type="button" data-fight-preview>预览七天选关</button>
+    <button type="button" data-fight-preview>预览七天选关与临期药</button>
     <div id="fightPlanResult" role="status"></div>
   </div>`;
 }
@@ -98,7 +98,8 @@ function fightPlanPreviewControls() {
 function fightPlanBody(p) {
   const input = {client_type: canonicalClientType(state.profile?.adb?.client_type || activeClientType())};
   for (const key of ["stage", "stage_plan", "use_alternate_stage", "weekly_schedule", "weekly_plan",
-                     "custom_annihilation", "annihilation_stage", "has_times_limited", "times"]) {
+                     "custom_annihilation", "annihilation_stage", "has_times_limited", "times",
+                     "use_expiring_medicine", "medicine_expire_hours", "medicine_expire_days", "use_activity_expire"]) {
     if (Object.hasOwn(p, key)) input[key] = p[key];
   }
   return JSON.stringify(input);
@@ -127,12 +128,20 @@ async function previewFightPlan() {
   try {
     const plan = await api("/api/fight/stage-preview", {method:"POST", body, cache:"no-store", redirect:"error"});
     if (!current()) return;
-    const lines = plan.rows.map(({day, weekday, stage, detail}) =>
-      `${day.slice(5)} ${FIGHT_WEEKDAYS[weekday]} · ${stage ?? "跳过"}${detail ? "（" + detail + "）" : ""}`);
+    const showMedicine = task.params.use_activity_expire ||
+      (task.params.use_expiring_medicine ?? task.params.medicine_expire_days > 0);
+    const lines = plan.rows.map(({day, weekday, stage, detail, medicine_expire_days: days}) => {
+      const item = `${day.slice(5)} ${FIGHT_WEEKDAYS[weekday]} · ${stage ?? "跳过"}${detail ? "（" + detail + "）" : ""}`;
+      if (!stage || !showMedicine) return item;
+      return item + (days > 0 ? ` · 临期药 ${days} 天` : " · 不用临期药");
+    });
+    if (plan.rows.some(row => row.medicine_expire_days > 0)) {
+      lines.push("临期药按期限使用，不受普通药剂数量限制。");
+    }
     output.textContent = [`${plan.client_type} · 每个游戏日按区服时间 ${plan.local_time} 试算`,
-      ...lines, "仅预览本任务的选关，不检查启用状态或安排执行。"].join("\n");
+      ...lines, "仅试算本任务，不检查启用状态或安排执行。"].join("\n");
   } catch {
-    if (current()) output.textContent = "无法预览，请检查关卡、次数、周计划或稍后重试。";
+    if (current()) output.textContent = "无法预览，请检查关卡、次数、周计划和临期药设置，或稍后重试。";
   }
 }
 

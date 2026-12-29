@@ -56,6 +56,23 @@ class FightPlanTest(unittest.TestCase):
         self.assertEqual(self.preview(stage="AN", custom_annihilation=True, annihilation_stage="切尔诺伯格")[0]["stage"],
                          "Chernobog@Annihilation")
 
+    def test_activity_medicine_uses_strict_window_longer_duration_and_skip_days(self):
+        path = self.root / "cache/gui/StageActivityV2.json"
+        path.parent.mkdir(parents=True)
+        campaign = {"UtcStartTime": "2026/11/01 04:00:00", "UtcExpireTime": "2026/11/12 04:00:00", "TimeZone": 8}
+        path.write_text(json.dumps({"Official": {"sideStoryStage": {"event": {"Activity": campaign}}}}),
+                        encoding="utf-8")
+        params = dict(stage="1-7", use_activity_expire=True)
+        def days(**changes):
+            return [r["medicine_expire_days"] for r in self.preview(**{**params, **changes})]
+        self.assertEqual(days(), [0, 0, 5, 0, 0, 0, 0])
+        self.assertEqual(days(use_expiring_medicine=True, medicine_expire_hours="48h"), [2, 2, 5, 2, 2, 2, 2])
+        self.assertEqual(days(medicine_expire_days=6), [6] * 7)
+        self.assertEqual(days(medicine_expire_days=6, use_expiring_medicine=False), [0, 0, 5, 0, 0, 0, 0])
+        self.assertEqual(days(weekly_schedule=True, weekly_plan={"1": ["1-7"]}), [0] * 7)
+        self.assertEqual(days(times=0), [0] * 7)
+        self.assertEqual(days(use_activity_expire=False), [0] * 7)
+
     def test_resource_event_changes_during_projection(self):
         path = self.root / "cache/gui/StageActivityV2.json"
         path.parent.mkdir(parents=True)
@@ -79,7 +96,8 @@ class FightPlanTest(unittest.TestCase):
             self.assertEqual([r["stage"] for r in response.json()["rows"]], ["1-7"] * 7)
             for fields in [{"address": "private-value"}, {"stage_plan": ["1-7;private-value"]},
                            {"client_type": "private-value"}, {"weekly_plan": {"7": []}},
-                           {"times": True}, {"stage_plan": ["1-7"] * 65}, {"stone": 1}]:
+                           {"times": True}, {"stage_plan": ["1-7"] * 65}, {"stone": 1}, {"medicine": 4},
+                           {"use_activity_expire": "false"}, {"medicine_expire_days": -1}]:
                 response = http.post(route, json={"client_type": "Official", **fields})
                 self.assertEqual(response.status_code, 400)
                 self.assertNotIn("private-value", response.text)

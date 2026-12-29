@@ -103,7 +103,7 @@ class PrivateValidationRoute(APIRoute):
                 if self.path == "/api/logs/support":
                     raise HTTPException(400, "诊断预览请求格式无效。") from exc
                 if self.path == "/api/fight/stage-preview":
-                    raise HTTPException(400, "请检查关卡、次数和周计划格式。") from exc
+                    raise HTTPException(400, "请检查关卡、次数、周计划和临期药设置。") from exc
                 if self.path == "/api/profiles/{name}/infrast-preview":
                     raise HTTPException(status_code=400, detail="基建预览请求格式无效。") from exc
                 if self.path == "/api/profiles/{name}/material-stock":
@@ -381,7 +381,7 @@ def create_api_router(
             source = resolve_maa_root(adapter=runner.adapter, project_root=project_root)
             return preview_fight_plan(request, source)
         except (ValueError, OSError) as exc:
-            raise HTTPException(400, "无法预览选关，请核对区服、关卡、次数和周计划。") from exc
+            raise HTTPException(400, "无法预览选关，请核对区服、关卡、次数、周计划和临期药设置。") from exc
 
     @router.get("/profiles/{name}/fight-stock/{item_id}")
     async def fight_stock(name: str, item_id: str, response: Response, if_match: str | None = Header(default=None)):

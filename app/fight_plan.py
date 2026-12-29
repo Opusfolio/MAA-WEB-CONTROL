@@ -17,7 +17,7 @@ Weekday = Annotated[str, Field(pattern=r"^[0-6]$")]
 
 
 class FightPlanRequest(BaseModel):
-    # No profile, credentials, report IDs, resource allowances or mutable task state.
+    # No profile, credentials, report IDs, stone/medicine counts or mutable task state.
     model_config = ConfigDict(extra="forbid", strict=True)
 
     client_type: str
@@ -30,6 +30,10 @@ class FightPlanRequest(BaseModel):
     annihilation_stage: Stage = ""
     has_times_limited: bool = False
     times: int | Annotated[str, Field(max_length=16)] = 0
+    use_activity_expire: bool = False
+    use_expiring_medicine: bool = False
+    medicine_expire_hours: str = Field(default="48h", max_length=16)
+    medicine_expire_days: int = Field(default=0, ge=0, le=999)
 
 
 def preview_fight_plan(request: FightPlanRequest, source: Path, *, now: datetime | None = None) -> dict:
@@ -51,10 +55,13 @@ def preview_fight_plan(request: FightPlanRequest, source: Path, *, now: datetime
         if calls:
             effective = calls[0].params
             stage = effective["stage"] or "当前/上次"
+            expire_days = effective["medicine_expire_days"]
             plan = effective.get("stage_plan", [])
             detail = f"第 {plan.index(effective['stage']) + 1} 项" if len(plan) > 1 else ""
         else:
             stage = None
+            expire_days = 0
             detail = notes[-1] if notes else "周计划未安排"
-        rows.append(dict(day=day.isoformat(), weekday=day.weekday(), stage=stage, detail=detail))
+        rows.append(dict(day=day.isoformat(), weekday=day.weekday(), stage=stage, detail=detail,
+                         medicine_expire_days=expire_days))
     return dict(client_type=client, local_time=local.strftime("%H:%M"), rows=rows)

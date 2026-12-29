@@ -193,10 +193,10 @@ function mockApi(url, request) {
       const body = JSON.parse(request.postData);
       assert.equal(request.method, 'POST');
       assert.equal(body.client_type,'Official');
-      assert.ok(body.weekly_schedule && body.weekly_plan[0][0]==='1-7');
+      assert.ok(body.weekly_schedule && body.weekly_plan[0][0]==='1-7' && body.use_activity_expire===true);
       for (const field of ['adb','drops','stone','medicine','penguin_id','name','profile']) assert.ok(!(field in body));
       return {client_type:'Official',local_time:'04:00',rows:Array.from({length:7}, (_,weekday)=>({
-        day:'2026-11-'+(16+weekday),weekday,stage:weekday ? null : '1-7',
+        day:'2026-11-'+(16+weekday),weekday,stage:weekday ? null : '1-7',medicine_expire_days:weekday ? 0 : 7,
         detail:weekday ? '周计划未安排' : '第 2 项 <img src="unexpected">'
       }))};
     }
@@ -1500,6 +1500,10 @@ async function exercise() {
   if (!document.querySelector('#fightStageDraft option[value="CE-6"]')?.textContent.includes('今日未开放')) throw Error('Closed stage missing');
   click('[data-stage-action="cancel"]');
   click('[data-setting-mode="advanced"]');
+  click('#use_activity_expire');
+  click('[data-fight-preview]');
+  await until(()=>document.querySelector('#fightPlanResult')?.textContent.includes('临期药 7 天'));
+  await inspect('advanced fight expiry');
   click('#hide_series');
   click('#hide_unavailable_stage');
   click('[data-setting-mode="general"]');
@@ -1509,6 +1513,7 @@ async function exercise() {
   click('[data-fight-preview]');
   const projection = () => document.querySelector('#fightPlanResult');
   await until(()=>projection().textContent.includes('周日 · 跳过'));
+  if (!projection().textContent.includes('临期药 7 天') || !projection().textContent.includes('不受普通药剂数量限制')) throw Error('Missing effective medicine limit');
   if (projection().querySelector('img') || !projection().textContent.includes('周一 · 1-7') ||
       JSON.stringify(selectedFight())!==originalFight) throw Error('Unsafe stage projection');
   await inspect('fight stage projection');
@@ -1545,6 +1550,7 @@ async function exercise() {
   click(stageAction('up',1));
   click(stageAction('remove',1));
   click('[data-setting-mode="advanced"]');
+  click('#use_activity_expire');
   click('#weekly_schedule');
   click('[data-setting-mode="general"]');
   const beforeBudget=JSON.stringify(selectedFight());
