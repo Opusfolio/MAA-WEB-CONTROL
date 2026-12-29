@@ -63,6 +63,14 @@ class ProjectionTest(unittest.TestCase):
         self.assertEqual(result["budget"], dict(medicine=2, stone=1, expiring=False, recruit=0,
                          expedited=False, shopping=True, unlimited=False, unknown=False))
 
+    def test_reporting_names_without_ids_and_only_for_effective_tasks(self):
+        for kind in ("Fight", "Recruit"):
+            for enabled in (True, False):
+                args = dict(enable=enabled, report_to_penguin=True, penguin_id="private-id",
+                            report_to_yituliu=True, yituliu_id="private-key")
+                result = self.preview(profile(task("a", kind)), [call("a", kind, **args)])
+                self.assertEqual("已开启上报 企鹅物流、一图流" in result["rows"][0]["detail"], enabled)
+
     def test_grandet_preview_only_with_a_stone_budget(self):
         for stone, grandet in [(0, True), (1, False), (1, True)]:
             result = self.preview(profile(task("a", "Fight")), [call("a", "Fight", stone=stone, DrGrandet=grandet)])

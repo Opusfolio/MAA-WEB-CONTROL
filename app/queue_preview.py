@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .award_policy import AWARD_LABELS
+from .reporting import reporting_summary
 from .fight_stages import fight_limit
 from .fight_targets import StockGoal
 from .infrast_policy import INFRAST_FACILITY_VALUES
@@ -152,7 +153,7 @@ def _describe(call: AppendCall, state: dict, day: str, root: Path, now: datetime
     if p.get("enable") is False:
         return "skipped", "核心任务开关已关闭"
     if kind == "Fight":
-        return "ready", _fight(p, budget, warnings)
+        return "ready", _fight(p, budget, warnings) + reporting_summary(p)
     if kind == "DepotMaintain":
         return "conditional", _inventory(p, budget)
     if kind == "Mall":
@@ -196,7 +197,7 @@ def _describe(call: AppendCall, state: dict, day: str, root: Path, now: datetime
         if p.get("expedite"):
             budget["expedited"] = True
             detail += " · 自动加急（无用券上限）"
-        return "ready", detail
+        return "ready", detail + reporting_summary(p)
     if kind == "Infrast":
         names = {code: label for label, code in INFRAST_FACILITY_VALUES.items()}
         rooms = " → ".join(names.get(code, "未知") for code in p.get("facility", []))

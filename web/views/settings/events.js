@@ -1,4 +1,5 @@
 function onSettingsClick(event) {
+  if (event.target.closest("[data-reporting-open]")) return openReporting();
   const webCheck = event.target.closest("[data-web-check]");
   if (webCheck) return checkWebReleases(webCheck);
   const webAction = event.target.closest("[data-web-action]");

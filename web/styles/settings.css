@@ -490,6 +490,39 @@
   padding: 0 10px;
 }
 
+#reportingDialog {
+  width: min(480px, calc(100vw - 24px));
+  max-height: calc(100dvh - 32px);
+  padding: 18px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+#reportingDialog::backdrop { background: rgb(0 0 0 / 45%); }
+#reportingDialog h2 { margin: 0; font-size: 17px; }
+#reportingDialog p { line-height: 1.55; margin: 8px 0; color: var(--text-secondary); }
+#reportingDialog fieldset {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 10px;
+  margin: 12px 0;
+}
+#reportingDialog label { display: grid; grid-template-columns: 5em minmax(0, 1fr); gap: 8px; align-items: center; }
+#reportingDialog label + label { margin-top: 6px; }
+#reportingDialog [hidden] { display: none; }
+#reportingDialog :is(input, select) { width: 100%; min-width: 0; }
+#reportingDialog footer { display: flex; justify-content: flex-end; gap: 10px; }
+#reportingDialog button { padding-inline: 12px; }
+#reportingDialog #reportingStatus { color: var(--text); }
+@media (max-width: 640px) {
+  #reportingDialog { padding: 12px; }
+  #reportingDialog :is(button,input,select), [data-reporting-open] { min-height: 44px; }
+}
+
 .settingsPrimaryButton {
   width: 190px;
   border-color: var(--blue);

@@ -21,6 +21,7 @@ from .options import (EXCLUDED_DROP_IDS, activity_medicine_days,
 from .progression import compile_progression
 from .queue_rules import UNLIMITED_TASK_TIMES, game_day
 from .recruit_policy import recruit_params
+from .reporting import SERVICES, compile_reporting
 from .resource_paths import normalize_client_type, resolve_maa_root
 from .roguelike_policy import compile_roguelike
 
@@ -437,14 +438,13 @@ def _map_fight_resources(params: dict[str, Any]) -> None:
 
 
 def _map_fight_reporting(params: dict[str, Any]) -> None:
-    if "report_to_penguin" in params:
-        params["report_to_penguin"] = bool(params.get("report_to_penguin", False))
-    if "penguin_id" in params:
-        params["penguin_id"] = str(params.get("penguin_id", ""))
-    if "report_to_yituliu" in params:
-        params["report_to_yituliu"] = bool(params.get("report_to_yituliu", False))
-    if "yituliu_id" in params:
-        params["yituliu_id"] = str(params.get("yituliu_id", ""))
+    try:
+        reporting = compile_reporting(params)
+    except ValueError as exc:
+        raise TaskMappingError(str(exc)) from exc
+    for name, _ in SERVICES:
+        params.pop(f"{name}_id", None)
+    params.update(reporting)
     if "server" in params:
         params["server"] = str(params.get("server", "CN"))
     if "client_type" in params:

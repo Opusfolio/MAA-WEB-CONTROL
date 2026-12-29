@@ -1145,6 +1145,38 @@ async function exercise() {
     if (document.querySelector(selector)?.nextElementSibling?.hidden) throw Error('Fold is still hidden: ' + section.key);
     await inspect('settings-' + section.key);
   }
+  const changeReporting = (selector, value) => {
+    const field=document.querySelector('#reportingDialog '+selector);
+    field.value=value;field.dispatchEvent(new Event('change',{bubbles:true}));
+  };
+  const reportingBefore=JSON.stringify(state.profile), reportingTag=profileSession.tag;
+  click('[data-reporting-open]');
+  if (!document.querySelector('#reportingSave')?.disabled) throw Error('Reporting writes on open');
+  changeReporting('#reportingScope','Recruit');
+  changeReporting('[data-service="penguin"] [data-mode]','on');
+  changeReporting('[data-service="penguin"] [data-id-mode]','replace');
+  changeReporting('[data-service="penguin"] [data-id]','918273645');
+  await inspect('reporting draft');
+  try {
+    window.confirm=message=>{if(message.includes('918273645')) throw Error('ID in confirmation');return false;};
+    click('#reportingSave');
+    if (JSON.stringify(state.profile)!==reportingBefore || profileSession.tag!==reportingTag) throw Error('Reporting cancel mutated profile');
+    window.confirm=()=>true;
+    click('#reportingSave');
+    await until(()=>!document.querySelector('#reportingDialog').open && !document.querySelector('#reportingSave'));
+    const recruit=state.profile.tasks.find(t=>t.type==='Recruit').params;
+    if (recruit.report_to_penguin!==true || recruit.penguin_id!=='918273645' || profileSession.tag===reportingTag ||
+        state.profile.tasks.some(t=>t.type==='Fight' && t.params.report_to_penguin)) throw Error('Reporting scope failed');
+    click('[data-reporting-open]');
+    if (document.querySelector('#reportingDialog').innerHTML.includes('918273645') ||
+        JSON.stringify(localStorage).includes('918273645')) throw Error('Reporting ID disclosed');
+    changeReporting('#reportingScope','Recruit');
+    changeReporting('[data-service="penguin"] [data-mode]','off');
+    changeReporting('[data-service="penguin"] [data-id-mode]','auto');
+    click('#reportingSave');
+    await until(()=>!document.querySelector('#reportingDialog').open);
+    if (state.profile.tasks.find(t=>t.type==='Recruit').params.penguin_id!=='') throw Error('Reporting ID retained');
+  } finally {window.confirm=originalConfirm;}
   for (const key of ['send_anomalies','send_dispatch','send_daily']) {
     const el=document.querySelector(`[data-settings-field="notification.${key}"]`);
     if(!el || el.checked) throw Error('Report delivery must be opt in');

@@ -1,5 +1,6 @@
 const SETTINGS_STORAGE_KEY = "maa-web.settingsState";
 const SETTINGS_WRITE_SELECTOR = [
+  "[data-reporting-open]",
   "[data-settings-action='bindReports']",
   "[data-settings-field]", "[data-settings-flag]", "[data-timer-enabled]", "[data-timer-once]",
   "[data-timer-weekday]", "[data-timer-hour]", "[data-timer-minute]", "[data-timer-config]", "[data-timer-show-config]",
@@ -26,7 +27,6 @@ const SETTINGS_PERSISTED_FIELDS = [
   "clientType",
   "blockSleep",
   "blockSleepScreenOn",
-  "enablePenguin",
   "adbAddress",
   "adbPath",
   "touchMode",
@@ -97,7 +97,6 @@ const SETTINGS_STATE = {
   clientType: "Official",
   blockSleep: true,
   blockSleepScreenOn: true,
-  enablePenguin: false,
   connectConfig: "General",
   adbAddress: "127.0.0.1:5555",
   adbPath: "adb",
@@ -187,7 +186,6 @@ function restoreSettingsState() {
     "showBeforeForce",
     "blockSleep",
     "blockSleepScreenOn",
-    "enablePenguin",
     "autoDetectConnection",
     "detectEveryTime",
     "deploymentWithPause",

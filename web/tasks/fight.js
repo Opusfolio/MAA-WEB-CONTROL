@@ -252,9 +252,9 @@ function renderFightAdvanced(p, escapeHtml) {
       ${checkRow("use_activity_expire", `活动结束前 48 小时使用当周过期的理智药${hint("此开关独立生效。与普通临期药同时开启时，取两者中较长的有效期限。", escapeHtml)}`, p.use_activity_expire)}
       ${checkRow("hide_series", `隐藏代理倍率${hint("沿用已设置的倍率。超出当前资源上限时仍会显示倍率供修正。", escapeHtml)}`, p.hide_series === true)}
       ${unsupportedRow("允许使用源石保存状态", "原版 WPF 的界面行为开关，MaaCore 不消费。")}
-      ${checkRow("report_to_penguin", "上报 PenguinStats 掉落数据", p.report_to_penguin)}
+      ${checkRow("report_to_penguin", "上报 PenguinStats 掉落数据", p.report_to_penguin === true || p.report_to_penguin === 1)}
       <div class="subLine"><span>企鹅物流 ID（留空自动）</span><input id="paramPenguinId" class="wideInput" value="${escapeHtml(p.penguin_id || "")}" /></div>
-      ${checkRow("report_to_yituliu", "上报一图流", p.report_to_yituliu)}
+      ${checkRow("report_to_yituliu", "上报一图流", p.report_to_yituliu === true || p.report_to_yituliu === 1)}
       <div class="subLine"><span>一图流 ID（留空自动）</span><input id="paramYituliuId" class="wideInput" value="${escapeHtml(p.yituliu_id || "")}" /></div>
       ${checkRow("custom_stage_code", `手动输入关卡名${hint(FIGHT_TOOLTIPS.customStage, escapeHtml)}`, p.custom_stage_code)}
       <p class="formNote">已结束的活动关卡会保留在常规候选中。可在常规设置逐项重置为当前/上次，周计划和手动输入关卡需自行修改。</p>

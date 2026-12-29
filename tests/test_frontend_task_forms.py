@@ -135,13 +135,14 @@ class FrontendTaskFormTest(unittest.TestCase):
             [SETTINGS_STATE, restoreSettingsState()]
         """)
         self.assertFalse(fresh["forceStart"])
-        self.assertFalse(fresh["enablePenguin"])
+        self.assertNotIn("enablePenguin", fresh)
         self.assertEqual(len(fresh["timers"]), 8)
         for timer in fresh["timers"]:
             self.assertFalse(timer["enabled"])
             self.assertFalse(timer["once"])
             self.assertEqual(timer["weekdays"], list(range(7)))
-        self.assertTrue(restored["forceStart"] and restored["enablePenguin"])
+        self.assertTrue(restored["forceStart"])
+        self.assertNotIn("enablePenguin", restored)  # Never carry an old browser flag into another profile.
         self.assertEqual(restored["timers"][0], {
             "enabled": True, "hour": 7, "minute": 30, "config": "", "once": True, "weekdays": [0, 2, 6],
         })

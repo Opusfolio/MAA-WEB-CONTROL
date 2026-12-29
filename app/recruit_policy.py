@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from .reporting import compile_reporting
+
 
 def _number(value: Any, low: int, high: int, label: str) -> int:
     if isinstance(value, str) and re.fullmatch(r"[0-9]{1,10}", value.strip()):
@@ -83,12 +85,11 @@ def recruit_params(p: dict) -> dict:
         # Retained for old clients. This field is NOT a limit on voucher use.
         "expedite_times": _number(p.get("expedite_times", times), 0, 2**31 - 1, "加急次数"),
     }
-    for key in ("enable", "report_to_penguin", "report_to_yituliu"):
-        if key in p:
-            params[key] = _switch(p[key])
-    for key in ("server", "penguin_id", "yituliu_id"):
-        if key in p:
-            params[key] = str(p[key])
+    if "enable" in p:
+        params["enable"] = _switch(p["enable"])
+    if "server" in p:
+        params["server"] = str(p["server"])
+    params.update(compile_reporting(p))
     return params
 
 

@@ -17,7 +17,7 @@ const SETTINGS_SEARCH_GROUPS = {
     ["[data-timer-weekday]", "重复星期", "周 weekday"]
   ],
   game: [
-    ["", "游戏 运行"],
+    ["", "游戏 运行 上报 企鹅物流 一图流 PenguinStats Yituliu"],
     ["clientType", "客户端类型", "区服 官服 渠道服 海外服 server"],
     ["deploymentWithPause", "划火柴模式", "自动战斗 暂停"]
   ],

@@ -265,11 +265,12 @@ async function saveProfile() {
   return saved;
 }
 
-async function persistProfile(withFeedback, editVersion = profileEditVersion) {
+async function persistProfile(withFeedback, editVersion = profileEditVersion, draft = state.profile) {
   const session = profileSession;
   checkProfileSession(session);
   const name = session.name;
-  const body = JSON.stringify(state.profile);
+  if (draft?.name !== name) throw new Error("配置已变化，请重新载入。");
+  const body = JSON.stringify(draft);
   // Queue frozen bodies, not references. Only advance this session's tag after
   // each successful write; a conflict blocks all queued writes, including Start.
   const send = () => profileRequest(session, profileUrl(name), { method: "PUT", body });

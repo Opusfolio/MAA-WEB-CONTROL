@@ -148,6 +148,25 @@ class BrowserVersionTest(unittest.TestCase):
           assert.match(errors[0].message,/换号/);assert.equal(before,JSON.stringify(state.profile));
         """)
 
+    def test_separate_reporting_draft_waits_for_versioned_save_and_never_leaks_after_conflict(self):
+        self.run_js(r"""
+          const priorReporting = JSON.stringify(state.profile);
+          const draft = JSON.parse(priorReporting);
+          draft.tasks[0].params.report_to_penguin = true;
+          draft.tasks[0].params.penguin_id = 'private-draft';
+          await assert.rejects(persistProfile(false,profileEditVersion,{...draft,name:'backup'}),/配置已变化/);
+          assert.equal(requests.length,0);
+          const saving = persistProfile(false,profileEditVersion,draft);
+          assert.equal(requests[0].headers['If-Match'],tag(1));
+          assert.equal(JSON.parse(requests[0].body).tasks[0].params.penguin_id,'private-draft');
+          assert.equal(JSON.stringify(state.profile),priorReporting);
+          reply(412,{});
+          await assert.rejects(saving,/未覆盖/);
+          assert.equal(JSON.stringify(state.profile),priorReporting);
+          assert.equal(profileSession.conflict,true);
+          assert.equal(requests.length,1);
+        """)
+
     def test_serialize_two_edits_and_do_not_revert_local_draft(self):
         self.run_js(r"""
           state.profile.tasks[0].params.times=2;

@@ -40,7 +40,7 @@ run_reports run_summary fight_stats_ui run_history_ui run_monitor_ui run_trends_
 daily_metrics run_watch daily_overview_ui sanity_planner_ui material_plan_ui stage_advice
 notice_claims report_text report_settings_ui
 support_bundle backup_review support_ui
-settings_search_ui quick_actions_ui
+settings_search_ui quick_actions_ui reporting
 copilot_files copilot_list_ui copilot_review_ui
 """.split()
 
