@@ -122,6 +122,28 @@ class RecruitReviewTest(unittest.TestCase):
         assert.equal(JSON.stringify(s.operOwnList),snapshot);
         """)
 
+    def test_desktop_order_uses_real_numbers_and_training_never_applies_to_unowned(self):
+        self.check_js(r"""
+        const s=TOOLS_STATE,f=operBrowse();
+        const make=(id,extra={})=>({id:'char_'+id+'_x',name:'人'+id,own:true,rarity:5,elite:1,level:60,potential:2,...extra});
+        s.operOwnList=[make(3),make(10),make(6,{elite:2}),make(5,{level:61}),make(4,{potential:6}),
+          make(11,{potential:'6'}),make(9,{rarity:6,elite:0}),make(1,{id:'char_485_pallas',rarity:3})];
+        const before=JSON.stringify(s.operOwnList);
+        f.sort='desktop';
+        assert.equal(visibleOperators().map(op=>op.name).join(), '人1,人9,人6,人5,人4,人10,人3,人11');
+        for(const [filter,n] of Object.entries({e0:1,e1:6,e2:1,full:1,unknown:1,low:6})) {
+          f.progress=filter;assert.equal(operPage().count,n);
+        }
+        f.progress='full';let copied='';
+        globalThis.exportToolText=text=>{copied=text};runToolAction('copyOper');assert.equal(copied,'人4');
+        assert.equal(JSON.stringify(s.operOwnList),before);
+        s.operListTab='notHave';
+        s.operNotOwnList=[make(5,{own:false,level:90}),make(8,{own:false,level:1})];
+        assert.equal(visibleOperators().map(op=>op.name).join(),'人8,人5');
+        assert.doesNotMatch(operPage().rows,/Lv|潜能/);
+        s.operListTab='have';assert.equal(operPage().count,1);
+        """)
+
     def test_roster_paging_search_and_copy_include_matches_beyond_first_200(self):
         self.check_js(r"""
         const s=TOOLS_STATE;

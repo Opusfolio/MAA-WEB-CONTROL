@@ -515,7 +515,7 @@ function onToolsClick(event) {
 
 function onToolsChange(event) {
   if (event.target.dataset.eventShop !== undefined) return updateEventShop(event.target);
-  if (event.target.dataset.operRarity !== undefined || event.target.dataset.operRole !== undefined) return updateOperPage(event.target);
+  if (["operRarity","operRole","operProgress","operSort"].some(k=>event.target.dataset[k]!==undefined)) return updateOperPage(event.target);
   if (typeof handleRecordControl === "function" && handleRecordControl(event, "change")) return;
   if (event.target.dataset.recView !== undefined) return changeRecruitFilter(event.target);
   if (event.target.dataset.toolsTime) {

@@ -1198,8 +1198,14 @@ async function exercise() {
       click('[data-oper-page="clear"]');
       if(role.value!=='' || !panel().textContent.includes('1–40 / 207')) throw Error('Roster role reset');
       UI_OPTIONS.by_client=catalogue;
+      const sort=panel().querySelector('[data-oper-sort]'),progress=panel().querySelector('[data-oper-progress]');
+      sort.value='desktop';sort.dispatchEvent(new Event('change',{bubbles:true}));
+      if(!panel().querySelector('.operRow').textContent.includes('干员5')) throw Error('Roster sorting across pages');
+      progress.value='full';progress.dispatchEvent(new Event('change',{bubbles:true}));
+      if(!panel().textContent.includes('没有匹配')) throw Error('Roster potential status');
       await inspect('oper-browser');
       click('[data-tools-oper-tab="notHave"]');
+      if(!panel().querySelector('[data-oper-progress]').disabled) throw Error('Training in unowned roster');
       if(!result().includes('模拟另一位')) throw Error('Missing operators');
       Object.assign(s,saved);persistToolsState();renderToolsView();
     }

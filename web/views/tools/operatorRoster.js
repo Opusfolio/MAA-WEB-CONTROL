@@ -2,7 +2,7 @@
 const OPER_PAGE_SIZE = 40;
 
 function operBrowse() {
-  return TOOLS_STATE.operBrowse ??= {text:"", rarity:0, role:"", page:0};
+  return TOOLS_STATE.operBrowse ??= {text:"", rarity:0, role:"", sort:"scan", progress:"", page:0};
 }
 
 // OperBox reports an ID even for forms sharing a name. Do not resolve
@@ -36,18 +36,47 @@ function operLabel(op,index=operCatalogue()) {
   return typeof operatorDisplayName === "function" ? operatorDisplayName(name) : name;
 }
 
+const OPER_PROGRESS_FILTERS = {"":"全部练度", e0:"精英 0", e1:"精英 1", e2:"精英 2", low:"未满潜", full:"满潜", unknown:"潜能未知"};
+
+function operProgressMatch(op,key) {
+  if (!key) return true;
+  if (op.own!==true) return false;
+  if (["e0","e1","e2"].includes(key)) return op.elite===Number(key[1]);
+  const n = op.potential;
+  const known = Number.isInteger(n) && n>0 && n<=6;
+  return key==="unknown" ? !known : known && (key==="low" ? n<6 : key==="full" && n===6);
+}
+
+function operDesktopOrder(op,owned) {
+  const number = (value,min,max) => Number.isInteger(value) && value>=min && value<=max ? value : -1;
+  const id = typeof op.id==="string" && /^char_(\d+)_/.exec(op.id);
+  const level = owned ? number(op.level,1,90) : -1;
+  return [Number(level>0 && op.id==="char_485_pallas"),number(op.rarity,1,6),
+    owned ? number(op.elite,0,2) : -1,level,owned ? number(op.potential,1,6) : -1,
+    id ? Math.max(0,number(Number(id[1]),0,2147483647)) : 0];
+}
+
 function visibleOperators(index=operCatalogue()) {
   const s = TOOLS_STATE, filter = operBrowse();
   const list = s.operListTab === "notHave" ? s.operNotOwnList : s.operOwnList;
   const normalize = value => String(value ?? "").normalize("NFKC").trim().toLowerCase();
   const query = normalize(filter.text);
-  return list.filter(op => {
+  const owned = s.operListTab!=="notHave";
+  const matches = list.filter(op => {
     if (!op || (filter.rarity && op.rarity !== filter.rarity)) return false;
+    if (owned && !operProgressMatch(op,filter.progress)) return false;
     if (filter.role && operRole(op,index)!==filter.role) return false;
     const aliases = operMetadata(op,index)?.names;
     return !query || [op.name, op.id, operLabel(op,index), ...Object.values(aliases || {})]
       .some(name => typeof name === "string" && normalize(name).includes(query));
   });
+  if (filter.sort!=="desktop") return matches;
+  const keyed = matches.map(op=>({op,key:operDesktopOrder(op,owned)}));
+  keyed.sort((a,b)=>{
+    for(let i=0; i<a.key.length; i++) if (a.key[i]!==b.key[i]) return b.key[i]-a.key[i];
+    return 0;
+  });
+  return keyed.map(row=>row.op);
 }
 
 function operPage() {
@@ -94,6 +123,9 @@ function renderOperTabs() {
       <select data-oper-role aria-label="干员职业">${option("", "全部职业",f.role)}
         ${(typeof OPER_ROLES==="undefined" ? [] : OPER_ROLES).filter(r=>r.value).map(r=>option(r.value,r.label,f.role)).join("")}
         ${option("unknown","职业未核实",f.role)}</select>
+      <select data-oper-progress aria-label="已拥有干员练度"${s.operListTab==="notHave"?" disabled":""}>
+        ${Object.entries(OPER_PROGRESS_FILTERS).map(([key,label])=>option(key,label,s.operListTab==="notHave"?"":f.progress)).join("")}</select>
+      <select data-oper-sort aria-label="干员顺序">${option("scan","原始顺序",f.sort)}${option("desktop","桌面端顺序",f.sort)}</select>
       <button type="button" data-oper-page="clear">清除</button>
     </div>
     <div class="operNav"><button type="button" data-oper-page="prev"${result.page ? "" : " disabled"}>上一页</button>
@@ -109,16 +141,21 @@ function updateOperPage(control) {
   const filter = operBrowse();
   const find = panel.querySelector("[data-oper-find]"), rarity = panel.querySelector("[data-oper-rarity]");
   const role = panel.querySelector("[data-oper-role]");
+  const progress = panel.querySelector("[data-oper-progress]"), sort = panel.querySelector("[data-oper-sort]");
   const nav = control.dataset.operPage;
   if (nav === "clear") {
     find.value = "";
     rarity.value = "0";
     role.value = "";
+    progress.value = "";
+    sort.value = "scan";
     find.focus();
   }
   filter.text = find.value;
   filter.rarity = Number(rarity.value);
   filter.role = role.value;
+  if (!progress.disabled || nav==="clear") filter.progress = progress.value;
+  filter.sort = sort.value;
   filter.page = nav === "next" ? filter.page + 1 : nav === "prev" ? filter.page - 1 : 0;
   const result = operPage();
   filter.page = result.page;
