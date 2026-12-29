@@ -211,6 +211,8 @@ function onTaskEditorClick(event) {
     if (facility) return editInfrastFacilities(facility);
   }
   if (event.target.closest("[data-fight-preview]") && selectedTask()?.type === "Fight") return previewFightPlan();
+  const remaining = event.target.closest("[data-remaining-id]");
+  if (remaining) return openRemainingSanity(remaining);
   const expired = event.target.closest("[data-expired-stage]");
   if (expired && selectedTask()?.type === "Fight") return resetExpiredFightStage(expired);
   const series = event.target.closest("[data-fight-series]");

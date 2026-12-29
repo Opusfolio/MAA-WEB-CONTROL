@@ -220,6 +220,20 @@ function collectFightWeek() {
   }));
 }
 
+function renderRemainingSanity(escapeHtml) {
+  const tasks = typeof state !== "undefined" ? state.profile?.tasks : null;
+  if (!tasks) return "";
+  if (isRemainingSanityTask(tasks[state.selectedTask])) {
+    return '<p class="formNote">当前是独立的剩余理智任务。请在常规设置选择关卡，按需勾选本任务。</p>';
+  }
+  const links = tasks.flatMap((task, i) => isRemainingSanityTask(task)
+    ? [`<button type="button" data-remaining-id="${escapeHtml(task.id)}">打开第 ${i + 1} 项 · ${escapeHtml(task.name || "剩余理智")}（${task.enabled ? "已启用" : "停用"}）</button>`] : []);
+  return `<div class="remainingLinks">
+    <p class="formNote">剩余理智是独立的作战任务，按队列顺序执行。关卡、药剂和源石设置相互独立。</p>
+    ${links.join("") || '<button type="button" data-remaining-id="">新增剩余理智任务（停用）</button>'}
+  </div>`;
+}
+
 function renderFightAdvanced(p, escapeHtml) {
   const expireHours = p.medicine_expire_days > 0 ? `${p.medicine_expire_days * 24}h` : (p.medicine_expire_hours || "48h");
   return `
@@ -250,7 +264,7 @@ function renderFightAdvanced(p, escapeHtml) {
       ${fightPlanPreviewControls()}
       <strong class="sectionTitle">以下选项为多任务共用</strong>
       ${checkRow("auto_restart", `游戏掉线时自动重连${hint("对应 MaaCore Fight.client_type：开启后掉线会自动重启客户端并继续作战。", escapeHtml)}`, p.auto_restart ?? true)}
-      ${unsupportedRow("使用剩余理智执行指定关卡", "MaaCore Fight 不支持该参数。请改用任务列表里的「剩余理智」任务（独立一条 Fight）。")}
+      ${renderRemainingSanity(escapeHtml)}
       <span>服务器${hint("用于上报数据时区分服务器，默认 CN（官服/B服）", escapeHtml)}</span><select id="paramFightServer">${selectOptions([
         { label: "官服 (CN)", value: "CN" },
         { label: "国际服 (US)", value: "US" },

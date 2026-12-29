@@ -214,6 +214,10 @@ function freshTaskId(prefix) {
   throw new Error("无法分配独立任务编号，请重试。");
 }
 
+function isRemainingSanityTask(task) {
+  return task?.type === "Fight" && /^(remaining-sanity|portable-remaining-[0-9a-f]{16}-[1-9][0-9]*|copy-remaining-[0-9a-f]{32})$/.test(task.id);
+}
+
 function defaultTask(type = firstTaskType()) {
   return { id: freshTaskId("new-"), type, enabled: false, name: taskDefinition(type).title, params: defaultParams(type), strategy: {} };
 }

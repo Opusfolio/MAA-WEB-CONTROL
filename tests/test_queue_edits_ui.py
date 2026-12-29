@@ -59,6 +59,48 @@ class QueueEditsTest(unittest.TestCase):
                                 cwd=Path(__file__).resolve().parents[1], timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
 
+    def test_remaining_sanity_is_an_independent_disabled_row_and_existing_roles_are_reused(self):
+        self.run_js(r"""
+          MaaStorage.set = () => {};
+          const openRow = remainingId => {
+            state.selectedTask = 1;
+            state.settingMode = 'advanced';
+            openRemainingSanity({isConnected:true, dataset:{remainingId}});
+          };
+          state.profile.hidden_builtins.push('remaining-sanity');
+          busy=true;
+          openRow('');
+          assert.equal(writes,0);
+          busy=false;
+          tasks[2].id='remaining-sanity';
+          openRow('');
+          assert.equal(writes,0);
+          tasks[2].id='rogue';
+          openRow('');
+          assert.equal(writes,1);
+          assert.equal(state.selectedTask,2);
+          assert.equal(state.settingMode,'general');
+          assert.equal(tasks[2].id,'remaining-sanity');
+          assert.equal(tasks[2].type,'Fight');
+          assert.equal(tasks[2].enabled,false);
+          assert.deepEqual(tasks[2].params.stage_plan,[]);
+          assert.equal(tasks[2].params.medicine,0);
+          assert.equal(tasks[2].params.use_stone,false);
+          assert.deepEqual(state.profile.hidden_builtins,['award']);
+          assert.equal(tasks[1].params.medicine,9);
+          for (const id of ['remaining-sanity','portable-remaining-0123456789abcdef-2','copy-remaining-'+'d'.repeat(32)]) {
+            tasks[2].id=id;
+            tasks[2].name='renamed';
+            const saved=JSON.stringify(state.profile);
+            openRow(id);
+            assert.equal(state.selectedTask,2);
+            assert.equal(state.settingMode,'general');
+            openRow('');
+            assert.equal(JSON.stringify(state.profile),saved);
+            assert.equal(writes,1);
+          }
+        """)
+
     def test_inverse_all_clear_and_last_selection_restore_are_persistent_but_one_step(self):
         self.run_js(r"""
           selectAllTasks();assert.equal(flags(),'true,true,false');selectAllTasks();assert.equal(writes,1);

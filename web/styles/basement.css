@@ -822,6 +822,18 @@ input[type="checkbox"] {
   margin-top: 6px;
 }
 .fightExpired button { min-height: 44px; }
+.remainingLinks {
+  display: grid;
+  grid-column: 1 / -1;
+  min-width: 0;
+  gap: 6px;
+}
+.remainingLinks button {
+  min-height: 44px;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 
 .redText {
   color: var(--danger-fg);

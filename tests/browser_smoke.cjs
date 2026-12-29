@@ -1582,6 +1582,17 @@ async function exercise() {
     click('[data-expired-stage="1"]');
     if (JSON.stringify(selectedFight().stage_plan)!=='["1-7",""]' || !selectedFight().weekly_schedule) throw Error('Reset changed plan');
   } finally { window.confirm=originalConfirm; }
+  const leftover={id:'remaining-sanity',type:'Fight',name:'剩余理智',enabled:false,params:{stage:'1-7'}};
+  state.profile.tasks.push(leftover);
+  renderTasks();
+  click('[data-setting-mode="advanced"]');
+  const beforeRemaining=JSON.stringify(state.profile);
+  click('[data-remaining-id="remaining-sanity"]');
+  if (selectedTask()!==leftover || state.settingMode!=='general' || JSON.stringify(state.profile)!==beforeRemaining)
+    throw Error('Navigation changed the remaining-sanity task');
+  await inspect('remaining sanity navigation');
+  state.profile.tasks.pop();
+  renderTasks();
   click('[data-task-select="1"]');
   click('[data-setting-mode="general"]');
   if (document.querySelector('#recruitZeroWarning').hidden) throw Error('Old zero count hidden');

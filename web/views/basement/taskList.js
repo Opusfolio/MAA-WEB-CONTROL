@@ -119,6 +119,39 @@ function addTask(type) {
   insertTaskRow(type === "StartUp" ? 0 : tasks.length, row);
 }
 
+function openRemainingSanity(button) {
+  const tasks = state.profile?.tasks, source = tasks?.[state.selectedTask];
+  if (source?.type !== "Fight" || isRemainingSanityTask(source) || state.currentView !== "basement" ||
+      state.settingMode !== "advanced" || isProfileEditingLocked() || button.disabled || !button.isConnected) return;
+  const id = button.dataset.remainingId;
+  if (taskFormRejected || taskFormValues() !== lastTaskForm) {
+    return showNotice("请先完成当前任务的修改并修正无效输入。", "warning");
+  }
+  if (id) {
+    const matches = tasks.filter(t => t.id === id);
+    if (matches.length !== 1 || !isRemainingSanityTask(matches[0])) return showNotice("任务已变化，请重新选择。", "warning");
+    state.settingMode = "general";
+    persistSettingMode();
+    selectTaskIndex(tasks.indexOf(matches[0]));
+  } else {
+    if (tasks.some(t => isRemainingSanityTask(t) || t.id === "remaining-sanity")) {
+      return showNotice("剩余理智任务或同名编号已存在，请核对队列。", "warning");
+    }
+    if (tasks.length >= 128) return showNotice("队列已满，无法新增剩余理智。", "warning");
+    const row = {id:"remaining-sanity", name:"剩余理智", type:"Fight", enabled:false, strategy:{},
+      params:{...defaultParams("Fight"), stage:"", stage_plan:[], use_medicine:false, use_stone:false,
+        use_expiring_medicine:false, use_activity_expire:false, weekly_schedule:false}};
+    state.profile.hidden_builtins = (state.profile.hidden_builtins || []).filter(key => key !== row.id);
+    state.settingMode = "general";
+    persistSettingMode();
+    insertTaskRow(state.selectedTask + 1, row);
+    showNotice("已在当前任务后新增停用的剩余理智任务。请先添加候选关卡，再按需启用。", "success");
+  }
+  $("taskEditor")?.scrollTo?.(0, 0);
+  const stage = $("fightStageList")?.querySelector?.('[name="paramStagePlan"]');
+  (stage || $("taskEditor")?.querySelector?.('[data-stage-action="add"]'))?.focus();
+}
+
 function duplicateTask(index) {
   const tasks = state.profile?.tasks;
   if (isProfileEditingLocked() || !tasks?.[index]) return;
@@ -127,7 +160,7 @@ function duplicateTask(index) {
   if (source.type === "StartUp") return showNotice("队列已有开始唤醒。", "warning");
   if (tasks.length >= 128) return showNotice("队列已满，无法复制。", "warning");
   const row = cloneObject(source);
-  const remaining = source.type === "Fight" && /^(remaining-sanity|portable-remaining-[0-9a-f]{16}-[1-9][0-9]*|copy-remaining-[0-9a-f]{32})$/.test(source.id);
+  const remaining = isRemainingSanityTask(source);
   row.id = freshTaskId(remaining ? "copy-remaining-" : "copy-");
   row.enabled = false;
   const names = new Set(tasks.map(t => t.name || t.type));

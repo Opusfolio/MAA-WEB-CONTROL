@@ -160,6 +160,20 @@ class FrontendFightTest(unittest.TestCase):
           assert.doesNotMatch(renderFightGeneral(task.params, escapeHtml), /id="paramSeries"/);
         """)
 
+    def test_remaining_links_only_use_stable_remaining_roles_and_escape_names(self):
+        self.check_js(r"""
+          const links = () => renderRemainingSanity(escapeHtml);
+          task.name = '剩余理智';
+          assert.match(links(), /新增剩余理智任务/);
+          const first = {id:'remaining-sanity',type:'Fight',name:'<img>自定义',enabled:true};
+          state.profile.tasks.push(first, {...first,id:'copy-remaining-'+'b'.repeat(32),enabled:false});
+          assert.match(links(), /打开第 2 项 · &lt;img&gt;自定义（已启用）/);
+          assert.match(links(), /打开第 3 项.*停用/);
+          assert.doesNotMatch(links(), /<img|新增/);
+          state.selectedTask = 1;
+          assert.doesNotMatch(links(), /data-remaining-id/);
+        """)
+
     def test_grandet_reads_and_updates_core_and_web_fields(self):
         self.check_js(r"""
           for (const params of [{DrGrandet:true}, {dr_grandet:true}, {DrGrandet:true, dr_grandet:false}]) {
