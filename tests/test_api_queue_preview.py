@@ -2,6 +2,7 @@
 import json
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -93,10 +94,12 @@ class PreviewEndpointTest(unittest.TestCase):
         _, revision = self.store.load_versioned('daily')
         url = '/api/execution/state?profile_name=daily&identity=' + identity
         before = self.files()
-        response = self.client.get(url,headers={'If-Match':revision})
+        with patch('app.api.datetime') as clock:
+            clock.now.return_value = datetime(2026, 12, 31, 20, tzinfo=timezone.utc)
+            response = self.client.get(url,headers={'If-Match':revision})
         self.assertEqual(response.headers['cache-control'],'no-store')
         self.assertEqual(response.json(),dict(history_available=True, runs=[], identity=identity,
-                                              ledger_available=True,operbox=None))
+                                              ledger_available=True,operbox=None,game_day='2027-01-01'))
         self.assertEqual(before,self.files())
         self.assertEqual(self.client.get(url + 'z').status_code,409)
         self.assertEqual(self.client.get(url,headers={'If-Match':'stale'}).status_code,412)
@@ -120,6 +123,17 @@ class PreviewEndpointTest(unittest.TestCase):
         self.runner.ledger=None
         self.assertFalse(self.client.get(url).json()['ledger_available'])
         self.assertEqual(len(self.client.get(url).json()['runs']),1)
+
+    def test_execution_game_day_uses_the_saved_server_reset(self):
+        self.profile.adb.client_type = 'YoStarJP'
+        self.store.save(self.profile)
+        self.open_app()
+        with patch('app.api.datetime') as clock:
+            for hour, minute, day in ((18,59,'2024-02-29'),(19,0,'2024-03-01')):
+                clock.now.return_value = datetime(2024,2,29,hour,minute,tzinfo=timezone.utc)
+                response = self.client.get('/api/execution/state?profile_name=daily')
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()['game_day'], day)
 
     def test_latest_only_binds_current_revision_and_run_without_copying_or_refreshing_tools(self):
         self.open_app()

@@ -54,6 +54,36 @@ class FightStatsTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
 
+    def test_year_all_and_navigation_across_boundaries(self):
+        self.check_js(r"""
+const today='2025-01-06';
+const shift=(day,period,step)=>fightWindow(day,period,step,today);
+assert.deepEqual(shift('2024-03-31','month',-1),{from:'2024-02-01',to:'2024-02-29'});
+assert.deepEqual(shift('2024-02-29','year',0),{from:'2024-01-01',to:'2024-12-31'});
+assert.deepEqual(shift('2024-12-31','month',1),{from:'2025-01-01',to:today});
+assert.deepEqual(shift('2025-01-06','week',-1),{from:'2024-12-30',to:'2025-01-05'});
+assert.deepEqual(shift('2025-01-05','day',1),{from:today,to:today});
+assert.equal(shift(today,'year',1),null);
+assert.equal(shift('0001-01-01','day',-1),null);
+assert.equal(shift('2025-02-29','week',0),null);
+assert.equal(shift(today,'all',0),null);
+assert.equal(fightNavigation(), '');
+change('period','year');
+assert.deepEqual(snapshot().periods.map(r=>[r.label,r.battles]),[['2025',6],['2024',3]]);
+change('stage','1-7');
+const move=action=>onFightStatsClick({target:{closest:()=>({dataset:{fightAction:action},closest:()=>root})}},reports,today);
+move('previous'); assert.equal(snapshot().filter.from,'2024-01-01');assert.equal(snapshot().total.battles,3);
+move('next');assert.equal(snapshot().filter.to,today);assert.equal(snapshot().filter.stage,'1-7');
+move('next');assert.equal(snapshot().filter.from,'2025-01-01');
+change('period','week');change('from','2025-01-02');move('align');
+assert.equal(snapshot().filter.from,'2024-12-30');assert.equal(snapshot().filter.to,'2025-01-05');
+move('current');assert.match(results.innerHTML,/筛选范围内没有/);
+change('period','all');move('clearDates');
+assert.equal(snapshot().periods.length,1);assert.equal(snapshot().total.battles,6);
+assert.match(results.innerHTML,/期间汇总/);
+assert.doesNotMatch(results.innerHTML,/按开始日定位/);
+""")
+
     def test_server_calendar_dedup_and_known_subtotal(self):
         self.check_js(r"""
 const before = JSON.stringify(reports);

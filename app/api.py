@@ -74,6 +74,7 @@ from .options import _load_stage_tips, build_ui_options, reviewed_activity_game
 from .profile_import import ImportChanged, check_new_target, check_unbound, stage_import
 from .profile_portable import PortableError, export_template
 from .progress_service import ProgressService
+from .queue_rules import game_day
 from .recruit_calc import calculate_recruit
 from .report_text import daily_text
 from .resource_paths import normalize_client_type, resolve_maa_root
@@ -541,7 +542,8 @@ def create_api_router(
             store.load(profile_name, expected=revision)
             result = runner.ledger.snapshot(profile) if runner.ledger else {}
             return {**result, "identity": current, "operbox": roster, "ledger_available": bool(runner.ledger and runner.ledger.available),
-                    **runner.reports.snapshot(current)}
+                    **runner.reports.snapshot(current),
+                    "game_day": game_day(profile.adb.client_type, datetime.now(timezone.utc)).isoformat()}
         except ProfileConflict as exc:
             raise HTTPException(412, "配置版本已变化，请重新载入并核对记录。") from exc
         except FileNotFoundError as exc:

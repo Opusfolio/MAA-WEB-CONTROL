@@ -474,7 +474,7 @@ function mockApi(url, request) {
       ...s,started_at:earlier(s.started_at),ended_at:earlier(s.ended_at),
       ...(s.infrast ? {infrast:{...s.infrast,rooms:[{...s.infrast.rooms[0],elapsed_ms:15111,confirms:0}]}} : {})
     }));
-    return {identity:'simulation', history_available:true, ledger_available:true,
+    return {identity:'simulation', history_available:true, ledger_available:true, game_day:'2026-12-24',
       inventory:{trusted:true,updated_at:stamp,items:{30011:4,30012:1},unscanned_items:['30012']},
       operbox:{synced_at:stamp, own:[{name:'模拟干员',id:'tester',own:true,elite:1}],not_own:[]},
       runs:[{id:run_id,day:'2026-12-24',started_at:'2026-12-24T00:00:00Z',ended_at:stamp,simulated:false,source:'scheduled',
@@ -1327,7 +1327,16 @@ async function exercise() {
       if(panel().querySelector('[data-run-filter="login"]').value || panel().querySelectorAll('[data-run-id]').length!==3) throw Error('Stale login filter');
       filter('[data-run-filter="status"]','review');
       if(analysis() || !panel().querySelector('.infrastInsights').textContent.includes('暂无可分析步骤')) throw Error('Review records must not yield room rankings');
-      for(const [period,label] of [['week','2026-12-21'],['month','2026-12']]) {
+      filter('[data-fight-filter="period"]','year');
+      click('[data-fight-action="previous"]');
+      if(document.querySelector('[data-fight-filter="from"]').value!=='2025-01-01' ||
+         !document.querySelector('[data-fight-action="json"]').disabled) throw Error('Wrong previous year');
+      click('[data-fight-action="next"]');
+      if(document.querySelector('[data-fight-filter="to"]').value!=='2026-12-24' ||
+         !document.querySelector('[data-fight-action="next"]').disabled) throw Error('Wrong server game day');
+      await inspect('fight year navigation');
+      click('[data-fight-action="clearDates"]');
+      for(const [period,label] of [['all','筛选期间'],['week','2026-12-21'],['month','2026-12']]) {
         filter('[data-fight-filter="period"]',period);
         if(!document.querySelector('[data-fight-summary="periods"]').textContent.includes(label)) throw Error('Wrong stats '+period);
       }

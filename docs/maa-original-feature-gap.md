@@ -30,6 +30,10 @@
 | 更新与灾备 | `app/update_service.py`、`core_rollback.py`、`backup.py`：后台维护独占、静态预检、上次本机快照、停服导入导出 | 不提供签名或 ABI 保证、跨文件断电事务、Windows 外部更新器回滚或全量数据镜像。还原后定时全部关闭 |
 | Web 自身维护 | [手动和自动检查](user-guide.md#检查-web-版本)、[托管安装及失败回滚](web-update.md)、[停服检查点](user-guide.md#web-更新前检查点与回退)、[本地构建](web-build.md)及[候选演练](user-guide.md#web-候选预检与回退演练) | 托管安装只接受同主次版本的标准发行附件，自动安装需要本机单次预授权。回退只换程序，不覆盖账本。文件锁不锁设备，HTTP 健康检查不验证游戏兼容性 |
 
+### 作战结算统计
+
+对照 [dev-v2 作战报告](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/a85c5aff0b965341724b39dbf2c84fedd67fd639/src/MaaWpfGui/ViewModels/UI/DailyReportDialogViewModel.cs) 补齐年报、不分期汇总、周期定位和前后翻页。沿用服务端按区服计算的游戏日，支持自定义日期、关卡和导出。统计限当前配置下留存的结算记录，未补算缺失历史。
+
 ### 第三方上报对齐
 
 对照 [dev-v2 第三方服务设置](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UserControl/Settings/ThirdPartyServiceSettingsUserControlModel.cs) 和 [公招任务](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/RecruitTaskUserControlModel.cs)，Web 支持在当前配置中批量修改作战与公招的上报开关和 ID。保留单项差异，关闭服务时不下发 ID。批量操作只影响当前已有任务，不覆盖之后新加的任务。尚未接入一图流干员数据 OpenAPI，本轮仅做离线参数验证。

@@ -1,5 +1,6 @@
 // Only filters live beyond a render. Reports always come from the caller's scoped snapshot.
-const fightPeriods = { day: "游戏日", week: "游戏周（周一开始）", month: "游戏月" };
+const fightPeriods = { day: "游戏日", week: "游戏周（周一开始）", month: "游戏月", year: "游戏年", all: "不分期" };
+const fightPeriodTitles = { day: "作战日报", week: "作战周报", month: "作战月报", year: "作战年报", all: "期间汇总" };
 const fightMetrics = { battles: "场次", rounds: "轮次", sanity: "理智", medicine: "药剂", expiring_medicine: "临期药", stone: "源石" };
 let fightFilter;
 function resetFightStats() {
@@ -14,12 +15,54 @@ function validFightDay(day) {
 }
 
 function fightPeriodKey(day, period) {
+  if (period === "all") return "筛选期间";
+  if (period === "year") return day.slice(0, 4);
   if (period === "month") return day.slice(0, 7);
   if (period !== "week") return day;
   // UTC is used only for calendar arithmetic on an already server-adjusted game day.
   const date = new Date(day + "T00:00:00Z");
   date.setUTCDate(date.getUTCDate() - (date.getUTCDay() + 6) % 7);
   return date.toISOString().slice(0, 10);
+}
+
+function fightWindow(day, period, step, today) {
+  if (!validFightDay(day) || !validFightDay(today) || ![-1,0,1].includes(step) ||
+      !Object.hasOwn(fightPeriods,period) || period === "all") return null;
+  const date = new Date(day+"T00:00:00Z");
+  if (period === "year") date.setUTCFullYear(date.getUTCFullYear()+step,0,1);
+  else if (period === "month") date.setUTCMonth(date.getUTCMonth()+step,1);
+  else if (period === "week") date.setUTCDate(date.getUTCDate()-(date.getUTCDay()+6)%7+step*7);
+  else date.setUTCDate(date.getUTCDate()+step);
+  const from = date.toISOString().split("T")[0];
+  if (!validFightDay(from) || from > today) return null;
+  if (period === "year") date.setUTCMonth(11,31);
+  if (period === "month") date.setUTCMonth(date.getUTCMonth()+1,0);
+  if (period === "week") date.setUTCDate(date.getUTCDate()+6);
+  const last = date.toISOString().split("T")[0];
+  return {from, to:validFightDay(last) && last < today ? last : today};
+}
+
+function fightRangeAction(action, today) {
+  const {period,from,to} = fightFilter;
+  if (action === "clearDates") return {from:"",to:""};
+  if (action === "current") return fightWindow(today,period,0,today);
+  if (action === "align" && from) return fightWindow(from,period,0,today);
+  if (action === "previous" || action === "next") {
+    return fightWindow(from || to || today,period,action==="previous" ? -1 : 1,today);
+  }
+  return null;
+}
+
+function fightNavigation(today) {
+  if (!validFightDay(today)) return "";
+  const {period,from,to} = fightFilter;
+  const unit = {day:"日",week:"周",month:"月",year:"年"}[period];
+  const actions = unit ? [["previous","上一"+unit],["current",period==="day" ? "今天" : "本"+unit],
+    ["next","下一"+unit],["align","按开始日定位"]] : [];
+  actions.push(["clearDates","全部日期"]);
+  return `<div class="fightActions fightNav" role="group" aria-label="切换统计日期">${actions.map(([key,title])=>
+    `<button type="button" data-fight-action="${key}"${fightRangeAction(key,today) ? "" : " disabled"}>${title}</button>`).join("")}
+    <span role="status">${from || "不限"} 至 ${to || "不限"} · 刷新时游戏日 ${today}</span></div>`;
 }
 
 function fightCount(value) {
@@ -119,7 +162,7 @@ function fightTable(kind, heading, headers, rows) {
     </div>` : "<p>无已识别掉落</p>"}</div>`;
 }
 
-function fightResults(sessions) {
+function fightResults(sessions, today) {
   const stats = buildFightStats(sessions);
   const { from, to, period } = stats.filter;
   const empty = !stats.periods.length;
@@ -128,23 +171,23 @@ function fightResults(sessions) {
     <button type="button" data-fight-action="json"${disabled}>导出 JSON</button></div>`;
   if (empty) {
     const reason = to && from > to ? "开始日不能晚于结束日。" : sessions.length ? "筛选范围内没有作战记录。" : "暂无作战结算记录。";
-    return `<p role="status">${reason}</p>${actions}`;
+    return `${fightNavigation(today)}<p role="status">${reason}</p>${actions}`;
   }
   const summary = Object.entries(fightMetrics).map(([key, label]) => `<div><dt>${label}</dt><dd>${fightValue(stats.total, key)}</dd></div>`).join("");
   const marked = (label, row) => row.uncertain_rounds ? `${label}（结算待核）` : label;
   const metrics = rows => rows.map(row => [marked(row.label, row), `${row.battles} / ${row.rounds}`, fightValue(row, "sanity"),
     ["medicine", "expiring_medicine", "stone"].map(k => fightValue(row, k)).join(" / ")]);
   const columns = ["场次 / 轮次", "理智", "药剂 / 临期药 / 源石"];
-  return `<dl class="fightTotals" aria-label="筛选合计">${summary}</dl>
+  return `${fightNavigation(today)}<dl class="fightTotals" aria-label="筛选合计">${summary}</dl>
     ${stats.total.uncertain_rounds ? '<p class="fightWarning">结算待核：轮次、关卡或掉落回执不一致。标记项和合计仅为回执小计，可能重复或缺失。</p>' : ""}
     ${stats.total.unknown.length ? '<p class="fightWarning">存在未知消耗，仅汇总已知部分，不按零估算。</p>' : ""}
     ${actions}
-    ${fightTable("periods", { day: "作战日报", week: "作战周报", month: "作战月报" }[period], [fightPeriods[period], ...columns], metrics(stats.periods))}
+    ${fightTable("periods", fightPeriodTitles[period], [fightPeriods[period], ...columns], metrics(stats.periods))}
     ${fightTable("stages", "关卡汇总", ["关卡", ...columns], metrics(stats.stages))}
     ${fightTable("materials", "材料汇总", ["材料名称", "材料 ID", "掉落数量"], stats.materials.map(item => [marked(item.name, item), item.id, item.quantity]))}`;
 }
 
-function renderFightStats(reports) {
+function renderFightStats(reports, today) {
   const sessions = fightSessions(reports);
   const stages = new Set(sessions.map(entry => entry.stage));
   const { period, from, to, stage } = fightFilter;
@@ -159,31 +202,40 @@ function renderFightStats(reports) {
       <label>关卡<select data-fight-filter="stage">${option("", "全部关卡", stage)}${[...stages].sort().map(name => option(name, name, stage)).join("")}</select></label>
       <button type="button" data-fight-action="reset">重置筛选</button>
     </div>
-    <div data-fight-results>${fightResults(sessions)}</div>
+    <div data-fight-results>${fightResults(sessions,today)}</div>
   </section>`;
 }
 
-function onFightStatsChange(event, reports) {
+function onFightStatsChange(event, reports, today) {
   const { dataset, value } = event.target;
   const key = dataset.fightFilter;
   if (!Object.hasOwn(fightFilter, key)) return false;
   if (key === "period" && !Object.hasOwn(fightPeriods, value)) return false;
   if ((key === "from" || key === "to") && value && !validFightDay(value)) return false;
   fightFilter[key] = value;
-  event.target.closest(".fightStats").querySelector("[data-fight-results]").innerHTML = fightResults(fightSessions(reports));
+  event.target.closest(".fightStats").querySelector("[data-fight-results]").innerHTML = fightResults(fightSessions(reports),today);
   return true;
 }
 
-function onFightStatsClick(event, reports) {
+function onFightStatsClick(event, reports, today) {
   const button = event.target.closest("[data-fight-action]");
   if (!button) return false;
   const action = button.dataset.fightAction;
   if (action === "reset") {
     resetFightStats();
-    button.closest(".fightStats").outerHTML = renderFightStats(reports);
+    button.closest(".fightStats").outerHTML = renderFightStats(reports,today);
   } else if (action === "csv" || action === "json") {
     const stats = buildFightStats(fightSessions(reports));
     if (stats.periods.length) downloadTextFile(action === "csv" ? fightStatsCsv(stats) : JSON.stringify(stats, null, 2), `fight-stats-${stats.filter.period}.${action}`);
+  } else {
+    const range = fightRangeAction(action,today);
+    if (!range) return true;
+    Object.assign(fightFilter,range);
+    const root = button.closest(".fightStats");
+    for (const key of ["from","to"]) root.querySelector(`[data-fight-filter="${key}"]`).value = range[key];
+    root.querySelector("[data-fight-results]").innerHTML = fightResults(fightSessions(reports),today);
+    const next = root.querySelector(`[data-fight-action="${action}"]:enabled`) || root.querySelector('[data-fight-action="current"]');
+    next?.focus?.({preventScroll:true});
   }
   return true;
 }

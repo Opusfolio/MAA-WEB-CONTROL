@@ -24,10 +24,10 @@ function handleRecordControl(event, kind) {
   const data = scopedExecutionRecords();
   const reports = data?.reports || [];
   if (kind === "change") return (typeof onRunHistoryChange === "function" && onRunHistoryChange(event, data)) ||
-    (typeof onFightStatsChange === "function" && onFightStatsChange(event, reports)) ||
+    (typeof onFightStatsChange === "function" && onFightStatsChange(event, reports, data?.game_day)) ||
     (typeof onRecognitionReviewChange === "function" && onRecognitionReviewChange(event, data));
   return (typeof onRunHistoryClick === "function" && onRunHistoryClick(event, data)) ||
-    (typeof onFightStatsClick === "function" && onFightStatsClick(event, reports)) ||
+    (typeof onFightStatsClick === "function" && onFightStatsClick(event, reports, data?.game_day)) ||
     (typeof onRecognitionReviewClick === "function" && onRecognitionReviewClick(event, data));
 }
 
@@ -95,7 +95,7 @@ function renderExecutionRecords() {
     ${data ? "" : "<p>点击刷新读取后端保存的记录。</p>"}
     ${data?.ledger_available === false ? '<p role="alert">执行账本不可用。可查看逐轮历史，不能据此判断库存或消耗。</p>' : ""}
     ${typeof renderRunHistory === "function" ? renderRunHistory(data) : ""}
-    ${typeof renderFightStats === "function" ? renderFightStats(reports) : ""}
+    ${typeof renderFightStats === "function" ? renderFightStats(reports, data?.game_day) : ""}
     ${typeof renderRecognitionReview === "function" ? renderRecognitionReview(data) : ""}
     <h3>最近关卡与掉落</h3>
     ${reports.slice(-30).reverse().map((session) => `<details><summary>${recordFightSummary(session)}${Number.isInteger(session.stars) ? ` · ${session.stars} ★` : ""}</summary><p>${recordDrops(session)}</p></details>`).join("")}
