@@ -1103,6 +1103,11 @@ async function exercise() {
       if (guide.querySelector('img') || !guide.textContent.includes('已应用自定义资源') ||
           !guide.textContent.includes('乙 → 甲 → <img>')) throw Error('Stronghold order or markup changed');
       await inspect('stronghold squad and shop priority');
+      const attempts=document.querySelector('[data-stronghold-field="attempts"]');
+      attempts.value='4';attempts.dispatchEvent(new Event('input',{bubbles:true}));
+      if (!document.querySelector('[data-stronghold-summary]').textContent.includes('只能完成 4 个胜场')) throw Error('Attempt limit not explained');
+      attempts.value='0';attempts.dispatchEvent(new Event('change',{bubbles:true}));
+      if (!document.querySelector('[data-stronghold-summary]').textContent.includes('尝试次数不限')) throw Error('Zero limit misinterpreted');
       const mode = document.querySelector('[data-stronghold-field="mode"]');
       mode.value='score';mode.dispatchEvent(new Event('change',{bubbles:true}));
       if (document.querySelector('.strongholdGuide')) throw Error('Score mode exposed squad data');

@@ -24,6 +24,7 @@ from .models import AppendCall, EventRecord, InferenceConfig, Profile, retired_c
 from .recruit_recognition import parse_recruit_combinations as _parse_recruit_combinations
 from .resource_paths import normalize_client_type, resource_incremental_roots
 from .runner import DryRunMaaAdapter, MaaAdapter
+from .stronghold import stronghold_progress
 from .workshop_logs import append_workshop_log
 
 
@@ -815,10 +816,8 @@ class OfficialMaaAdapter:
             ls.append(f"关卡队列未找到 {d.get('stage_code', '')}", color_key="WarningLogBrush", raw=raw_detail)
             return
         if extra_what in ("StrongholdStrategy", "StrongholdStrategiesCompleted", "StrongholdSettlement"):
-            fields = (("name", "策略"), ("strategy", "策略"), ("target", "目标"), ("passed", "通过"),
-                      ("progress", "进度"), ("total", "总数"), ("cleared", "通关"), ("attempted", "尝试"))
-            text = "，".join(f"{label}: {d[key]}" for key, label in fields if key in d)
-            ls.append(f"卫戍协议：{text}", color_key="InfoLogBrush", raw=raw_detail)
+            text, color = stronghold_progress(extra_what, d)
+            ls.append(text, color_key=color, raw=raw_detail)
             return
 
         if extra_what == "StageQueueUnableToAgent":

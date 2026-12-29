@@ -111,6 +111,48 @@ class StrongholdGuideTest(unittest.TestCase):
                 self.assertEqual(self.guides()["Official"], {"status":"invalid"})
 
 
+class StrongholdProgressTest(unittest.TestCase):
+    def test_strategy_history_and_session_outcomes_are_separate(self):
+        from app.events import EventBus
+        from app.logs import MaaLogService
+        from app.maa_adapter import OfficialMaaAdapter
+
+        with tempfile.TemporaryDirectory() as folder:
+            bus = EventBus()
+            logs = MaaLogService(bus)
+            adapter = OfficialMaaAdapter(Path(folder), Path(folder), python_dir=None, events=bus, log_service=logs)
+            for what, data in [
+                ("StrongholdStrategy", {"name":"策略甲", "passed":2, "target":3}),
+                ("StrongholdSettlement", {"strategy":"策略甲", "cleared":False, "progress":0, "total":12, "attempted":1}),
+                ("StrongholdSettlement", {"strategy":"策略甲", "cleared":True, "progress":1, "total":12, "attempted":2}),
+                ("StrongholdStrategiesCompleted", {"target":3}),
+            ]:
+                adapter._semantic_callback_events(20003, {"what":what,"details":data,"taskchain":"StrongholdProtocol"})
+            items = [item for card in logs.cards() for item in card["items"]]
+            self.assertEqual([item["color_key"] for item in items],
+                             ["InfoLogBrush","WarningLogBrush","SuccessLogBrush","SuccessLogBrush"])
+            self.assertIn("此策略已通关 2/3", items[0]["content"])
+            self.assertIn("本次胜场 0/12", items[1]["content"])
+            self.assertIn("累计尝试 2 局（未通关 1 局）", items[2]["content"])
+            self.assertIn("所有策略均已达到 3 次", items[3]["content"])
+
+    def test_old_settlement_and_invalid_callback_flags(self):
+        from app.stronghold import stronghold_progress
+
+        old = dict(cleared=True, progress=2, total=6)
+        text, color = stronghold_progress("StrongholdSettlement", old)
+        self.assertEqual(color, "SuccessLogBrush")
+        self.assertNotIn("尝试", text)
+        for wrong in (dict(cleared=1), dict(progress=True), dict(total=1), dict(attempted=1),
+                      dict(cleared=False, attempted=2), dict(progress=0), dict(total=None)):
+            text, color = stronghold_progress("StrongholdSettlement", {**old, **wrong})
+            self.assertEqual(color, "WarningLogBrush")
+            self.assertIn("无效", text)
+        for wrong in (dict(name="甲\n乙"), dict(target=4), dict(passed=-1), dict(passed=3)):
+            data = {"name":"策略乙","target":3,"passed":1,**wrong}
+            self.assertEqual(stronghold_progress("StrongholdStrategy", data)[1], "WarningLogBrush")
+
+
 class StrongholdFrontendTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "node is not available")
     def test_mini_game_dispatches_the_dedicated_task_in_both_modes(self):
@@ -141,6 +183,8 @@ class StrongholdFrontendTest(unittest.TestCase):
           assert.match(renderToolTab(), /彩色/);
           assert.ok(!availableMiniGames().some(item => item.value.startsWith('MiniGame@SPA')));
           set('target', '6'); set('runs', '7'); set('attempts', '2');
+          assert.match(strongholdLimitSummary(), /每个策略累计通关 6 次，本次目标 7 胜，最多尝试 2 局/);
+          assert.match(strongholdLimitSummary(), /即使全胜/);
           runToolsAction('startMini');
           assert.deepEqual(requests.shift(), {path:'/api/tools/run', body:{
             tool:'stronghold_protocol', profile_name:'daily',
@@ -156,6 +200,7 @@ class StrongholdFrontendTest(unittest.TestCase):
           }
           assert.equal(requests.length, 0);
           set('mode', 'score');
+          assert.doesNotMatch(strongholdLimitSummary(), /7 胜/);
           assert.doesNotMatch(renderToolTab(), /data-stronghold-field="(target|runs|attempts)"/);
           runToolsAction('startMini');
           assert.deepEqual(requests.shift(), {path:'/api/tools/run', body:{

@@ -1,4 +1,4 @@
-"""Read-only Regulation priority preview for StrongholdProtocol."""
+"""Read-only Regulation priority preview and native StrongholdProtocol progress."""
 from __future__ import annotations
 
 import json
@@ -10,6 +10,43 @@ from .resource_paths import CLIENT_OPTIONS, resource_incremental_roots, resource
 _KEYS = ("priority", "squad_blacklist", "substitutes", "forms")
 _ROLES = {"CASTER", "MEDIC", "PIONEER", "SNIPER", "SPECIAL", "SUPPORT", "TANK", "WARRIOR"}
 _LANG = {"YoStarEN": "en", "YoStarJP": "jp", "YoStarKR": "kr", "txwy": "tw"}
+
+
+def stronghold_progress(what: str, details: dict[str, Any]) -> tuple[str, str]:
+    """A strategy's historical clears and the session's victories are separate counts."""
+    invalid = ("卫戍协议进度数据无效，请核对游戏内结算。", "WarningLogBrush")
+
+    def number(v: Any, minimum: int = 0) -> bool:
+        return type(v) is int and minimum <= v <= 2_147_483_647
+
+    def label(key: str) -> str:
+        value = details.get(key)
+        return value.strip() if isinstance(value, str) and value.isprintable() and len(value) <= 100 else ""
+
+    if what == "StrongholdSettlement":
+        cleared = details.get("cleared")
+        progress, total = details.get("progress"), details.get("total")
+        if (type(cleared) is not bool or not number(progress, int(cleared)) or not number(total, 1)
+                or progress > total or (not cleared and progress == total)):
+            return invalid
+        result = "本局通关" if cleared else "本局未通关"
+        parts = ["卫戍协议", label("strategy"), result, f"本次胜场 {progress}/{total}"]
+        if "attempted" in details:
+            attempted = details["attempted"]
+            if not number(attempted, progress + int(not cleared)):
+                return invalid
+            parts.append(f"累计尝试 {attempted} 局（未通关 {attempted - progress} 局）")
+        return " · ".join(filter(None, parts)), "SuccessLogBrush" if cleared else "WarningLogBrush"
+
+    target = details.get("target")
+    if type(target) is not int or target not in (3, 6):
+        return invalid
+    if what == "StrongholdStrategiesCompleted":
+        return f"卫戍协议 · 所有策略均已达到 {target} 次通关目标", "SuccessLogBrush"
+    passed, name = details.get("passed"), label("name")
+    if what != "StrongholdStrategy" or not name or not number(passed) or passed >= target:
+        return invalid
+    return f"卫戍协议 · 选用「{name}」 · 此策略已通关 {passed}/{target} 次", "InfoLogBrush"
 
 
 def _resolve(entries: Any, key: str, chars: dict, language: str) -> list[tuple[str, str, bool]]:

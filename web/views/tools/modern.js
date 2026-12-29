@@ -117,6 +117,16 @@ function renderStrongholdGuide() {
   </section>`;
 }
 
+function strongholdLimitSummary() {
+  try {
+    const {mode,target,runs,attempts}=buildStrongholdParams();
+    if (mode==="score") return "刷分模式不使用角标目标、胜场和尝试上限。";
+    const cap=attempts ? `最多尝试 ${attempts} 局` : "尝试次数不限";
+    const early=attempts && attempts<runs ? ` 即使全胜也只能完成 ${attempts} 个胜场。` : "";
+    return `每个策略累计通关 ${target} 次，本次目标 ${runs} 胜，${cap}。${early}`;
+  } catch (error) { return error.message; }
+}
+
 function renderStrongholdOptions() {
   const {mode, target, runs, attempts} = STRONGHOLD_STATE;
   return `<label class="titleSelect"><span>模式</span><select data-stronghold-field="mode">
@@ -130,11 +140,12 @@ function renderStrongholdOptions() {
         <label class="titleSelect"><span>目标胜场</span><input type="number" min="1" max="2147483647" step="1" required data-stronghold-field="runs" value="${runs}"/></label>
         <label class="titleSelect"><span>尝试上限</span><input type="number" min="0" max="2147483647" step="1" required data-stronghold-field="attempts" value="${attempts}"/>0 不限</label>
       </div>` : ""}
+      <p data-stronghold-summary role="status">${escapeHtml(strongholdLimitSummary())}</p>
       ${renderMiniPreferences("stronghold")}
       ${mode === "badge" ? renderStrongholdGuide() : ""}
       <p class="miniTip">请使用卫戍默认主题，在有「极速模拟」的活动主界面开始。已有存档请先手动放弃。\n${mode === "badge"
         ? "胜负均计入尝试次数。达到目标胜场、用完尝试次数或所有策略达标后停止。"
-        : "刷分快速跳过回合，不干预对局，不使用角标目标或局数限制。"}</p>
+        : "刷分快速跳过回合，不干预对局。"}</p>
     </div>`;
 }
 
@@ -146,6 +157,8 @@ function updateStrongholdField(input) {
     renderToolsView();
   } else if (["target", "runs", "attempts"].includes(key)) {
     STRONGHOLD_STATE[key] = input.value === "" ? "" : Number(input.value);
+    const summary=input.closest?.(".toolsScroll")?.querySelector("[data-stronghold-summary]");
+    if (summary) summary.textContent=strongholdLimitSummary();
   }
 }
 

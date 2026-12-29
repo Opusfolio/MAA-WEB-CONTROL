@@ -121,6 +121,8 @@
 
 ### 卫戍协议规程优先级
 
+对照 [v6.23.5 的策略、结算和终止条件](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/Stronghold/StrongholdProtocolTaskPlugin.cpp) 和 [桌面日志](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Main/AsstProxy.cs)，按回调区分策略历史和本次胜场，保留尝试次数及未通关局数。缺少尝试次数时不推测，异常计数只作警告。界面实时提示局数限制，刷分模式隐藏角标参数。
+
 参照 [桌面端 GetRegulationBadgeTip](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UI/ToolboxViewModel.cs) 和 [v6.23.5 的名单解析](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Config/StrongholdProtocol/StrongholdProtocolConfig.cpp)。刷角标时按资源加载顺序显示编队与购买优先级。基础名单整份替换，资源根目录的自定义名单只替换声明的字段。按照 [核心编队筛选](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/Stronghold/StrongholdProtocolTaskPlugin.cpp) 排除替补与黑名单。预览只读，不保证当前活动或实机识别可用。
 
 ### 活动商店黑名单
