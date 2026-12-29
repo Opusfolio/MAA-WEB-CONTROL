@@ -38,32 +38,47 @@ function recruitRoster(client) {
   for (const op of TOOLS_STATE.operOwnList) {
     const potential = op?.potential;
     const valid = Number.isInteger(potential) && potential >= 1 && potential <= 6;
-    put(op, op?.own !== true ? null : { label:valid ? `潜能 ${potential}` : "已拥有 · 潜能未知", low:valid && potential < 6 });
+    put(op, op?.own !== true ? null : { label:valid ? `潜能 ${potential}${potential===6 ? "（满潜）" : ""}` : "已拥有 · 潜能未知",
+      low:valid && potential < 6, full:valid && potential===6, potential:valid ? potential : undefined });
   }
   for (const op of TOOLS_STATE.operNotOwnList) put(op, op?.own === false ? {label:"未拥有", missing:true} : null);
   return byId;
+}
+
+function orderedRecruitCandidates(row,roster) {
+  // Match the desktop potential tie-break only on guaranteed 4+ groups
+  // and robots. The original array and the group's minimum stay untouched.
+  const potential=op=>row.level>=4 || op.level===1 ? roster?.get(op.id)?.potential ?? -1 : -1;
+  return [...row.opers].sort((a,b)=>b.level-a.level || potential(a)-potential(b));
 }
 
 function recruitResults(rows, client, labels = new Map()) {
   const review = recruitReviewScope(client);
   const picks = review.picks;
   const roster = TOOLS_STATE.showPotential ? recruitRoster(client) : null;
-  if (!roster && ["low", "missing"].includes(review.view)) review.view = "all";
+  if (!roster && ["low", "missing", "full", "improve"].includes(review.view)) review.view = "all";
   const star = n => Number.isInteger(n) && n >= 1 && n <= 6;
   if (rows.length > 25 || rows.some(row => !star(row?.level) || !Array.isArray(row.tags) || !row.tags.length ||
       !Array.isArray(row.opers) || !row.opers.length || row.opers.length > 512 ||
       row.opers.some(op => !star(op?.level) || typeof op.name !== "string" || typeof op.id !== "string"))) {
     return '<p class="toolsInfo" role="alert">组合数据不完整，请重新识别或重读资源。</p>';
   }
-  const focus = op => review.view === "picked" ? picks.has(op.id) : roster?.get(op.id)?.[review.view] === true;
+  const focus = op => {
+    if (review.view==="picked") return picks.has(op.id);
+    const info = roster?.get(op.id);
+    if (review.view==="improve") return info?.low || info?.missing;
+    return info?.[review.view]===true;
+  };
   const visible = rows.filter(row => review.view === "all" || row.opers.some(focus));
   const filters = [["all", "全部组合"], ["picked", "含关注干员"]];
-  if (roster) filters.push(["missing", "含未拥有"], ["low", "含未满潜"]);
+  if (roster) filters.push(["missing", "含未拥有"], ["low", "含未满潜"], ["improve","含未拥有或未满潜"], ["full","含满潜"]);
   const candidate = op => {
     const name = typeof operatorDisplayName === "function" ? operatorDisplayName(op.name) : op.name;
     const mark = picks.has(op.id);
     const info = roster ? ` · ${roster.get(op.id)?.label || "未知"}` : "";
+    const badge = roster?.get(op.id);
     return `<button type="button" class="comboOper lv${op.level}" data-rec-pick="${escapeHtml(op.id)}"
+      ${badge?.full ? 'data-rec-state="full"' : badge?.missing ? 'data-rec-state="missing"' : ""}
       title="${escapeHtml(op.id)}" aria-pressed="${mark}" ${op.id ? "" : "disabled"}>${mark ? "★ " : ""}${op.level}★ ${escapeHtml(name)}${info}</button>`;
   };
   return `<div class="recruitCombos recruitReview">
@@ -75,7 +90,7 @@ function recruitResults(rows, client, labels = new Map()) {
     ${visible.length ? visible.map(row => `<div class="recruitCombo"><div class="comboHead">
       <strong class="comboLevel lv${row.level}">最低 ${row.level}★</strong>
       ${row.tags.map(tag => `<span class="recruitTag">${escapeHtml(labels.get(tag) ?? tag)}</span>`).join("")}
-    </div><div class="comboOpers">${row.opers.map(candidate).join("")}</div></div>`).join("") :
+    </div><div class="comboOpers">${orderedRecruitCandidates(row,roster).map(candidate).join("")}</div></div>`).join("") :
       '<p class="toolsInfo">没有匹配组合。选择「全部组合」查看其他候选。</p>'}
   </div>`;
 }
@@ -87,7 +102,7 @@ function refreshRecruitResults() {
 }
 
 function changeRecruitFilter(input) {
-  if (!["all", "picked", "missing", "low"].includes(input.value)) return;
+  if (!["all", "picked", "missing", "low", "improve", "full"].includes(input.value)) return;
   RECRUIT_REVIEW.view = input.value;
   refreshRecruitResults();
   document.querySelector("[data-rec-view]")?.focus({preventScroll:true});

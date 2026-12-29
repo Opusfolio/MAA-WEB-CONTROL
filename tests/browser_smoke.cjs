@@ -1164,6 +1164,12 @@ async function exercise() {
     if (i===0) {
       const results = () => document.querySelector('[data-rec-results]').textContent;
       if (!results().includes('潜能 4') || !results().includes('未拥有')) throw Error('Recognition did not match roster');
+      const potentialView=document.querySelector('[data-rec-view]');
+      potentialView.value='full';potentialView.dispatchEvent(new Event('change',{bubbles:true}));
+      if(!results().includes('没有匹配组合')) throw Error('Unknown potential considered max');
+      const upgradeView=document.querySelector('[data-rec-view]');
+      upgradeView.value='improve';upgradeView.dispatchEvent(new Event('change',{bubbles:true}));
+      if(!document.querySelector('[data-rec-state="missing"]') || !results().includes('潜能 4')) throw Error('Whole-group opportunities');
       click('[data-rec-pick="tester"]');
       const filter = document.querySelector('[data-rec-view]');
       filter.value='picked';filter.dispatchEvent(new Event('change',{bubbles:true}));

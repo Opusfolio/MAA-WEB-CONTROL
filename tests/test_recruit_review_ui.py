@@ -260,6 +260,30 @@ class RecruitReviewTest(unittest.TestCase):
         assert.equal(pending.length,0);
         """)
 
+    def test_recruit_candidate_order_and_max_potential_keep_whole_combinations(self):
+        self.check_js(r"""
+        recruitReviewScope('Official');const roster=recruitRoster('Official');
+        const candidates=[ops[2],ops[0],ops[1]].map(op=>({...op,level:4}));
+        const mixed={tags:['近卫干员'],level:4,opers:[...candidates,{name:'稀有',level:5,id:'special'}]};
+        const before=JSON.stringify(mixed);
+        const order=(row,box)=>orderedRecruitCandidates(row,box).map(op=>op.id).join();
+        assert.equal(order(mixed,roster),'special,b,a,c');
+        assert.equal(order(mixed,null),'special,c,a,b');
+        assert.equal(order({...mixed,level:3},roster),'special,c,a,b');
+        assert.equal(order({level:1,opers:candidates.map(op=>({...op,level:1}))},roster),'b,a,c');
+        const extra={tags:['远程位'],level:4,opers:[ops[2]]};
+        const show=view=>{ RECRUIT_REVIEW.view=view;return recruitResults([mixed,extra],'Official'); };
+        assert.match(show('full'),/2 \/ 2 组/);
+        assert.match(show('full'),/潜能 6（满潜）/);
+        assert.match(show('improve'),/1 \/ 2 组/);
+        assert.match(show('improve'),/最低 4★.*稀有.*乙 · 未拥有.*甲 · 潜能 4.*丙 · 潜能 6/s);
+        assert.doesNotMatch(show('improve'),/远程位/);
+        TOOLS_STATE.showPotential=false;
+        assert.doesNotMatch(show('full'),/data-rec-state|满潜|未拥有/);
+        assert.equal(RECRUIT_REVIEW.view,'all');
+        assert.equal(JSON.stringify(mixed),before);
+        """)
+
     def test_malformed_missing_or_cross_client_roster_is_never_matched_by_name(self):
         self.check_js(r"""
         TOOLS_STATE.operOwnList.push({...ops[0],own:true,potential:2});
