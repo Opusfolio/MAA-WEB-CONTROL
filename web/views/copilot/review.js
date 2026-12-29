@@ -1,5 +1,32 @@
 let copilotReview = null;
 
+// Compare only known MaaCore release labels. Do not use the Web version, a
+// pending update, or an unrecognised nightly build as evidence of support.
+function copilotVersionKey(label) {
+  if (typeof label !== "string" || label.length > 96) return null;
+  const match = /^v?(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})(?:-(alpha|beta|rc)\.(0|[1-9]\d{0,5}))?(?:\+[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)?$/.exec(label);
+  if (!match) return null;
+  return [+match[1], +match[2], +match[3], match[4] ? ["alpha","beta","rc"].indexOf(match[4]) : 3, Number(match[5] || 0)];
+}
+
+function copilotVersionNotice(minimum) {
+  if (!minimum) return "";
+  const settings = typeof SETTINGS_STATE === "undefined" ? null : SETTINGS_STATE;
+  const action = settings?.updateState?.core_action;
+  const label = settings?.coreVersion;
+  const current = copilotVersionKey(label);
+  const required = copilotVersionKey(minimum);
+  const prefix = "最低版本 " + escapeHtml(String(minimum));
+  if (!current || !required || action?.restart_required || ["running","restarting"].includes(action?.state)) {
+    return `<span class="cpWarn">${prefix} · 无法比较，请核对核心版本</span>`;
+  }
+  const diff = current.findIndex((part, i) => part !== required[i]);
+  const older = diff >= 0 && current[diff] < required[diff];
+  const read = "页面已读取的核心 " + escapeHtml(label);
+  return older ? `<strong class="cpDanger">${read} 低于作业要求的${prefix}</strong>`
+    : `<span>${prefix} · ${read} 已达到版本要求</span>`;
+}
+
 function copilotRequestError(error) {
   if ([400,409,412].includes(error.status)) {
     try {
@@ -56,7 +83,8 @@ function copilotReviewMarkup(plan, job) {
     return `<li><bdi>${escapeHtml(row.stage)}</bdi>${row.is_raid ? ' · <strong class="cpWarn">突袭</strong>' : ""}
       ${row.nav_name_override ? ` · 导航 ${escapeHtml(row.nav_name_override)}` : ""}
       ${row.duplicate ? '<strong class="cpWarn"> · 内容重复，仍会执行</strong>' : ""}
-      <p>声明 ${row.actions} 个动作 · ${row.groups} 个干员组 · 文件标记 ${row.fingerprint}${row.minimum ? ` · 最低版本 ${escapeHtml(row.minimum)}` : ""}</p>
+      <p>声明 ${row.actions} 个动作 · ${row.groups} 个干员组 · 文件标记 ${row.fingerprint}</p>
+      ${row.minimum ? `<p>${copilotVersionNotice(row.minimum)}</p>` : ""}
       ${row.stage_names.length ? `<p>保全关卡：${row.stage_names.map(escapeHtml).join(" → ")}</p>` : ""}
       ${row.direct_inputs ? `<strong class="cpDanger">包含 ${row.direct_inputs} 个点击或滑动动作，请检查来源</strong>` : ""}
       ${row.set_locations ? `<p>设置单位坐标 ${row.set_locations} 次</p>` : ""}

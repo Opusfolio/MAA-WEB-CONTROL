@@ -120,12 +120,12 @@ function mockApi(url, request) {
     if (query==='copilot/resolve') {
       assert.ok([cpPath,'maa://1010'].includes(job.code));
       return {ok:true,path:cpPath,info:{operation_type:'Copilot',source:'local',stage_name:'1-7',title:'<img src="unexpected">',
-        details:'x'.repeat(120),opers:[{name:'模拟干员',skill:0}],action_count:3}};
+        minimum_required:'v6.23.5',details:'x'.repeat(120),opers:[{name:'模拟干员',skill:0}],action_count:3}};
     }
     assert.equal(headers['if-match'],profileTag());
     assert.equal(job.profile_name,'offline');assert.equal(job.task_type,'Copilot');
     assert.deepEqual(job.copilot_list,[{filename:cpPath,is_raid:true,nav_name_override:'1-7'}, {filename:cpPath,is_raid:false}]);
-    assert.deepEqual(job.user_additional,[{name:'模拟干员',skill:0}]);
+    assert.deepEqual(job.user_additional,[{name:'模拟干员',skill:3}]);
     assert.equal(job.support_unit_usage,2);assert.equal(job.support_unit_name,'模拟助战');
     assert.equal(job.formation,true);assert.equal(job.use_sanity_potion,true);
     assert.ok(!job.loop_times && !job.filename && !job.list);
@@ -883,6 +883,7 @@ async function exercise() {
     fill('#copilotFilenameInput','maa://1010');click('[data-copilot-action="resolve"]');
     await until(()=>cp.resolvedInfo);
     if(document.querySelector('#copilotFilenameInput').value!=='maa://1010' || document.querySelector('.copilotInfoBlock img')) throw Error('Unsafe resolution');
+    if(!document.querySelector('.copilotInfoBlock')?.textContent.includes('v6.23.3 低于作业要求')) throw Error('Missing resolved version notice');
     fill('#copilotTaskNameInput','1-7');click('[data-list-action="raid"]');
     click('[data-list-row="1"] [data-list-action="first"]');
     click('[data-list-check="1"]');click('[data-list-action="clean"]');click('[data-list-action="undo"]');click('[data-list-action="all"]');
@@ -891,13 +892,22 @@ async function exercise() {
     fill(field('supportUsage'),'2','change');fill(field('supportUnitName'),'模拟助战');
     click(field('addUserAdditional'));fill('[data-cp-pick]','模拟干员');click('[data-cp-add]');
     if(cp.userAdditional!=='模拟干员,0') throw Error('Skill 0 lost');
+    fill('[data-cp-pick]','模拟干员');click('[data-cp-add]');
+    const skill='[data-cp-edit-skill="0"]';
+    if(document.querySelector('[data-cp-extra-error]').hidden || !document.querySelector(skill)) throw Error('Duplicate erased existing row');
+    fill(field('userAdditional'),'模拟干员，１；另一位,2');
+    if(document.querySelector(skill).value!=='1' || !document.querySelector('[data-cp-extra-error]').hidden) throw Error('Text did not update skill');
+    click('[data-cp-remove="1"]');
+    document.querySelector(skill).focus();fill(skill,'3','change');
+    if(document.activeElement!==document.querySelector(skill) || document.querySelector(field('userAdditional')).value!=='模拟干员,3' ||
+       cp.userAdditional!=='模拟干员,3' || restoreCopilotState().userAdditional!==cp.userAdditional) throw Error('Skill edit lost');
     await inspect('copilot-formation');
     const openReview = async () => {
       click('.copilotStartButton');
       await until(()=>document.querySelector('#cpConfirm:enabled'));
       const panel=document.querySelector('#copilotReviewDialog');
       if(!panel.open || !panel.contains(document.activeElement) || !document.querySelector('#cpStart').disabled ||
-         panel.querySelector('img') || !['突袭','内容重复','未拥有','点击或滑动','理智药','指定 模拟助战'].every(v=>panel.textContent.includes(v))) {
+         panel.querySelector('img') || !['突袭','内容重复','未拥有','点击或滑动','理智药','指定 模拟助战','v6.23.3 低于作业要求','模拟干员 · 3 技'].every(v=>panel.textContent.includes(v))) {
         throw Error('Invalid job preview: '+panel.textContent);
       }
     };

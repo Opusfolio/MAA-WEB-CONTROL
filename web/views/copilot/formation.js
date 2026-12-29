@@ -123,6 +123,10 @@ function copilotOperators(ops, roster) {
   }).join("");
 }
 
+function copilotSkillOptions(skill) {
+  return [0,1,2,3].map(i => `<option value="${i}"${i === skill ? " selected" : ""}>${i ? i + " 技" : "默认"}</option>`).join("");
+}
+
 function copilotFormationMarkup() {
   const s = COPILOT_STATE;
   const off = idleDisabledAttr();
@@ -142,19 +146,50 @@ function copilotFormationMarkup() {
     ${named || s.addUserAdditional ? `<datalist id="copilotOperatorNames">${names.map(o => `<option value="${escapeHtml(o.name)}">${escapeHtml(Object.values(o.names || {}).join(" / "))}</option>`).join("")}</datalist>` : ""}
     ${s.addUserAdditional ? `<section class="cpFormation" aria-label="追加干员">
       <div class="cpPick"><input data-cp-pick list="copilotOperatorNames" placeholder="干员名" aria-label="待追加干员"${off}>
-        <select data-cp-skill aria-label="追加干员技能"${off}><option value="0">默认</option>${[1,2,3].map(i => `<option value="${i}">${i} 技</option>`).join("")}</select>
+        <select data-cp-skill aria-label="追加干员技能"${off}>${copilotSkillOptions(0)}</select>
         <button type="button" data-cp-add${off}>追加</button></div>
       <small>可直接编辑，分号或换行分隔；技能 0 或省略表示沿用游戏默认。</small>
       <textarea rows="2" data-copilot-field="userAdditional" aria-label="追加干员与技能" placeholder="史尔特尔,3;艾雅法拉,1"${off}>${escapeHtml(s.userAdditional)}</textarea>
-      <div data-cp-ops role="status">${copilotExtraMarkup()}</div>
+      <div data-cp-ops>${copilotExtraMarkup()}</div>
+      <span data-cp-extra-error class="cpDanger" role="alert" hidden></span>
     </section>` : ""}`;
 }
 
 function copilotExtraMarkup() {
   try {
     const ops = parseUserAdditional(COPILOT_STATE.userAdditional);
-    return ops.map((op, i) => `<button type="button" data-cp-remove="${i}" title="移除此人"${idleDisabledAttr()}>${escapeHtml(op.name)} · ${op.skill ? `${op.skill} 技` : "默认"} ×</button>`).join("") || "<small>尚未追加干员</small>";
-  } catch (error) { return `<span class="cpDanger">${escapeHtml(error.message)}</span>`; }
+    const off = idleDisabledAttr();
+    return ops.map((op, i) => {
+      const name = escapeHtml(op.name);
+      return `<div class="cpExtraRow"><bdi>${name}</bdi>
+        <select data-cp-edit-skill="${i}" aria-label="${name}的技能"${off}>${copilotSkillOptions(op.skill)}</select>
+        <button type="button" data-cp-remove="${i}" aria-label="移除${name}"${off}>移除</button></div>`;
+    }).join("") || "<small>尚未追加干员</small>";
+  } catch (error) { return `<span class="cpDanger" role="alert">${escapeHtml(error.message)}</span>`; }
+}
+
+function writeCopilotExtras(root, list) {
+  const text = list.map(op => `${op.name},${op.skill}`).join(";");
+  parseUserAdditional(text);
+  COPILOT_STATE.userAdditional = text;
+  root.querySelector("textarea").value = text;
+  root.querySelector("[data-cp-extra-error]").hidden = true;
+  persistCopilotState();
+}
+
+function onCopilotExtraSkill(target) {
+  const root = target.closest(".cpFormation");
+  if (!root || !target.isConnected || target.disabled || copilotEditingLocked()) return;
+  try {
+    const list = parseUserAdditional(COPILOT_STATE.userAdditional);
+    const index = copilotNumber(target.dataset.cpEditSkill, 0, list.length-1, "序号");
+    list[index].skill = copilotNumber(target.value, 0, 3, "技能");
+    // Leave the select in place so the user can keep navigating with the keyboard.
+    writeCopilotExtras(root, list);
+  } catch (error) {
+    root.querySelector("[data-cp-ops]").innerHTML = copilotExtraMarkup();
+    showNotice(error.message, "warning");
+  }
 }
 
 function onCopilotFormationClick(event) {
@@ -170,14 +205,14 @@ function onCopilotFormationClick(event) {
     } else {
       list.push({name:copilotName(field.value), skill:copilotNumber(root.querySelector("[data-cp-skill]").value, 0, 3, "技能")});
     }
-    const text = list.map(op => `${op.name},${op.skill}`).join(";");
-    parseUserAdditional(text);
-    COPILOT_STATE.userAdditional = text;
-    persistCopilotState();
-    root.querySelector("textarea").value = text;
+    writeCopilotExtras(root, list);
     root.querySelector("[data-cp-ops]").innerHTML = copilotExtraMarkup();
     if (button.dataset.cpRemove === undefined) field.value = "";
     field.focus();
-  } catch (error) { root.querySelector("[data-cp-ops]").textContent = error.message; }
+  } catch (error) {
+    const warning = root.querySelector("[data-cp-extra-error]");
+    warning.textContent = error.message;
+    warning.hidden = false;
+  }
   return true;
 }

@@ -300,7 +300,10 @@
 .cpBatch, .cpTags:not(:empty) { padding-block: 5px; }
 .copilotMain small, .cpBatch { color: var(--muted); }
 .cpFormation, .cpShelf { display: grid; grid-template-columns: minmax(0,1fr); gap: 8px; width: 100%; }
-.cpPick, .cpShelfItem { display: grid; grid-template-columns: minmax(0,1fr) auto auto; gap: 5px; align-items: center; }
+.cpPick, .cpShelfItem, .cpExtraRow { display: grid; grid-template-columns: minmax(0,1fr) auto auto; gap: 5px; align-items: center; }
+.cpExtraRow { width: 100%; min-width: 0; }
+.cpExtraRow bdi, [data-cp-extra-error] { overflow-wrap: anywhere; }
+.cpExtraRow select { min-width: 5em; }
 .cpPick input, .cpFormation textarea { min-width: 0; width: 100%; }
 .cpFormation textarea { resize: vertical; min-height: 64px; }
 .cpShelf { border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 10px; }

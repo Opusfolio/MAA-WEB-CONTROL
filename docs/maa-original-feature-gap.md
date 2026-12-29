@@ -37,6 +37,10 @@
 
 对照 [dev-v2 的干员编队匹配](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaCore/Config/Miscellaneous/OperBoxDataConfig.cpp) 和 [作业协议](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/docs/zh-cn/protocol/copilot-schema.md)。Web 在本配置已有的识别快照上按名称做不重复匹配，核对页可查看每组分配和作业声明的要求。尚未向核心传递 `operbox_data_path`，缺少可信的技能与模组记录时不推断练度达标，也不自动申请助战。
 
+### 追加干员与作业版本
+
+对照 [桌面端追加干员编辑器](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UI/CopilotViewModel.cs) 与 [核心的追加干员参数](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaCore/Task/Interface/CopilotTask.cpp)，Web 支持逐行切换技能、删除和批量文本输入。核心此处只读取姓名与技能，未开放追加干员的模组下发。解析和核对时也会比较作业声明的最低版本与页面已读取的核心版本。提示只供参考，切换核心后需要刷新。
+
 ### 关键接口变化
 
 - `GET/POST/DELETE /api/access`：检查、登录、注销；启用鉴权时用 Bearer 或有效会话。高风险执行另有 HTTP 428 一次性挑战，不能靠保存配置永久批准。

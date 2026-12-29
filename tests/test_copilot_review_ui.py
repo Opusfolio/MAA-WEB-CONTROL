@@ -160,6 +160,55 @@ class CopilotReviewTest(unittest.TestCase):
             {...job,task_type:'SSSCopilot'}),/一层/);
         """)
 
+    def test_extra_skill_edits_preserve_other_rows_and_respect_lock(self):
+        self.js(r"""
+          Object.assign(s,{form:true,addUserAdditional:true,userAdditional:'甲，２；乙'});
+          const area={},warning={hidden:false},ops={};
+          const root={querySelector:key=>({'textarea':area,'[data-cp-extra-error]':warning,'[data-cp-ops]':ops})[key]};
+          const target={dataset:{cpEditSkill:'1'},value:'3',closest:()=>root,isConnected:true,disabled:false};
+          const change=()=>onCopilotChange({target});
+          change();assert.equal(area.value,'甲,2;乙,3');assert.equal(warning.hidden,true);
+          assert.equal(restoreCopilotState().userAdditional,area.value);
+          assert.deepEqual(copilotStartPayload().user_additional,[{name:'甲',skill:2},{name:'乙',skill:3}]);
+          target.value='1';s.launching=true;change();s.launching=false;
+          target.disabled=true;change();target.disabled=false;
+          target.isConnected=false;change();target.isConnected=true;
+          target.value='1e0';change();assert.match(notices.pop(),/技能/);
+          target.dataset.cpEditSkill='2';change();assert.match(notices.pop(),/序号/);
+          assert.equal(s.userAdditional,'甲,2;乙,3');
+          target.dataset.cpEditSkill='0';target.value='0';change();assert.equal(s.userAdditional,'甲,0;乙,3');
+          s.userAdditional='<img src=x>",3';
+          const html=copilotExtraMarkup();
+          assert.doesNotMatch(html,/<img/);assert.match(html,/&quot;的技能/);assert.match(html,/value="3" selected/);
+        """)
+
+    def test_version_notice_uses_loaded_core_only_and_orders_numbered_prereleases(self):
+        self.js(r"""
+          assert.equal(copilotVersionNotice(''),'');
+          assert.match(copilotVersionNotice('v6.23.5'),/无法比较/);
+          const settings=globalThis.SETTINGS_STATE={webVersion:'v99.0.0',updateState:{core:{latest:'v99.0.0'}}};
+          const releases=['v6.9.0','6.10.0-alpha.1','v6.10.0-beta.2','v6.10.0-beta.10','v6.10.0-rc.1','6.10.0','v6.10.1','7.0.0'];
+          releases.forEach((label,i)=>{
+            settings.coreVersion=label+'+build.1';
+            releases.forEach((minimum,j)=>assert.match(copilotVersionNotice(minimum),i<j?/低于作业要求/:/已达到版本要求/));
+          });
+          settings.coreVersion='v6.23.3';
+          for(const minimum of ['v6.23.05','v6.23.5-dev.12','v6.23.3-rc.01','v6.23.5+','<img src=a>']){
+            const msg=copilotVersionNotice(minimum);
+            assert.match(msg,/无法比较/);assert.doesNotMatch(msg,/<img/);
+          }
+          for(const action of [{state:'running'},{state:'restarting'},{restart_required:true}]){
+            settings.updateState.core_action=action;
+            assert.match(copilotVersionNotice('v6.22.0'),/无法比较/);
+          }
+          settings.updateState.core_action=null;
+          s.resolvedInfo={minimum_required:'v6.23.5'};
+          assert.match(renderCopilotInfoBlock(),/v6\.23\.3 低于作业要求/);
+          assert.match(copilotReviewMarkup({...plan,rows:[{...row,minimum:'v6.23.5'}]},job),/v6\.23\.3 低于作业要求/);
+          assert.deepEqual(copilotStartPayload(),job);
+          assert.equal(calls.length,0);
+        """)
+
     def test_review_bounds_match_the_job_inspector_before_matching(self):
         self.js(r"""
           const ops=n=>Array(n).fill(row.operators[0]);

@@ -196,10 +196,11 @@ function renderCopilotInfoBlock() {
   const opers = Array.isArray(info.opers) ? info.opers : [];
   const source = info.source === "prts.plus" ? `prts.plus #${info.upstream_id ?? "?"}` : "本地";
   const segments = [info.stage_name, info.title, `干员 ${opers.length} · 组 ${info.group_count || 0} · 动作 ${info.action_count || 0}`,
-    info.minimum_required && `最低版本 ${info.minimum_required}`, Number.isInteger(info.rating_level) && `评级 ${info.rating_level}`,
+    Number.isInteger(info.rating_level) && `评级 ${info.rating_level}`,
     info.uploader && `by ${info.uploader}`].filter(Boolean);
   const error = info.validation || ((info.operation_type === "SSSCopilot") !== (s.tab === 1) ? "请切换到匹配的作业模式。" : "");
   return `${notice}<div class="copilotInfoLine"><span class="copilotInfoMain">${segments.map(v => escapeHtml(String(v))).join(" · ")}</span><span class="copilotInfoSource">${escapeHtml(source)}</span></div>
+    ${info.minimum_required ? `<p>${copilotVersionNotice(info.minimum_required)}</p>` : ""}
     ${error ? `<p class="cpDanger">${escapeHtml(error)}</p>` : ""}
     ${info.details ? `<details><summary>作业说明</summary><div class="copilotInfoDetail">${escapeHtml(info.details)}</div></details>` : ""}
     <div class="cpTags">${copilotOperators(opers.slice(0,12), null)}${opers.length > 12 ? `+${opers.length-12}` : ""}</div>`;
@@ -300,6 +301,7 @@ function onCopilotContextMenu(event) {
 function onCopilotChange(event) {
   if (onCopilotListChange(event) || copilotEditingLocked()) return;
   const target = event.target;
+  if (target.dataset.cpEditSkill !== undefined) return onCopilotExtraSkill(target);
   const field = target.dataset.copilotField;
   if (target.id === "copilotFilePicker" && target.files?.length) {
     const files = [...target.files];
@@ -327,8 +329,11 @@ function onCopilotInput(event) {
     COPILOT_STATE.taskName = target.value;
   } else if (["userAdditional", "supportUnitName", "loopTimes"].includes(field)) {
     COPILOT_STATE[field] = target.value;
-    const tags = target.closest(".cpFormation")?.querySelector("[data-cp-ops]");
-    if (tags) tags.innerHTML = copilotExtraMarkup();
+    const formation = target.closest(".cpFormation");
+    if (formation) {
+      formation.querySelector("[data-cp-extra-error]").hidden = true;
+      formation.querySelector("[data-cp-ops]").innerHTML = copilotExtraMarkup();
+    }
   } else return;
   persistCopilotState();
 }
