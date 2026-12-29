@@ -11,6 +11,7 @@ import json
 import re
 from decimal import Decimal
 
+from .inventory_presets import inventory_quantity_limit
 from .profile_metadata import display_label, profile_key, remaining_sanity
 from .schedule_snapshots import validate_candidate
 
@@ -157,7 +158,8 @@ def _drops(drops):
 
 def _target(row):
     _require(type(row) is dict and row.keys() == {"item_id", "quantity", "stage"} and row["stage"])
-    return {"item_id": _item(row["item_id"]), "quantity": _integer(1, 999999)(row["quantity"]),
+    item = _item(row["item_id"])
+    return {"item_id": item, "quantity": _integer(1, inventory_quantity_limit(item))(row["quantity"]),
             "stage": _stage(row["stage"])}
 
 

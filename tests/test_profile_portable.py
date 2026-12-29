@@ -133,6 +133,11 @@ class PortableTemplateTest(unittest.TestCase):
             self.reject_template(template(kind, weekly_schedule=True))
 
     def test_stock_targets_are_projected_from_scratch_and_revalidated(self):
+        lmd = {"item_id": "4001", "stage": "CE-6", "quantity": 5000000}
+        lmd_doc = export_template(profile(("DepotMaintain", {"targets": [lmd]})))["document"]
+        self.assertEqual(build_profile(lmd_doc, "local", "")["tasks"][0]["params"]["targets"], [lmd])
+        self.reject_template(template("DepotMaintain", targets=[{**lmd, "quantity": 5000001}]))
+        self.reject_template(template("DepotMaintain", targets=[{**lmd, "item_id": "4006"}]))
         target = {"item_id": "30012", "stage": "1-7", "quantity": 3}
         raw = profile(("DepotMaintain", {"targets": [{**target, "use_stone": True, "medicine": 9, "name": SECRET}],
                                          "use_medicine": True, "max_times": 2147483647, "sort_by_progress": True,

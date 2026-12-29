@@ -315,6 +315,25 @@ class TrackedRunnerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first.params["medicine_expire_days"], 2)
         self.assertEqual(first.params["times"], 2147483647)
 
+    async def test_lmd_preset_only_dispatches_confirmed_deficit_with_original_limits(self):
+        emit = self.adapter.emit
+
+        def sample(message, core_id, **extra):
+            if extra.get("what") == "DepotInfo":
+                extra["details"]["data"] = {"4001": 999000}
+            emit(message, core_id, **extra)
+
+        self.adapter.emit = sample
+        task = self.inventory_task(max_times=3, use_medicine=True, use_stone=True,
+                                   targets=[{"item_id": "4001", "stage": "CE-6", "quantity": 5000000}])
+        with patch("app.runner.inventory_context", return_value={**CONTEXT, "open_stages": {"CE-6"}}):
+            await self.runner.run(Profile(name="daily", tasks=[task]))
+            await self.runner.wait_for_completion()
+        self.assertEqual([call.type for call in self.adapter.calls], ["Depot", "Fight"])
+        fight = self.adapter.calls[-1].params
+        self.assertEqual(fight["drops"], {"4001": 4001000})
+        self.assertEqual((fight["times"], fight["stone"], fight["medicine"]), (3, 0, 0))
+
     async def test_only_first_stops_after_first_dispatch(self):
         self.adapter.fight_drops = 1
         await self.run_profile([self.inventory_task(only_first=True)])

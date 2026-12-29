@@ -73,6 +73,10 @@
 
 对照 [dev-v2 桌面端 ParsePlan](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/OperProgressTaskUserControlModel.cs) 和 [v6.23.5 的核心参数校验](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/Interface/OperProgressTask.cpp)，Web 支持粘贴 JSON 数组后预览、整体追加、复制计划。已过滤标记为不可用的译名，同名和重复目标须明确处理。Web 不会自动清理已完成行，也不会因粘贴而启用任务或豁免精二确认。
 
+### 库存保持的常用预设
+
+按照 [dev-v2 桌面端 PresetData](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/DepotMaintainTaskUserControlModel.cs) 接入 5 组常用预设，共 19 种材料。核对 [v6.23.5 Fight](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/Interface/FightTask.cpp) 的整数掉落参数，库存保持与模板中的龙门币目标支持 500 万。沿用 Web 的同材料唯一规则，先预览再追加。已模拟验证现有库存抵扣、药石开关和场次上限，关卡掉落仍待实机验证。
+
 ### 关键接口变化
 
 - `GET/POST/DELETE /api/access`：检查、登录、注销；启用鉴权时用 Bearer 或有效会话。高风险执行另有 HTTP 428 一次性挑战，不能靠保存配置永久批准。

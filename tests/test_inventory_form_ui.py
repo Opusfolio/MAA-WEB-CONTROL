@@ -77,6 +77,28 @@ class InventoryFormTests(unittest.TestCase):
         assert.equal(p.update_depot,true);assert.equal(p.max_times,6);
         ''')
 
+    def test_inventory_presets_preserve_existing_targets_and_validate_new_ones(self):
+        self.run_js(r'''
+        const current = [{item_id:"3261",stage:"PR-A-1",quantity:55,medicine:2,use_medicine:true}];
+        const source = {label:'<img>',targets:[{item_id:'3261',stage:'PR-A-1',quantity:20},
+          {item_id:'3231',stage:'PR-A-1',quantity:20,use_stone:true,stone:2},
+          {item_id:'3231',stage:'PR-A-1',quantity:20}]};
+        const before=JSON.stringify([current,source]);
+        const changes=inventoryPresetTargets(source,current);
+        assert.deepEqual(changes.skipped,['3261','3231']);
+        assert.deepEqual(changes.additions,[{item_id:'3231',stage:'PR-A-1',quantity:20,
+          use_stone:false,stone:0,use_medicine:false,medicine:0}]);
+        assert.equal(JSON.stringify([current,source]),before);
+        UI_OPTIONS.inventory_presets=[source];
+        assert.match(renderDepotMaintainGeneral(task.params,escapeHtmlFallback),/&lt;img&gt;/);
+        assert.throws(()=>inventoryPresetTargets(source,Array.from({length:100},(_,i)=>({item_id:String(i+1)}))),/100/);
+        for(const delta of [{item_id:'4004'},{quantity:1000000},{stage:'当前/上次'},{stage:'<img>\nX'}]) {
+          assert.throws(()=>inventoryPresetTargets({targets:[{...source.targets[0],...delta}]},[]));
+        }
+        assert.equal(collectInventoryRow(makeRow({item_id:'4001',quantity:5000000,stage:'CE'})).quantity,5000000);
+        assert.throws(()=>collectInventoryRow(makeRow({item_id:'4001',quantity:5000001})),/5000000/);
+        ''')
+
     def test_invalid_values_and_duplicate_no_fallback(self):
         self.run_js(r'''
         for (const [key,invalid] of Object.entries({item_id:['','4004','0','-1','１２','3213'],

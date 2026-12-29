@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .fight_targets import valid_item
+from .inventory_presets import inventory_quantity_limit
 from .options import (
     _activity_is_open, _load_activity_stages, _read_json, _stage_client_data, stage_availability,
 )
@@ -90,7 +91,7 @@ def normalize_inventory_params(params: dict, *, normalize_stage: Callable[[str],
             raise ValueError("库存保持的材料不能重复，请合并同一材料的目标。")
         seen.add(item)
         target = {"item_id": item, "stage": _stage(row.get("stage"), normalize_stage),
-                  "quantity": _integer(row.get("quantity"), 1, 999999, "目标数量")}
+                  "quantity": _integer(row.get("quantity"), 1, inventory_quantity_limit(item), "目标数量")}
         for key in ("medicine", "stone"):
             target[key] = _integer(row.get(key, 0), 0, 999, "药剂/源石数量")
             target[f"use_{key}"] = _flag(row, f"use_{key}")

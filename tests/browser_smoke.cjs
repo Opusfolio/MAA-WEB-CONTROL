@@ -2083,6 +2083,9 @@ async function exercise() {
   } finally { copyTextToClipboard = copyBefore; }
   if (JSON.stringify(JSON.parse(copiedPlans))!==JSON.stringify(grow()) || profileEditVersion!==versionBeforeCopy)
     throw Error('Wrong plans exported');
+  const originalPresets = UI_OPTIONS.inventory_presets;
+  UI_OPTIONS.inventory_presets = [{label:'龙门币',targets:[{item_id:'4001',stage:'CE-6',quantity:5000000}]},
+    {label:'芯片',targets:[{item_id:'3261',stage:'PR-A-1',quantity:20},{item_id:'3231',stage:'PR-A-1',quantity:20}]}];
   click('[data-task-select="9"]');
   const stockRows = () => state.profile.tasks[9].params.targets;
   const editStock = (key,value) => setValue(document.querySelector(`[data-inventory-draft] [data-stock-field="${key}"]`),value);
@@ -2113,6 +2116,24 @@ async function exercise() {
   await inspect('inventory saved preview');
   inventoryButton('remove');
   if (stockRows().length!==1 || inventoryResult()) throw Error('Stale inventory result after deletion');
+  const beforePreset = profileEditVersion;
+  inventoryButton('preset');
+  const presetReview = () => document.querySelector('[data-inventory-preset-review]').textContent;
+  if (!presetReview().includes('5000000') || !presetReview().includes('8 次') || stockRows().length!==1) throw Error('Preset preview missing');
+  await inspect('inventory preset preview');
+  inventoryButton('cancelPreset');
+  if (profileEditVersion!==beforePreset || presetReview()) throw Error('Preset cancellation changed task');
+  inventoryButton('preset');
+  inventoryButton('applyPreset');
+  if (stockRows().length!==2 || stockRows()[1].quantity!==5000000 || stockRows()[1].use_medicine ||
+      stockRows()[1].use_stone || stockRows()[0].medicine!==2) throw Error('Preset changed an existing budget');
+  inventoryButton('preset');
+  if (!document.querySelector('[data-inventory-action="applyPreset"]').disabled || !presetReview().includes('重复')) throw Error('Duplicated inventory preset');
+  inventoryButton('cancelPreset');
+  click('[data-inventory-action="preset"][data-preset-index="1"]');
+  inventoryButton('applyPreset');
+  if (stockRows().length!==4 || stockRows()[3].item_id!=='3231' || stockRows()[1].quantity!==5000000) throw Error('Lost chip or LMD target');
+  UI_OPTIONS.inventory_presets = originalPresets;
   click('[data-task-select="6"]');
   UI_OPTIONS.by_client = originalClients;
   cancelProfileTimers();

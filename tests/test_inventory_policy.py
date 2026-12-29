@@ -6,6 +6,7 @@ from app.inventory import (
     CORE_UNLIMITED_TIMES, inventory_paused, inventory_plan, normalize_inventory_params,
     stock_with_dual_chips,
 )
+from app.inventory_presets import inventory_presets
 
 
 def target(key="30011", goal=10, stage="1-7", **fields):
@@ -13,6 +14,25 @@ def target(key="30011", goal=10, stage="1-7", **fields):
 
 
 class InventoryPolicyTests(unittest.TestCase):
+    def test_desktop_presets_are_ordered_and_use_no_recovery_by_default(self):
+        presets = inventory_presets()
+        self.assertEqual([p["label"] for p in presets], ["芯片", "芯片组", "龙门币", "采购凭证", "技巧概要·卷3"])
+        targets = [target for p in presets for target in p["targets"]]
+        rows = normalize_inventory_params({"targets": targets})["targets"]
+        self.assertEqual(len(rows), 19)
+        for level, goal in ((1, 20), (2, 32)):
+            chips = rows[(level - 1) * 8:level * 8]
+            self.assertEqual([row["stage"] for row in chips], [f"PR-{letter}-{level}" for letter in "AABBCCDD"])
+            self.assertEqual([row["item_id"] for row in chips], [f"32{digit}{level}" for digit in "63541728"])
+            self.assertTrue(all(row["quantity"] == goal for row in chips))
+        self.assertEqual([(r["stage"], r["item_id"], r["quantity"]) for r in rows[16:]],
+                         [("CE-6", "4001", 5000000), ("AP-5", "4006", 8000), ("CA-5", "3303", 400)])
+        self.assertFalse(any(r["use_stone"] or r["use_medicine"] for r in rows))
+        self.assertEqual(inventory_plan({"targets": [targets[16]]}, {"4001": 100}, {})[0]["deficit"], 4999900)
+        for item, quantity in (("4001", 5000001), ("4006", 1000000)):
+            with self.assertRaises(ValueError):
+                normalize_inventory_params({"targets": [target(item, quantity)]})
+
     def test_legacy_defaults_and_stage_normalization(self):
         original = {"targets": [target(30011, stage=" CE ")], "enable": True}
         result = normalize_inventory_params(original, normalize_stage=lambda value: {"CE": "CE-6"}[value])

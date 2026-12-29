@@ -22,6 +22,7 @@
 }
 
 .inventoryForm [data-inventory-draft],
+.inventoryForm [data-inventory-preset-review]:not(:empty),
 .inventoryForm [data-inventory-result]:not(:empty) {
   background: var(--panel-2);
   border-radius: var(--radius);
@@ -32,6 +33,9 @@
 
 .inventoryForm [data-inventory-result]:empty { display: none; }
 .inventoryForm [data-inventory-draft] { white-space: normal; }
+.inventoryForm [data-inventory-preset-review]:not(:empty) { margin-top: 8px; white-space: normal; }
+.inventoryForm [data-inventory-preset-review] :is(ol, p) { margin: 6px 0; }
+.inventoryForm [data-inventory-preset-review] ol { padding-left: 1.7em; }
 .inventoryForm [data-inventory-error] { color: var(--danger-fg); }
 .inventoryForm small { display: block; font-size: var(--fs); color: var(--muted); }
 .inventoryForm [data-inventory-name] { display: inline; color: var(--info-fg); }

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .infrast_plans import list_resources
+from .inventory_presets import inventory_presets
 from .mall_policy import MALL_OPERATORS
 from .recruit_calc import recruit_tags
 from .resource_paths import (
@@ -109,6 +110,7 @@ def build_ui_options(
     fallback = by_client[DEFAULT_CLIENT_TYPE]
     return {
         **fallback,
+        "inventory_presets": inventory_presets(),
         "resource": {
             "root": str(source),
             "clients": [dict(client) for client in CLIENT_OPTIONS],
