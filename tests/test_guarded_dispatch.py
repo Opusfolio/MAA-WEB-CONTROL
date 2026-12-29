@@ -55,6 +55,11 @@ class DispatchTest(unittest.TestCase):
                 self.assertEqual(second.status_code, 428)
                 self.assertFalse(adapter.is_connected)
                 self.assertFalse(runner.is_running())
+                for invalid in ({"sequential": True, "task_names": ["RecruitBegin", "AwardBegin"]},
+                                {"task_names": [False]}, {"task_names": []}):
+                    bad = client.post("/api/tools/run", json={"tool": "custom", "params": invalid})
+                    self.assertEqual(bad.status_code, 400)
+                    self.assertFalse(adapter.is_connected)
                 self.assertEqual(client.post("/api/tools/run", json={"tool": "custom", "params": {
                     "task_names": ["YellowTicket@Store@Begin"]}}).status_code, 428)
                 red = client.post("/api/tools/run", json={"tool": "custom", "params": {

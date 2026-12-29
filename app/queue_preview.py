@@ -280,7 +280,10 @@ def _describe(call: AppendCall, state: dict, day: str, root: Path, now: datetime
         return "conditional", f"沙洲遗闻 · 有存档 · {count} 项支援道具 · 每项最多 {batches} 轮 · {method}"
     if kind in {"Custom", "Copilot", "SSSCopilot"}:
         budget["unknown"] = True
-        return "conditional", "消耗由任务脚本或局内情况决定，未计入固定预算"
+        detail = "消耗由任务脚本或局内情况决定，未计入固定预算"
+        if kind == "Custom":
+            detail = f"{len(p['task_names'])} 个候选，仅执行首个匹配项及其后续步骤 · " + detail
+        return "conditional", detail
     return "ready", {"Depot": "识别仓库", "OperBox": "识别干员", "CloseDown": "关闭游戏"}.get(kind, "按所选参数执行")
 
 

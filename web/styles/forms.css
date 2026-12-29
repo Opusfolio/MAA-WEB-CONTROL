@@ -1,3 +1,8 @@
+.customCandidateSummary {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 .paramRequired {
   border-color: var(--danger) !important;
   box-shadow: 0 0 0 1px var(--danger);

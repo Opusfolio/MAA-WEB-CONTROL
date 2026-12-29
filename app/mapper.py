@@ -10,6 +10,7 @@ from threading import Lock
 from typing import Any
 
 from .award_policy import award_params
+from .custom_policy import custom_params
 from .fight_stages import fight_for_day, fight_limit, select_stage
 from .fight_targets import valid_item
 from .infrast_policy import infrast_params, infrast_weekdays
@@ -251,7 +252,10 @@ def _single_append_call(
     elif task.type == "Reclamation":
         _map_reclamation(params)
     elif task.type == "Custom":
-        _map_custom(params)
+        try:
+            params = custom_params(params)
+        except ValueError as exc:
+            raise TaskMappingError(str(exc)) from exc
     elif task.type == "CloseDown":
         _map_closedown(params)
 
@@ -545,13 +549,6 @@ def _userdata_interval(params: dict[str, Any]) -> str:
     return interval if interval in USERDATA_TRIGGER_INTERVALS else "EveryTime"
 
 
-def _map_custom(params: dict[str, Any]) -> None:
-    task_names = params.get("task_names", params.get("custom_tasks", []))
-    params["task_names"] = _split_tags(task_names) if isinstance(task_names, str) else _normalize_string_list(task_names)
-    if not params["task_names"]:
-        raise TaskMappingError("Custom 任务未填写任务名（task_names），请在任务配置中填写至少一个任务名。")
-
-
 def _normalize_stage_str(stage: str) -> str:
     return STAGE_VALUE_ALIASES.get(stage, stage)
 
@@ -576,14 +573,6 @@ def _mode_from_prefix(value: Any, mapping: dict[str, int]) -> int | None:
     return None
 
 
-def _normalize_string_list(value: Any) -> list[str]:
-    if isinstance(value, list):
-        return [str(item) for item in value if str(item)]
-    if value:
-        return [str(value)]
-    return []
-
-
 def _normalize_increment_mode(value: Any) -> Any:
     normalized = _normalize_int_choice(value)
     if isinstance(normalized, int):
@@ -596,15 +585,6 @@ def _int_or_default(value: Any, default: int) -> int:
         return int(value)
     except (TypeError, ValueError):
         return default
-
-
-def _split_tags(value: Any) -> list[str]:
-    if isinstance(value, list):
-        return [str(item).strip() for item in value if str(item).strip()]
-    if not isinstance(value, str):
-        return []
-    normalized = value.replace("；", ";").replace("，", ";").replace(",", ";")
-    return [part.strip() for part in normalized.split(";") if part.strip()]
 
 
 def _medicine_expire_days(params: dict[str, Any]) -> int:

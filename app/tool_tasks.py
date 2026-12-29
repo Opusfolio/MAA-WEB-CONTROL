@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from .custom_policy import custom_params
 from .models import AppendCall, ToolRequest
 from .recruit_policy import recognition_params
 
@@ -78,4 +79,6 @@ def tool_append_call(request: ToolRequest) -> AppendCall:
         if type(delay) is not int or not 0 <= delay <= 5000:
             raise ValueError("每格延迟须为 0–5000 毫秒")
         params = {**defaults, "params": {"pixel_paint": {"groups": groups, "grid_delay": delay, "swipe": request.params.get("swipe", True) is True}}}
+    if task_type == "Custom":
+        params = custom_params(params, native=True)
     return AppendCall(task_id=f"tool-{request.tool}", type=task_type, params=params)

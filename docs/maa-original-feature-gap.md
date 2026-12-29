@@ -85,6 +85,10 @@
 
 对照 [dev-v2 桌面端 GetMedicineExpireDays](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/DepotMaintainTaskUserControlModel.cs) 与 [v6.23.5 的 Fight 参数](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/Interface/FightTask.cpp)，库存保持沿用普通作战的区服活动日历。固定 2 天和活动期限独立开启，取较长者。试算、队列和派发均核对期限，逐目标派发只能在启动及计划上限内使用。旧档默认关闭活动开关，模板导入和仅用自然理智会关闭两项。已模拟跨日、活动结束和普通药石关闭的队列，未验证实机消耗。
 
+### 自定义任务候选与高级参数
+
+对照 [桌面端 FormattedTaskNames](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/CustomTaskUserControlModel.cs)，常规编辑支持中英文分隔符、JSON 数组与实时预览。修复高级 JSON 编辑后参数未保存的问题，保留数组内的分隔符。[dev-v2 CustomTask](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaCore/Task/Interface/CustomTask.cpp) 增加了顺序模式，[v6.23.5](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/Interface/CustomTask.cpp) 只支持候选匹配。Web 拦截不受支持的顺序模式和非字符串名称。实际节点能否识别仍由本机资源与核心判断。
+
 ### 关键接口变化
 
 - `GET/POST/DELETE /api/access`：检查、登录、注销；启用鉴权时用 Bearer 或有效会话。高风险执行另有 HTTP 428 一次性挑战，不能靠保存配置永久批准。

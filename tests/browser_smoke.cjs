@@ -2157,6 +2157,30 @@ async function exercise() {
   if (stockRows()[4].quantity!==200 || stockRows()[4].stage!=='EA-7' || stockRows()[2].quantity!==20 ||
       !document.querySelector('#stockActivity').checked) throw Error('Activity preset overwrote existing settings');
   UI_OPTIONS.inventory_presets = originalPresets;
+  const customTask = {id:'candidates',name:'自定义任务',type:'Custom',enabled:false,
+    params:{custom_tasks:'First，Second',params:{preserved:true}}};
+  state.profile.tasks.push(customTask);
+  renderTasks();
+  click('[data-task-select="10"]');
+  const customField = () => document.querySelector('#paramCustomTaskNames');
+  const customInfo = () => document.querySelector('#customCandidateSummary').textContent;
+  if (!customInfo().includes('2 个候选') || customField().value!=='First, Second') throw Error('Custom legacy list');
+  const beforeCandidates = profileEditVersion;
+  customField().value='A，B；A;<b>candidate</b>';
+  customField().dispatchEvent(new Event('input',{bubbles:true}));
+  if (!customInfo().includes('4 个候选') || !customInfo().includes('1 项重复') || profileEditVersion!==beforeCandidates ||
+      document.querySelector('#customCandidateSummary b')) throw Error('Unsafe or stale candidate preview');
+  setValue(customField(),customField().value);
+  if (customTask.params.task_names.join('|')!=='A|B|A|<b>candidate</b>' || 'custom_tasks' in customTask.params ||
+      !customTask.params.params.preserved || customTask.enabled) throw Error('Custom task parameter loss');
+  await inspect('custom candidates');
+  click('[data-setting-mode="advanced"]');
+  setValue(document.querySelector('#taskParamsInput'),JSON.stringify({task_names:['A,B','C;D'],params:{test:42}}));
+  click('[data-setting-mode="general"]');
+  if (customField().value!=='["A,B","C;D"]' || customTask.params.params.test!==42 || customTask.params.params.preserved ||
+      !customInfo().includes('2 个候选')) throw Error('Custom advanced editor did not replace parameters');
+  setValue(customField(),'["A,B","C;D","EF"]');
+  if (customTask.params.task_names.length!==3 || customTask.params.task_names[0]!=='A,B') throw Error('Custom JSON array split');
   click('[data-task-select="6"]');
   UI_OPTIONS.by_client = originalClients;
   cancelProfileTimers();

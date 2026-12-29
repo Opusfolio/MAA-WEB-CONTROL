@@ -21,7 +21,7 @@ const TASK_NAMES = {
 };
 
 const NO_ADVANCED_TASKS = new Set(["Award", "OperProgress", "DepotMaintain", "SwitchTheme", "CloseDown", "UserDataUpdate"]);
-const REPLACE_COLLECTED_PARAM_TASKS = new Set(["CloseDown", "Reclamation"]);
+const REPLACE_COLLECTED_PARAM_TASKS = new Set(["CloseDown", "Reclamation", "Custom"]);
 const STARTUP_CLIENT_TYPES = [
   { label: "官服", value: "Official" },
   { label: "Bilibili服", value: "Bilibili" },
@@ -324,7 +324,7 @@ function renderGeneral(task, escapeHtmlFn) {
 function renderAdvanced(task, escapeHtmlFn) {
   const p = task.params || {};
   if (task.type === "Fight") return renderFightAdvanced(p, escapeHtmlFn);
-  if (task.type === "Custom") return renderJsonParams(p, escapeHtmlFn);
+  if (task.type === "Custom") return renderJsonParams(p, escapeHtmlFn) + renderCustomSummary(p, escapeHtmlFn);
   if (task.type === "StartUp") return renderStartUpAdvanced(p, escapeHtmlFn);
   if (task.type === "Recruit") return renderRecruitAdvanced(p, escapeHtmlFn);
   if (task.type === "Infrast") return renderInfrastAdvanced(p);
@@ -384,7 +384,7 @@ function syncProfileClientFromStartup(task, changed = task.params) {
 
 function collectParams(type, previous) {
   if (type === "Fight") return collectFightParams(previous);
-  if (type === "Custom") return collectCustomParams();
+  if (type === "Custom") return collectCustomParams(previous);
   if (type === "StartUp") return collectStartUpParams(previous);
   if (type === "Recruit") return collectRecruitParams(previous);
   if (type === "Infrast") return collectInfrastParams(previous);

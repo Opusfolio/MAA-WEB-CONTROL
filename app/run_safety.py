@@ -8,6 +8,7 @@ import time
 from typing import TYPE_CHECKING
 
 from .award_policy import award_params, check_monthly_exchanges
+from .custom_policy import check_custom_mode, custom_params
 from .inventory import normalize_inventory_params
 from .progression import compile_progression
 from .queue_rules import inventory_allowance
@@ -55,7 +56,7 @@ def check_scheduled_profile(profile: Profile) -> None:
                 and task.params.get("expedite", task.params.get("auto_expedited", False))):
             raise ValueError("定时配置不能包含自动加急公招，核心不限制加急许可用量。")
         if task.type == "Custom":
-            names = str(task.params.get("task_names", task.params.get("custom_tasks", []))).casefold()
+            names = str(custom_params(task.params)["task_names"]).casefold()
             if any(name in names for name in ("gacha", *_DRAW_NODES, *_STORE_NODES)):
                 raise ValueError("定时配置不能包含寻访或票据商店任务。")
 
@@ -89,6 +90,7 @@ def risk_reasons(calls: list[AppendCall]) -> list[str]:
             if total:
                 reasons.append(f"库存保持允许消耗至多 {total} 颗至纯源石。")
         elif call.type == "Custom":
+            check_custom_mode(p)
             names = p.get("task_names", [])
             if not isinstance(names, list) or any(not isinstance(n, str) for n in names):
                 raise ValueError("自定义任务名必须是字符串列表。")

@@ -85,6 +85,7 @@ function onTaskEditorChange(event) {
   }
   if (selectedTask()?.type === "DepotMaintain" && handleInventoryDraft(event.target)) return;
   if (selectedTask()?.type === "SwitchTheme") syncSwitchThemeForm(event.target);
+  if (selectedTask()?.type === "Custom") syncCustomSummary(event.target);
   if (selectedTask()?.type === "OperProgress" && event.target.closest?.("[data-progress-draft]")) {
     refreshProgressionPreview();
     return;

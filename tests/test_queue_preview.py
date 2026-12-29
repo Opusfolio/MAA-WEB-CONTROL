@@ -124,6 +124,14 @@ class ProjectionTest(unittest.TestCase):
         for word in ["不受普通次数", "当前/上次", "不切换倍率", "自动加急（无用券上限）", "临期药期限 2 天", "定时"]:
             self.assertIn(word, str(result))
 
+    def test_custom_candidates_show_match_mode_without_identifiers(self):
+        result = self.preview(profile(task("x", "Custom")), [call(
+            "x", "Custom", task_names=["FirstPrivate", "SecondPrivate"], params={"note": "private-option"})])
+        self.assertEqual(result["rows"][0]["status"], "conditional")
+        self.assertIn("2 个候选，仅执行首个匹配项", result["rows"][0]["detail"])
+        self.assertTrue(result["budget"]["unknown"])
+        self.assertNotIn("private", str(result).lower())
+
     def test_recruit_choices_not_raw_tags_and_zero_is_not_recognition(self):
         result = self.preview(profile(task("r", "Recruit")), [call(
             "r", "Recruit", times=0, select=[4], confirm=[5, 3], force_refresh=True, refresh=True,
