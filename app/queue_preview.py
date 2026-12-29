@@ -13,7 +13,7 @@ from .infrast_policy import INFRAST_FACILITY_VALUES
 from .inventory import CORE_UNLIMITED_TIMES
 from .mall_policy import daily_for, has_daily_limit
 from .queue_rules import (
-    UNLIMITED_TASK_TIMES, checked_count, game_day, inventory_allowance, mall_params, selected_plan, userdata_due,
+    UNLIMITED_TASK_TIMES, checked_count, game_day, inventory_allowance, mall_params, scan_due, selected_plan,
 )
 from .resource_paths import normalize_client_type
 from .roguelike_policy import describe_roguelike
@@ -295,6 +295,7 @@ def queue_preview(profile: Profile, calls: list[AppendCall], *, state: dict, sou
     budget = dict(medicine=0, stone=0, expiring=False, recruit=0, expedited=False,
                   shopping=False, unlimited=False, unknown=False)
     by_id = {call.task_id: call for call in calls}
+    earlier_scans = set()
     rows = []
     for task in profile.tasks:
         if not task.enabled:
@@ -303,9 +304,6 @@ def queue_preview(profile: Profile, calls: list[AppendCall], *, state: dict, sou
         why = {"Fight": "今日周计划为空或无开放候选关卡", "Infrast": "今日不在换班计划内"}.get(task.type, "没有展开步骤")
         if task.type == "UserDataUpdate":
             ids = [task.id + ":depot", task.id + ":operbox"]
-            last = state.get("userdata", {}).get(task.id)
-            if not userdata_due(last, day, task.params.get("trigger_interval", "EveryTime")):
-                ids = []
             why = "本周期已更新或未勾选识别项"
         matching = [by_id[key] for key in ids if key in by_id]
         goal = (stock_goals or {}).get(task.id) if task.type == "Fight" else None
@@ -323,6 +321,15 @@ def queue_preview(profile: Profile, calls: list[AppendCall], *, state: dict, sou
             rows.append(dict(id=task.id, name=task.name or task.type, type=task.type, status="skipped", detail=why))
         for call in matching:
             status, detail = _describe(call, state, day, source_dir, now, budget, warnings)
+            if task.type == "UserDataUpdate" and status != "skipped":
+                interval = task.params.get("trigger_interval", "EveryTime")
+                if not scan_due(state, task.id, call.type, day, interval):
+                    period = "本周" if interval == "Weekly" else "本游戏日"
+                    status, detail = "skipped", f"{detail} · {period}已更新"
+                else:
+                    if call.type in earlier_scans and interval in ("Daily", "Weekly"):
+                        status, detail = "conditional", f"{detail} · 前序同类识别成功后跳过"
+                    earlier_scans.add(call.type)
             if goal:
                 status, detail = "conditional", f"{detail} · {goal.describe()}"
                 warnings.append("目标库存按保存的识别记录估算，可能过时。派发前仅扣减已确认的新增掉落；重新识别、记录失效或前序作战缺掉落凭据时跳过。")
@@ -338,7 +345,8 @@ def queue_preview(profile: Profile, calls: list[AppendCall], *, state: dict, sou
         warnings.append("多项信用任务共用同一身份的当日回执；只有设为每日一次的动作会跳过，购物不受日限保护。")
     action = post_action.type
     if not any(row["status"] != "skipped" for row in rows) and any(
-            row["type"] in ("Roguelike", "OperProgress", "DepotMaintain", "SwitchTheme") for row in rows):
+            row["type"] in ("Roguelike", "OperProgress", "DepotMaintain", "SwitchTheme", "UserDataUpdate",
+                            "Depot", "OperBox") for row in rows):
         action = "none"
     if switching(calls):
         warnings.append("只检查本次换号唤醒链的回执，不验证游戏内实际账号。请确认登录名片段唯一。")

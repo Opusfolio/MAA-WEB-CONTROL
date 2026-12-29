@@ -21,7 +21,7 @@ from .logs import MaaLogService
 from .mall_policy import bind_mall_reviews, has_daily_limit, mall_params
 from .manual_review import ManualReview
 from .mapper import TaskMappingError, profile_to_append_calls
-from .models import AppendCall, EventRecord, PostAction, Profile, RunnerStatus
+from .models import AppendCall, EventRecord, PostAction, Profile, RunnerStatus, TaskDefinition
 from .queue_preview import queue_preview
 from .queue_rules import bind_shift_reviews, game_day, validate_compiled_calls, validate_queue_source
 from .recruit_calc import recruit_tags
@@ -56,6 +56,11 @@ class CompiledQueue:
     source_dir: Path
     now: datetime
     stock_goals: dict[str, StockGoal]
+
+
+def _userdata_sources(profile: Profile) -> dict[str, TaskDefinition]:
+    return {f"{task.id}:{step}": task for task in profile.tasks if task.enabled and task.type == "UserDataUpdate"
+            for step in ("depot", "operbox")}
 
 
 class MaaAdapter(Protocol):
@@ -575,7 +580,7 @@ class MaaRunnerService:
                 reason = publication or self.ledger.missing_evidence(call)
                 self.reports.evidence(call.task_id, reason)
                 if reason == "storage_error":
-                    self._status.last_error = "识别历史未保存，请检查工具存储。"
+                    self._status.last_error = "识别历史或周期写入失败，请检查存储。"
                     status = "Failed"
             self._status.state = status
             self._status.current_task = None
@@ -632,9 +637,22 @@ class MaaRunnerService:
         try:
             if self.ledger:
                 self.ledger.begin(self._profile or profile, run_id=self._status.run_id)
+                # For a scan-only queue, skip before connecting. Mixed queues
+                # recheck each scan at dispatch after earlier receipts arrive.
+                sources = _userdata_sources(profile)
+                if calls and all(c.task_id in sources and not self.ledger.userdata_due(
+                        sources[c.task_id].id, sources[c.task_id].params.get("trigger_interval", "EveryTime"), c.type)
+                        for c in calls):
+                    for call in calls:
+                        self.reports.skip(call.task_id, "not_due")
+                    run_post_action = False
+                    self._stop("所选数据在本周期内均已更新。")
+                    await self._fire_run_event("stopped", "所选数据在本周期内均已更新。")
+                    return
             if (not any(c.params.get("enable") is not False for c in calls)
                     and any(task.enabled and task.type in ("Fight", "Infrast", "Mall", "Award", "Roguelike",
-                                                           "OperProgress", "DepotMaintain", "SwitchTheme") for task in profile.tasks)):
+                                                           "OperProgress", "DepotMaintain", "SwitchTheme", "UserDataUpdate")
+                            for task in profile.tasks)):
                 run_post_action = False
                 self._stop("今日没有已启用且可执行的任务。")
                 await self._fire_run_event("stopped", "今日没有已启用且可执行的任务。")
@@ -675,7 +693,8 @@ class MaaRunnerService:
             if (run_post_action and not self.guard.blocked and not self._switching and not self._stop_tasks
                     and not (login and login.interrupted)
                     and (self._appended_work or not (switching(calls) or plan.stock_goals
-                                                      or any(c.type == "DepotMaintain" for c in calls)))
+                                                      or any(c.type == "DepotMaintain" for c in calls)
+                                                      or (bool(calls) and all(c.type in ("Depot", "OperBox") for c in calls))))
                     and allow_post_action(calls, self._status.state, stopped=self._stop_requested, errors=self._run_had_errors)):
                 await self._execute_post_action(reviewed_action)
 
@@ -739,11 +758,14 @@ class MaaRunnerService:
         if not info:
             return "missing_receipt"
         message = "未收到完整的识别回执，未覆盖上次记录。"
-        if info["saved"]:
+        if info["saved"] and info.get("write_failed"):
+            message = "识别结果已保存，但识别周期写入失败，下次可能再次识别。"
+        elif info["saved"]:
             message = "识别结果已保存。"
         elif info.get("write_failed"):
             message = "写入失败，保留上次识别结果。"
-        self._events.emit("maa.tools.recognition", message, level="info" if info["saved"] else "warning", detail=info)
+        self._events.emit("maa.tools.recognition", message,
+                          level="info" if info["saved"] and not info.get("write_failed") else "warning", detail=info)
         if info.get("write_failed"):
             return "storage_error"
         return "" if info["saved"] else "missing_receipt"
@@ -789,13 +811,12 @@ class MaaRunnerService:
     async def _run_tracked_calls(self, profile: Profile, calls: list[AppendCall],
                                  goals: dict[str, StockGoal], login: ScheduledLogin | None) -> None:
         assert self.ledger is not None
-        userdata = {t.id: t for t in profile.tasks if t.enabled and t.type == "UserDataUpdate"}
+        sources = _userdata_sources(profile)
         batch: list[AppendCall] = []
-        sources = {f"{key}:{step}": key for key in userdata for step in ("depot", "operbox")}
         userdata_steps: dict[str, list[str]] = {}
         for call in calls:
             if call.task_id in sources:
-                userdata_steps.setdefault(sources[call.task_id], []).append(call.task_id)
+                userdata_steps.setdefault(sources[call.task_id].id, []).append(call.task_id)
         batch_sources: set[str] = set()
 
         async def flush(*, final: bool = False) -> None:
@@ -830,8 +851,12 @@ class MaaRunnerService:
                 continue
             source = sources.get(call.task_id)
             if source:
-                interval = str(userdata[source].params.get("trigger_interval", "EveryTime"))
-                if not self.ledger.userdata_due(source, interval):
+                interval = str(source.params.get("trigger_interval", "EveryTime"))
+                # Resolve a previous scan of this kind before checking its
+                # period. The other half of a combined scan is independent.
+                if interval in ("Daily", "Weekly") and any(c.type == call.type for c in batch):
+                    await flush()
+                if not self.ledger.userdata_due(source.id, interval, call.type):
                     self.reports.skip(call.task_id, "not_due")
                     continue
             if call.type == "DepotMaintain":
@@ -866,7 +891,7 @@ class MaaRunnerService:
                 # not silently discard an already confirmed rotation.
                 await flush()
             if source:
-                batch_sources.add(source)
+                batch_sources.add(source.id)
         await flush(final=True)
         await self._finish_from_status("Completed")
 
@@ -1001,7 +1026,7 @@ class MaaRunnerService:
                 self.reports.evidence(call.task_id, reason)
                 if reason == "storage_error":
                     self._run_had_errors = True
-                    self._logs.append("识别历史未保存，更新周期未推进，下次执行可能再次识别，请检查工具存储。",
+                    self._logs.append("识别历史或周期写入失败，下次执行可能再次识别，请检查存储。",
                                       color_key="WarningLogBrush")
         return status
 

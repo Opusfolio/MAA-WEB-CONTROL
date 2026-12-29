@@ -541,16 +541,22 @@ class TrackedRunnerTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(status.state, 'Failed')
             state = ExecutionLedger(ledger.path, EventBus()).snapshot(Profile(name='daily'))
             self.assertEqual('data' in state.get('userdata', {}), mode == 'complete', mode)
+            self.assertIn('Depot', state['userdata_sync'])
+            self.assertEqual('OperBox' in state['userdata_sync'], mode == 'complete', mode)
 
     async def test_failed_interval_write_does_not_leak_into_later_saves(self):
         profile = Profile(name='daily')
         self.ledger.begin(profile)
         with patch('app.execution_ledger._replace_bytes', side_effect=OSError), self.assertRaises(OSError):
             self.ledger.mark_userdata('failed')
+        with patch('app.execution_ledger._replace_bytes', side_effect=OSError), self.assertRaises(OSError):
+            self.ledger._save_userdata_date("userdata_sync", "OperBox", self.ledger._day())
+        self.assertTrue(self.ledger.userdata_due("failed", "Daily", "OperBox"))
         self.assertTrue(self.ledger.userdata_due('failed', 'Daily'))
         self.ledger.mark_userdata('other')
         saved = ExecutionLedger(self.ledger.path, EventBus()).snapshot(profile)
         self.assertEqual(set(saved['userdata']), {'other'})
+        self.assertNotIn("userdata_sync", saved)
 
     async def test_userdata_without_complete_depot_data_is_not_recorded(self):
         self.adapter.depot_data = False

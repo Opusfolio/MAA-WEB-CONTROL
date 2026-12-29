@@ -126,6 +126,9 @@ function onTaskEditorChange(event) {
       syncRecruitForm(selectedTask().params);
       lastTaskForm = taskFormValues();
     }
+    if (selectedTask()?.type === "UserDataUpdate" && $("userDataSummary")) {
+      $("userDataSummary").textContent = userDataSummary(selectedTask().params);
+    }
     if (selectedTask()?.type === "Mall") {
       syncMallForm(selectedTask().params);
       lastTaskForm = taskFormValues();

@@ -151,6 +151,23 @@ class ProjectionTest(unittest.TestCase):
                     if enabled:
                         self.assertIn(f"至多 {stones} 颗", result["risks"][0])
 
+    def test_scan_preview_uses_kind_before_old_combined_entry(self):
+        draft = profile(task("u", "UserDataUpdate", trigger_interval="Daily"),
+                        task("v", "UserDataUpdate", trigger_interval="Weekly"))
+        calls = [call("u:depot", "Depot"), call("u:operbox", "OperBox"), call("v:operbox", "OperBox")]
+        state = {"userdata": {"u": "2026-12-21"}, "userdata_sync": {"Depot": "2026-12-21"}}
+        result = self.preview(draft, calls, state)
+        self.assertEqual([row["status"] for row in result["rows"]], ["skipped", "ready", "conditional"])
+        self.assertIn("本游戏日已更新", result["rows"][0]["detail"])
+        self.assertIn("前序同类识别成功后跳过", result["rows"][2]["detail"])
+        state["userdata_sync"]["OperBox"] = "2026-12-21"
+        result = self.preview(draft, calls, state, action="run_command")
+        self.assertEqual(result["post_action"], "无")
+        self.assertIn("本周已更新", result["rows"][2]["detail"])
+        for value in (False, [], "bad", "2026-12-22"):
+            state["userdata_sync"]["Depot"] = value
+            self.assertEqual(self.preview(draft, calls, state)["rows"][0]["status"], "ready")
+
     def test_daily_and_weekly_success_do_not_consume_or_reopen_limits(self):
         draft = profile(task("u", "UserDataUpdate", trigger_interval="Weekly"), task("m", "Mall"))
         credit = call("m", "Mall", shopping=True, visit_friends=True, visit_friends_once=True,

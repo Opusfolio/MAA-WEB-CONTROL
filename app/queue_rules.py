@@ -102,6 +102,27 @@ def userdata_due(last: str | None, day: str, interval: str) -> bool:
     return True
 
 
+def scan_due(state: dict, task_id: str, kind: str, day: str, interval: str) -> bool:
+    """Older ledgers only know when the whole configured task last completed."""
+    if interval not in ("Daily", "Weekly"):
+        return True
+    if "userdata_sync" in state:
+        dates = state["userdata_sync"]
+        key = kind
+    else:
+        dates = state.get("userdata", {})
+        key = task_id
+    last = dates.get(key) if isinstance(dates, dict) else None
+    if not isinstance(last, str):
+        return True
+    try:
+        if date.fromisoformat(last).isoformat() != last or last > day:
+            return True
+    except ValueError:
+        return True
+    return userdata_due(last, day, interval)
+
+
 def shift_cursors(state: dict, task_id: str) -> dict:
     shifts = state.get("infrast", {})
     if not isinstance(shifts, dict) or not isinstance(shifts.get(task_id, {}), dict):

@@ -41,6 +41,23 @@ class ExecutionLedgerTest(unittest.TestCase):
         self.emit(20003, core_id, what="DepotInfo", details={"done": True, "data": items or {"30011": 10}})
         self.emit(terminal, core_id)
 
+    def test_scan_dates_survive_restart_and_use_game_day_and_profile_identity(self):
+        self.depot()
+        restored = ExecutionLedger(self.path, EventBus(), now=lambda: self.clock)
+        self.assertEqual(restored.planning_state(self.profile)["userdata_sync"], {"Depot": "2026-11-10"})
+        restored.begin(self.profile)
+        self.assertFalse(restored.userdata_due("other", "Daily", "Depot"))
+        self.assertTrue(restored.userdata_due("other", "Daily", "OperBox"))
+        self.assertTrue(restored.userdata_due("other", "EveryTime", "Depot"))
+        self.clock = datetime(2026, 11, 10, 20, 0, tzinfo=timezone.utc)
+        self.assertTrue(restored.userdata_due("other", "Daily", "Depot"))
+        self.assertFalse(restored.userdata_due("other", "Weekly", "Depot"))
+        alternate = self.profile.model_copy(deep=True)
+        alternate.adb.address = "other.invalid:5555"
+        restored.begin(alternate)
+        self.assertTrue(restored.userdata_due("other", "Weekly", "Depot"))
+        self.assertNotIn("userdata_sync", restored.planning_state(alternate))
+
     def test_depot_requires_done_and_same_task_success(self):
         self.start("Depot")
         self.emit(20003, what="DepotInfo", details={"done": True, "data": {"30011": 10}})

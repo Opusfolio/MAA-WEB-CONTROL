@@ -65,6 +65,10 @@
 
 对照 [桌面端编辑和跳过空列表的逻辑](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/SwitchThemeTaskUserControlModel.cs) 以及 [v6.23.5](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/Interface/SwitchThemeTask.cpp) 和 [dev-v2 核心](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaCore/Task/Interface/SwitchThemeTask.cpp)，Web 支持逐项编辑、批量粘贴与空候选跳过。重复项会影响抽取概率。预览只显示数量和选择规则，主题是否已解锁及识别结果仍以游戏内状态和核心回执为准。
 
+### 更新数据的独立周期
+
+对照 [dev-v2 的 UserDataUpdate](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/UserDataUpdateTaskUserControlModel.cs)，Web 按身份分别记录仓库、干员箱成功日期，预览和派发复用同一周期判断。保留原有的仓库先行顺序和分服换日规则。没有分项日期时仍支持旧的整项成功记录，旧派发文件不导入。此行为依赖执行账本，未启用账本的旧运行方式仍按任务处理。未接入一图流在线同步。
+
 ### 关键接口变化
 
 - `GET/POST/DELETE /api/access`：检查、登录、注销；启用鉴权时用 Bearer 或有效会话。高风险执行另有 HTTP 428 一次性挑战，不能靠保存配置永久批准。

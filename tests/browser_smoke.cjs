@@ -2010,6 +2010,22 @@ async function exercise() {
   if (themeTask.params.themes.length || !document.querySelector('#themeSummary').textContent.includes('跳过')) throw Error('Empty theme list not skipped');
   click('[data-task-select="7"]');
   state.profile.tasks.pop();
+  const scanTask = {id:'data',name:'更新数据',type:'UserDataUpdate',enabled:false,params:{}};
+  state.profile.tasks.push(scanTask);
+  renderTasks();
+  click('[data-task-select="8"]');
+  setValue(document.querySelector('#paramUserDataInterval'),'Weekly');
+  click('#update_depot');
+  const scanSummary = () => document.querySelector('#userDataSummary').textContent;
+  if (!scanSummary().includes('每周一 04:00') || scanSummary().includes('仓库') || !scanSummary().includes('干员箱')) throw Error('Weekly scan summary');
+  click('#update_oper_box');
+  if (!scanSummary().includes('跳过') || scanTask.params.update_oper_box || scanTask.params.update_depot) throw Error('Empty scan task');
+  click('#update_depot');
+  setValue(document.querySelector('#paramUserDataInterval'),'Daily');
+  if (!scanSummary().includes('每天 04:00') || scanTask.params.trigger_interval !== 'Daily') throw Error('Daily scan summary');
+  await inspect('independent recognition cycles');
+  click('[data-task-select="7"]');
+  state.profile.tasks.pop();
   const originalClients = UI_OPTIONS.by_client;
   UI_OPTIONS.by_client = {Official:{operators:[{name:'阿米娅',role:'Caster',names:{en:'Amiya'}},
     {name:'阿米娅',role:'Warrior',names:{en:'Amiya'}}]}};

@@ -35,7 +35,7 @@ vm.createContext(context);
 for (const file of ["web/core/storage.js", "web/core/state.js", "web/views/settings/state.js", "web/views/basement/profiles.js",
                     "web/tasks/index.js", "web/tasks/startup.js", "web/tasks/fight.js", "web/tasks/recruit.js", "web/tasks/mall.js", "web/tasks/award.js",
                     "web/tasks/roguelike.js", "web/tasks/roguelike-modern.js", "web/tasks/progression.js", "web/tasks/inventory.js",
-                    "web/tasks/reclamation.js"]) {
+                    "web/tasks/reclamation.js", "web/tasks/userdata.js"]) {
   vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: file });
 }
 vm.runInContext("state.profile = { adb: { client_type: 'Official' }, tasks: [] };", context);
@@ -89,6 +89,21 @@ class FrontendTaskFormTest(unittest.TestCase):
         self.assertEqual(tasks["roguelike"]["starts_count"], 1)
         self.assertEqual(tasks["roguelike"]["difficulty"], "不切换 (-1)")
         self.assertFalse(tasks["roguelike"]["investment_enabled"])
+
+    def test_update_data_shows_independent_periods_and_disabled_items(self):
+        params, text, empty, unknown = run_collect({
+            "update_depot": False, "update_oper_box": True, "paramUserDataInterval": "Weekly",
+        }, """
+            const params = collectParams('UserDataUpdate',{});
+            [params, userDataSummary(params), userDataSummary({...params,update_oper_box:false}),
+             userDataSummary({trigger_interval:'legacy'})]
+        """)
+        self.assertEqual(params, {"update_depot": False, "update_oper_box": True, "trigger_interval": "Weekly"})
+        self.assertIn("每周一 04:00", text)
+        self.assertIn("干员箱", text)
+        self.assertNotIn("仓库", text)
+        self.assertIn("跳过", empty)
+        self.assertIn("每次执行", unknown)
 
     def test_reclamation_native_mode_and_theme_switch_do_not_enable_shopping(self):
         general, advanced, anchor = run_collect({"paramReclamationTheme": "重启锚点", "paramReclamationStrategy": "0"}, """

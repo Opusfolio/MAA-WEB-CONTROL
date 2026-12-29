@@ -17,7 +17,7 @@ from .fight_targets import FightReceipts, StockReading, read_inventory, read_sto
 from .infrast_plans import InfrastPlan, native_schedule
 from .mall_policy import daily_for, has_daily_limit
 from .progression import progress_action
-from .queue_rules import game_day, mall_params, selected_plan, userdata_due
+from .queue_rules import game_day, mall_params, scan_due, selected_plan, userdata_due
 from .recruit_receipts import RecruitReceipts, daily_recruit, read_receipts
 from .recruit_recognition import RecognitionResult
 from .resource_paths import normalize_client_type, resolve_maa_root
@@ -258,15 +258,21 @@ class ExecutionLedger:
             return info
         if self._tools_root is None:
             # Ledger-only consumers track native receipts, never publish a roster.
+            if recognition.key == "operbox" and pending & self._roster_payloads and self.available:
+                self._save_userdata_date("userdata_sync", "OperBox", self._day())
             self._succeeded.update(dict.fromkeys(pending, True))
             return info
         result = recognition.finish(True)
         if result:
             try:
-                record_recognition(self._tools_root, identity, recognition.key, result, self._now().isoformat())
+                completed = self._now()
+                record_recognition(self._tools_root, identity, recognition.key, result, completed.isoformat())
                 info["saved"] = True
                 # Never advance a stored scan until the roster is durable.
                 if recognition.key == "operbox":
+                    if pending and self.available:
+                        day = game_day(self._profile.adb.client_type, completed).isoformat()
+                        self._save_userdata_date("userdata_sync", "OperBox", day)
                     self._succeeded.update(dict.fromkeys(pending, True))
             except (OSError, ValueError, TypeError, RecursionError, OverflowError):
                 info["write_failed"] = True
@@ -318,7 +324,10 @@ class ExecutionLedger:
     def planning_state(self, profile: Profile) -> dict[str, Any]:
         """Do not begin a run, create an account entry or copy private reports."""
         record = self._data["profiles"].get(profile_identity(profile), {})
-        return {key: deepcopy(record.get(key, {})) for key in ("daily", "infrast", "userdata")}
+        result = {key: deepcopy(record.get(key, {})) for key in ("daily", "infrast", "userdata")}
+        if "userdata_sync" in record:
+            result["userdata_sync"] = deepcopy(record["userdata_sync"])
+        return result
 
     def stock_reading(self, profile: Profile, item_id: str) -> StockReading | None:
         """Read one item without starting a run, creating a record or copying reports."""
@@ -434,7 +443,9 @@ class ExecutionLedger:
                 state["infrast"] = previous
             self._error = "基建轮换记录保存失败，请核实本次实际换班。"
 
-    def userdata_due(self, task_id: str, interval: str) -> bool:
+    def userdata_due(self, task_id: str, interval: str, kind: str | None = None) -> bool:
+        if kind is not None:
+            return scan_due(self._state(), task_id, kind, self._day(), interval)
         last = self._state().get("userdata", {}).get(task_id)
         return userdata_due(last, self._day(), interval)
 
@@ -443,16 +454,21 @@ class ExecutionLedger:
             raise RuntimeError("未收到本次换号唤醒成功回执，不能更新识别周期。")
         if not self.available:
             return
+        self._save_userdata_date("userdata", task_id, self._day())
+
+    def _save_userdata_date(self, field: str, key: str, day: str) -> None:
         state = self._state()
-        previous = state.get("userdata")
-        state["userdata"] = {**(previous or {}), task_id: self._day()}
+        previous = state.get(field)
+        if previous is not None and not isinstance(previous, dict):
+            raise ValueError("识别周期记录损坏，请检查执行记录。")
+        state[field] = {**(previous or {}), key: day}
         try:
             self._save()
         except (OSError, ValueError, TypeError, RecursionError):
             if previous is None:
-                state.pop("userdata")
+                state.pop(field)
             else:
-                state["userdata"] = previous
+                state[field] = previous
             raise
 
     def task_succeeded(self, task_id: str) -> bool:
@@ -703,10 +719,14 @@ class ExecutionLedger:
             # completion may consume another daily allowance or rotation.
             self._started.discard(core_id)
             self._bindings.pop(core_id, None)
-        if changed:
+        if depot_complete:
+            # Commit the inventory and its eligibility date in one ledger write.
+            completed = datetime.fromisoformat(state["inventory"]["updated_at"])
+            day = game_day(self._profile.adb.client_type, completed).isoformat()
+            self._save_userdata_date("userdata_sync", "Depot", day)
+            self._succeeded[call.task_id] = True
+        elif changed:
             self._save()
-            if depot_complete:
-                self._succeeded[call.task_id] = True
 
     def _consume_fight(self, core_id: int, message: int, outer: dict[str, Any], detail: dict[str, Any]) -> bool:
         pending = self._pending_fights.setdefault(core_id, {"medicine": 0, "expiring_medicine": 0, "stone": 0})

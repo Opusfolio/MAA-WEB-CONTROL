@@ -1,6 +1,7 @@
 """Offline receipt, restart and publication faults with synthetic callbacks only."""
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -16,6 +17,7 @@ from test_tracked_runner import CallbackAdapter
 class RecognitionFaults(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.clock = datetime(2026, 12, 22, 10, 0, tzinfo=timezone.utc)
         self.events = EventBus()
         self.adapter = CallbackAdapter(self.events)
         self.profile = Profile(name='synthetic', tasks=[TaskDefinition(
@@ -24,7 +26,7 @@ class RecognitionFaults(unittest.IsolatedAsyncioTestCase):
         self.path = self.root / 'run_history.json'
 
     def runner(self, publish=True):
-        self.ledger = ExecutionLedger(self.root / 'ledger.json', self.events,
+        self.ledger = ExecutionLedger(self.root / 'ledger.json', self.events, now=lambda: self.clock,
                                       tools_root=self.root if publish else None)
         return MaaRunnerService(self.adapter, self.events, ledger=self.ledger)
 
@@ -92,6 +94,77 @@ class RecognitionFaults(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(observed, ['unconfirmed', 'completed'])
         self.assertIn('operbox', read_tools_state(self.root, identity=self.identity))
         self.assertEqual(self.latest()['status'], 'completed')
+        self.profile.tasks[0].params['update_oper_box'] = True
+        preview = runner.preview(self.profile, at=self.clock)
+        self.assertEqual([row['status'] for row in preview['rows']], ['ready', 'skipped'])
+
+    async def test_roster_saved_but_interval_write_failed_retries_and_reports_storage_error(self):
+        runner = self.runner()
+
+        async def recognize(wait=True):
+            key, _ = self.adapter.queue.pop()
+            owned = [{'id': 'a', 'name': '甲', 'own': True}]
+            self.adapter.emit(10001, key)
+            self.adapter.emit(20003, key, what='OperBoxInfo', details={
+                'done': True, 'own_opers': owned, 'all_opers': owned})
+            self.adapter.emit(10002, key)
+            return True
+
+        self.adapter.start = recognize
+        with patch('app.execution_ledger._replace_bytes', side_effect=OSError):
+            await runner.run_external(self.profile, AppendCall(task_id='tool-operbox', type='OperBox', params={}))
+            self.assertEqual((await runner.wait_for_completion()).state, 'Failed')
+        self.assertIn('operbox', read_tools_state(self.root, identity=self.identity))
+        self.assertNotIn('userdata_sync', self.ledger.snapshot(self.profile))
+        self.assertEqual(self.latest()['steps'][0]['reason'], 'storage_error')
+        self.profile.tasks[0].params['update_oper_box'] = True
+        self.assertEqual([r['status'] for r in runner.preview(self.profile, at=self.clock)['rows']], ['ready', 'ready'])
+
+    async def test_partial_success_only_retries_missing_kind_then_skips_before_connection(self):
+        runner = self.runner()
+        self.profile.tasks[0].params['update_oper_box'] = True
+        await runner.run(self.profile)
+        await runner.wait_for_completion()
+        self.assertEqual(self.adapter.batches, [['Depot', 'OperBox']])
+        self.assertEqual(list(self.ledger.snapshot(self.profile)['userdata_sync']), ['Depot'])
+        self.assertNotIn('scan', self.ledger.snapshot(self.profile).get('userdata', {}))
+        self.assertEqual([r['status'] for r in runner.preview(self.profile, at=self.clock)['rows']], ['skipped', 'ready'])
+
+        async def roster(wait=True):
+            self.assertEqual([call.type for _, call in self.adapter.queue], ['OperBox'])
+            key, _ = self.adapter.queue.pop()
+            owned = [{'id': 'a', 'name': '甲', 'own': True}]
+            self.adapter.emit(10001, key)
+            self.adapter.emit(20003, key, what='OperBoxInfo', details={
+                'done': True, 'own_opers': owned, 'all_opers': owned})
+            self.adapter.emit(10002, key)
+            return True
+
+        self.adapter.start = roster
+        await runner.run(self.profile)
+        await runner.wait_for_completion()
+        self.assertEqual(set(self.ledger.snapshot(self.profile)['userdata_sync']), {'Depot', 'OperBox'})
+        self.assertEqual([r['status'] for r in runner.preview(self.profile, at=self.clock)['rows']], ['skipped', 'skipped'])
+        self.profile.tasks[0].id = 'copy'
+        with patch.object(self.adapter, 'connect') as connect, patch.object(runner, '_execute_post_action') as post:
+            await runner.run(self.profile)
+            self.assertEqual((await runner.wait_for_completion()).state, 'Stopped')
+            connect.assert_not_awaited()
+            post.assert_not_awaited()
+        self.assertEqual([s['reason'] for s in self.latest()['steps']], ['not_due', 'not_due'])
+
+    async def test_combined_scans_recheck_previous_receipt_but_every_time_still_runs(self):
+        runner = self.runner()
+        second = self.profile.tasks[0].model_copy(deep=True)
+        second.id = 'second'
+        always = second.model_copy(deep=True)
+        always.id = 'always'
+        always.params['trigger_interval'] = 'EveryTime'
+        self.profile.tasks.extend([second, always])
+        await runner.run(self.profile)
+        await runner.wait_for_completion()
+        self.assertEqual([c.task_id for c in self.adapter.calls], ['scan:depot', 'always:depot'])
+        self.assertEqual(self.latest()['steps'][1]['reason'], 'not_due')
 
     async def test_external_depot_storage_failure(self):
         runner = self.runner()
@@ -136,6 +209,7 @@ class RecognitionFaults(unittest.IsolatedAsyncioTestCase):
         row = self.latest()
         step = row['steps'][0]
         marked = 'scan' in restored.snapshot(self.profile).get('userdata', {})
+        self.assertEqual('Depot' in restored.snapshot(self.profile).get('userdata_sync', {}), not failure)
         if failure:
             writer.assert_called_once()
             self.assertEqual((row['status'], step['status'], step['reason'], marked),
