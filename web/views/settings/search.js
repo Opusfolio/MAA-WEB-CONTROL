@@ -104,7 +104,7 @@ const SETTINGS_SEARCH_GROUPS = {
     ["autoInstallUpdatePackage", "自动安装更新包"],
     ["forceGithubGlobalSource", "强制使用 GitHub"],
     ["updateChannel", "更新渠道", "版本"],
-    ["updateSource", "更新源", "镜像 GitHub Mirror酱 MirrorChyan"],
+    ["updateSource", "更新源", "自动加速 失败回退 镜像 GitHub GH-Proxy Gitee Mirror酱 MirrorChyan"],
     ["mirrorChyanCdk", "Mirror酱 CDK", "密钥"],
     ["proxyType", "Proxy 类型", "代理类型 SOCKS5 HTTP"],
     ["proxyAddress", "Proxy 地址", "代理地址"]

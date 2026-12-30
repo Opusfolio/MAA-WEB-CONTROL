@@ -31,8 +31,10 @@ def github_package(core: dict, fetch: Callable[[str], dict]) -> tuple[str, str]:
     tag = _release(core['latest'])
     asset = core['asset']
     name = asset['name']
+    if not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+-]{0,239}', name):
+        raise InvalidPackage
     url = f'https://github.com/{CORE_REPO}/releases/download/{tag}/{name}'
-    if asset.get('github_download_url', asset['browser_download_url']) != url:
+    if asset.get('browser_download_url') != url:
         raise InvalidPackage
     doc = fetch(f'https://api.github.com/repos/{CORE_REPO}/releases/tags/{tag}')
     matches = [a for a in doc.get('assets', []) if isinstance(a, dict) and a.get('name') == name]
@@ -46,9 +48,7 @@ def github_package(core: dict, fetch: Callable[[str], dict]) -> tuple[str, str]:
         raise InvalidPackage
     # A dedicated API download avoids the GitHub HTML site's separate network
     # policy. The API redirects to a fresh signed asset URL on each attempt.
-    endpoint = asset['browser_download_url']
-    if endpoint == url:
-        endpoint = f'https://api.github.com/repos/{CORE_REPO}/releases/assets/{asset_id}'
+    endpoint = f'https://api.github.com/repos/{CORE_REPO}/releases/assets/{asset_id}'
     return endpoint, matches[0]['digest'][7:]
 
 
@@ -138,8 +138,6 @@ class UpdateChecker:
                       str(x.get('name', '')).lower().endswith(('.tar.gz', '.tgz', '.zip')) and
                       'ota' not in str(x.get('name', '')).lower()]
         asset = select_platform_asset(assets, current_version, latest)
-        if asset and not self._config.force_github_global_source:
-            asset = _prefer_mirror_asset(asset)
         return {
             "source": "MaaApi",
             "has_update": has_update,
@@ -173,12 +171,3 @@ def mirror_resource_url(timestamp: int, config: UpdateConfig) -> str:
         "sp_id": MIRROR_SP_ID,
     }
     return f"{MIRROR_CHYAN_RESOURCE}?{urllib.parse.urlencode(params)}"
-
-
-def _prefer_mirror_asset(asset: dict[str, Any]) -> dict[str, Any]:
-    mirrors = asset.get("mirrors")
-    if isinstance(mirrors, list):
-        first = next((str(url) for url in mirrors if url), "")
-        if first:
-            return {**asset, "browser_download_url": first, "github_download_url": asset.get("browser_download_url", "")}
-    return asset

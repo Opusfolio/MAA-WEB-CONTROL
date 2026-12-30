@@ -45,8 +45,8 @@ class GiteeMirror(unittest.TestCase):
 
         with patch.dict(os.environ, GIT_CONFIG_COUNT='8', GIT_ASKPASS='private', HTTPS_PROXY='private',
                         MAA_WEB_ACCESS_TOKEN='private', MAA_WEB_UPDATE_PROXY='http://127.0.0.1:12345'), \
-                patch('app.web_mirror.shutil.which', return_value='git'), \
-                patch('app.web_mirror.subprocess.check_output', side_effect=capture), \
+                patch('app.update_git.shutil.which', return_value='git'), \
+                patch('app.update_git.subprocess.check_output', side_effect=capture), \
                 patch('app.web_build._export', return_value=fixture(TAG)) as export:
             self.assertEqual(download_mirror(TAG, ASSET), ZIP)
         self.assertEqual(export.call_args.args, ('ab' * 20, TAG))
@@ -55,8 +55,9 @@ class GiteeMirror(unittest.TestCase):
         self.assertEqual(args[-2:], ['https://gitee.com/opusfolio/MAA-WEB-CONTROL.git',
                                      f'refs/tags/{TAG}:refs/tags/{TAG}'])
         for arg in ('--depth=1', '--no-tags', '--no-recurse-submodules', 'http.followRedirects=false',
-                    'credential.helper=', 'http.proxy=http://127.0.0.1:12345'):
+                    'credential.helper='):
             self.assertIn(arg, args)
+        self.assertEqual(env['https_proxy'], 'http://127.0.0.1:12345')
         self.assertFalse(os.path.lexists(folder))
         self.assertEqual([e['GIT_ALLOW_PROTOCOL'] for _, e, _ in calls], ['', 'https', ''])
         self.assertEqual(env['GIT_TERMINAL_PROMPT'], '0')
@@ -75,7 +76,7 @@ class GiteeMirror(unittest.TestCase):
                     download_mirror(tag, asset)
 
     def test_missing_git_and_bad_proxy_do_not_start_subprocesses(self):
-        with patch('app.web_mirror.subprocess.check_output') as run, patch('app.web_mirror.shutil.which', return_value=None):
+        with patch('app.update_git.subprocess.check_output') as run, patch('app.update_git.shutil.which', return_value=None):
             with patch.dict(os.environ, MAA_WEB_UPDATE_PROXY=''), self.assertRaises(MirrorUnavailable):
                 download_mirror(TAG, ASSET)
             with patch.dict(os.environ, MAA_WEB_UPDATE_PROXY='http://not-local.invalid'), self.assertRaises(ReleaseProxyError):

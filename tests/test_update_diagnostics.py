@@ -228,6 +228,7 @@ class Updates(TestCase):
         result = dict(asset=asset, source='MaaApi', latest='v6.23.5')
         target = self.root / name
         target.write_bytes(b'keep')
+        self.service._config.force_github_global_source = True
         row = dict(**asset, id=1234, digest='sha256:' + hashlib.sha256(b'test').hexdigest(), state='uploaded')
         self.service._fetch_json.side_effect = None
         with patch('urllib.request.build_opener') as builder:

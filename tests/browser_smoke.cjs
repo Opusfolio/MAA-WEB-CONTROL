@@ -1678,6 +1678,10 @@ async function exercise() {
         if(meter.isConnected) throw Error('Stale progress '+kind);
       }
     }
+    const buttons=[...document.querySelectorAll('.updateActions button')];
+    if(buttons.map(b=>b.textContent).join(',')!=='Web 更新,核心更新,资源更新' ||
+       buttons.some(b=>!b.clientWidth) || !buttons[0].disabled ||
+       document.querySelectorAll('[data-web-action="install"]').length!==1) throw Error('Missing update actions');
     if(!document.querySelector('.webVersionReview').open) click('.webVersionReview > summary');
     click('.webPreflight summary');
     if(!document.querySelector('[data-web-status]').textContent.includes('可手动检查版本') ||

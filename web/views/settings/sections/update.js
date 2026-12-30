@@ -33,8 +33,10 @@ function updateDiagnostic(item, message = "") {
   ].filter(part => part && !message.includes(part)).join(" · ");
 }
 
+const UPDATE_SOURCES = {MaaApi:"Maa API", Gitee:"Gitee", Github:"GitHub", GHProxy:"GH-Proxy", MirrorChyan:"Mirror酱", cli:"maa-cli"};
+
 function updateSourceName(source) {
-  return updateCode({MaaApi:"Maa API", MirrorChyan:"Mirror酱", Github:"GitHub"}, source) || "来源未知";
+  return updateCode(UPDATE_SOURCES, source) || "来源未知";
 }
 
 // 新服务只返回安全文案。旧端可能带下载地址、凭据、本机路径或原始异常，不能把它们当操作提示。
@@ -194,7 +196,7 @@ function updateProgressContent(kind) {
   const receiving = stage === "download" && count(downloaded);
   const percent = receiving && count(total) && total > 0 && downloaded <= total ? Math.floor(downloaded * 100 / total) : null;
   const phase = updateCode(UPDATE_STAGES, stage) || fallback;
-  const origin = updateCode({Gitee:"Gitee", Github:"GitHub", MirrorChyan:"Mirror酱", cli:"maa-cli"}, source);
+  const origin = updateCode(UPDATE_SOURCES, source);
   const info = [origin];
   if (count(attempt) && attempt > 1) info.push(`第 ${attempt} 次`);
   if (receiving) {
@@ -231,16 +233,18 @@ function renderUpdateSection() {
         ${checkLine("定时检查更新", false, "鹰角历 0:00 / 18:00 检查更新。", "scheduledUpdateCheck")}
         ${checkLine("自动下载更新包", true, "", "autoDownloadUpdatePackage")}
         ${checkLine("自动安装更新包", false, "", "autoInstallUpdatePackage")}
-        ${isGithub ? checkLine("强制使用 GitHub", false, "忽略 Maa API 返回的镜像下载地址。", "forceGithubGlobalSource") : ""}
+        ${isGithub ? checkLine("强制使用 GitHub", false, "核心和资源都跳过加速镜像，直接从 GitHub 下载。", "forceGithubGlobalSource") : ""}
         ${fieldRow("更新渠道", selectBox([
           { label: "稳定版", value: "stable" },
           { label: "公测版", value: "beta" },
           { label: "内测版", value: "alpha" }
         ], SETTINGS_STATE.updateChannel, "updateChannel", "settingsControlL"))}
         ${fieldRow("更新源", selectBox([
-          { label: "GitHub", value: "Github" },
+          { label: "自动加速（GitHub）", value: "Github" },
           { label: "Mirror酱", value: "MirrorChyan" }
         ], SETTINGS_STATE.updateSource, "updateSource", "settingsControlL"))}
+        ${isGithub ? `<p class="webSourceHint">${SETTINGS_STATE.forceGithubGlobalSource ? "核心与资源仅使用 GitHub" :
+          "核心先用 GH-Proxy。资源依次尝试 Gitee 和 GH-Proxy。失败后回退 GitHub。"}</p>` : ""}
         ${isMirror ? fieldRow("Mirror酱 CDK", textBox(SETTINGS_STATE.mirrorChyanCdk, "settingsControlL", "mirrorChyanCdk", ' type="password" autocomplete="off"'), "CDK 保存在服务端，不写入浏览器本地存储。") : ""}
         <h3 class="settingsUpdateTitle">Web 更新设置</h3>
         <div data-web-options>${web ? webUpdateOptions() : ""}</div>
@@ -264,20 +268,22 @@ function renderUpdateSection() {
         <div title="资源时间（主机）">${badgeRow("资源日期", SETTINGS_STATE.resourceTime?.replaceAll("-", "/") || "—")}</div>
         <div class="settingsInlinePair">
           <button class="settingsButtonSmall" type="button" data-web-check${!web || webCheckBlocked() ? " disabled" : ""}>检查 Web 版本</button>
-          <button class="settingsButtonSmall" type="button" data-web-action="refresh"${!web || webRequestBusy() ? " disabled" : ""}>刷新状态</button>
+          <button class="settingsButtonSmall" type="button" data-settings-action="checkUpdate"${busy ? " disabled" : ""}>检查核心与资源</button>
           <button class="settingsButtonSmall" type="button" data-update-history="read">更新日志</button>
         </div>
-        ${updateMeter("web")}
-        <div class="settingsInlinePair">
-          <button class="settingsButtonSmall" type="button" data-settings-action="checkUpdate"${busy ? " disabled" : ""}>检查核心与资源</button>
+        <div class="updateActions" role="group" aria-label="安装更新">
+          <button class="settingsButtonSmall" type="button" data-web-action="install"${web && webCanInstall() ? "" : " disabled"}>Web 更新</button>
           <button class="settingsButtonSmall" type="button" data-settings-action="coreUpdate"${busy ? " disabled" : ""}>核心更新</button>
           <button class="settingsButtonSmall" type="button" data-settings-action="resourceUpdate"${busy ? " disabled" : ""}>资源更新</button>
         </div>
+        <p class="settingsLineText" role="status" data-web-availability>${web ? webAvailability() : ""}</p>
+        ${updateMeter("web")}
         ${updateMeter("core")}
         ${updateMeter("resource")}
         <p class="settingsLineText updateStatusLine ${SETTINGS_STATE.updateStatusLevel || ""}" role="status">${escapeHtml(status)}</p>
         <details class="versionReview webVersionReview"${web && webReviewOpen() ? " open" : ""}>
-          <summary>Web 更新详情与安装</summary>
+          <summary>Web 更新详情</summary>
+          <button class="settingsButtonSmall" type="button" data-web-action="refresh"${!web || webRequestBusy() ? " disabled" : ""}>刷新本地状态</button>
           <div data-web-status role="status">${web ? webUpdateStatus() : ""}</div>
           <div data-web-result role="status">${web ? webReleaseResult() : "请刷新页面后重试。"}</div>
         </details>

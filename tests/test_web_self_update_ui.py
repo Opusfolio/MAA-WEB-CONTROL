@@ -44,6 +44,7 @@ function control(selector, dataset={}, match=selector) {
     closest:s=>s===match ? node : null};
   nodes.set(selector,node); return node;
 }
+const availability = control('[data-web-availability]');
 const output = control('[data-web-result]'), statusLine = control('[data-web-status]');
 const historyPanel = control('[data-update-history-panel]'), exportsSeen = [];
 const saveSupportBlob = (blob,name) => exportsSeen.push({blob,name});
@@ -156,6 +157,22 @@ class WebSelfUpdateUI(unittest.TestCase):
           assert.equal(reviewedWebUpdateState({...local,config:{...config,source:'bad'}}),null);
         """)
 
+    def test_always_shows_three_actions_when_current_or_install_not_permitted(self):
+        self.node(r"""
+          const same = {...stable, tag:'v1.0.0', comparison:'same'};
+          await load({...local, can_install:false,snapshot:{...feed,stable:same}});
+          renderSettingsView();
+          assert.match(root.innerHTML,/class="updateActions"[^]*?>Web 更新<[^]*?>核心更新<[^]*?>资源更新</);
+          assert.equal((root.innerHTML.match(/data-web-action="install"/g)||[]).length,1);
+          assert.equal(availability.textContent,'Web 已是最新版');
+          assert.ok(actions.install.disabled);
+          await click('install');
+          assert.equal(calls.length,1);
+          assert.deepEqual(confirmations,[]);
+          assert.match(root.innerHTML,/自动加速（GitHub）/);
+          assert.match(root.innerHTML,/GH-Proxy/);
+        """)
+
     def test_meters_show_only_measured_download_percentage_and_safe_fields(self):
         self.node(r"""
           const progress = {stage:'download',source:'Github',total:4096,downloaded:1024,speed:1024,elapsed:72};
@@ -167,6 +184,8 @@ class WebSelfUpdateUI(unittest.TestCase):
           SETTINGS_STATE.updateState={resource_action:{state:'running',progress:{...progress,total:null,source:'<img>'}}};
           assert.match(updateProgressContent('resource'),/资源 · 下载[\s\S]*1.0 KiB/);
           assert.doesNotMatch(updateProgressContent('resource'),/value=|%|<img>/);
+          SETTINGS_STATE.updateState.resource_action.progress={...progress,source:'GHProxy',attempt:2};
+          assert.match(updateProgressContent('resource'),/GH-Proxy · 第 2 次/);
           SETTINGS_STATE.updateBusy='core';
           SETTINGS_STATE.updateState={core_action:{state:'running',progress:{...progress,stage:'verify'}}};
           assert.match(updateProgressContent('core'),/核心 · 校验/);
@@ -385,7 +404,7 @@ class WebSelfUpdateUI(unittest.TestCase):
           replies.push({...local,phase:'failed',message:'下载超时，未切换程序。'});await tick(3000);
           assert.equal(timers.size,0); assert.ok(calls.every(c=>c.method==='GET'));
           assert.match(statusLine.innerHTML,/更新失败.*下载超时.*手动重试/s);
-          assert.match(output.innerHTML,/重试下载并安装/);
+          assert.match(availability.textContent,/可重试 Web 更新/);
           await click('install'); assert.equal(calls.length,202);
           approve=true; replies.push({...local,phase:'downloading',can_install:false}); await click('install');
           assert.equal(calls.filter(call=>call.method==='POST').length,1);assert.equal(confirmations.length,2);

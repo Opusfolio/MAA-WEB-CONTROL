@@ -88,9 +88,7 @@ function webReleaseResult() {
   const asset = item.asset ? `<details><summary>安装包 ${(item.asset.size / 1048576).toFixed(2)} MiB · SHA256</summary>
     <p>${item.asset.size} 字节</p><code>${item.asset.sha256}</code></details>`
     : "<p>未提供可校验的 Web 安装包。</p>";
-  const retry = webUpdate.local?.phase === "failed" && webCanInstall() ? "重试" : "";
-  const install = item.asset && item.comparison === "newer" ? `<div class="webInstall">
-    <button class="settingsButtonSmall" type="button" data-web-action="install"${webCanInstall() ? "" : " disabled"}>${retry}下载并安装 Web ${item.tag}</button></div>` : "";
+  const install = item.asset && item.comparison === "newer";
   return title + `<p><strong>${snapshot.current} → ${item.tag} · ${comparison[item.comparison]}</strong></p>
     <p>发布于 ${time(item.published)} · ${item.key[3] === 3 ? "稳定版" : "预发布版"}</p>
     <details><summary>查看此版本的更新说明${item.truncated ? "（已截断）" : ""}</summary>
@@ -98,7 +96,7 @@ function webReleaseResult() {
     </details>
     ${asset}
     <a href="${url}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">打开 GitHub 发行页（外部）</a>
-    ${install}${install ? "<p>更新前请备份数据，并避开定时任务。</p>" : ""}`;
+    ${install ? "<p>安装前请备份数据，避开定时任务，再点上方「Web 更新」。</p>" : ""}`;
 }
 
 function reviewedWebPreflight(data) {
@@ -216,6 +214,21 @@ function webReviewOpen() {
     local?.phase === "rolled_back" || webReleases.snapshot?.[webReleases.channel]?.comparison === "newer");
 }
 
+function webAvailability() {
+  const {snapshot, channel, error, request} = webReleases;
+  const local = webUpdate.local;
+  if (request || webMaintenance()) return "";
+  if (error || webUpdate.notice && !local) return "请查看 Web 更新详情";
+  if (!local || local.current !== SETTINGS_STATE.webVersion) return "请刷新本地状态";
+  const item = snapshot?.[channel];
+  if (!item || snapshot.current !== local.current) return "请先检查 Web 版本";
+  if (item.comparison === "same") return "Web 已是最新版";
+  if (item.comparison === "unknown") return "无法比较 Web 版本，请查看详情";
+  if (item.comparison !== "newer") return "未发现更高的 Web 版本";
+  if (webCanInstall()) return local.phase === "failed" ? "可重试 Web 更新" : `Web 可更新至 ${item.tag}`;
+  return `Web ${item.tag} 暂不可安装，请查看详情`;
+}
+
 function webCanInstall() {
   const {local} = webUpdate;
   const {snapshot, channel} = webReleases;
@@ -275,6 +288,8 @@ function syncWebUpdateButtons() {
     const element = document.querySelector(selector);
     if (element) element.disabled = disabled;
   };
+  const availability = document.querySelector("[data-web-availability]");
+  if (availability) availability.textContent = webAvailability();
   setDisabled("[data-web-check]", webCheckBlocked());
   setDisabled('[data-web-action="refresh"]', webRequestBusy());
   setDisabled('[data-web-action="save"]', !webCanSave());

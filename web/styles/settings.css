@@ -598,7 +598,10 @@
   flex: 1;
   border-top: 1px solid var(--line-soft);
 }
-.settingsUpdateGrid { width: 100%; grid-template-columns: minmax(0, 210px) minmax(0, 286px); }
+.settingsUpdateGrid { width: 100%; grid-template-columns: minmax(0, 210px) minmax(0, 336px); }
+.settingsUpdateGrid .settingsVersionColumn { width: 100%; }
+.settingsUpdateGrid .settingsInlinePair { width: 100%; gap: 6px; }
+.settingsUpdateGrid .settingsInlinePair button { flex: 1 0 auto; }
 .settingsUpdateGrid .settingsFieldRow { grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .settingsUpdateGrid .settingsFieldText { text-align: left; }
 .settingsUpdateGrid .settingsControlL, .settingsUpdateGrid .settingsFieldRow select { width: 170px; }
@@ -670,8 +673,10 @@
   overflow: auto;
   color: var(--text);
 }
-.webInstall { text-align: center; margin-top: 6px; }
-.webInstall button { max-width: 100%; height: auto; min-height: var(--control-h, 30px); white-space: normal; }
+.updateActions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; width: 100%; }
+.updateActions .settingsButtonSmall { min-width: 0; width: 100%; padding-inline: 3px; }
+.settingsUpdates [data-web-availability] { margin: 0; color: var(--info-fg); }
+.settingsUpdates [data-web-availability]:empty { display: none; }
 @media (max-width: 640px) {
   .settingsUpdates .settingsVersionColumn, .settingsUpdates .webSourceHint { width: 100%; max-width: 100%; }
   .webVersionReview a { min-height: 44px; padding-block: 10px; }

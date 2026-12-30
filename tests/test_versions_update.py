@@ -328,6 +328,7 @@ class VersionUpdateTest(unittest.TestCase):
                         return
                     target.write_bytes(package.read_bytes())
 
+                service._config.force_github_global_source = True
                 service._download_file = download
                 service._fetch_json = lambda _url: {"version": "v6.9.5", "data": {"version_name": "2026-05-13 01:02:03.456"}}
                 result = await service.update_resource("Official")

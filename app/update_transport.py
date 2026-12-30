@@ -32,6 +32,8 @@ class _TLSRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         _validate(newurl)
         src, dst = urlsplit(req.full_url), urlsplit(newurl)
+        if src.hostname == 'gh-proxy.com' and dst.hostname != src.hostname:
+            raise InvalidPackage
         if src.query or (src.hostname in {'github.com', 'codeload.github.com', 'raw.githubusercontent.com', 'api.github.com'} and
                          dst.hostname not in {src.hostname, 'codeload.github.com', 'release-assets.githubusercontent.com',
                                               'objects.githubusercontent.com'}):
@@ -111,15 +113,17 @@ def _file_size(path: Path) -> int:
     return info.st_size
 
 
-def download(url: str, target: Path, proxy: str, *, size=None, sha256=None, blocked=None, progress=None) -> int:
+def download(url: str, target: Path, proxy: str, *, size=None, sha256=None, blocked=None, progress=None,
+             deadline=None, attempts=2, previous=0, timeout=None, limit=None) -> int:
     """Do not truncate the last good file, retry a signed URL or replay an installation."""
     _validate(url)
     target.parent.mkdir(parents=True, exist_ok=True)
     # An empty proxy setting must not forward CDKs through OS/user proxy settings.
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({'https': proxy} if proxy else {}), _TLSRedirect())
     small = target.suffix == '.json'
-    limit = 32 * 1024**2 if small else 1024**3
-    deadline = monotonic() + (40 if small else 1200)
+    limit = min(limit or 1024**3, 32 * 1024**2 if small else 1024**3)
+    if deadline is None:
+        deadline = monotonic() + (40 if small else 1200)
     resume = None
     if sha256:
         if not re.fullmatch('[a-f0-9]{64}', sha256) or type(size) is not int or not 0 < size <= limit:
@@ -133,7 +137,11 @@ def download(url: str, target: Path, proxy: str, *, size=None, sha256=None, bloc
                 if hashlib.file_digest(cached, 'sha256').hexdigest() == sha256:
                     return 0
         resume = target.parent / f'.core-{sha256}.partial'
-    for attempt in (1, 2):
+    for attempt in range(previous + 1, previous + attempts + 1):
+        if monotonic() >= deadline:
+            raise TimeoutError
+        if blocked and blocked():
+            raise MaintenanceConflict
         if progress:
             progress.stage("connect", attempt=attempt)
         part = target.with_name(f'.download-{uuid4().hex}.part')
@@ -146,8 +154,10 @@ def download(url: str, target: Path, proxy: str, *, size=None, sha256=None, bloc
                 request.add_header('Range', f'bytes={offset}-')
             if sha256 and urlsplit(url).hostname == 'api.github.com':
                 request.add_header('Accept', 'application/octet-stream')
-            with opener.open(request, timeout=15 if small else 60) as response, part.open('xb') as output:
+            with opener.open(request, timeout=timeout or (15 if small else 60)) as response, part.open('xb') as output:
                 length = response.headers.get('Content-Length')
+                if length is not None and not re.fullmatch(r'[0-9]{1,16}', length):
+                    raise InvalidPackage
                 expected = int(length) if length else None
                 if response.status == 206 and offset:
                     if response.headers.get('Content-Range') != f'bytes {offset}-{size-1}/{size}':
@@ -210,7 +220,10 @@ def download(url: str, target: Path, proxy: str, *, size=None, sha256=None, bloc
             if (resume and (_transient(exc) or isinstance(exc, MaintenanceConflict))
                     and offset < _file_size(part) < size):
                 part.replace(resume)
-            if attempt > 1 or not _transient(exc) or urlsplit(url).query or monotonic() >= deadline:
+            # A partial transfer from another source may have a bad prefix.
+            # Discard it and allow one clean origin request within the same budget.
+            retry = _transient(exc) or (offset and isinstance(exc, InvalidPackage) and previous > 0)
+            if attempt >= previous + attempts or not retry or urlsplit(url).query or monotonic() >= deadline:
                 exc.attempts = attempt
                 exc.update_stage = 'check' if small else 'verify' if isinstance(exc, InvalidPackage) else 'download'
                 raise

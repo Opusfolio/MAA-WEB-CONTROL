@@ -19,7 +19,8 @@ from .maa_versions import get_maa_version_info
 from .models import AdbConfig, EventRecord, Profile, UpdateConfig
 from .resource_paths import DEFAULT_CLIENT_TYPE, resolve_maa_root
 from .runner import MaaRunnerService
-from .update_checking import UpdateChecker, github_package
+from .update_checking import UpdateChecker
+from .update_sources import fetch_core, fetch_resource
 from .update_history import UpdateHistory
 from .update_progress import UpdateProgress
 from .update_transport import InvalidPackage, download, failure
@@ -507,9 +508,8 @@ class UpdateService:
         asset = core['asset']
         self._progress.stage("connect", source="MirrorChyan" if core.get("source") == "MirrorChyan" else "Github")
         if core.get('source') == 'MaaApi':
-            endpoint, digest = github_package(core, self._fetch_json)
-            return download(endpoint, package_path, self._proxy_url(),
-                            size=asset['size'], sha256=digest, blocked=self._blocked, progress=self._progress)
+            return fetch_core(core, package_path, fetch=self._fetch_json, proxy=self._proxy_url(),
+                              direct=self._config.force_github_global_source, blocked=self._blocked, progress=self._progress)
         return self._download_file(asset['browser_download_url'], package_path)
 
     def _install_core_package(self, core_dir: Path, core: dict[str, Any]) -> dict[str, Any]:
@@ -529,7 +529,7 @@ class UpdateService:
                 shutil.rmtree(extract_dir, ignore_errors=True)
         response = {
             "ok": True,
-            "attempts": attempts,
+            "attempts": attempts, "source": self._progress.snapshot()["source"],
             "message": f"核心已更新到 {core.get('latest') or '最新版本'}；服务将自动重启以加载新核心",
             "package": str(package_path),
             "version": core.get("latest"),
@@ -562,7 +562,7 @@ class UpdateService:
             return {"ok": False, "message": "发现核心更新，但没有可用的下载包，请核对平台和更新源授权。", "reason": "no_package"}
         package_path = core_package_path(core_dir, package_name)
         attempts = self._fetch_core(core, package_path)
-        response = {"ok": True, "message": "核心更新包已下载", "package": str(package_path), "version": core.get("latest"), "attempts": attempts}
+        response = {"ok": True, "source": self._progress.snapshot()["source"], "message": "核心更新包已下载", "package": str(package_path), "version": core.get("latest"), "attempts": attempts}
         if install:
             if self._blocked():
                 return _late_conflict()
@@ -583,8 +583,13 @@ class UpdateService:
     def _install_github_resource(self, core_dir: Path, client_type: str) -> dict[str, Any]:
         package_path = self._cache_dir / "MaaResourceGithub.zip"
         extract_dir = self._cache_dir / "MaaResourceGithub"
-        attempts = self._download_file(GITHUB_RESOURCE_ZIP, package_path)
-        self._progress.stage("extract", source="Github")
+        if self._config.force_github_global_source:
+            self._progress.stage("connect", source="Github")
+            attempts = self._download_file(GITHUB_RESOURCE_ZIP, package_path)
+        else:
+            attempts = fetch_resource(package_path, fetch=self._fetch_json, proxy=self._proxy_url(),
+                                      blocked=self._blocked, progress=self._progress)
+        self._progress.stage("extract")
         extract_zip(package_path, extract_dir)
         source = github_resource_root(extract_dir)
         self._progress.stage("verify")
@@ -596,7 +601,7 @@ class UpdateService:
         incremental_tasks = self._sync_incremental_tasks(core_dir)
         return dict(self._resource_updated(
             client_type, stage_activity=stage_activity, incremental_tasks=incremental_tasks
-        ), attempts=attempts)
+        ), attempts=attempts, source=self._progress.snapshot()["source"])
 
     @staticmethod
     def _verify_resource(source, core_dir):
