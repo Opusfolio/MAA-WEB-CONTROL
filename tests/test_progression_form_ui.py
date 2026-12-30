@@ -104,6 +104,23 @@ class ProgressionFormTest(unittest.TestCase):
         }
         """)
 
+    def test_virtual_units_cannot_shadow_an_obtainable_operator(self):
+        self.run_js(r"""
+        const real={id:'char_4025_aprot2',name:'暮落',role:'Tank',skill_count:2,names:{en:'Shalem'}};
+        const temporary={...real,id:'char_512_aprot',is_virtual:true,names:{en:'Guest'}};
+        const other={id:'char_508_aguard',name:'Sharp',is_virtual:true,role:'Warrior'};
+        operators.splice(0,operators.length,temporary,other,real);
+        const list=progressionOperators();
+        assert.deepEqual(list,[real]);
+        assert.deepEqual(progressionMatches(list,'Guest'),[]);
+        assert.deepEqual(progressionMatches(list,'Shalem'),[real]);
+        assert.match(progressionError({name:'暮落',skill_mastery:[0,0,1]},[],list),/不存在的技能/);
+        assert.throws(()=>parseProgressionBatch('[{"name":"Sharp","elite":1}]',[],list),/不匹配/);
+        assert.deepEqual(parseProgressionBatch('[{"name":"Shalem","elite":1}]',[],list),
+                         [{name:'暮落',role:'Tank',elite:1}]);
+        assert.equal(operators.length,3);
+        """)
+
     def test_missing_client_does_not_apply_another_clients_slots(self):
         self.run_js(r"""
         UI_OPTIONS={by_client:{Official:{operators:[{name:'乙',role:'Medic',skill_count:0}]}}};

@@ -134,6 +134,8 @@
 
 ### 干员培养计划粘贴与复制
 
+培养目录按 [v6.23.5 DataHelper](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaWpfGui/Helper/DataHelper.cs#L453-L484) 和 [dev-v2 DataHelper](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/a85c5aff0b965341724b39dbf2c84fedd67fd639/src/MaaWpfGui/Helper/DataHelper.cs#L456-L487) 一致的 30 个编号排除临时角色。只在培养功能中过滤，其他功能仍能按原始资源查找。新增的临时编号需要随上游更新。
+
 对照[桌面端 SkillCount](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/a85c5aff0b965341724b39dbf2c84fedd67fd639/src/MaaWpfGui/ViewModels/Items/OperProgressPlanItemViewModel.cs#L60-L84)，Web 从当前区服资源按形态解析技能数。表单、批量粘贴和后端编译共同检查不存在的技能，保留旧计划原值供修正。下发给核心的专精数组仍固定三个位置。
 
 参照[桌面端按目标移除已达成项](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/a85c5aff0b965341724b39dbf2c84fedd67fd639/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/OperProgressTaskUserControlModel.cs#L373-L407)，Web 在执行记录中按队列项预览并复制剩余培养计划。使用当前已保存配置的历史识别与回执，训练启动保留原目标。复制前按当前区服重新校验粘贴结果，原任务保持不变。

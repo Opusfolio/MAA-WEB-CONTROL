@@ -145,6 +145,21 @@ def _build_client_options(source: Path, client_type: str, *, now_utc: datetime |
     }
 
 
+# MaaWpfGui DataHelper._virtualOperators (v6.23.5 and dev-v2 a85c5aff).
+# Match full IDs, not names or numeric ranges: a recruitable operator can
+# share a name and profession with an event-only unit.
+_VIRTUAL_OPERATORS = frozenset({
+    "char_504_rguard", "char_505_rcast", "char_506_rmedic", "char_507_rsnipe",
+    "char_508_aguard", "char_509_acast", "char_510_amedic", "char_511_asnipe",
+    "char_512_aprot", "char_513_apionr", "char_514_rdfend", "char_600_cpione",
+    "char_601_cguard", "char_602_cdfend", "char_603_csnipe", "char_604_ccast",
+    "char_605_cmedic", "char_606_csuppo", "char_607_cspec", "char_608_acpion",
+    "char_609_acguad", "char_610_acfend", "char_611_acnipe", "char_612_accast",
+    "char_613_acmedc", "char_614_acsupo", "char_615_acspec", "char_616_pithst",
+    "char_617_sharp2", "char_618_acrbot",
+})
+
+
 def operator_options(source: Path, client_type: str, *, strict: bool = False,
                      include_ids: bool = False) -> list[dict[str, Any]]:
     path = source / "resource" / "battle_data.json"
@@ -171,6 +186,8 @@ def operator_options(source: Path, client_type: str, *, strict: bool = False,
             record = {"name": item["name"], "role": role, "names": names}
             if include_ids and isinstance(char_id, str) and char_id.startswith("char_"):
                 record["id"] = char_id
+                if char_id in _VIRTUAL_OPERATORS:
+                    record["is_virtual"] = True
                 rarity = item.get("rarity")
                 if type(rarity) is int and 1 <= rarity <= 6:
                     record["rarity"] = rarity

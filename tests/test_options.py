@@ -20,6 +20,37 @@ from app.storage import ProfileStore
 
 
 class ResourceOptionsTest(unittest.TestCase):
+    def test_virtual_forms_stay_in_resources_but_not_in_growth_plans(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            chars = {
+                "char_512_aprot": {"name": "暮落", "profession": "TANK", "rarity": 5},
+                "char_4025_aprot2": {"name": "暮落", "profession": "TANK", "rarity": 5},
+                "char_508_aguard": {"name": "Sharp", "profession": "WARRIOR", "rarity": 5},
+                "char_609_acguad": {"name": "Sharp", "profession": "WARRIOR", "rarity": 6},
+                "char_618_acrbot": {"name": "测试", "profession": "MEDIC", "rarity": 1},
+                "char_618_other": {"name": "正式", "profession": "MEDIC", "rarity": 4},
+            }
+            self._write_json(root / "resource" / "battle_data.json", {"chars": chars})
+            operators = build_ui_options(root)["by_client"]["Official"]["operators"]
+            self.assertEqual({o["id"] for o in operators if o.get("is_virtual")},
+                             {"char_512_aprot", "char_508_aguard", "char_609_acguad", "char_618_acrbot"})
+            self.assertEqual(len(operator_options(root, "Official")), 6)
+
+            def mapped(name, levels):
+                profile = Profile(name="test", tasks=[TaskDefinition(id="growth", type="OperProgress", enabled=True,
+                    params={"plans": [{"name": name, "skill_mastery": levels}]})])
+                return profile_to_append_calls(profile, source_dir=root)
+
+            self.assertEqual(mapped("暮落", [1, 0, 0])[0].params["plans"], [{"name": "暮落", "skill_mastery": [1, 0, 0]}])
+            with self.assertRaisesRegex(TaskMappingError, "不存在的技能"):
+                mapped("暮落", [0, 0, 1])
+            with self.assertRaisesRegex(TaskMappingError, "干员"):
+                mapped("Sharp", [1, 0, 0])
+            self._write_json(root / "resource" / "battle_data.json", {"chars": {"char_508_aguard": chars["char_508_aguard"]}})
+            with self.assertRaisesRegex(TaskMappingError, "只有临时干员"):
+                mapped("Sharp", [1, 0, 0])
+
     def test_growth_slots_use_the_same_form_in_options_and_mapping(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

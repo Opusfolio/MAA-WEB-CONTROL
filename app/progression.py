@@ -67,7 +67,11 @@ def compile_progression(
         raise ValueError("干员培养 plans 必须是非空列表，请添加培养计划。")
     catalog: dict[str, set[str]] = {}
     skill_counts: dict[tuple[str, str], int | None] = {}
+    has_virtual = False
     for operator in operators or ():
+        if operator.get("is_virtual") is True:
+            has_virtual = True
+            continue
         name, role = operator.get("name"), operator.get("role")
         if isinstance(name, str) and name and isinstance(role, str) and role in _ROLES:
             catalog.setdefault(name, set()).add(role)
@@ -76,6 +80,8 @@ def compile_progression(
             # Duplicate or legacy records cannot establish a slot limit.
             skill_counts[key] = count if key not in skill_counts and type(count) is int and 0 <= count <= 3 else None
 
+    if has_virtual and not catalog:
+        raise ValueError("当前干员目录只有临时干员，请检查客户端资源。")
     plans = []
     seen: dict[str, set[str]] = {}
     for index, row in enumerate(rows, 1):

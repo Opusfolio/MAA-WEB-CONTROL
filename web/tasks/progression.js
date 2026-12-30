@@ -9,7 +9,8 @@ function progressionOperators() {
   // A different client's catalogue cannot establish available forms or skills.
   const clients = UI_OPTIONS?.by_client;
   const operators = clients ? clients[activeClientType()]?.operators : activeClientOptions()?.operators;
-  return Array.isArray(operators) ? operators.filter(o => o?.name && o.role && progressionRole(o.role)) : [];
+  return Array.isArray(operators) ? operators.filter(o =>
+    o?.name && o.is_virtual !== true && o.role && progressionRole(o.role)) : [];
 }
 
 // The desktop picker excludes these unverified forms, but saved plans and
