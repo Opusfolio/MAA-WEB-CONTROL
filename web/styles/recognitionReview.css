@@ -17,6 +17,8 @@
 .recognitionReview .reviewActions > * { min-width: 0; max-width: 100%; white-space: normal; }
 .recognitionReview input[type="file"] { display: block; width: 100%; min-width: 0; box-sizing: border-box; height: auto; }
 .recognitionReview [data-review-diff] ul { max-height: 20rem; overflow-y: auto; }
+.reviewRemaining > summary { cursor: pointer; color: var(--info-fg); min-height: 44px; padding-block: 10px; }
+.reviewRemaining ul { max-height: 18rem; overflow-y: auto; }
 
 @media (max-width: 640px) {
   .recognitionReview { padding: 8px; }

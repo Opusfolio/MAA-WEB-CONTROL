@@ -1497,6 +1497,25 @@ async function exercise() {
       await inspect('temporary recognition diff');
       click('[data-review-action="clear"]');
       if(document.querySelector('[data-review-diff]')) throw Error('Stale recognition diff');
+      const oldOptions = UI_OPTIONS.by_client, oldCopy = copyTextToClipboard;
+      const goal = {name:'模拟干员',role:'Caster',elite:1,skill_mastery:[0,2,0]};
+      const beforeRemaining = profileEditVersion;
+      let remainingText = "";
+      state.profile.tasks.push({type:'OperProgress',enabled:false,params:{plans:[goal]}});
+      try {
+        UI_OPTIONS.by_client = {[activeClientType()]:{operators:[{name:'模拟干员',role:'Caster'}]}};
+        copyTextToClipboard=async value=>{remainingText=value;return true};
+        renderToolsView();
+        click('.reviewRemaining > summary');
+        click('[data-review-action="remaining"]');
+        await until(()=>document.querySelector('[data-remaining-status]')?.textContent.includes('已复制'));
+        const remainingGoals=JSON.parse(remainingText);
+        if(remainingGoals.length!==1 || remainingGoals[0].elite || remainingGoals[0].skill_mastery.join(',')!=='0,2,0' ||
+           goal.elite!==1 || beforeRemaining!==profileEditVersion) throw Error('Remaining plans copied incorrect goals');
+        await inspect('remaining progression goals');
+      } finally {
+        state.profile.tasks.pop();UI_OPTIONS.by_client=oldOptions;copyTextToClipboard=oldCopy;renderToolsView();
+      }
       click('.toolsContent [data-support-open]');
       await until(()=>!document.querySelector('#supportDownload').disabled);
       click('#supportClose');

@@ -161,6 +161,56 @@ class RecognitionReviewTest(unittest.TestCase):
         assert.equal(reads,0);pick(async()=>'{');await tick();assert.match(html,/读取失败/);
         ''')
 
+    def test_copy_remaining_goals_by_task_without_changing_saved_plans(self):
+        self.js(r'''
+        const copied=[], status={};
+        globalThis.copyTextToClipboard=async text=>{copied.push(JSON.parse(text));return true};
+        const button={isConnected:true,dataset:{reviewAction:'remaining',reviewIndex:'0'},
+          closest:()=>({querySelector:()=>status})};
+        const copy=()=>onRecognitionReviewClick({target:{closest:()=>button}},data);
+        assert.match(html,/剩余培养计划 · 3 \/ 3 行/);
+        assert.ok(copy());await tick();
+        const expected=[{name:'<甲>',role:'Caster',skill_mastery:[1,0,0]},
+          {name:'乙',role:'Caster',elite:1},{name:'丙',role:'Caster',elite:1}];
+        assert.deepEqual(copied[0],expected);
+        assert.match(status.textContent,/已复制/);
+        assert.equal(original,JSON.stringify([state,TOOLS_STATE,data]));
+        plans[0].skill_mastery=[0,2,0];
+        copy();await tick();assert.equal(copied.length,1);assert.match(status.textContent,/刷新/);
+        renderToolsView();assert.match(html,/剩余培养计划 · 2 \/ 3 行/);
+        copy();await tick();assert.deepEqual(copied[1],expected.slice(1));
+        state.profile.tasks.push({type:'OperProgress',enabled:false,params:{plans:[{name:'丙',skill_level:6}]}});
+        renderToolsView();button.dataset.reviewIndex='2';copy();await tick();
+        assert.deepEqual(copied[2],[{name:'丙',role:'Caster',skill_level:6}]);
+        assert.equal(state.profile.tasks[2].enabled,false);
+        button.dataset.reviewIndex='0';plans.length=1;renderToolsView();
+        assert.match(html,/所有培养目标均已达到/);copy();await tick();assert.equal(copied.length,3);
+        ''')
+
+    def test_copy_retains_training_and_refuses_invalid_scope_or_rows(self):
+        self.js(r'''
+        const row=data.progress['Caster:<甲>'];
+        row.actions[0].result_detail='Completed';
+        renderToolsView();
+        assert.deepEqual(JSON.parse(recognitionReview.copies.get(0))[0].skill_mastery,[1,2,0]);
+        const status={};let called=0;
+        globalThis.copyTextToClipboard=async()=>{called++;return false};
+        const button={isConnected:true,dataset:{reviewAction:'remaining',reviewIndex:'0'},
+          closest:()=>({querySelector:()=>status})};
+        const copy=()=>onRecognitionReviewClick({target:{closest:()=>button}},data);
+        copy();await tick();assert.match(status.textContent,/复制失败/);assert.equal(button.disabled,false);
+        profileSession.pending=true;copy();profileSession.pending=false;
+        data.ledger_available=false;renderToolsView();copy();
+        assert.doesNotMatch(html,/复制剩余计划/);delete data.ledger_available;
+        state.profile.adb={client_type:'YoStarEN'};renderToolsView();copy();
+        assert.doesNotMatch(html,/复制剩余计划/);delete state.profile.adb;
+        plans.push({name:'丙',private:'raw',elite:1});renderToolsView();copy();
+        assert.doesNotMatch(html,/复制剩余计划|private/);plans.pop();
+        UI_OPTIONS.by_client.Official.operators[1].names={en:'丙'};
+        renderToolsView();copy();assert.doesNotMatch(html,/复制剩余计划/);
+        assert.equal(called,1);
+        ''')
+
     def test_stale_and_clear(self):
         self.js(r'''
         click('export');const text=await blob.text();let resolve;

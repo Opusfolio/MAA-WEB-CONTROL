@@ -99,7 +99,7 @@ function reviewMasterySlot(receipt, slot) {
 
 function reviewPlan(plan, plans, operators, roster, progress, forms) {
   const issue = progressionError(plan, plans.filter(other => other !== plan), operators);
-  if (issue) return `培养目标仍需复核：${issue}`;
+  if (issue) return {text:`培养目标仍需复核：${issue}`};
   const name = plan.name.trim();
   const catalog = operators.filter(op => op.name === name);
   const role = plan.role || (catalog.length === 1 ? catalog[0].role : "");
@@ -132,37 +132,78 @@ function reviewPlan(plan, plans, operators, roster, progress, forms) {
     if (recorded !== undefined) values.push(`回执 ${recorded}`);
     const reached = values.length && op?.own !== false && [scanned, recorded].every(n => n === undefined || n >= goal);
     evidence.push(`${label}：${values.join(" / ") || note || "未知"}，${reached ? "已达到" : "仍需复核"}`);
+    return Boolean(reached);
   }
-  compare("精英化", plan.elite, op?.elite, reviewNumber(success?.elite, 1, 2) ? success.elite : undefined);
-  compare("技能等级", plan.skill_level, undefined, reviewNumber(success?.skill_level, 2, 7) ? success.skill_level : undefined);
-  plan.skill_mastery?.forEach((n, i) => {
+  const remaining = {name, role};
+  if (plan.elite && !compare("精英化", plan.elite, op?.elite,
+      reviewNumber(success?.elite, 1, 2) ? success.elite : undefined)) remaining.elite = plan.elite;
+  if (plan.skill_level && !compare("技能等级", plan.skill_level, undefined,
+      reviewNumber(success?.skill_level, 2, 7) ? success.skill_level : undefined)) remaining.skill_level = plan.skill_level;
+  const mastery = plan.skill_mastery?.map((n, i) => {
     const slot = reviewMasterySlot(success, i);
-    compare(`技能 ${i + 1} 专精`, n, undefined, slot.level, slot.note);
+    return compare(`技能 ${i + 1} 专精`, n, undefined, slot.level, slot.note) ? 0 : n;
   });
+  if (mastery?.some(Boolean)) remaining.skill_mastery = mastery;
   const stamp = receipt ? ` · 本地回执 ${reviewTime(receipt.updated_at)}${success ? "" : "（未成功）"}` : "";
-  return `${progressionSummary(plan)} · ${ownership}${stamp}\n${evidence.join("；")}`;
+  const text = `${progressionSummary(plan)} · ${ownership}${stamp}\n${evidence.join("；")}`;
+  return {text, remaining:remaining.elite || remaining.skill_level || remaining.skill_mastery ? remaining : null};
 }
 
-function reviewTargets(data, roster, stock) {
-  const rows = [];
+function reviewGrowthTask(plans, data, roster) {
   const operators = progressionOperators();
   const forms = operators.some(o => Object.hasOwn(o, "id")) ? operCatalogue() : null;
   const progress = reviewObject(data.progress) ? Object.values(data.progress) : [];
+  const rows = plans.map(plan => reviewPlan(plan, plans, operators, roster, progress, forms));
+  // Never silently drop an unrecognised row, or generate plans using a fallback client's catalogue.
+  if (data.ledger_available === false || !operators.length || !UI_OPTIONS?.by_client?.[activeClientType()]?.operators ||
+      rows.some(row => row.remaining === undefined)) return {rows};
+  const remaining = rows.map(row => row.remaining).filter(Boolean);
+  if (!remaining.length) return {rows, remaining};
+  try {
+    const text = progressionExport(remaining, operators);
+    // A valid Chinese name can also be another operator's translation. Check
+    // the actual clipboard import path before offering a reusable plan.
+    if (JSON.stringify(parseProgressionBatch(text, [], operators)) !== JSON.stringify(remaining)) return {rows};
+    return {rows, remaining, text};
+  } catch { return {rows}; }
+}
+
+function reviewTargets(data, roster, stock, panel) {
+  const groups = [];
+  panel.copies = new Map();
+  const list = rows => `<ul>${rows.map(text => `<li>${escapeHtml(text)}</li>`).join("")}</ul>`;
   const labels = new Map(dropOptions().map(normalizeOption).map(o => [o.value, o.label]));
-  for (const task of state.profile.tasks || []) {
+  for (const [index, task] of (state.profile.tasks || []).entries()) {
     const params = task?.params || {};
     const plans = task?.type === "OperProgress";
     if (!plans && task?.type !== "DepotMaintain") continue;
     const targets = plans ? params.plans : params.targets;
     const prefix = task.enabled === false || params.enable === false ? "已停用 · " : "";
     if (!Array.isArray(targets)) {
-      if (targets !== undefined) rows.push("目标列表异常，仍需复核");
+      if (targets !== undefined) groups.push("<p>目标列表异常，仍需复核</p>");
       continue;
     }
-    for (const target of targets) rows.push(prefix + (plans ? reviewPlan(target, targets, operators, roster, progress, forms) :
-      reviewStockTarget(target, params.count_dual_chips, stock.items, labels)));
+    if (!targets.length) continue;
+    if (!plans) {
+      groups.push(list(targets.map(target => prefix + reviewStockTarget(target, params.count_dual_chips, stock.items, labels))));
+      continue;
+    }
+    const {rows, remaining, text} = reviewGrowthTask(targets, data, roster);
+    groups.push(`<h4>${prefix}队列第 ${index + 1} 项 · 干员培养</h4>`, list(rows.map(row => row.text)));
+    if (!remaining) {
+      groups.push("<p>请核对计划、当前区服目录和执行记录，暂不能生成剩余计划。</p>");
+    } else if (!remaining.length) {
+      groups.push("<p>按当前记录，所有培养目标均已达到。原计划保持不变。</p>");
+    } else {
+      panel.copies.set(index, text);
+      groups.push(`<details class="reviewRemaining"><summary>剩余培养计划 · ${remaining.length} / ${targets.length} 行</summary>
+        ${list(remaining.map(progressionSummary))}
+        <p>仅移除已达到的目标。训练已启动的技能仍列出，请在训练结束后核对。复制不改变原任务。</p>
+        <div class="reviewActions"><button type="button" data-review-action="remaining" data-review-index="${index}">复制剩余计划 JSON</button></div>
+        <p role="status" data-remaining-status></p></details>`);
+    }
   }
-  return rows.length ? `<ul>${rows.map(text => `<li>${escapeHtml(text)}</li>`).join("")}</ul>` : "<p>暂无已保存的培养或库存保持目标。</p>";
+  return groups.join("") || "<p>暂无已保存的培养或库存保持目标。</p>";
 }
 
 // Fixed, symmetric JSON schema. Never serialize raw records, names, timestamps, or imported content.
@@ -243,7 +284,7 @@ function renderRecognitionReview(data) {
   const text = reviewExport(stock, roster);
   return `<section class="recognitionReview"><h3>识别与计划对照</h3>
     <p>${escapeHtml(`${roster.note}；${stock.note}。`)}仅对照历史记录，回执不代表游戏实时状态。</p>
-    ${reviewTargets(data, roster, stock)}
+    ${reviewTargets(data, roster, stock, panel)}
     <h4>识别快照 · JSON</h4>
     <p>仅导出当前确认的 ${stock.items.size} 种材料（ID、数量）和 ${roster.operators.size} 名干员（ID、拥有状态、已知星级、精英化、等级、潜能）。不含身份、名称或回执，分享仍可能暴露养成情况。${text ? "" : "无可导出数据或超过大小限制。"}</p>
     <div class="reviewActions"><button type="button" data-review-action="export" ${text ? "" : "disabled"}>导出识别 JSON</button>
@@ -270,7 +311,26 @@ function onRecognitionReviewClick(event, data) {
   if (!button) return false;
   const panel = recognitionReview;
   if (!button.isConnected || !reviewCurrent(panel, data)) return true;
-  if (button.dataset.reviewAction === "clear") {
+  if (button.dataset.reviewAction === "remaining") {
+    const index = Number(button.dataset.reviewIndex);
+    const task = state.profile.tasks?.[index];
+    const plans = task?.params?.plans;
+    const status = button.closest(".reviewRemaining")?.querySelector("[data-remaining-status]");
+    if (!status || button.disabled) return true;
+    const text = task?.type === "OperProgress" && Array.isArray(plans) &&
+      reviewGrowthTask(plans, data, reviewRoster(data.operbox)).text;
+    if (!text || panel.copies.get(index) !== text) {
+      status.textContent = "记录或计划已变化，请刷新后核对。";
+      return true;
+    }
+    button.disabled = true;
+    const finish = ok => {
+      if (!button.isConnected || !reviewCurrent(panel, data)) return;
+      button.disabled = false;
+      status.textContent = ok ? "已复制，可在空白培养任务中粘贴并预览。" : "复制失败，请检查剪贴板权限。";
+    };
+    copyTextToClipboard(text).then(finish, () => finish(false));
+  } else if (button.dataset.reviewAction === "clear") {
     ++panel.read;
     panel.file = null;
     panel.status = "已清空临时对照。";

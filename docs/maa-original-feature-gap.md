@@ -134,6 +134,8 @@
 
 ### 干员培养计划粘贴与复制
 
+参照[桌面端按目标移除已达成项](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/a85c5aff0b965341724b39dbf2c84fedd67fd639/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/OperProgressTaskUserControlModel.cs#L373-L407)，Web 在执行记录中按队列项预览并复制剩余培养计划。使用当前已保存配置的历史识别与回执，训练启动保留原目标。复制前按当前区服重新校验粘贴结果，原任务保持不变。
+
 培养回执沿用桌面端的分项展示，补充中文职业、材料不足和训练室占用等说明。执行记录区分最新结果和历史等级，逐轮明细只读取对应轮次的动作。
 
 [v6.23.5](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/OperProgress/OperProgressProcessTask.cpp#L605-L650) 与 [dev-v2](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/a85c5aff0b965341724b39dbf2c84fedd67fd639/src/MaaCore/Task/OperProgress/OperProgressProcessTask.cpp#L605-L650) 的专精 Completed 和 PrerequisiteTraining 都表示已启动操作。Web 单独保存训练启动级别，只用同名、同职业、同技能的 AlreadySatisfied 明细确认已达到的专精等级。不改写旧账本。
