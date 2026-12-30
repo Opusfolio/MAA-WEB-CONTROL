@@ -27,6 +27,35 @@ function inventoryStage(value) {
   return stage;
 }
 
+// A calendar is specific to the selected server. An unlisted manual stage
+// may still be valid, so only mark closures explicitly reported by that server.
+const inventoryAnnihilation = /(?:^|@)annihilation$/i;
+
+function inventoryStageChoices(rows = []) {
+  const calendar = selectedStageCalendar(), stages = new Map();
+  const add = (option, note = "") => {
+    const {value, label} = normalizeOption(option);
+    if (!value || /^(currentstage$|ssreopen)/i.test(value) || inventoryAnnihilation.test(value) || stages.has(value)) return;
+    stages.set(value, {label: note ? `${label}（${note}）` : label, note});
+  };
+  const opened = Array.isArray(calendar?.stages) ? calendar.stages : STAGE_OPTIONS;
+  for (const option of opened) add(option);
+  if (Array.isArray(calendar?.closed_stages)) {
+    for (const option of calendar.closed_stages) add(option, "今日未开放");
+  }
+  for (const row of rows) {
+    if (typeof row?.stage === "string" && expiredFightStage(row.stage.trim())) add(row.stage.trim(), "活动已结束");
+  }
+  return stages;
+}
+
+function inventoryStageNote(stage, stages) {
+  if (!stage) return "";
+  const code = normalizeStageValue(stage);
+  if (inventoryAnnihilation.test(code)) return "剿灭关卡不在库存保持候选中，请核对";
+  return stages.get(code)?.note ?? (expiredFightStage(code) ? "活动已结束" : "");
+}
+
 function inventoryNumber(value, fallback) {
   return value === undefined ? fallback : Number.isSafeInteger(value) ? value : "";
 }
@@ -106,10 +135,15 @@ function reviewInventoryPreset(host, index, preset, params, changes) {
   const name = id => escapeHtmlFallback(names.get(id) || id);
   const esc = escapeHtmlFallback;
   const activity = typeof preset.key === "string";
+  const stages = inventoryStageChoices(additions);
+  const stageName = stage => {
+    const note = inventoryStageNote(stage, stages);
+    return esc(note ? `${stage}（${note}）` : stage);
+  };
   host.reviewed = JSON.stringify([index, preset, params, changes]);
   host.innerHTML = `<strong>${esc(preset.label)} · 待追加 ${additions.length} 项</strong>
     ${activity && params.skip_during_activity ? '<p class="inventoryConflict">已开启活动期间跳过，当前活动期间不会执行这些目标。请核对该开关。</p>' : ""}
-    ${additions.length ? `<ol>${additions.map(row => `<li>${name(row.item_id)} · ${esc(row.stage)} · 目标 ${row.quantity}</li>`).join("")}</ol>` : ""}
+    ${additions.length ? `<ol>${additions.map(row => `<li>${name(row.item_id)} · ${stageName(row.stage)} · 目标 ${row.quantity}</li>`).join("")}</ol>` : ""}
     ${skipped.length ? `<p>略过重复材料，保留原目标。${skipped.map(name).join("、")}</p>` : ""}
     <small>新增目标不开普通药剂和源石，沿用每项场次上限${params.max_times === 2147483647 ? "（不限次数）" : ` ${params.max_times} 次`}。${params.use_expiring_medicine || params.use_activity_expire ? "全局临期药剂已开启，仍可能消耗临期药剂。" : ""}</small>
     <div class="inventoryActions"><button type="button" data-inventory-action="applyPreset" data-activity="${activity}" data-preset-index="${index}" ${additions.length ? "" : "disabled"}>确认追加</button>
@@ -140,14 +174,16 @@ function inventoryRowLabel(name, stage, quantity) {
   return `${name || "未选材料"} · ${stage || "未选关卡"} · 目标 ${inventoryNumber(quantity, "") || "待核对"}`;
 }
 
-function inventoryRow(p, row, index, names, escape) {
+function inventoryRow(p, row, index, names, escape, stages = inventoryStageChoices()) {
   const draft = index === null;
   const item = typeof row.item_id === "string" || Number.isSafeInteger(row.item_id) ? String(row.item_id).trim() : "";
   const stage = typeof row.stage === "string" && !/[\r\n]/.test(row.stage) ? row.stage : "";
+  const stageNote = `<small class="inventoryConflict" data-inventory-stage-note>${escape(inventoryStageNote(stage, stages))}</small>`;
   const action = (key, label, disabled = false) => `<button type="button" data-inventory-action="${key}" ${draft ? "" : `data-row-index="${index}"`} ${disabled ? "disabled" : ""}>${label}</button>`;
   const heading = draft ? '<fieldset data-inventory-draft><legend>新目标 · 确认后加入末尾</legend>' :
     `<details data-inventory-row="${index}" open>
       <summary>#${index + 1} <span data-inventory-label>${escape(inventoryRowLabel(names.get(item) || item, stage, row.quantity))}</span>
+        ${stageNote}
         <small data-inventory-budget>${inventoryBudget(p, row)}</small>
         <span data-inventory-reading hidden><span></span><progress hidden></progress></span>
       </summary>`;
@@ -161,7 +197,7 @@ function inventoryRow(p, row, index, names, escape) {
       ${inventoryCheck(`use_${key}`, `本项用${label}`, row[`use_${key}`])}
       <label>${label}上限<input type="text" inputmode="numeric" data-stock-field="${key}" value="${inventoryNumber(row[key], 0)}" placeholder="0–999" /></label>
     </div>`).join("")}</div>
-    ${draft ? `<small data-inventory-budget>${inventoryBudget(p, row)}</small>` : ""}
+    ${draft ? `${stageNote}<small data-inventory-budget>${inventoryBudget(p, row)}</small>` : ""}
     <div class="inventoryActions">${draft ? action("confirm", "确认添加") + action("cancel", "取消") :
       action("up", "上移", index === 0) + action("down", "下移", index === p.targets.length - 1) + action("remove", "删除本行")}</div>
     ${draft ? '<div role="alert" data-inventory-error></div></fieldset>' : "</details>"}`;
@@ -171,14 +207,14 @@ function renderDepotMaintainGeneral(p, escapeHtml) {
   const rows = Array.isArray(p.targets) ? p.targets : [];
   const broken = p.targets !== undefined && !Array.isArray(p.targets);
   const names = new Map(dropOptions().map(normalizeOption).filter(o => inventoryItem(o.value)).map(o => [o.value, o.label]));
-  const stages = stageOptionsList().map(normalizeOption).filter(o => o.value && !/^(currentstage$|ssreopen)/i.test(o.value));
+  const stages = inventoryStageChoices(rows);
   const option = (value, label) => `<option value="${escapeHtml(value)}" label="${escapeHtml(label)}"></option>`;
   const flags = inventoryFlags.map(([id, key, label]) => inventoryCheck(key, label, p[key] === undefined && key === "update_depot" ? true : p[key], id));
   return `<div class="inventoryForm" id="inventoryForm">
     ${p.enable === false ? '<p role="status">旧档内部开关已关闭，勾选队列仍会跳过此项。请在高级参数中核对 enable。</p>' : ""}
     ${broken ? '<p role="alert">原有 targets 格式错误，已保留原值。请先在高级参数中核对材料列表。</p>' : ""}
     <datalist id="inventoryItems">${Array.from(names, ([id, name]) => option(id, name)).join("")}</datalist>
-    <datalist id="inventoryStages">${stages.map(o => option(o.value, o.label)).join("")}</datalist>
+    <datalist id="inventoryStages">${Array.from(stages, ([code, stage]) => option(code, stage.label)).join("")}</datalist>
     <fieldset><legend>补足顺序与关卡</legend>
       <div class="inventoryGrid">${flags.slice(0, 7).join("")}
         <label>每项场次上限<input id="stockMaxTimes" type="text" inputmode="numeric" value="${inventoryNumber(p.max_times, 2147483647)}" /></label>
@@ -198,7 +234,7 @@ function renderDepotMaintainGeneral(p, escapeHtml) {
       <button type="button" data-inventory-action="expand">全部展开</button>
       <button type="button" data-inventory-action="clear">清空目标</button>
     </div>` : ""}
-    ${rows.map((row, index) => inventoryRow(p, row || {}, index, names, escapeHtml)).join("")}
+    ${rows.map((row, index) => inventoryRow(p, row || {}, index, names, escapeHtml, stages)).join("")}
     <button type="button" data-inventory-action="add" ${broken || rows.length >= 100 ? "disabled" : ""}>添加材料目标</button>
   </div>`;
 }
@@ -253,12 +289,14 @@ function handleInventoryDraft(input) {
   return true;
 }
 
-function syncInventoryBudget(row, p) {
+function syncInventoryBudget(row, p, stages = inventoryStageChoices()) {
   const item = normalizeDropValue(row.querySelector('[data-stock-field="item_id"]').value.trim());
   row.querySelector('[data-stock-field="quantity"]').placeholder = `1–${inventoryQuantityLimit(item)}`;
   const label = row.querySelector("[data-inventory-budget]");
   const name = row.querySelector("[data-inventory-name]");
   const summary = row.querySelector("[data-inventory-label]");
+  const stage = row.querySelector('[data-stock-field="stage"]').value;
+  row.querySelector("[data-inventory-stage-note]").textContent = inventoryStageNote(stage, stages);
   name.textContent = "";
   try {
     const target = collectInventoryRow(row);
@@ -277,7 +315,8 @@ function syncInventoryForm(input) {
   clearInventoryReadings(form);
   const edited = input?.closest?.("[data-inventory-row]");
   if (edited) return syncInventoryBudget(edited, selectedTask().params);
-  for (const row of form.querySelectorAll("[data-inventory-row],[data-inventory-draft]")) syncInventoryBudget(row, selectedTask().params);
+  const stages = inventoryStageChoices();
+  for (const row of form.querySelectorAll("[data-inventory-row],[data-inventory-draft]")) syncInventoryBudget(row, selectedTask().params, stages);
 }
 
 function clearInventoryReadings(form) {

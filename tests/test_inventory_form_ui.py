@@ -77,6 +77,36 @@ class InventoryFormTests(unittest.TestCase):
         assert.equal(p.update_depot,true);assert.equal(p.max_times,6);
         ''')
 
+    def test_stage_calendar_keeps_closed_and_saved_expired_codes_without_cross_server_fallback(self):
+        self.run_js(r'''
+        const calendar = {
+          stages:['1-7','CurrentStage','SSReopen-1','Annihilation','Chernobog@Annihilation'],
+          closed_stages:[{value:'CE-6',label:'<龙门币>'}, '1-7'],
+          expired_stages:['XX-8','XX-9','1-7']
+        };
+        UI_OPTIONS.by_client = {Official:calendar, YoStarEN:{stages:['CE-6'], closed_stages:[]}};
+        const source = {targets:['XX-8','CE-6','1-7','AN','ZZ-1'].map((stage,i)=>({stage,item_id:String(30011+i),quantity:10}))};
+        const saved = JSON.stringify([source,calendar]);
+        const choices = inventoryStageChoices(source.targets);
+        assert.deepEqual([...choices.keys()],['1-7','CE-6','XX-8']);
+        assert.equal(inventoryStageNote('龙门币',choices),'今日未开放');
+        assert.equal(inventoryStageNote('XX-9',choices),'活动已结束');
+        assert.equal(inventoryStageNote('ZZ-1',choices),'');
+        assert.equal(inventoryStageNote('1-7',choices),'');
+        assert.match(inventoryStageNote('AN',choices),/剿灭/);
+        const html = renderDepotMaintainGeneral(source,escapeHtmlFallback);
+        assert.match(html,/value="CE-6" label="&lt;龙门币&gt;（今日未开放）"/);
+        assert.match(html,/value="XX-8" label="XX-8（活动已结束）"/);
+        assert.match(html,/data-inventory-stage-note>活动已结束/);
+        assert.match(html,/data-stock-field="stage" value="AN"/);
+        assert.doesNotMatch(html,/<龙门币>|value="Annihilation"/);
+        state.profile.adb = {client_type:'YoStarEN'};
+        assert.equal(inventoryStageNote('CE-6',inventoryStageChoices()),'');
+        state.profile.adb.client_type='YoStarJP';
+        assert.doesNotMatch(renderDepotMaintainGeneral(source,escapeHtmlFallback),/今日未开放|活动已结束/);
+        assert.equal(JSON.stringify([source,calendar]),saved);
+        ''')
+
     def test_independent_activity_expiry_and_verified_preview_days(self):
         self.run_js(r'''
         rows=[makeRow()];

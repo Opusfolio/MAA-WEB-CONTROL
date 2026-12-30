@@ -2497,6 +2497,10 @@ async function exercise() {
   if (JSON.stringify(JSON.parse(copiedPlans))!==JSON.stringify(grow()) || profileEditVersion!==versionBeforeCopy)
     throw Error('Wrong plans exported');
   const originalPresets = UI_OPTIONS.inventory_presets;
+  Object.assign(UI_OPTIONS.by_client.Official, {
+    stages:[...UI_OPTIONS.stages,{value:'Annihilation',label:'当期剿灭'}],
+    closed_stages:UI_OPTIONS.closed_stages, expired_stages:UI_OPTIONS.expired_stages
+  });
   UI_OPTIONS.inventory_presets = [{label:'龙门币',targets:[{item_id:'4001',stage:'CE-6',quantity:5000000}]},
     {label:'芯片',targets:[{item_id:'3261',stage:'PR-A-1',quantity:20},{item_id:'3231',stage:'PR-A-1',quantity:20}]}];
   click('[data-task-select="9"]');
@@ -2511,6 +2515,16 @@ async function exercise() {
     inventoryButton('add');
     editStock('item_id',id); editStock('quantity',amount); editStock('stage','1-7');
     if (id==='30011') {
+      const note = () => document.querySelector('[data-inventory-draft] [data-inventory-stage-note]').textContent;
+      if (!document.querySelector('#inventoryStages option[value="CE-6"]')?.label.includes('今日未开放') ||
+          document.querySelector('#inventoryStages option[value="Annihilation"]')) throw Error('Incorrect inventory stage choices');
+      editStock('stage','XX-8');
+      if (!note().includes('活动已结束')) throw Error('Expired inventory stage missing');
+      editStock('stage','CE-6');
+      if (!note().includes('今日未开放')) throw Error('Closed inventory stage missing');
+      await inspect('inventory closed stage');
+      editStock('stage','1-7');
+      if (note()) throw Error('Stale inventory stage hint');
       click('[data-inventory-draft] [data-stock-field="use_medicine"]');
       editStock('medicine','2');
       await inspect('inventory draft');
@@ -2552,6 +2566,7 @@ async function exercise() {
   inventoryButton('collapse');
   inventoryButton('preset');
   const presetReview = () => document.querySelector('[data-inventory-preset-review]').textContent;
+  if (!presetReview().includes('CE-6（今日未开放）')) throw Error('Preset did not show the stage calendar');
   if (!presetReview().includes('5000000') || !presetReview().includes('8 次') || stockRows().length!==1) throw Error('Preset preview missing');
   await inspect('inventory preset preview');
   inventoryButton('cancelPreset');
@@ -2561,6 +2576,8 @@ async function exercise() {
   if (stockRows().length!==2 || stockRows()[1].quantity!==5000000 || stockRows()[1].use_medicine ||
       stockRows()[1].use_stone || stockRows()[0].medicine!==2) throw Error('Preset changed an existing budget');
   if (stockDetails()[0].open || !stockDetails()[1].open) throw Error('Inventory preset lost folded state');
+  if (!stockDetails()[1].querySelector('summary').textContent.includes('今日未开放') ||
+      stockRows()[1].stage!=='CE-6') throw Error('Inventory stage code replaced or note lost');
   inventoryButton('preset');
   if (!document.querySelector('[data-inventory-action="applyPreset"]').disabled || !presetReview().includes('重复')) throw Error('Duplicated inventory preset');
   inventoryButton('cancelPreset');

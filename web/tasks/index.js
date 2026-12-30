@@ -469,10 +469,14 @@ function fightStageOptions(params, current) {
   return [...opened, ...extra];
 }
 
-function expiredFightStage(value) {
+function selectedStageCalendar() {
   const client = activeClientType();
-  const options = UI_OPTIONS?.by_client ? UI_OPTIONS.by_client[client] :
+  return UI_OPTIONS?.by_client ? UI_OPTIONS.by_client[client] :
     (UI_OPTIONS?.resource?.default_client || "Official") === client ? UI_OPTIONS : null;
+}
+
+function expiredFightStage(value) {
+  const options = selectedStageCalendar();
   return Array.isArray(options?.expired_stages) && options.expired_stages.includes(value);
 }
 
