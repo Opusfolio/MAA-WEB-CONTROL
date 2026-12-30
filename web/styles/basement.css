@@ -641,6 +641,11 @@ input[type="checkbox"] {
 .wideForm .toggleRow { min-width: 0; }
 .wideForm .toggleRow > input:not([type="checkbox"]) { min-width: 0; flex: 1; }
 .wideForm .toggleRow .inlineCheck { flex-shrink: 0; }
+.wideForm .fightWeekRow button { flex-shrink: 0; }
+.wideForm .fightWeekRow input[readonly] { color: var(--info-fg); background: var(--panel-2); }
+@media (max-width: 640px) {
+  .wideForm .fightWeekRow button { min-height: 44px; }
+}
 .wideForm .subLine { overflow-wrap: anywhere; }
 
 .themeChoices [hidden] { display: none; }

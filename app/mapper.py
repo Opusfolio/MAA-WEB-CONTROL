@@ -315,6 +315,8 @@ def profile_to_append_calls(
             except ValueError as exc:
                 raise TaskMappingError(str(exc)) from exc
             if selected is None:
+                if report_stage:
+                    report_stage("周计划未安排，跳过本项作战。")
                 continue
             task = task.model_copy(deep=True)
             task.params = selected
@@ -409,6 +411,8 @@ def _map_startup(params: dict[str, Any]) -> None:
 
 
 def _map_fight(params: dict[str, Any]) -> None:
+    params.pop("weekly_plan", None)
+    params.pop("weekly_schedule", None)
     params.pop("hide_series", None)
     params.pop("hide_unavailable_stage", None)
     _apply_custom_annihilation(params)

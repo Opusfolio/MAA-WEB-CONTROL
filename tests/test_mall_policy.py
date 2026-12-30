@@ -83,6 +83,10 @@ class MallPolicyTest(unittest.TestCase):
     def test_range_guard_matches_current_candidate_without_dispatch_or_leak(self):
         for plan, protect in [({},True), ({'stage':'CurrentStage'},True), ({'stage':'1-7'},False),
                               ({'weekly_schedule':True,'weekly_plan':{'1':['']}},False),
+                              ({'weekly_schedule':True,'weekly_plan':{'0':'@regular'},'stage_plan':['CE-6','']},True),
+                              ({'weekly_schedule':True,'weekly_plan':{'0':'@regular'},'stage_plan':['CE-6',''],
+                                'use_alternate_stage':False},False),
+                              ({'weekly_schedule':True,'weekly_plan':{'1':'@regular'},'stage_plan':['']},False),
                               ({'weekly_schedule':True,'weekly_plan':{'0':['CE-6','当前']}},True),
                               ({'stage_plan':['1-7','']},False), ({'stage_plan':[]},False),
                               ({'stage_plan':['CE-6',''],'use_alternate_stage':False},False),

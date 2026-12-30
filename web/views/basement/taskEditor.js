@@ -12,7 +12,7 @@ function taskFormValues() {
   const controls = $("taskEditor")?.querySelectorAll?.("input,select,textarea");
   return controls ? JSON.stringify(Array.from(controls).filter(c => c.id !== "fightStageDraft" && !c.hasAttribute?.("data-stock-total")
     && !c.hasAttribute?.("data-theme-name") && !c.closest?.("[data-progress-draft], [data-inventory-draft]"))
-    .map(c => [c.id, c.value, c.checked])) : null;
+    .map(c => c.dataset?.fightStages !== undefined ? [c.id, c.value, c.checked, c.readOnly] : [c.id, c.value, c.checked])) : null;
 }
 
 function renderEditor() {
@@ -159,6 +159,10 @@ function onTaskEditorChange(event) {
       }
     }
     if (fight) {
+      if ($("fightWeek0")) {
+        syncFightWeek(selectedTask().params);
+        lastTaskForm = taskFormValues();
+      }
       if (event.target.id === "paramSeries") $("fightSeriesWarning")?.remove();
       const note = $("fightReopenNote");
       if (note) note.innerHTML = fightReopenNote(selectedTask().params);
@@ -227,7 +231,7 @@ function onTaskEditorClick(event) {
     try {
       if (dropButton) editFightDrops(dropButton);
       if (weekButton) {
-        updateFightWeek(weekButton);
+        if (updateFightWeek(weekButton) === false) return;
         collectTaskForm();
         renderEditor();
         scheduleSave();
@@ -274,7 +278,7 @@ function resetExpiredFightStage(button) {
     }
     return;
   }
-  if (!window.confirm(`将常规候选第 ${index + 1} 项 ${plan[index]} 改为「当前/上次」？\n这会保存到配置，可能优先于后面的关卡实际作战并消耗理智。周计划保持不变。`) || !current()) return;
+  if (!window.confirm(`将常规候选第 ${index + 1} 项 ${plan[index]} 改为「当前/上次」？\n这会保存到配置，可能优先于后面的关卡实际作战并消耗理智。跟随常规的日期也会变更，固定周计划保持不变。`) || !current()) return;
   plan[index] = "";
   task.params = { ...params, stage_plan: plan, stage: plan[0] };
   renderEditor();

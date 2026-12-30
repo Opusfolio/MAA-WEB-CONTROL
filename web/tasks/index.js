@@ -554,6 +554,7 @@ function stagePlanOf(params) {
 }
 
 function fightStageInputValue(text) {
+  if (text.trim() === FOLLOW_REGULAR) throw new Error("请用「跟随常规」按钮，不能把跟随标记填作关卡。");
   if (!text.trim()) throw new Error("关卡名不能为空。请明确填写「当前/上次」或移除该项。");
   const invalid = /[,;，；\x00-\x1f\x7f-\x9f\u2028\u2029]/;
   const value = normalizeStageValue(text);
@@ -573,12 +574,19 @@ function collectFightStageValues(previous, values) {
   return edited.concat(stored.slice(values.length));
 }
 
+const FOLLOW_REGULAR = "@regular";
+
 function fightStageAdvice(p) {
   const plan = stagePlanOf(p);
   const tips = [];
-  if (p.weekly_schedule) tips.push("周计划已开启：按当天的周计划选关，修改常规候选不会改动周计划。");
+  if (p.weekly_schedule) {
+    const linked = Object.entries(p.weekly_plan || {}).filter(([, row]) => row === FOLLOW_REGULAR)
+      .map(([i]) => FIGHT_WEEKDAYS[i]).filter(Boolean);
+    tips.push(linked.length ? `周计划已开启，${linked.join("、")}跟随常规候选，其他日期不受常规修改影响。` :
+      "周计划已开启：按当天的周计划选关，修改常规候选不会改动周计划。");
+  }
   if (!plan.length) {
-    tips.push("常规计划为空，未启用周计划时会跳过本项。可添加候选或明确选择当前/上次。");
+    tips.push("常规计划为空，使用常规候选的日期会跳过本项。可添加候选或明确选择当前/上次。");
   } else if (p.use_alternate_stage === false) {
     tips.push("备选已停用，常规计划只用首项。新增备选仅保存，可在高级设置中启用。移动或移除首项会更换执行关卡。");
   } else if (plan.length > 1) {

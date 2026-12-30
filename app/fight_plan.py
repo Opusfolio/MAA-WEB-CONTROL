@@ -1,10 +1,11 @@
 """Read-only stage projection for a single unsaved Fight, using the queue compiler."""
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .fight_stages import FOLLOW_REGULAR
 from .mapper import profile_to_append_calls
 from .models import AdbConfig, Profile, TaskDefinition
 from .options import CLIENT_TIMEZONE_OFFSETS
@@ -25,7 +26,7 @@ class FightPlanRequest(BaseModel):
     stage_plan: Plan = Field(default_factory=list)
     use_alternate_stage: bool = True
     weekly_schedule: bool = False
-    weekly_plan: dict[Weekday, Plan] = Field(default_factory=dict)
+    weekly_plan: dict[Weekday, Plan | Literal["@regular"]] = Field(default_factory=dict)
     custom_annihilation: bool = False
     annihilation_stage: Stage = ""
     has_times_limited: bool = False
@@ -62,6 +63,8 @@ def preview_fight_plan(request: FightPlanRequest, source: Path, *, now: datetime
             stage = None
             expire_days = 0
             detail = notes[-1] if notes else "周计划未安排"
+        if request.weekly_schedule and request.weekly_plan.get(str(day.weekday())) == FOLLOW_REGULAR:
+            detail = "跟随常规" + ("，" + detail if detail else "")
         rows.append(dict(day=day.isoformat(), weekday=day.weekday(), stage=stage, detail=detail,
                          medicine_expire_days=expire_days))
     return dict(client_type=client, local_time=local.strftime("%H:%M"), rows=rows)

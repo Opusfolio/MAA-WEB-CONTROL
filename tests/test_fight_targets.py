@@ -142,6 +142,7 @@ class ManualTargetTest(unittest.TestCase):
         old = self.draft['tasks'][0]['params']
         for patch in [dict(has_times_limited=False), dict(times=99999), dict(times=0), dict(times=True),
                       dict(stage_plan=['1-7','SSReopen-XX']), dict(weekly_schedule=True,weekly_plan={'0':['SSReopen-LZ']}),
+                      dict(weekly_schedule=True,weekly_plan={'0':'@regular'},stage_plan=['SSReopen-IC']),
                       dict(stage='AN',custom_annihilation=True,annihilation_stage='SSReopen-XY')]:
             self.draft['tasks'][0]['params'] = {**old, **patch}
             for edit in [dict(target_stock={ITEM:50}), dict(drop_targets={}), dict(drop_targets={ITEM:10})]:

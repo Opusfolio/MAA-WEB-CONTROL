@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 
+from .fight_stages import FOLLOW_REGULAR
 from .fight_targets import valid_targets
 from .roguelike_policy import investment_limit
 from .schedule_snapshots import snapshot_identity_changed, validate_candidate
@@ -97,15 +98,13 @@ def _natural(params: dict, inventory: bool) -> None:
 def _has_reopen(params: dict) -> bool:
     # Selection by date and availability happens later in the mapper. Never
     # imply that the ordinary count limits a possible SSReopen chain.
-    if params.get("weekly_schedule"):
-        week = params.get("weekly_plan")
-        stages = [s for row in week.values() if isinstance(row, list) for s in row] if isinstance(week, dict) else []
-    elif isinstance(params.get("stage_plan"), list):
-        stages = [s for s in params["stage_plan"] if s is not None]
-        if params.get("use_alternate_stage") is False:
-            stages = stages[:1]
-    else:
-        stages = [params.get("stage")]
+    week = params.get("weekly_plan")
+    rows = list(week.values()) if isinstance(week, dict) and params.get("weekly_schedule") else []
+    stages = [s for row in rows if isinstance(row, list) for s in row]
+    if not params.get("weekly_schedule") or FOLLOW_REGULAR in rows:
+        plan = params.get("stage_plan")
+        regular = [s for s in plan if s is not None] if isinstance(plan, list) else [params.get("stage")]
+        stages.extend(regular[:1] if params.get("use_alternate_stage") is False else regular)
     if params.get("custom_annihilation"):
         stages.append(params.get("annihilation_stage"))
     return any(isinstance(s, str) and s.strip().lower().startswith("ssreopen") for s in stages)

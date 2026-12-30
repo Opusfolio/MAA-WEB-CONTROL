@@ -48,6 +48,25 @@ class FightPlanTest(unittest.TestCase):
         self.assertIsNone(rows[1]["stage"])
         self.assertIn("周计划", rows[1]["detail"])
 
+    def test_linked_and_fixed_days_obey_different_candidate_policies(self):
+        params = dict(weekly_schedule=True, stage_plan=["CE", "1-7"],
+                      weekly_plan={"0": "@regular", "1": "@regular", "2": ["CE", "1-7"], "4": []})
+        week = self.preview(**params)
+        self.assertEqual([r["stage"] for r in week], ["1-7", "CE-6", "1-7", None, None, None, None])
+        self.assertIn("跟随常规，第 2 项", week[0]["detail"])
+        self.assertNotIn("跟随常规", week[2]["detail"])
+        params.update(use_alternate_stage=False)
+        self.assertEqual([r["stage"] for r in self.preview(**params)[:3]], [None, "CE-6", "1-7"])
+        params.update(stage_plan=["R8-11"])
+        self.assertEqual([r["stage"] for r in self.preview(**params)[:3]], ["R8-11", "R8-11", "1-7"])
+        params.update(stage_plan=[])
+        self.assertEqual([r["stage"] for r in self.preview(**params)[:3]], [None, None, "1-7"])
+        params.update(stage_plan=[""])
+        self.assertEqual(self.preview(**params)[0]["stage"], "当前/上次")
+        for row in ("1-7", "@Regular", ["@regular"], None):
+            with self.subTest(row=row), self.assertRaises(ValueError):
+                self.preview(weekly_schedule=True, weekly_plan={"0": row})
+
     def test_absent_empty_zero_and_custom_annihilation(self):
         self.assertEqual(self.preview()[0]["stage"], "当前/上次")
         self.assertIsNone(self.preview(stage_plan=[])[0]["stage"])

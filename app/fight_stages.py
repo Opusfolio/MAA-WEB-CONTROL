@@ -6,6 +6,7 @@ from collections.abc import Callable
 
 
 UNLIMITED_TASK_TIMES = 99999
+FOLLOW_REGULAR = "@regular"  # A whole weekday value, never a stage inside a list.
 
 
 def fight_for_day(params: dict, weekday: int) -> dict | None:
@@ -15,9 +16,14 @@ def fight_for_day(params: dict, weekday: int) -> dict | None:
     plan = params.get("weekly_plan", {})
     if not isinstance(plan, dict) or any(day not in set("0123456") for day in plan):
         raise ValueError("作战周计划只接受 0–6 的星期键。")
-    if any(not isinstance(row, list) or any(not isinstance(stage, str) for stage in row) for row in plan.values()):
-        raise ValueError("周计划须为每日关卡列表。")
+    if any(row != FOLLOW_REGULAR and (not isinstance(row, list) or any(not isinstance(stage, str) for stage in row))
+           for row in plan.values()):
+        raise ValueError("周计划须为每日关卡列表或跟随常规候选。")
     stages = plan.get(str(weekday), [])
+    if stages == FOLLOW_REGULAR:
+        # Use the ordinary plan unchanged, including an explicitly empty plan
+        # and the switch that limits candidate selection to its first entry.
+        return dict(params, weekly_schedule=False)
     return dict(params, stage_plan=stages, stage=stages[0]) if stages else None
 
 
@@ -32,7 +38,7 @@ def select_stage(params: dict, availability: dict[str, bool], normalize: Callabl
         plan = plan[:1]
     candidates = []
     for value in plan:
-        if (not isinstance(value, str) or (value and not value.strip())
+        if (not isinstance(value, str) or value.strip() == FOLLOW_REGULAR or (value and not value.strip())
                 or re.search(r"[,;，；\x00-\x1f\x7f-\x9f\u2028\u2029]", value)):
             raise ValueError("每个候选只填一个关卡，不能仅填空格或分隔符；要使用当前关卡请选择「当前/上次」。")
         stage = normalize(value.strip())

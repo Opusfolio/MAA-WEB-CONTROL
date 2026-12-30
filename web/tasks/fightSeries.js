@@ -2,9 +2,12 @@
 // actual in-game multiplier, sanity and drops can all change what gets run.
 (() => {
   function hasReopen(p) {
-    const stages = p.weekly_schedule ? Object.values(p.weekly_plan || {}).flat()
-      : Array.isArray(p.stage_plan) ? p.stage_plan.filter(stage => stage != null) : [p.stage];
-    const candidates = !p.weekly_schedule && p.use_alternate_stage === false ? stages.slice(0, 1) : stages;
+    const week = p.weekly_schedule ? Object.values(p.weekly_plan || {}) : [];
+    const candidates = week.filter(Array.isArray).flat();
+    if (!p.weekly_schedule || week.includes(FOLLOW_REGULAR)) {
+      const stages = Array.isArray(p.stage_plan) ? p.stage_plan.filter(stage => stage != null) : [p.stage];
+      candidates.push(...(p.use_alternate_stage === false ? stages.slice(0, 1) : stages));
+    }
     if (p.custom_annihilation) candidates.push(p.annihilation_stage);
     return candidates.some(stage => typeof stage === "string" && /^SSReopen/i.test(stage.trim()));
   }

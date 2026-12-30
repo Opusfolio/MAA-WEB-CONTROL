@@ -222,6 +222,42 @@ class FrontendFightTest(unittest.TestCase):
           assert.deepEqual(task.params.stage_plan,['CE-6','1-7']);
         """)
 
+    def test_linked_weekday_and_freeze_never_implicitly_enable_week_or_replace_other_days(self):
+        self.check_js(r"""
+          task.params = {stage_plan:['CE-6','1-7'],weekly_plan:{0:['R8-11'],2:['1-7']},weekly_schedule:false};
+          FIGHT_WEEKDAYS.forEach((_,i)=>{
+            elements['fightWeek'+i] = {value:fightWeekText(task.params.weekly_plan[i]),readOnly:false};
+            elements['fightDay'+i] = {checked:i===0||i===2};
+            elements['fightFollow'+i] = {setAttribute(){}};
+          });
+          const follow = {dataset:{fightWeek:'follow',weekday:'0'}};
+          window.confirm=()=>false;
+          assert.equal(updateFightWeek(follow),false);
+          assert.deepEqual(collectFightWeek()[0],['R8-11']);
+          window.confirm=()=>true;
+          updateFightWeek(follow);
+          task.params.weekly_plan = collectFightWeek();
+          assert.equal(task.params.weekly_plan[0],'@regular');
+          assert.equal(task.params.weekly_schedule,false);
+          assert.match(fightStageAdvice({...task.params,weekly_schedule:true}),/周一跟随常规/);
+          task.params.use_alternate_stage=false;
+          syncFightWeek(task.params);
+          assert.equal(elements.fightWeek0.value,'CE-6');
+          assert.equal(elements.fightWeek0.readOnly,true);
+          window.confirm=()=>false;
+          assert.equal(updateFightWeek({dataset:{fightWeek:'apply'}}),false);
+          assert.equal(collectFightWeek()[0],'@regular');
+          updateFightWeek(follow);
+          assert.deepEqual(collectFightWeek()[0],['CE-6']);
+          assert.deepEqual(collectFightWeek()[2],['1-7']);
+          task.params.stage_plan=[];
+          window.confirm=()=>true;
+          updateFightWeek(follow);
+          assert.equal(collectFightWeek()[0],'@regular');
+          assert.match(renderFightWeek({...task.params,weekly_plan:collectFightWeek()},escapeHtml),/常规为空，跳过/);
+          assert.throws(()=>fightStageInputValue('@regular'));
+        """)
+
     def test_expiring_activity_and_reopen_warning(self):
         self.check_js(r"""
           elements.use_activity_expire = {checked:true};

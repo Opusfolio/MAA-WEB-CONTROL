@@ -178,15 +178,38 @@ function fightWeekText(stages) {
   return Array.isArray(stages) ? stages.map(stage => stage === "" ? "当前/上次" : stage).join(";") : "";
 }
 
+function regularWeekText(p) {
+  return fightWeekText(stagePlanOf(p).map(stage => stage === "CurrentStage" ? "" : stage));
+}
+
+function syncFightWeek(p) {
+  if (!$("fightWeek0")) return;
+  const regular = regularWeekText(p);
+  FIGHT_WEEKDAYS.forEach((day, i) => {
+    const input = $(`fightWeek${i}`), button = $(`fightFollow${i}`);
+    if (!input || !button) return;
+    const follow = p.weekly_plan?.[i] === FOLLOW_REGULAR;
+    input.readOnly = follow;
+    if (follow) input.value = regular;
+    input.placeholder = follow ? "常规为空，跳过" : "如 CE-6;1-7";
+    button.textContent = follow ? "转为固定" : "跟随常规";
+    button.setAttribute("aria-label", day + button.textContent);
+  });
+}
+
 function renderFightWeek(p, escapeHtml) {
   return `${checkRow("weekly_schedule", "启用本任务周计划", p.weekly_schedule)}
-    <p class="formNote">按区服每日 04:00 换日。启用后，未勾选或留空的游戏日跳过本任务；其余日期按分号顺序取首个开放关卡。填「当前/上次」使用当前关卡。</p>
+    <p class="formNote">区服每日 04:00 换日。未勾选或留空则跳过。用分号分隔固定候选，按顺序取首个开放关卡。填「当前/上次」使用当前关卡。</p>
+    <p class="formNote">「跟随常规」会随常规候选和备选开关变化，常规列表为空则跳过。「转为固定」和「全周套用」只复制当前内容。</p>
     <button type="button" data-fight-week="apply">全周套用常规关卡</button>
     ${FIGHT_WEEKDAYS.map((day, i) => {
-      const text = fightWeekText(p.weekly_plan?.[i]);
-      return `<div class="toggleRow">
-        <label class="inlineCheck"><input type="checkbox" id="fightDay${i}" data-fight-day="${i}" ${checked(text)} /><span>${day}</span></label>
-        <input id="fightWeek${i}" data-fight-stages="${i}" aria-label="${day}候选关卡" value="${escapeHtml(text)}" placeholder="如 CE-6;1-7" />
+      const follow = p.weekly_plan?.[i] === FOLLOW_REGULAR;
+      const text = follow ? regularWeekText(p) : fightWeekText(p.weekly_plan?.[i]);
+      const action = follow ? "转为固定" : "跟随常规";
+      return `<div class="toggleRow fightWeekRow">
+        <label class="inlineCheck"><input type="checkbox" id="fightDay${i}" data-fight-day="${i}" ${checked(follow || text)} /><span>${day}</span></label>
+        <input id="fightWeek${i}" data-fight-stages="${i}" aria-label="${day}候选关卡" value="${escapeHtml(text)}" ${follow ? 'readonly placeholder="常规为空，跳过"' : 'placeholder="如 CE-6;1-7"'} />
+        <button type="button" id="fightFollow${i}" data-fight-week="follow" data-weekday="${i}" aria-label="${day}${action}">${action}</button>
       </div>`;
     }).join("")}
     <div id="fightReopenNote">${fightReopenNote(p)}</div>`;
@@ -194,16 +217,30 @@ function renderFightWeek(p, escapeHtml) {
 
 function updateFightWeek(target) {
   const p = selectedTask()?.params || {};
-  const current = stagePlanOf(p).map(stage => stage === "CurrentStage" ? "" : stage);
+  const current = regularWeekText(p);
+  if (target.dataset.fightWeek === "follow") {
+    const i = target.dataset.weekday;
+    const input = $(`fightWeek${i}`), day = $(`fightDay${i}`);
+    if (!input || !day) return false;
+    if (!input.readOnly && day.checked && input.value.trim() && input.value !== current &&
+        !window.confirm(`用常规候选替换${FIGHT_WEEKDAYS[i]}的固定关卡并随常规修改？`)) return false;
+    input.readOnly = !input.readOnly;
+    input.value = current;
+    day.checked = input.readOnly || Boolean(current);
+    return true;
+  }
   if (target.dataset.fightWeek === "apply") {
     if (!current.length) throw new Error("常规计划为空，未改动周计划。请先添加关卡。");
+    if (Object.values(p.weekly_plan || {}).includes(FOLLOW_REGULAR) &&
+        !window.confirm("将全周七天都设为固定候选？已跟随常规的日期也会改为固定。")) return false;
     FIGHT_WEEKDAYS.forEach((_, i) => {
       $(`fightDay${i}`).checked = true;
-      $(`fightWeek${i}`).value = fightWeekText(current);
+      $(`fightWeek${i}`).readOnly = false;
+      $(`fightWeek${i}`).value = current;
     });
   } else if (target.dataset.fightDay !== undefined) {
     const input = $(`fightWeek${target.dataset.fightDay}`);
-    if (target.checked && !input.value.trim()) input.value = fightWeekText(current);
+    if (target.checked && !input.value.trim()) input.value = current;
   } else if (target.dataset.fightStages !== undefined) {
     $(`fightDay${target.dataset.fightStages}`).checked = Boolean(target.value.trim());
   }
@@ -212,6 +249,7 @@ function updateFightWeek(target) {
 function collectFightWeek() {
   return Object.fromEntries(FIGHT_WEEKDAYS.map((_, i) => {
     if ($(`fightDay${i}`)?.checked === false) return [i, []];
+    if ($(`fightWeek${i}`)?.readOnly) return [i, FOLLOW_REGULAR];
     const text = valueOf(`fightWeek${i}`, "");
     const stages = text.split(/[;；\n]/).map(value => value.trim()).filter(Boolean);
     if (text && !stages.length) throw new Error(`${FIGHT_WEEKDAYS[i]}请用分号分隔关卡，留空跳过。`);
@@ -257,7 +295,7 @@ function renderFightAdvanced(p, escapeHtml) {
       ${checkRow("report_to_yituliu", "上报一图流", p.report_to_yituliu === true || p.report_to_yituliu === 1)}
       <div class="subLine"><span>一图流 ID（留空自动）</span><input id="paramYituliuId" class="wideInput" value="${escapeHtml(p.yituliu_id || "")}" /></div>
       ${checkRow("custom_stage_code", `手动输入关卡名${hint(FIGHT_TOOLTIPS.customStage, escapeHtml)}`, p.custom_stage_code)}
-      <p class="formNote">已结束的活动关卡会保留在常规候选中。可在常规设置逐项重置为当前/上次，周计划和手动输入关卡需自行修改。</p>
+      <p class="formNote">已结束的活动关卡会保留在常规候选中。可在常规设置逐项重置为当前/上次，固定周计划和手动输入关卡需自行修改。</p>
       ${checkRow("use_alternate_stage", "使用备选关卡", p.use_alternate_stage ?? (p.stage_plan?.length > 1))}
       ${checkRow("hide_unavailable_stage", `下拉框中隐藏当日不开关卡${hint("按当前服务器 04:00 换日。可取消勾选来预排轮换关卡，已选项会保留，执行时仍跳过未开放关卡。", escapeHtml)}`, p.hide_unavailable_stage !== false)}
       ${renderFightWeek(p, escapeHtml)}

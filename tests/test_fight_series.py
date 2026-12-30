@@ -70,6 +70,9 @@ class FightSeriesTest(unittest.TestCase):
           omit({stage_plan:['1-7','ssreopen-ab']});
           omit({stage:'AN',custom_annihilation:true,annihilation_stage:'SSReopen-IC'});
           omit({weekly_schedule:true,weekly_plan:{0:['1-7','SSReopen-XZ']},use_alternate_stage:false});
+          omit({weekly_schedule:true,weekly_plan:{0:'@regular'},stage_plan:['1-7','SSReopen-XZ']});
+          assert.ok(fightSeriesAdvice({times:7,series:3,weekly_schedule:true,weekly_plan:{0:'@regular'},
+            stage_plan:['1-7','SSReopen-XZ'],use_alternate_stage:false}));
           assert.ok(fightSeriesAdvice({times:7,series:3,stage_plan:['1-7','SSReopen-IC'],use_alternate_stage:false}));
           state.profile.adb.client_type='txwy'; omit({series:7});
           assert.equal(calls.length,0);

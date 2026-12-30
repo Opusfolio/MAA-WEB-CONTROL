@@ -1988,6 +1988,21 @@ async function exercise() {
   click('[data-fight-preview]');
   await until(()=>document.querySelector('#fightPlanResult')?.textContent.includes('临期药 7 天'));
   await inspect('advanced fight expiry');
+  click('#fightFollow1');
+  const following = () => document.querySelector('#fightWeek1');
+  if (selectedFight().weekly_plan[1]!=='@regular' || !following().readOnly ||
+      !document.querySelector('#fightDay1').checked || selectedFight().weekly_plan[0][0]!=='1-7')
+    throw Error('Weekday did not follow the regular plan');
+  await inspect('weekly stage link');
+  const copied = following().value;
+  click('#fightFollow1');
+  if (following().readOnly || !Array.isArray(selectedFight().weekly_plan[1]) || !selectedFight().weekly_plan[1].length ||
+      following().value!==copied) throw Error('Identical text prevented switching to fixed stages');
+  click('#fightFollow1');
+  if (!following().readOnly || selectedFight().weekly_plan[1]!=='@regular') throw Error('Failed to relink fixed stages');
+  click('#fightDay1');
+  if (following().readOnly || selectedFight().weekly_plan[1].length || !Array.isArray(selectedFight().weekly_plan[1]))
+    throw Error('Unchecking a linked day did not skip it');
   click('#hide_series');
   click('#hide_unavailable_stage');
   click('[data-setting-mode="general"]');

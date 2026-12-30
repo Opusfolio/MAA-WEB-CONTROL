@@ -11,6 +11,7 @@ import json
 import re
 from decimal import Decimal
 
+from .fight_stages import FOLLOW_REGULAR
 from .inventory_presets import inventory_quantity_limit
 from .profile_metadata import display_label, profile_key, remaining_sanity
 from .schedule_snapshots import validate_candidate
@@ -143,7 +144,7 @@ def _stage(s):
 
 def _week(plan):
     _require(type(plan) is dict and plan.keys() <= set("0123456"))
-    return {day: _array(_stage, 16)(stages) for day, stages in plan.items()}
+    return {day: stages if stages == FOLLOW_REGULAR else _array(_stage, 16)(stages) for day, stages in plan.items()}
 
 
 def _item(s):
@@ -253,7 +254,8 @@ def _old_fight(p: dict, fields: dict) -> None:
     fields.update(stage_plan=plan, stage=plan[0])
     if "weekly_plan" in p:
         _require(type(p["weekly_plan"]) is dict)
-        fields["weekly_plan"] = {day: _array(stage, 16)(row) for day, row in p["weekly_plan"].items()}
+        fields["weekly_plan"] = {day: row if row == FOLLOW_REGULAR else _array(stage, 16)(row)
+                                 for day, row in p["weekly_plan"].items()}
     elif p.get("weekly_schedule") is True:
         # As in profile_to_append_calls: an unconfigured week skips every day.
         fields["weekly_plan"] = {}

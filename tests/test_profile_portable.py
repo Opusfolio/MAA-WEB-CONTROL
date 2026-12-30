@@ -118,6 +118,16 @@ class PortableTemplateTest(unittest.TestCase):
             with self.subTest(fields=fields):
                 self.reject(export_template, profile(("Fight", fields)))
 
+    def test_follow_regular_survives_template_round_trip_without_expanding_fixed_days(self):
+        raw = profile(("Fight", {"stage_plan": ["CE", "1-7"], "weekly_schedule": True,
+                                 "weekly_plan": {"0": "@regular", "2": ["1-7"], "3": []},
+                                 "use_alternate_stage": False, "times": 4}))
+        doc = export_template(raw)["document"]
+        params = build_profile(doc, "local", "")["tasks"][0]["params"]
+        self.assertEqual(params["weekly_plan"], {"0": "@regular", "2": ["1-7"], "3": []})
+        self.assertFalse(params["use_alternate_stage"])
+        self.assertEqual(params["stage_plan"], ["CE-6", "1-7"])
+
     def test_empty_or_missing_week_never_promotes_a_stage_or_shift(self):
         raw = profile(("Fight", {"stage": "1-7", "weekly_schedule": True, "series": 0}),
                       ("Fight", {"stage_plan": [], "stage": "1-7"}),
