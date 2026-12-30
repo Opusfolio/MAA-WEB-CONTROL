@@ -23,6 +23,7 @@ class ProgressionFormTest(unittest.TestCase):
           for (const k of ['name','role','elite','skill_level']) fields[`[data-plan-field="${k}"]`] = {value:String(plan[k] ?? ''),focus(){}};
           for (const i of [0,1,2]) fields[`[data-plan-mastery="${i}"]`] = {value:String(plan.skill_mastery?.[i] ?? 0)};
           fields['[data-progress-status]'] = {classList:{toggle(){}}};
+          fields['[data-progress-prerequisite]'] = {hidden:true};
           fields['[data-progress-action="commit"]'] = {};
           fields['[data-progress-matches]'] = {};
           return {querySelector:key=>fields[key],dataset:{progressDraft:'-1'}};
@@ -119,6 +120,33 @@ class ProgressionFormTest(unittest.TestCase):
         assert.deepEqual(parseProgressionBatch('[{"name":"Shalem","elite":1}]',[],list),
                          [{name:'暮落',role:'Tank',elite:1}]);
         assert.equal(operators.length,3);
+        """)
+
+    def test_mastery_adjustments_are_explicit_and_draft_only(self):
+        self.run_js(r"""
+        const old={...original,skill_level:5,skill_mastery:[1,2,3]};
+        const saved=JSON.stringify(old);
+        task.params.plans=[old];renderEditor();
+        assert.match(progressionPreview([old],operators,escapeHtml),/技能目标低于 7 级/);
+        assert.equal(progressionSkillConflict(original),false);
+        assert.equal(progressionSkillConflict({...old,skill_mastery:[0,0,0]}),false);
+        click('edit',0);
+        const notice=()=>draft.querySelector('[data-progress-prerequisite]');
+        assert.equal(notice().hidden,false);
+        locked=true;click('raiseSkill');locked=false;
+        assert.equal(readProgressionRow(draft).skill_level,5);
+        click('raiseSkill');assert.ok(notice().hidden);
+        assert.deepEqual(readProgressionRow(draft),{...old,skill_level:7});
+        click('clearMastery');assert.deepEqual(readProgressionRow(draft).skill_mastery,[1,2,3]);
+        click('cancel');assert.equal(JSON.stringify(task.params.plans[0]),saved);
+        assert.equal(saves,0);
+        click('edit',0);click('clearMastery');
+        assert.ok(notice().hidden);
+        assert.equal(JSON.stringify(task.params.plans[0]),saved);
+        assert.equal(readProgressionRow(draft).skill_mastery,undefined);
+        click('commit');assert.equal(task.params.plans[0].skill_level,5);
+        assert.equal(task.params.plans[0].skill_mastery,undefined);
+        assert.equal(saves,1);assert.equal(JSON.stringify(old),saved);
         """)
 
     def test_missing_client_does_not_apply_another_clients_slots(self):

@@ -2435,8 +2435,17 @@ async function exercise() {
   progressButton('pick');
   if (growthSlot(2).disabled) throw Error('Stale mastery slot limit');
   editPlan('elite','2');
-  editPlan('skill_level','7');
+  editPlan('skill_level','6');
+  setValue(growthSlot(1),'3');
+  const skillFix = () => document.querySelector('[data-progress-prerequisite]');
+  if (skillFix().hidden || grow().length || beforeGrow!==profileEditVersion) throw Error('Missing prerequisite options');
+  await inspect('growth skill prerequisite choices');
+  progressButton('clearMastery');
+  if (growthSlot(1).value!=='0' || !skillFix().hidden) throw Error('Mastery draft not cleared');
   setValue(document.querySelector('[data-progress-draft] [data-plan-mastery="1"]'),'3');
+  progressButton('raiseSkill');
+  if (!skillFix().hidden || document.querySelector('[data-progress-draft] [data-plan-field="skill_level"]').value!=='7' ||
+      growthSlot(1).value!=='3') throw Error('Skill prerequisite adjustment changed mastery');
   if (grow().length || profileEditVersion!==beforeGrow || !document.querySelector('[data-progress-status]').textContent.includes('制造站')) throw Error('Unsafe growth draft');
   await inspect('growth draft');
   progressButton('commit');

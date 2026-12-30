@@ -134,6 +134,8 @@
 
 ### 干员培养计划粘贴与复制
 
+[桌面端技能等级与专精联动](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/a85c5aff0b965341724b39dbf2c84fedd67fd639/src/MaaWpfGui/ViewModels/Items/OperProgressPlanItemViewModel.cs#L142-L159)会按编辑顺序清除专精或补到 7 级。Web 在草稿中提供两种调整，保留用户的确认步骤。技能等级「不指定」可以和专精共存。
+
 培养目录按 [v6.23.5 DataHelper](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaWpfGui/Helper/DataHelper.cs#L453-L484) 和 [dev-v2 DataHelper](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/a85c5aff0b965341724b39dbf2c84fedd67fd639/src/MaaWpfGui/Helper/DataHelper.cs#L456-L487) 一致的 30 个编号排除临时角色。只在培养功能中过滤，其他功能仍能按原始资源查找。新增的临时编号需要随上游更新。
 
 对照[桌面端 SkillCount](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/a85c5aff0b965341724b39dbf2c84fedd67fd639/src/MaaWpfGui/ViewModels/Items/OperProgressPlanItemViewModel.cs#L60-L84)，Web 从当前区服资源按形态解析技能数。表单、批量粘贴和后端编译共同检查不存在的技能，保留旧计划原值供修正。下发给核心的专精数组仍固定三个位置。

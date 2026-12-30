@@ -116,11 +116,19 @@ function progressionRisk(plans) {
   return risk;
 }
 
+function progressionSkillConflict(plan) {
+  return Number.isInteger(plan?.skill_level) && plan.skill_level >= 2 && plan.skill_level < 7 &&
+    Array.isArray(plan.skill_mastery) && plan.skill_mastery.some(n => n > 0);
+}
+
 function progressionPreview(plans, operators, esc) {
   if (!plans.length) return "暂无计划。请添加干员并指定目标后再启用。";
   const items = plans.map((plan, i) => {
     const error = progressionError(plan, plans.filter((_, j) => i !== j), operators);
-    return error ? `<li class="progressionError">${esc(error)}</li>` : `<li>${esc(progressionSummary(plan))}</li>`;
+    if (error) return `<li class="progressionError">${esc(error)}</li>`;
+    const warning = progressionSkillConflict(plan)
+      ? '<div class="progressionRisk">技能目标低于 7 级，若实际等级不足将无法专精。可在「检索 / 编辑」中调整。</div>' : "";
+    return `<li>${esc(progressionSummary(plan))}${warning}</li>`;
   });
   const risk = progressionRisk(plans);
   return `<strong>执行顺序 · ${plans.length} 项</strong><ol>${items.join("")}</ol>${risk ? `<div class="progressionRisk">${risk}</div>` : ""}`;
@@ -322,6 +330,8 @@ function refreshProgressionPreview() {
   if (draft.dataset.progressDraft === "batch") return previewProgressionBatch(draft, plans, operators);
   const plan = readProgressionRow(draft);
   syncProgressionSkills(draft, plan, operators);
+  const prerequisite = draft.querySelector("[data-progress-prerequisite]");
+  if (prerequisite) prerequisite.hidden = !progressionSkillConflict(plan);
   const error = progressionError(plan, plans.filter((_, i) => i !== Number(draft.dataset.progressDraft)), operators);
   const status = draft.querySelector("[data-progress-status]");
   status.textContent = error || [progressionSummary(plan), progressionRisk([plan])].filter(Boolean).join(" · ");
@@ -365,6 +375,19 @@ function editProgressPlans(button) {
     } catch (error) { showError(error); }
     return;
   }
+  if (draft && (action === "raiseSkill" || action === "clearMastery")) {
+    // An adjustment can consume more materials or remove goals. Apply it
+    // only to this draft, after an explicit choice, and keep Cancel available.
+    if (!progressionSkillConflict(readProgressionRow(draft))) return;
+    if (action === "raiseSkill") {
+      draft.querySelector('[data-plan-field="skill_level"]').value = "7";
+    } else {
+      for (const i of [0, 1, 2]) draft.querySelector(`[data-plan-mastery="${i}"]`).value = "0";
+    }
+    refreshProgressionPreview();
+    draft.querySelector('[data-plan-field="skill_level"]').focus();
+    return;
+  }
   if (draft && action === "pick") {
     const operator = progressionOperators()[index];
     if (!operator || PROGRESS_UNVERIFIED.has(operator.id)) return;
@@ -403,6 +426,10 @@ function editProgressPlans(button) {
         host.innerHTML = `<fieldset data-progress-draft="${replace ? index : -1}"><legend>${replace ? `修改计划 ${index + 1}` : action === "copy" ? "复制计划 · 请更换干员" : "新增计划"}</legend>
           <small>输入中文名、译名、形态 ID 或职业检索，点击候选填入干员和职业。阿米娅三种形态的培养流程尚未验证，已从新版目录候选中隐藏。草稿确认前不保存。</small>
           <div class="progressionActions" data-progress-matches></div>${progressionFields(source, escapeHtml)}
+          <div data-progress-prerequisite hidden>
+            <p class="progressionRisk" role="status">专精要求技能 7 级。当前目标不足 7 级，提高目标会额外消耗材料。若已满足条件，可将技能等级改为「不指定」。</p>
+            <div class="progressionActions">${progressionButton("raiseSkill", "技能目标调至 7 级")}${progressionButton("clearMastery", "保留等级，清除本行专精")}</div>
+          </div>
           <div data-progress-status aria-live="polite"></div><div class="progressionActions">${progressionButton("commit", replace ? "确认替换" : "确认加入")}${progressionButton("cancel", "取消")}</div></fieldset>`;
         refreshProgressionPreview();
         host.querySelector('[data-plan-field="name"]').focus();
