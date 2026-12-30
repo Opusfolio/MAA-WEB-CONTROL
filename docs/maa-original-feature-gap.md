@@ -152,6 +152,8 @@
 
 ### 库存保持的目标列表
 
+参考[桌面端 PlanInfo 和 PlanProgress](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/a85c5aff0b965341724b39dbf2c84fedd67fd639/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/DepotMaintainTaskUserControlModel.cs#L598-L710)，库存保持试算成功后在折叠行显示达成率、库存和优先级。只显示已保存目标的版本化试算结果，缺少确认值时保留未知状态，不推算为零。
+
 对照 [dev-v2 的 GetInventoryCountDisplay](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/a85c5aff0b965341724b39dbf2c84fedd67fd639/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/DepotMaintainTaskUserControlModel.cs#L629-L675)，执行记录按库存保持开关展示芯片组原始量和折算增量。折算与队列试算使用相同的配方和已确认读数，旧响应缺少折算结果时只显示原库存。
 
 参考 [桌面端 CollapseAll 与 ClearPlans](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/DepotMaintainTaskUserControlModel.cs)，支持逐项与批量折叠、确认后清空目标。折叠只改变当前页面的显示，不写入任务。折叠后的摘要显示配置目标和药石限制，实际库存仍以「按上次确认库存试算」读取的可信记录为准。

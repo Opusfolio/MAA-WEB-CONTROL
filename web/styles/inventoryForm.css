@@ -15,6 +15,18 @@
   padding: 8px 0;
 }
 .inventoryForm [data-inventory-row] summary small { font-weight: 400; }
+.inventoryForm [data-inventory-reading]:not([hidden]) {
+  display: grid;
+  gap: 5px;
+  margin-top: 5px;
+  font-weight: 400;
+  color: var(--text);
+}
+.inventoryForm [data-inventory-reading] progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--info-fg);
+}
 .inventoryForm [data-inventory-action="clear"] { color: var(--danger-fg); margin-left: auto; }
 .inventoryForm fieldset {
   min-width: 0;

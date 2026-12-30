@@ -149,6 +149,7 @@ function inventoryRow(p, row, index, names, escape) {
     `<details data-inventory-row="${index}" open>
       <summary>#${index + 1} <span data-inventory-label>${escape(inventoryRowLabel(names.get(item) || item, stage, row.quantity))}</span>
         <small data-inventory-budget>${inventoryBudget(p, row)}</small>
+        <span data-inventory-reading hidden><span></span><progress hidden></progress></span>
       </summary>`;
   return `${heading}
     <div class="inventoryGrid">
@@ -273,18 +274,28 @@ function syncInventoryBudget(row, p) {
 function syncInventoryForm(input) {
   const form = $("inventoryForm");
   if (!form) return;
-  form.querySelector("[data-inventory-result]").textContent = "";
+  clearInventoryReadings(form);
   const edited = input?.closest?.("[data-inventory-row]");
   if (edited) return syncInventoryBudget(edited, selectedTask().params);
   for (const row of form.querySelectorAll("[data-inventory-row],[data-inventory-draft]")) syncInventoryBudget(row, selectedTask().params);
 }
 
-function inventorySummary(data, targets) {
+function clearInventoryReadings(form) {
+  form.inventoryRead = null;
+  form.querySelector("[data-inventory-result]").textContent = "";
+  for (const row of document.querySelectorAll("[data-inventory-row]")) {
+    const reading = row.querySelector("[data-inventory-reading]");
+    if (reading) reading.hidden = true;
+  }
+}
+
+function inventoryProjection(data, targets) {
   const labels = {closed: "关卡未开放", unknown: "库存未知", skipped: "整项暂停", met: "已达标", deferred: "本轮暂缓"};
   const mismatch = () => { throw new Error("试算结果与当前目标不符，请重新核对。"); };
   if (!Array.isArray(data?.rows) || data.rows.length !== targets.length || typeof data.trusted !== "boolean") mismatch();
   const scanned = data.trusted && typeof data.scanned_at === "string" && Number.isFinite(Date.parse(data.scanned_at));
   const names = new Map(dropOptions().map(normalizeOption).map(o => [o.value, o.label]));
+  const readings = [];
   const rows = data.rows.map((row, i) => {
     const target = targets[i];
     if (row?.index !== i || row.item_id !== target.item_id || row.stage !== target.stage || row.quantity !== target.quantity) mismatch();
@@ -292,11 +303,19 @@ function inventorySummary(data, targets) {
     if (running ? !Number.isInteger(row.priority) || row.priority < 1 || !(row.deficit > 0) : !Object.hasOwn(labels, row.status)) mismatch();
     const status = running ? `优先级 ${row.priority}` : labels[row.status];
     if (row.current === null) {
-      if (row.deficit !== null) mismatch();
+      if (row.deficit !== null || !["unknown", "closed", "skipped"].includes(row.status)) mismatch();
+      if (row.raw != null && (!scanned || !Number.isSafeInteger(row.raw) || row.raw < 0)) mismatch();
     } else if (!scanned || !Number.isSafeInteger(row.current) || !Number.isSafeInteger(row.raw) || row.raw < 0 ||
                row.current < row.raw || row.deficit !== Math.max(0, target.quantity - row.current)) mismatch();
-    const stock = row.current === null ? `库存未知 / 目标 ${row.quantity}，不按 0 计算` :
+    if (row.current !== null && (row.status === "unknown" || (row.status === "met" && row.deficit) ||
+        (row.status === "deferred" && !row.deficit))) mismatch();
+    const partial = row.raw == null ? "库存未知" : `原有 ${row.raw}，折算待核`;
+    const stock = row.current === null ? `${partial} / 目标 ${row.quantity}，不按 0 计算` :
       `库存 ${row.current}${row.current !== row.raw ? `（原有 ${row.raw} + 折算 ${row.current - row.raw}）` : ""} / ${row.quantity} · 缺 ${row.deficit}`;
+    // Truncate instead of rounding so a nonzero deficit never displays as 100%.
+    const percent = row.current === null ? null : Math.floor(Math.min(row.current, row.quantity) * 1000 / row.quantity) / 10;
+    readings.push({label:`${status} · ${stock}${percent === null ? "" : ` · ${percent}%`}`,
+      value:row.current, max:row.quantity, name:names.get(row.item_id) || row.item_id});
     const days = row.medicine_expire_days ?? 0;
     if (!Number.isInteger(days) || days < 0 || days > 7) mismatch();
     return `#${i + 1} ${names.get(row.item_id) || row.item_id} · ${row.stage} · ${status}\n${stock} · 药剂 ${row.medicine} / 源石 ${row.stone}${days ? ` + 临期药 ${days} 天` : " · 不用临期药"}`;
@@ -305,15 +324,41 @@ function inventorySummary(data, targets) {
     `仓库识别：${new Date(data.scanned_at).toLocaleString()}` : "无可信仓库记录，请先识别";
   const order = data.rows.filter(row => row.status === "run").sort((a, b) => a.priority - b.priority).map(row => `#${row.index + 1}`);
   const title = data.paused ? "活动策略命中，整项暂停" : `预计顺序：${order.join(" → ") || "无可试算目标"}`;
-  return [date, title, ...rows, `仅供参考，显示各项预算上限。${data.update_depot ? "开始前会重新识别。" : ""}派发时按最新库存复核。`].join("\n");
+  const text = [date, title, ...rows, `仅供参考，显示各项预算上限。${data.update_depot ? "开始前会重新识别。" : ""}派发时按最新库存复核。`].join("\n");
+  return {text, readings};
+}
+
+function inventorySummary(data, targets) {
+  return inventoryProjection(data, targets).text;
+}
+
+function showInventoryReadings(readings) {
+  document.querySelectorAll("[data-inventory-row]").forEach((row, index) => {
+    const host = row.querySelector("[data-inventory-reading]");
+    const reading = readings[index];
+    if (!host || !reading) return;
+    host.querySelector("span").textContent = reading.label;
+    const bar = host.querySelector("progress");
+    bar.hidden = reading.value === null;
+    if (!bar.hidden) {
+      bar.max = reading.max;
+      bar.value = Math.min(reading.value, reading.max);
+      bar.setAttribute("aria-label", `${reading.name}库存达成率`);
+      bar.setAttribute("aria-valuetext", reading.label);
+    }
+    host.hidden = false;
+  });
 }
 
 async function previewInventory(button, task) {
-  const output = $("inventoryForm").querySelector("[data-inventory-result]");
+  const form = $("inventoryForm");
+  const output = form.querySelector("[data-inventory-result]");
+  clearInventoryReadings(form);
+  const request = form.inventoryRead = Symbol();
   const session = profileSession, version = profileEditVersion, id = task.id;
   checkProfileSession(session);
   const tag = session.tag, values = taskFormValues(), original = JSON.stringify(task.params);
-  const current = () => button.isConnected && selectedTask() === task && task.id === id && task.type === "DepotMaintain"
+  const current = () => button.isConnected && form.inventoryRead === request && selectedTask() === task && task.id === id && task.type === "DepotMaintain"
     && state.currentView === "basement" && !isProfileEditingLocked() && profileSession === session && state.profile.name === session.name
     && profileEditVersion === version && session.tag === tag && !session.conflict && !session.pending && session.savedVersion === version
     && !$("inventoryForm").querySelector("[data-inventory-draft]") && taskFormValues() === values && JSON.stringify(task.params) === original;
@@ -328,11 +373,15 @@ async function previewInventory(button, task) {
     const data = await profileRequest(session, `${profileUrl(session.name)}/inventory-preview`, {
       method: "POST", body: JSON.stringify({task_id: id}), redirect: "error", cache: "no-store"
     });
-    if (current()) output.textContent = inventorySummary(data, targets);
+    if (current()) {
+      const projection = inventoryProjection(data, targets);
+      output.textContent = projection.text;
+      showInventoryReadings(projection.readings);
+    }
   } catch (error) {
-    output.textContent = error.message;
+    if (current()) output.textContent = error.message;
   } finally {
-    if (!current()) output.textContent = "配置或输入已变化，请重新试算。";
+    if (form.inventoryRead === request && !current()) output.textContent = "配置或输入已变化，请重新试算。";
     if (button.dataset.lockDisabled === "1") button.dataset.lockDisabled = "0";
     if (button.isConnected && !isProfileEditingLocked()) button.disabled = false;
   }

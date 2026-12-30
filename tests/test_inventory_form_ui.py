@@ -236,6 +236,38 @@ class InventoryFormTests(unittest.TestCase):
         assert.doesNotMatch(renderDepotMaintainGeneral(task.params,escapeHtmlFallback),/data-inventory-action="clear"/);
         ''')
 
+    def test_inline_readings_are_verified_together_and_discarded_on_input(self):
+        self.run_js(r'''
+        rows=[makeRow()];collectTaskForm();
+        const original=JSON.stringify(task.params);
+        const bar={setAttribute(key,value){this[key]=value;}}, label={};
+        const reading={hidden:true,querySelector:s=>s==='span'?label:bar};
+        const get=rows[0].querySelector;
+        rows[0].querySelector=s=>s==='[data-inventory-reading]'?reading:get(s);
+        const run=async data=>{const waiting=preview();complete(data);await waiting;};
+        await run(reply);
+        assert.equal(reading.hidden,false);assert.equal(bar.value,1);assert.equal(bar.max,10);
+        assert.match(bar['aria-valuetext'],/优先级 1 .*缺 9 · 10%/);
+        const change=patch=>({...reply,rows:[{...reply.rows[0],...patch}]});
+        await run(change({raw:3,current:11,deficit:0,status:'met',priority:null}));
+        assert.match(label.textContent,/已达标 .*原有 3 \+ 折算 8.*100%/);assert.equal(bar.value,10);
+        await run(change({raw:3,current:null,deficit:null,status:'unknown',priority:null}));
+        assert.match(label.textContent,/原有 3，折算待核/);assert.ok(bar.hidden);
+        await run(change({current:9,deficit:1,status:'met',priority:null}));
+        assert.equal(reading.hidden,true);assert.match(output.textContent,/试算结果与当前目标不符/);
+        for(const bad of [{status:'met',current:null,raw:null,deficit:null,priority:null},
+          {status:'deferred',current:10,deficit:0,priority:null},
+          {status:'closed',current:null,raw:false,deficit:null,priority:null}]) {
+          assert.throws(()=>inventorySummary(change(bad),task.params.targets));
+        }
+        const awaiting=preview();clearInventoryReadings(form);complete(reply);await awaiting;
+        assert.ok(reading.hidden);assert.equal(output.textContent,'');
+        const big={...task.params.targets[0],item_id:'4001',quantity:5000000};
+        const result=inventoryProjection(change({...big,current:4999999,raw:4999999,deficit:1}),[big]);
+        assert.match(result.readings[0].label,/99\.9%/);
+        assert.equal(saves,0);assert.equal(original,JSON.stringify(task.params));
+        ''')
+
     def test_preview_read_only_scoped_and_rejects_stale_response(self):
         self.run_js(r'''
         rows=[makeRow()];collectTaskForm();const original=JSON.stringify(task.params);

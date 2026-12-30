@@ -2532,12 +2532,20 @@ async function exercise() {
   await inspect('inventory saved preview');
   const stockDetails = () => Array.from(document.querySelectorAll('details[data-inventory-row]'));
   inventoryButton('collapse');
+  const reading = i => stockDetails()[i].querySelector('[data-inventory-reading]');
+  if (reading(1).hidden || !reading(1).textContent.includes('77.5%') || !reading(1).textContent.includes('优先级 1') ||
+      reading(1).querySelector('progress').value!==31 || reading(1).querySelector('progress').max!==40 ||
+      !reading(0).textContent.includes('库存未知') || !reading(0).querySelector('progress').hidden)
+    throw Error('Stock reading did not survive folding or inferred unscanned count');
   if (stockDetails().length!==2 || stockDetails().some(row=>row.open) || !inventoryResult().includes('缺 9') ||
       profileEditVersion!==stockVersion || !stockDetails()[1].querySelector('summary').textContent.includes('目标 40') ||
       !stockDetails()[1].querySelector('summary').textContent.includes('药剂 2')) throw Error('Inventory fold changed a plan');
   await inspect('inventory folded targets');
   inventoryButton('expand');
   if (stockDetails().some(row=>!row.open) || profileEditVersion!==stockVersion) throw Error('Inventory expand changed a plan');
+  click('#stockSort');
+  if (inventoryResult() || !reading(0).hidden || !reading(1).hidden) throw Error('Old priorities remained after inventory edit');
+  click('#stockSort');
   inventoryButton('remove');
   if (stockRows().length!==1 || inventoryResult()) throw Error('Stale inventory result after deletion');
   const beforePreset = profileEditVersion;

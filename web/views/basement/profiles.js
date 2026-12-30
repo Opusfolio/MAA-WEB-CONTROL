@@ -359,6 +359,7 @@ function isProfileEditingLocked(value = state.runnerState) {
 
 function syncProfileEditingControls() {
   const locked = isProfileEditingLocked();
+  if (locked && $("inventoryForm")?.inventoryRead) clearInventoryReadings($("inventoryForm"));
   if (locked && typeof dismissInfrastSchedule === "function") dismissInfrastSchedule();
   if (typeof syncTaskCopy === "function") syncTaskCopy();
   setDisabledByIds(["addTaskButton", "deleteTaskButton", "moveUpButton", "taskMoreButton", "postActionInput"], locked);
