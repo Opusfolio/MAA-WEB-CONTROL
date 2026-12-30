@@ -152,6 +152,8 @@
 
 ### 库存保持的目标列表
 
+对照[桌面端的计划排序和日志编号](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/a85c5aff0b965341724b39dbf2c84fedd67fd639/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/DepotMaintainTaskUserControlModel.cs#L923-L1005)，执行日志保留原序号和材料名。Web 还区分仅执行首项时暂缓的目标，收到完整作战和掉落回执后才显示结果。
+
 参考[桌面端 PlanInfo 和 PlanProgress](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/a85c5aff0b965341724b39dbf2c84fedd67fd639/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/DepotMaintainTaskUserControlModel.cs#L598-L710)，库存保持试算成功后在折叠行显示达成率、库存和优先级。只显示已保存目标的版本化试算结果，缺少确认值时保留未知状态，不推算为零。
 
 对照 [dev-v2 的 GetInventoryCountDisplay](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/a85c5aff0b965341724b39dbf2c84fedd67fd639/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/DepotMaintainTaskUserControlModel.cs#L629-L675)，执行记录按库存保持开关展示芯片组原始量和折算增量。折算与队列试算使用相同的配方和已确认读数，旧响应缺少折算结果时只显示原库存。

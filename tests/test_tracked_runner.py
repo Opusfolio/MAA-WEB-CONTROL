@@ -356,10 +356,53 @@ class TrackedRunnerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fight["drops"], {"4001": 4001000})
         self.assertEqual((fight["times"], fight["stone"], fight["medicine"]), (3, 0, 0))
 
+    def log_text(self):
+        return "\n".join(item["content"] for card in self.runner._logs.cards() for item in card["items"])
+
+    async def test_inventory_logs_keep_editor_indices_after_sort_and_reconcile_drops(self):
+        self.adapter.fight_drops = 7
+        items = {"30011": {"name": "错误\n伪造行"}, "30012": {"name": "固源岩"}}
+        with patch("app.runner.inventory_context", return_value={**CONTEXT, "items": items}):
+            await self.runner.run(Profile(name="daily", tasks=[self.inventory_task(sort_by_progress=True)]))
+            await self.runner.wait_for_completion()
+        self.assertEqual([c.task_id for c in self.adapter.calls], ["stock:depot", "stock:fight-1", "stock:fight-0"])
+        text = self.log_text()
+        self.assertIn("本轮预计顺序：#2 → #1", text)
+        self.assertLess(text.index("#2 固源岩 (30012) 库存 1/8，还需 7"), text.index("#1 30011 库存 2/10，还需 8"))
+        self.assertIn("#2 固源岩 (30012) 作战后库存已达标，8/8", text)
+        self.assertIn("#1 30011 库存尚未达标，9/10，还需 1", text)
+        self.assertNotIn("伪造行", text)
+
+    async def test_inventory_logs_distinguish_unknown_closed_and_converted_stock(self):
+        emit = self.adapter.emit
+
+        def sample(message, core_id, **extra):
+            if extra.get("what") == "DepotInfo":
+                extra["details"]["data"] = {"3212": 3, "3213": 4}
+            emit(message, core_id, **extra)
+
+        self.adapter.emit = sample
+        items = {"3213": {"formula": {"3212": 2, "32001": 1}}}
+        task = self.inventory_task(count_dual_chips=True, targets=[
+            {"item_id": "3212", "quantity": 10, "stage": "PR-C-2"},
+            {"item_id": "30012", "quantity": 1, "stage": "1-7"},
+            {"item_id": "4001", "quantity": 200, "stage": "CE-6"},
+        ])
+        with patch("app.runner.inventory_context", return_value={**CONTEXT, "items": items}):
+            await self.runner.run(Profile(name="daily", tasks=[task]))
+            await self.runner.wait_for_completion()
+        self.assertEqual([c.type for c in self.adapter.calls], ["Depot"])
+        text = self.log_text()
+        self.assertIn("#1 3212 库存已达标，11/10（原有 3 + 折算 8）", text)
+        self.assertIn("#2 30012 库存或折算读数未知", text)
+        self.assertIn("#3 4001 今日关卡 CE-6 未开放", text)
+
     async def test_only_first_stops_after_first_dispatch(self):
         self.adapter.fight_drops = 1
         await self.run_profile([self.inventory_task(only_first=True)])
         self.assertEqual([call.type for call in self.adapter.calls], ["Depot", "Fight"])
+        self.assertIn("#2 30012 本轮暂缓", self.log_text())
+        self.assertNotIn("#2 30012 作战后", self.log_text())
 
     async def test_missing_material_is_skipped_and_prior_settlement_reduces_next_gap(self):
         self.adapter.fight_drops = 2
@@ -378,11 +421,13 @@ class TrackedRunnerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([(c.task_id,c.params["drops"]) for c in self.adapter.calls[1:]],
                          [("stock:fight-1", {"30011":8}), ("stock:fight-2", {"30012":4})])
         self.assertEqual(self.adapter.calls[-1].params["times"],4)
+        self.assertIn("#3 30012 库存 4/8，还需 4", self.log_text())
 
     async def test_other_material_first_and_incomplete_receipt_stops_remaining_targets(self):
         status = await self.run_profile([self.inventory_task(sort_by_progress=True)])
         self.assertEqual(status.state, "Failed")
         self.assertEqual([c.task_id for c in self.adapter.calls], ["stock:depot", "stock:fight-1"])
+        self.assertNotIn("作战后库存已达标", self.log_text())
         self.assertIsNone(self.ledger.stock_reading(Profile(name="daily"), "30011"))
 
     async def test_fresh_scan_required_even_when_old_scan_and_adapter_claim_success(self):

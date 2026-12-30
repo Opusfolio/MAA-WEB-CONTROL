@@ -188,6 +188,22 @@ def review_chip_totals(inventory: dict | None, definitions: dict[str, Any]) -> d
     return totals
 
 
+def inventory_target_label(row: dict, definitions: dict) -> str:
+    """Keep the editor's row number even when dispatch is sorted by deficit."""
+    key = row["item_id"]
+    item = definitions.get(key)
+    name = item.get("name") if isinstance(item, dict) else None
+    label = f"#{row['index'] + 1} "
+    if isinstance(name, str) and name.isprintable() and 0 < len(name) <= 64 and name.strip() not in ("", key):
+        return f"{label}{name.strip()} ({key})"
+    return label + key
+
+
+def inventory_reading(row: dict, current: int, raw: int) -> str:
+    adjustment = f"（原有 {raw} + 折算 {current - raw}）" if current > raw else ""
+    return f"{current}/{row['quantity']}{adjustment}"
+
+
 def inventory_medicine_days(params: dict, activity_days: int = 0) -> int:
     fixed = 2 if params.get("use_expiring_medicine") is True else 0
     if params.get("use_activity_expire") is True and type(activity_days) is int and 0 < activity_days <= 7:

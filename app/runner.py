@@ -14,7 +14,10 @@ from .events import EventBus
 from .execution_ledger import ExecutionLedger, profile_identity
 from .fight_targets import StockGoal, bind_stock_goals
 from .host_commands import arbitrary_shell_allowed, spawn_command, validate_command
-from .inventory import inventory_context, inventory_medicine_days, inventory_paused, inventory_plan, stock_with_dual_chips
+from .inventory import (
+    inventory_context, inventory_medicine_days, inventory_paused, inventory_plan,
+    inventory_reading, inventory_target_label, stock_with_dual_chips,
+)
 from .login_recovery import ChainReceipt, ScheduledLogin, monitored_chain
 from .resource_paths import resolve_maa_root
 from .logs import MaaLogService
@@ -1047,17 +1050,26 @@ class MaaRunnerService:
                 raise RuntimeError("本次仓库识别缺少完整成功回执，未执行库存保持。")
         rows = inventory_plan(params, self.ledger.inventory(), context)
         expiry_cap = inventory_medicine_days(params, params.get("medicine_expire_days", 0))
+        pending = sorted((r for r in rows if r["priority"]), key=lambda r: r["priority"])
+        labels = [inventory_target_label(row, context["items"]) for row in rows]
+        if params["sort_by_progress"] and len(rows) > 1 and pending:
+            order = " → ".join(f"#{row['index'] + 1}" for row in pending)
+            self._logs.append(f"库存保持按达成率从低到高安排，本轮预计顺序：{order}")
         for row in rows:
+            label = labels[row["index"]]
             reason = {"unknown": "stock_unknown", "closed": "closed", "met": "stock_met", "deferred": "deferred"}.get(row["status"])
             if reason:
                 self.reports.skip(f"{call.task_id}:fight-{row['index']}", reason)
             if row["status"] == "unknown":
-                self._logs.append(f"库存或折算读数未知，跳过材料 {row['item_id']}。", color_key="WarningLogBrush")
+                self._logs.append(f"{label} 库存或折算读数未知，跳过。", color_key="WarningLogBrush")
             elif row["status"] == "closed":
-                self._logs.append(f"今日关卡未开放，跳过库存目标：{row['stage']}", color_key="WarningLogBrush")
+                self._logs.append(f"{label} 今日关卡 {row['stage']} 未开放，跳过。", color_key="WarningLogBrush")
             elif row["status"] == "met":
-                self._logs.append(f"库存已达标：{row['item_id']} ({row['current']}/{row['quantity']})")
-        for row in sorted((r for r in rows if r["priority"]), key=lambda r: r["priority"]):
+                self._logs.append(f"{label} 库存已达标，{inventory_reading(row, row['current'], row['raw'])}。")
+            elif row["status"] == "deferred":
+                self._logs.append(f"{label} 本轮暂缓，仅执行首个库存不足的目标。")
+        for row in pending:
+            label = labels[row["index"]]
             key = f"{call.task_id}:fight-{row['index']}"
             if self._stop_requested:
                 raise RunStopped("Run stopped.")
@@ -1068,13 +1080,15 @@ class MaaRunnerService:
                 return
             if row["stage"] in context["known_stages"] and row["stage"] not in context["open_stages"]:
                 self.reports.skip(key, "closed")
-                self._logs.append(f"关卡已关闭，跳过库存目标：{row['stage']}", color_key="WarningLogBrush")
+                self._logs.append(f"{label} 关卡 {row['stage']} 已关闭，跳过。", color_key="WarningLogBrush")
                 continue
-            current = stock_with_dual_chips(row["item_id"], self.ledger.inventory(), context["items"], params["count_dual_chips"])
+            stock = self.ledger.inventory()
+            current = stock_with_dual_chips(row["item_id"], stock, context["items"], params["count_dual_chips"])
+            reading = inventory_reading(row, current, stock[row["item_id"]])
             deficit = row["quantity"] - current
             if deficit <= 0:
                 self.reports.skip(key, "stock_met")
-                self._logs.append(f"库存已达标：{row['item_id']} ({current}/{row['quantity']})")
+                self._logs.append(f"{label} 复核库存已达标，{reading}。")
                 continue
             if deficit > row["deficit"] or not self.ledger.earlier_fights_confirmed:
                 raise RuntimeError("库存缺口扩大或前序掉落未确认，已停止后续目标。")
@@ -1082,7 +1096,7 @@ class MaaRunnerService:
             # expand the allowance after this queue has been reviewed.
             expiry = min(expiry_cap, row["medicine_expire_days"],
                          inventory_medicine_days(params, context.get("activity_expire_days", 0)))
-            self._logs.append(f"库存保持：{row['item_id']} 还需 {deficit}，关卡 {row['stage']}"
+            self._logs.append(f"库存保持：{label} 库存 {reading}，还需 {deficit}，关卡 {row['stage']}"
                               + (f"，临期药期限 {expiry} 天" if expiry else "，不用临期药"))
             status = await self._run_segment(AppendCall(
                 task_id=key, type="Fight",
@@ -1097,10 +1111,14 @@ class MaaRunnerService:
             if not self.ledger.earlier_fights_confirmed:
                 self.reports.evidence(key, "missing_receipt")
                 raise RuntimeError("未收到完整的作战与掉落回执，已停止后续库存目标，请重新识别。")
-            after = stock_with_dual_chips(row["item_id"], self.ledger.inventory(), context["items"], params["count_dual_chips"])
+            stock = self.ledger.inventory()
+            after = stock_with_dual_chips(row["item_id"], stock, context["items"], params["count_dual_chips"])
+            reading = inventory_reading(row, after, stock[row["item_id"]])
             if after < row["quantity"]:
                 self.reports.evidence(key, "insufficient")
-                self._logs.append(f"库存尚未达标：{row['item_id']} ({after}/{row['quantity']})；理智/场次不足或未识别掉落。", color_key="WarningLogBrush")
+                self._logs.append(f"{label} 库存尚未达标，{reading}，还需 {row['quantity'] - after}。", color_key="WarningLogBrush")
+            else:
+                self._logs.append(f"{label} 作战后库存已达标，{reading}。", color_key="SuccessLogBrush")
             if params["only_first"]:
                 return
 
