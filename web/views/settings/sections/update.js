@@ -6,8 +6,10 @@ const RESOURCE_UPDATE_POLL_LIMIT = 480;
 const CORE_REFERENCE = "6.23.5";
 let lastResourceJobId = "";
 let versionRequest = 0;
+let showCoreCheck = false;
 
 const UPDATE_STAGES = {
+  connect:"连接更新源", fetch:"拉取镜像", package:"生成安装包", metadata:"同步资源信息", tasks:"同步任务",
   check:"检查", download:"下载", verify:"校验", extract:"解压", backup:"备份", install:"安装",
   rollback:"回滚", restart:"重启", handoff:"交接", health:"健康检查"
 };
@@ -153,43 +155,78 @@ function renderVersionReview() {
   </section>`;
 }
 
+// The release ZIP and its Git mirror are exported from the same commit.
+const WEB_BUILD_EPOCH = "$Format:%ct$";
+function webBuildTime() {
+  if (!/^\d{9,11}$/.test(WEB_BUILD_EPOCH)) return "—";
+  return new Date(Number(WEB_BUILD_EPOCH) * 1000).toLocaleString("sv-SE", {timeZone:"Asia/Shanghai"}).replaceAll("-", "/");
+}
+
+function updateBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  return bytes < 1048576 ? `${(bytes / 1024).toFixed(1)} KiB` : `${(bytes / 1048576).toFixed(2)} MiB`;
+}
+
+function updateProgressContent(kind) {
+  const name = {web:"Web", core:"核心", resource:"资源"}[kind];
+  let progress, fallback;
+  if (kind === "web") {
+    if (typeof webUpdate === "undefined") return "";
+    const local = webUpdate.local;
+    if (webReleases.request || local?.checking) fallback = "检查";
+    else if (webUpdate.request?.kind === "install") fallback = "提交安装请求";
+    else if (["downloading", "restarting"].includes(local?.phase)) {
+      progress = local.progress;
+      fallback = local.phase === "restarting" ? "重启" : "准备下载";
+    }
+  } else {
+    const busy = SETTINGS_STATE.updateBusy;
+    if (busy === "check") fallback = "检查";
+    if (busy === kind) {
+      const action = SETTINGS_STATE.updateState?.[kind + "_action"];
+      if (action?.state === "running") progress = action.progress;
+      fallback = action?.state === "restarting" ? "重启" : "等待状态";
+    }
+  }
+  if (!fallback) return "";
+  const {stage, source, downloaded, total, speed, elapsed, attempt} = progress || {};
+  const count = n => Number.isSafeInteger(n) && n >= 0;
+  const receiving = stage === "download" && count(downloaded);
+  const percent = receiving && count(total) && total > 0 && downloaded <= total ? Math.floor(downloaded * 100 / total) : null;
+  const phase = updateCode(UPDATE_STAGES, stage) || fallback;
+  const origin = updateCode({Gitee:"Gitee", Github:"GitHub", MirrorChyan:"Mirror酱", cli:"maa-cli"}, source);
+  const info = [origin];
+  if (count(attempt) && attempt > 1) info.push(`第 ${attempt} 次`);
+  if (receiving) {
+    info.push(updateBytes(downloaded) + (percent === null ? "" : ` / ${updateBytes(total)}`));
+    if (count(speed)) info.push(`${updateBytes(speed)}/s`);
+  }
+  if (count(elapsed)) info.push(`${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`);
+  const label = `${name} · ${phase}`;
+  return `<div class="updateMeter"><div>${label}<strong>${percent === null ? "" : percent + "%"}</strong></div>
+    <progress aria-label="${label}" max="100"${percent === null ? "" : ` value="${percent}"`}></progress>
+    <small>${info.filter(Boolean).join(" · ")}</small></div>`;
+}
+
+function updateMeter(kind) {
+  return `<div data-update-progress="${kind}">${updateProgressContent(kind)}</div>`;
+}
+
+function refreshUpdateProgress(kind) {
+  const node = document.querySelector(`[data-update-progress="${kind}"]`);
+  if (node) node.innerHTML = updateProgressContent(kind);
+}
+
 function renderUpdateSection() {
   const isGithub = SETTINGS_STATE.updateSource === "Github";
   const isMirror = SETTINGS_STATE.updateSource === "MirrorChyan";
   const busy = Boolean(SETTINGS_STATE.updateBusy);
   const status = updateStatusText();
   const web = typeof webReleaseResult === "function";
-  const mirror = web && webUpdate.draft?.source === "gitee";
   return `<div class="settingsReplica settingsUpdates">
-    <h3 class="settingsUpdateTitle">Web 控制台</h3>
-    <section class="settingsSplit settingsUpdateGrid" aria-label="Web 控制台更新">
-      <div class="settingsColumn">
-        <div data-web-options>${web ? webUpdateOptions() : ""}</div>
-        ${fieldRow("更新渠道", selectBox([
-          {label:"稳定版", value:"stable"}, {label:"稳定版及 Beta / RC", value:"preview"}
-        ], web && webReleases.channel === "preview" ? 1 : 0, "", "settingsControlL", " data-web-channel"))}
-        ${fieldRow("下载源", selectBox([
-          {label:"GitHub", value:"github"}, {label:"Gitee 镜像优先", value:"gitee"}
-        ], mirror ? 1 : 0, "", "settingsControlL", " data-web-source" + (!web || !webCanSelectSource() ? " disabled" : "")))}
-        <p class="webSourceHint" data-web-source-hint>${web ? webSourceHint() : ""}</p>
-        <button class="settingsButtonSmall" type="button" data-web-action="save"${!web || !webCanSave() ? " disabled" : ""}>保存 Web 设置</button>
-      </div>
-      <div class="settingsColumn settingsVersionColumn">
-        ${badgeRow("Web 版本", reviewVersion(SETTINGS_STATE.webVersion) || "—")}
-        <section class="versionReview webVersionReview" aria-label="Web 升级前核对">
-          <strong>升级前核对</strong>
-          <div data-web-status role="status">${web ? webUpdateStatus() : ""}</div>
-          <div data-web-result role="status">${web ? webReleaseResult() : "请刷新页面后重试。"}</div>
-        </section>
-        <div class="settingsInlinePair">
-          <button class="settingsButtonSmall" type="button" data-web-check${!web || webCheckBlocked() ? " disabled" : ""}>检查 Web 版本</button>
-          <button class="settingsButtonSmall" type="button" data-web-action="refresh"${!web || webRequestBusy() ? " disabled" : ""}>刷新本地状态</button>
-        </div>
-      </div>
-    </section>
-    <h3 class="settingsUpdateTitle">MaaCore 与资源</h3>
-    <section class="settingsSplit settingsUpdateGrid" aria-label="MaaCore 与资源更新">
-      <div class="settingsColumn">
+    <section class="settingsSplit settingsUpdateGrid" aria-label="Web、MaaCore 与资源更新">
+      <div class="settingsColumn updateChoices">
+        <h3 class="settingsUpdateTitle">MaaCore 与资源</h3>
         ${checkLine("启动时检查更新", true, "", "startupUpdateCheck")}
         ${checkLine("定时检查更新", false, "鹰角历 0:00 / 18:00 检查更新。", "scheduledUpdateCheck")}
         ${checkLine("自动下载更新包", true, "", "autoDownloadUpdatePackage")}
@@ -205,25 +242,50 @@ function renderUpdateSection() {
           { label: "Mirror酱", value: "MirrorChyan" }
         ], SETTINGS_STATE.updateSource, "updateSource", "settingsControlL"))}
         ${isMirror ? fieldRow("Mirror酱 CDK", textBox(SETTINGS_STATE.mirrorChyanCdk, "settingsControlL", "mirrorChyanCdk", ' type="password" autocomplete="off"'), "CDK 保存在服务端，不写入浏览器本地存储。") : ""}
+        <h3 class="settingsUpdateTitle">Web 更新设置</h3>
+        <div data-web-options>${web ? webUpdateOptions() : ""}</div>
+        ${fieldRow("Web 渠道", selectBox([
+          {label:"稳定版", value:"stable"}, {label:"稳定版及 Beta / RC", value:"preview"}
+        ], web && webReleases.channel === "preview" ? 1 : 0, "", "settingsControlL", " data-web-channel"))}
+        <p class="webSourceHint" data-web-source-hint>${web ? webSourceHint() : ""}</p>
+        <button class="settingsButtonSmall" type="button" data-web-action="save"${!web || !webCanSave() ? " disabled" : ""}>保存 Web 设置</button>
+      </div>
+      <div class="settingsColumn settingsVersionColumn">
         ${fieldRow("Proxy 类型", selectBox([
           { label: SETTINGS_STATE.updateState?.host_proxy ? "使用主机代理" : "不使用", value: "" },
           { label: "HTTP Proxy", value: "http" },
           { label: "SOCKS5 Proxy", value: "socks5" }
         ], SETTINGS_STATE.proxyType, "proxyType"))}
         ${SETTINGS_STATE.proxyType ? fieldRow("Proxy 地址", textBox(SETTINGS_STATE.proxyAddress, "settingsControlL", "proxyAddress", ' autocomplete="off" spellcheck="false"'), "代理地址只保存在服务端，不用于 Web 版本检查。") : ""}
-      </div>
-      <div class="settingsColumn settingsVersionColumn">
-        ${badgeRow("核心版本", SETTINGS_STATE.coreVersion || SETTINGS_STATE.maaVersion)}
-        ${badgeRow("资源版本", SETTINGS_STATE.resourceVersion)}
-        ${SETTINGS_STATE.resourceTime ? `<p class="settingsLineText">资源时间（主机）：${escapeHtml(SETTINGS_STATE.resourceTime)}</p>` : ""}
-        ${renderVersionReview()}
-        <p class="settingsLineText updateStatusLine ${SETTINGS_STATE.updateStatusLevel || ""}" role="status">${escapeHtml(status)}</p>
+        ${badgeRow("Web 版本", reviewVersion(SETTINGS_STATE.webVersion) || "—")}
+        ${badgeRow("核心版本", SETTINGS_STATE.coreVersion || SETTINGS_STATE.maaVersion || "—")}
+        ${badgeRow("资源版本", SETTINGS_STATE.resourceVersion || "—")}
+        <div title="Web 发行提交时间（北京时间）">${badgeRow("构建日期", webBuildTime())}</div>
+        <div title="资源时间（主机）">${badgeRow("资源日期", SETTINGS_STATE.resourceTime?.replaceAll("-", "/") || "—")}</div>
+        <div class="settingsInlinePair">
+          <button class="settingsButtonSmall" type="button" data-web-check${!web || webCheckBlocked() ? " disabled" : ""}>检查 Web 版本</button>
+          <button class="settingsButtonSmall" type="button" data-web-action="refresh"${!web || webRequestBusy() ? " disabled" : ""}>刷新状态</button>
+          <button class="settingsButtonSmall" type="button" data-update-history="read">更新日志</button>
+        </div>
+        ${updateMeter("web")}
         <div class="settingsInlinePair">
           <button class="settingsButtonSmall" type="button" data-settings-action="checkUpdate"${busy ? " disabled" : ""}>检查核心与资源</button>
           <button class="settingsButtonSmall" type="button" data-settings-action="coreUpdate"${busy ? " disabled" : ""}>核心更新</button>
+          <button class="settingsButtonSmall" type="button" data-settings-action="resourceUpdate"${busy ? " disabled" : ""}>资源更新</button>
         </div>
-        <button class="settingsButtonSmall" type="button" data-settings-action="resourceUpdate"${busy ? " disabled" : ""}>资源更新</button>
-        <button class="settingsButtonSmall" type="button" data-settings-action="coreRollback"${busy || !SETTINGS_STATE.rollbackAvailable ? " disabled" : ""}>回滚上一版核心</button>
+        ${updateMeter("core")}
+        ${updateMeter("resource")}
+        <p class="settingsLineText updateStatusLine ${SETTINGS_STATE.updateStatusLevel || ""}" role="status">${escapeHtml(status)}</p>
+        <details class="versionReview webVersionReview"${web && webReviewOpen() ? " open" : ""}>
+          <summary>Web 更新详情与安装</summary>
+          <div data-web-status role="status">${web ? webUpdateStatus() : ""}</div>
+          <div data-web-result role="status">${web ? webReleaseResult() : "请刷新页面后重试。"}</div>
+        </details>
+        <details class="coreVersionReview"${showCoreCheck || SETTINGS_STATE.updateStatusLevel === "err" ? " open" : ""}>
+          <summary>核心与资源详情</summary>
+          ${renderVersionReview()}
+          <button class="settingsButtonSmall" type="button" data-settings-action="coreRollback"${busy || !SETTINGS_STATE.rollbackAvailable ? " disabled" : ""}>回滚上一版核心</button>
+        </details>
       </div>
     </section>
     ${typeof renderUpdateHistory === "function" ? `<section class="webReleaseReview updateHistory" aria-label="更新历史" data-update-history-panel>${renderUpdateHistory()}</section>` : ""}
@@ -242,7 +304,10 @@ async function loadVersionInfo(manual = null) {
     // 本地版本读取不是新检查，不可把手动检查的局部失败替换成旧快照。
     if (manual && !(Date.parse(data.update?.checked_at) > Date.parse(manual.checked_at))) applyUpdateResult("check", manual);
     const resource = data.update?.resource_action;
-    if (!SETTINGS_STATE.updateBusy && resource?.job_id && resource.job_id !== lastResourceJobId) {
+    const core = data.update?.core_action;
+    if (!SETTINGS_STATE.updateBusy && ["running", "restarting"].includes(core?.state)) {
+      void updateCoreNow(false, true);
+    } else if (!SETTINGS_STATE.updateBusy && resource?.job_id && resource.job_id !== lastResourceJobId) {
       void followResourceUpdate(resource);
     }
     renderSettingsView();
@@ -283,6 +348,7 @@ async function saveUpdateConfig() {
 }
 
 function refreshUpdateStatusLine() {
+  if (SETTINGS_STATE.updateBusy === "core") refreshUpdateProgress("core");
   const line = document.querySelector(".updateStatusLine");
   const text = updateStatusText();
   if (!line) {
@@ -298,6 +364,7 @@ async function checkUpdateNow() {
   if (typeof api !== "function" || SETTINGS_STATE.updateBusy) return;
   const request = ++versionRequest;
   const client = updateClientType();
+  showCoreCheck = true;
   SETTINGS_STATE.updateBusy = "check";
   SETTINGS_STATE.updateStatus = "正在检查更新……";
   SETTINGS_STATE.updateStatusLevel = "";
@@ -328,26 +395,31 @@ async function checkUpdateNow() {
   }
 }
 
-async function updateCoreNow(rollback = false) {
+async function updateCoreNow(rollback = false, resume = false) {
   if (typeof api !== "function" || SETTINGS_STATE.updateBusy) return;
   if (rollback && (!SETTINGS_STATE.rollbackAvailable || !window.confirm("将用上次本地备份替换当前核心和资源，需重启服务后生效。确认回滚？"))) return;
   const request = ++versionRequest;
   const client = updateClientType();
   const previousVersion = SETTINGS_STATE.coreVersion;
+  showCoreCheck = false;
   SETTINGS_STATE.updateBusy = "core";
-  SETTINGS_STATE.updateStatus = rollback ? "正在核验并回滚上一版核心……" : "正在启动核心更新……";
+  SETTINGS_STATE.updateStatus = resume ? "核心正在后台更新……" : rollback ? "正在核验并回滚上一版核心……" : "正在启动核心更新……";
   SETTINGS_STATE.updateStatusLevel = "";
   renderSettingsView();
   try {
-    const result = await api(rollback ? "/api/update/core/rollback" : "/api/update/core", {
-      method: "POST", redirect:"error",
-      body: JSON.stringify(rollback ? { confirm: true } : { client_type: client })
-    });
-    if (request !== versionRequest || client !== updateClientType()) throw new UpdateActionError("状态已变化，请刷新确认操作结果");
-    if (!result || result.accepted === false || result.ok === false || result.state === "failed") {
-      throw new UpdateActionError(updateFailureText(result || {}, "无法启动核心更新"));
+    if (!resume) {
+      const result = await api(rollback ? "/api/update/core/rollback" : "/api/update/core", {
+        method: "POST", redirect:"error",
+        body: JSON.stringify(rollback ? { confirm: true } : { client_type: client })
+      });
+      if (request !== versionRequest || client !== updateClientType()) throw new UpdateActionError("状态已变化，请刷新确认操作结果");
+      if (!result || result.accepted === false || result.ok === false || result.state === "failed") {
+        throw new UpdateActionError(updateFailureText(result || {}, "无法启动核心更新"));
+      }
+      applyUpdateResult("core", result);
+      SETTINGS_STATE.updateState = {...SETTINGS_STATE.updateState, core_action:result};
+      refreshUpdateProgress("core");
     }
-    applyUpdateResult("core", result);
     await waitForCoreUpdate(previousVersion);
   } catch (e) {
     SETTINGS_STATE.updateStatus = `${rollback ? "回滚" : "核心更新"}失败：${updateRequestError(e)}`;
@@ -369,8 +441,9 @@ async function followResourceUpdate(action) {
     if (request !== versionRequest || client !== updateClientType()) throw new UpdateActionError("资源状态已变化，请刷新确认结果");
   };
   const versionAlreadyLoaded = action?.state === "completed";
+  showCoreCheck = false;
   SETTINGS_STATE.updateBusy = "resource";
-  SETTINGS_STATE.updateStatus = "资源正在后台更新……";
+  SETTINGS_STATE.updateStatus = "";
   SETTINGS_STATE.updateStatusLevel = "";
   renderSettingsView();
   try {
@@ -383,6 +456,8 @@ async function followResourceUpdate(action) {
     verify();
     const jobId = action?.job_id;
     for (let poll = 0; action?.state === "running"; poll++) {
+      SETTINGS_STATE.updateState = {...SETTINGS_STATE.updateState, resource_action:action};
+      refreshUpdateProgress("resource");
       if (!jobId || poll >= RESOURCE_UPDATE_POLL_LIMIT) throw new UpdateActionError("无法确认资源更新进度，请稍后刷新");
       await new Promise((resolve) => setTimeout(resolve, RESOURCE_UPDATE_POLL_INTERVAL_MS));
       verify();
@@ -392,8 +467,8 @@ async function followResourceUpdate(action) {
       if (action?.job_id !== jobId) throw new UpdateActionError("资源更新任务已变化，请刷新确认结果");
     }
     if (jobId) lastResourceJobId = jobId;
+    if (action) SETTINGS_STATE.updateState = {...SETTINGS_STATE.updateState, resource_action:action};
     if (action?.state !== "completed" || action.ok !== true) {
-      if (action) SETTINGS_STATE.updateState = {...SETTINGS_STATE.updateState, resource_action:action};
       throw new UpdateActionError(updateFailureText(action || {}, "资源更新未完成"));
     }
     SETTINGS_STATE.updateStatus = updateMessage(action.message) || "资源已更新";
@@ -524,7 +599,7 @@ function updateCheckSummary(result) {
 }
 
 function updateStatusText() {
-  if (SETTINGS_STATE.updateStatus) return SETTINGS_STATE.updateStatus;
+  if (SETTINGS_STATE.updateStatus || SETTINGS_STATE.updateBusy) return SETTINGS_STATE.updateStatus;
   return updateCheckSummary(SETTINGS_STATE.updateState);
 }
 

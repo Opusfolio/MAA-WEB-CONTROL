@@ -60,10 +60,10 @@ function updateHistoryRows(entries) {
 
 function renderUpdateHistory() {
   const {request, entries, notice} = updateHistory;
-  const expanded = Boolean(request || entries || notice);
+  if (!request && !entries && !notice) return "";
   return `<div class="webReleaseActions"><strong>更新历史</strong>
-    <button type="button" data-update-history="read"${request ? " disabled" : ""}>${expanded ? "刷新记录" : "查看记录与导出"}</button>
-    ${expanded ? '<button type="button" data-update-history="close">收起</button>' : ""}</div>
+    <button type="button" data-update-history="read"${request ? " disabled" : ""}>刷新记录</button>
+    <button type="button" data-update-history="close">收起</button></div>
     <div role="status">${request ? "正在读取本地更新记录…" : escapeHtml(notice)}</div>
     ${entries?.length ? updateHistoryRows(entries) : ""}`;
 }
@@ -95,6 +95,7 @@ async function runUpdateHistoryAction(button) {
   const request = {controller:new AbortController()};
   Object.assign(updateHistory, {request, entries:null, notice:""});
   refreshUpdateHistory();
+  document.querySelector("[data-update-history-panel]")?.scrollIntoView?.({block:"nearest"});
   request.timer = setTimeout(() => {
     if (request === updateHistory.request) clearUpdateHistory("读取超时，请稍后重新查看。");
   }, 18000);

@@ -80,7 +80,7 @@ def _connection(host: str, deadline: float) -> http.client.HTTPSConnection:
 
 def _read_body(response: http.client.HTTPResponse, sock: socket.socket | None,
                remaining: int, deadline: float, media_types: tuple[str, ...], *, exact=False,
-               read_timeout: float = 5.0) -> bytearray:
+               read_timeout: float = 5.0, progress=None) -> bytearray:
     if response.status in (403, 429):
         raise ReleaseLimited
     media_type = response.getheader('Content-Type', '').split(';')[0].strip().lower()
@@ -96,6 +96,8 @@ def _read_body(response: http.client.HTTPResponse, sock: socket.socket | None,
         raise ReleaseError
     if exact and size is not None and size != str(remaining):
         raise ReleaseError
+    if progress:
+        progress.stage("download", total=remaining)
     raw = bytearray()
     while True:
         timeout = _remaining(deadline, read_timeout)
@@ -108,6 +110,8 @@ def _read_body(response: http.client.HTTPResponse, sock: socket.socket | None,
         raw.extend(chunk)
         if len(raw) > remaining:
             raise ReleaseError
+        if progress:
+            progress.received(len(raw))
     if (size is not None and len(raw) != int(size)) or (exact and len(raw) != remaining):
         raise ReleaseError
     return raw

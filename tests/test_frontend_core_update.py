@@ -72,6 +72,23 @@ class FrontendCoreUpdateTest(unittest.TestCase):
         """))
         self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
 
+    def test_core_resume_advances_progress_from_version_without_post(self):
+        result = run_node(frontend_harness("""
+            const frames = [];
+            document.querySelector = selector => selector.includes("data-update-progress") ?
+              {set innerHTML(markup){frames.push(markup)}} : null;
+            const snapshot = downloaded => ({core_version:"v6.23.5", update:{core_action:{state:"running",
+              progress:{stage:"download", source:"Github", total:4096, downloaded}}}});
+            apiResponses.push(snapshot(1024), snapshot(2048), {core_version:"v6.23.6", update:{}});
+            await loadVersionInfo();
+            await new Promise(resolve => setImmediate(resolve));
+            assert.ok(frames.some(markup => markup.includes('value="50"')));
+            assert.equal(SETTINGS_STATE.updateBusy, "");
+            assert.equal(SETTINGS_STATE.updateStatusLevel, "ok");
+            assert.ok(paths.every(p => p.startsWith("/api/version?")));
+        """))
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+
     def test_resource_polling_resumes_on_reload_without_a_second_post(self):
         result = run_node(frontend_harness("""
             const job = {job_id:"resume", state:"running", ok:true};

@@ -110,7 +110,7 @@ run(`
     if (key === 'notification') assert.match(html, /taskTimeoutMinutes/);
     if (key === 'connection') assert.match(html, /自动检测连接/);
     if (key === 'update') {
-      assert.equal(settingsSearchResults('Gitee')[0].selector, '[data-web-source]');
+      assert.equal(settingsSearchResults('Gitee')[0].selector, '[data-web-channel]');
       SETTINGS_STATE.updateSource = 'MirrorChyan';
       html += render();
     }

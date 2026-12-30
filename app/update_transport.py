@@ -111,7 +111,7 @@ def _file_size(path: Path) -> int:
     return info.st_size
 
 
-def download(url: str, target: Path, proxy: str, *, size=None, sha256=None, blocked=None) -> int:
+def download(url: str, target: Path, proxy: str, *, size=None, sha256=None, blocked=None, progress=None) -> int:
     """Do not truncate the last good file, retry a signed URL or replay an installation."""
     _validate(url)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -127,11 +127,15 @@ def download(url: str, target: Path, proxy: str, *, size=None, sha256=None, bloc
         # The freshly checked GitHub asset digest, never a filename or previous
         # version, authorizes reuse. Unsigned resource archives never resume.
         if _file_size(target) == size:
+            if progress:
+                progress.stage("verify")
             with target.open('rb') as cached:
                 if hashlib.file_digest(cached, 'sha256').hexdigest() == sha256:
                     return 0
         resume = target.parent / f'.core-{sha256}.partial'
     for attempt in (1, 2):
+        if progress:
+            progress.stage("connect", attempt=attempt)
         part = target.with_name(f'.download-{uuid4().hex}.part')
         offset = _file_size(resume) if resume else 0
         if offset and offset >= size:
@@ -169,6 +173,9 @@ def download(url: str, target: Path, proxy: str, *, size=None, sha256=None, bloc
                             output.write(block)
                     if total != offset:
                         raise InvalidPackage
+                if progress:
+                    progress.stage("download", total=size or (expected + offset if expected else None),
+                                   offset=offset, attempt=attempt)
                 next_check = monotonic() + 5
                 while block := response.read1(128 * 1024):
                     total += len(block)
@@ -181,10 +188,14 @@ def download(url: str, target: Path, proxy: str, *, size=None, sha256=None, bloc
                             raise MaintenanceConflict
                         next_check = monotonic() + 5
                     output.write(block)
+                    if progress:
+                        progress.received(total)
                     if sha256:
                         digest.update(block)
                 if not total or (expected is not None and expected + offset != total):
                     raise http.client.IncompleteRead(b'')
+                if progress:
+                    progress.stage("verify")
                 if (size is not None and total != size) or (sha256 and digest.hexdigest() != sha256):
                     raise InvalidPackage
             if resume:

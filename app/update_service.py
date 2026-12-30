@@ -21,6 +21,7 @@ from .resource_paths import DEFAULT_CLIENT_TYPE, resolve_maa_root
 from .runner import MaaRunnerService
 from .update_checking import UpdateChecker, github_package
 from .update_history import UpdateHistory
+from .update_progress import UpdateProgress
 from .update_transport import InvalidPackage, download, failure
 from .version import WEB_VERSION
 from .update_helpers import (
@@ -73,6 +74,8 @@ class UpdateService:
         self._core_action: dict[str, Any] = {}
         self._resource_update_task: asyncio.Task[None] | None = None
         self._resource_action: dict[str, Any] = {}
+        # Core and resource operations are mutually exclusive.
+        self._progress = UpdateProgress()
         self._stopping = False
         self._checking = False
         self._last_yj_key = ""
@@ -96,7 +99,11 @@ class UpdateService:
             result["core_action"] = dict(self._core_action)
         if self._resource_action:
             result["resource_action"] = dict(self._resource_action)
-        return _public(result)
+        public = _public(result)
+        for key in ("core_action", "resource_action"):
+            if public.get(key, {}).get("state") == "running":
+                public[key]["progress"] = self._progress.snapshot()
+        return public
 
     @property
     def checking(self) -> bool:
@@ -255,6 +262,7 @@ class UpdateService:
             return self._conflict('resource', 'install', checked is None)
         if self._checking or not self._runner.begin_maintenance():
             return {"ok": False, "accepted": False, "state": "failed", "message": "任务或更新检查正在运行，无法更新资源"}
+        self._progress = UpdateProgress(source=self._config.update_source)
         self._resource_action = {
             "ok": True, "accepted": True, "existing": False, "state": "running",
             "job_id": uuid4().hex, "message": "资源正在后台更新……",
@@ -332,6 +340,7 @@ class UpdateService:
             "rollback": rollback,
             "message": "核心回滚已开始" if rollback else "核心更新已开始",
         }
+        self._progress = UpdateProgress("rollback" if rollback else "check")
         self._set_core_action(action)
         self._events.publish(EventRecord.now("update.core.started", action["message"], detail=action))
         operation = ('rollback' if rollback else 'download' if not manual and not self._config.auto_install_update_package else 'install')
@@ -496,10 +505,11 @@ class UpdateService:
 
     def _fetch_core(self, core: dict, package_path: Path):
         asset = core['asset']
+        self._progress.stage("connect", source="MirrorChyan" if core.get("source") == "MirrorChyan" else "Github")
         if core.get('source') == 'MaaApi':
             endpoint, digest = github_package(core, self._fetch_json)
             return download(endpoint, package_path, self._proxy_url(),
-                            size=asset['size'], sha256=digest, blocked=self._blocked)
+                            size=asset['size'], sha256=digest, blocked=self._blocked, progress=self._progress)
         return self._download_file(asset['browser_download_url'], package_path)
 
     def _install_core_package(self, core_dir: Path, core: dict[str, Any]) -> dict[str, Any]:
@@ -508,9 +518,11 @@ class UpdateService:
         extract_dir = self._cache_dir / f"core-update-{uuid4().hex}"
         attempts = self._fetch_core(core, package_path)
         try:
+            self._progress.stage("extract")
             extract_archive(package_path, extract_dir)
             if self._blocked():
                 return _late_conflict()
+            self._progress.stage("install")
             install_full_package(full_package_root(extract_dir), core_dir)
         finally:
             if extract_dir.resolve().parent == self._cache_dir.resolve() and extract_dir.name.startswith("core-update-"):
@@ -529,6 +541,7 @@ class UpdateService:
         return response
 
     def _update_core_with_maa_cli(self, core_dir: Path, core: dict[str, Any]) -> dict[str, Any]:
+        self._progress.stage("install", source="cli")
         response = run_maa_cli_update(core_dir, self._config.update_channel)
         response.update({"version": core.get("latest"), "core_dir": str(core_dir)})
         if not response.get("ok"):
@@ -571,9 +584,12 @@ class UpdateService:
         package_path = self._cache_dir / "MaaResourceGithub.zip"
         extract_dir = self._cache_dir / "MaaResourceGithub"
         attempts = self._download_file(GITHUB_RESOURCE_ZIP, package_path)
+        self._progress.stage("extract", source="Github")
         extract_zip(package_path, extract_dir)
         source = github_resource_root(extract_dir)
+        self._progress.stage("verify")
         self._verify_resource(source, core_dir)
+        self._progress.stage("install")
         if self._blocked() or not install_resources(source, core_dir, lambda: not self._blocked()):
             return _late_conflict()
         stage_activity = self._sync_stage_activity_metadata(core_dir)
@@ -599,11 +615,14 @@ class UpdateService:
         package_path = self._cache_dir / "MaaResourceMirrorchyan.zip"
         extract_dir = self._cache_dir / "MaaResourceMirrorchyan"
         attempts = self._download_file(url, package_path)
+        self._progress.stage("extract", source="MirrorChyan")
         extract_zip(package_path, extract_dir)
         if self._blocked():
             return _late_conflict()
         source = mirror_resource_root(extract_dir) / 'resource'
+        self._progress.stage("verify")
         self._verify_resource(source, core_dir)
+        self._progress.stage("install")
         if not install_resources(source, core_dir, lambda: not self._blocked()):
             return _late_conflict()
         shutil.rmtree(extract_dir, ignore_errors=True)
@@ -615,6 +634,7 @@ class UpdateService:
         ), attempts=attempts)
 
     def _sync_stage_activity_metadata(self, core_dir: Path) -> dict[str, Any]:
+        self._progress.stage("metadata")
         target = core_dir / "cache" / "gui" / "StageActivityV2.json"
         errors: list[str] = []
         for url in GUI_STAGE_ACTIVITY_URLS:
@@ -649,6 +669,7 @@ class UpdateService:
         注意：目标必须是 tasks/tasks.json（v5.15.4 起的新目录结构），不能只放 tasks.json；
         父目录必须真的建出来，resource_incremental_roots() 的判定就是 cache/resource/ 是不是目录。
         """
+        self._progress.stage("tasks")
         target = core_dir / "cache" / "resource" / "tasks" / "tasks.json"
         errors: list[str] = []
         for url in INCREMENTAL_TASKS_URLS:
@@ -714,7 +735,9 @@ class UpdateService:
             load_resources(asst_cls, profile)
 
     def _download_file(self, url: str, target: Path) -> int:
-        return download(url, target, self._proxy_url(), blocked=None if target.suffix == '.json' else self._blocked)
+        if target.suffix == '.json':
+            return download(url, target, self._proxy_url())
+        return download(url, target, self._proxy_url(), blocked=self._blocked, progress=self._progress)
 
     def _fetch_json(self, url: str) -> dict[str, Any]:
         target = self._cache_dir / f"fetch-{uuid4().hex}.json"

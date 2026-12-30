@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from app import web_package
 from app.web_mirror import MirrorMismatch, MirrorUnavailable, download_mirror
+from app.update_progress import UpdateProgress
 from app.web_assets import DOWNLOAD_TIMEOUT, download_release
 from app.web_releases import ReleaseError, ReleaseLimited, ReleaseProxyError, WebReleaseChecks, release_snapshot
 from app.web_snapshot import digest
@@ -162,6 +163,24 @@ class WebAssets(unittest.TestCase):
                 self.assertFalse(caught.exception.args)
                 self.assert_failure(ReleaseError, 'api', 'proxy', 1)
         self.connect.assert_not_called()
+
+    def test_web_asset_progress_uses_pinned_size_until_verification(self):
+        progress = UpdateProgress()
+        page = binary()
+        frames = []
+        read = page.read1
+
+        def capture(limit):
+            frames.append(progress.snapshot())
+            return read(limit)
+
+        page.read1 = capture
+        self.responses.return_value = page
+        self.assertEqual(download_release(TAG, ASSET, progress=progress), ZIP)
+        self.assertEqual(frames[-1]['downloaded'], len(ZIP))
+        self.assertEqual(frames[-1]['total'], ASSET['size'])
+        self.assertEqual(frames[-1]['source'], 'Github')
+        self.assertEqual(progress.snapshot()['stage'], 'verify')
 
     def test_direct_response_and_one_signed_redirect_never_forward_credentials(self):
         locations = [None, LOCATION, 'https://objects.githubusercontent.com/github-production-release-asset-2e65be' + OBJECT]

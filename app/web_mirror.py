@@ -26,7 +26,7 @@ class MirrorMismatch(Exception):
     """The mirror returned content we cannot verify. Stop the installation."""
 
 
-def _from_tag(tag: str, deadline: float) -> bytes:
+def _from_tag(tag: str, deadline: float, progress=None) -> bytes:
     port = _proxy_port()
     executable = shutil.which('git')
     if not executable:
@@ -58,6 +58,8 @@ def _from_tag(tag: str, deadline: float) -> bytes:
         git('init', '--bare', '--template=', '--quiet')
         git('fetch', '--quiet', '--depth=1', '--no-tags', '--no-recurse-submodules',
             '--no-auto-gc', REPOSITORY, f'{ref}:{ref}')
+        if progress:
+            progress.stage("package")
         commit = git('rev-parse', '--verify', ref + '^{commit}').decode('ascii').strip()
         if not re.fullmatch(web_package.OBJECT_ID, commit):
             raise MirrorMismatch
@@ -65,12 +67,14 @@ def _from_tag(tag: str, deadline: float) -> bytes:
         return web_package.encode(files, tag[1:])
 
 
-def download_mirror(tag: str, asset: dict) -> bytes:
+def download_mirror(tag: str, asset: dict, *, progress=None) -> bytes:
     """Trust only the size and digest already pinned by GitHub discovery."""
     if not release_key(tag) or not _valid_asset(asset):
         raise MirrorMismatch
     try:
-        raw = _from_tag(tag, monotonic() + MIRROR_TIMEOUT)
+        raw = _from_tag(tag, monotonic() + MIRROR_TIMEOUT, progress)
+        if progress:
+            progress.stage("verify")
         if len(raw) != asset['size']:
             raise MirrorMismatch
         info, _ = web_package.decode(raw, asset['sha256'])

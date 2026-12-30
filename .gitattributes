@@ -2,3 +2,4 @@
 /.git_archival.txt text eol=lf export-subst
 *.sh text eol=lf
 *.bat text eol=crlf
+/web/views/settings/sections/update.js text eol=lf export-subst

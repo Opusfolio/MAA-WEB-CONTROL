@@ -144,7 +144,7 @@ function reviewedWebUpdateState(data) {
   const {current, revision, instance, phase, managed, allow_preview, can_configure, can_install, checking, reason, message, checked_reason} = data;
   return {current, revision, instance, phase, managed, allow_preview, can_configure, can_install, checking, reason, message, checked_reason,
     can_check:data.can_check === undefined || data.can_check === true, preflight:reviewedWebPreflight(data.preflight),
-    config:{startup, scheduled, channel, auto_install, ...(config.source ? {source:config.source} : {})},
+    config:{startup, scheduled, channel, auto_install}, progress:data.progress, automatic_source:data.automatic_source === true,
     snapshot, invalidSnapshot:data.snapshot !== null && !snapshot};
 }
 
@@ -171,7 +171,7 @@ function webCheckBlocked() {
 }
 
 function sameWebConfig(a, b) {
-  return a.source === b.source && a.channel === b.channel &&
+  return a.channel === b.channel &&
     Object.keys(WEB_OPTIONS).every(key => a[key] === b[key]);
 }
 
@@ -201,22 +201,19 @@ function webCanSave() {
   return webCanEdit() && webConfigDirty() && !webConfigProblem();
 }
 
-function webCanSelectSource() {
-  return webCanEdit() && webUpdate.local.managed && Boolean(webUpdate.local.config.source);
-}
-
 function webSourceHint() {
-  if (webUpdate.local && !webUpdate.local.managed) return "仅托管实例支持在线安装和切换下载源。";
-  if (webUpdate.local && !webUpdate.local.config.source) return "当前服务仅支持从 GitHub 下载。";
-  return webUpdate.draft?.source === "gitee"
-    ? "主机需安装 Git。按 GitHub 摘要校验，镜像不可用时改从 GitHub 下载。"
-    : "Web 从 GitHub 查版和下载，独立于核心更新设置。";
+  if (webUpdate.local && !webUpdate.local.managed) return "仅托管实例支持在线安装。";
+  return "自动选源 · Gitee 优先，GitHub 备用";
 }
 
-function webDownloadPlan(config) {
-  return config.source === "gitee"
-    ? "优先从 Gitee 镜像下载，镜像不可用时回退 GitHub。校验不符将停止安装。"
-    : "从 GitHub 下载。";
+function webDownloadPlan() {
+  return "优先从 Gitee 镜像下载，镜像不可用时回退 GitHub。校验不符将停止安装。";
+}
+
+function webReviewOpen() {
+  const local = webUpdate.local;
+  return Boolean(webReleases.request || webReleases.error || webUpdate.notice || local?.phase === "failed" ||
+    local?.phase === "rolled_back" || webReleases.snapshot?.[webReleases.channel]?.comparison === "newer");
 }
 
 function webCanInstall() {
@@ -279,7 +276,6 @@ function syncWebUpdateButtons() {
     if (element) element.disabled = disabled;
   };
   setDisabled("[data-web-check]", webCheckBlocked());
-  setDisabled("[data-web-source]", !webCanSelectSource());
   setDisabled('[data-web-action="refresh"]', webRequestBusy());
   setDisabled('[data-web-action="save"]', !webCanSave());
   setDisabled('[data-web-action="install"]', !webCanInstall());
@@ -291,8 +287,9 @@ function syncWebUpdateButtons() {
 function refreshWebReleaseResult({options = false, result = true} = {}) {
   const channel = document.querySelector("[data-web-channel]");
   if (channel) channel.value = webReleases.channel;
-  const source = document.querySelector("[data-web-source]");
-  if (source) source.value = webUpdate.draft?.source || "github";
+  if (typeof refreshUpdateProgress === "function") refreshUpdateProgress("web");
+  const details = document.querySelector(".webVersionReview");
+  if (details && webReviewOpen()) details.open = true;
   const hint = document.querySelector("[data-web-source-hint]");
   if (hint) hint.textContent = webSourceHint();
   const controls = document.querySelector("[data-web-options]");
@@ -312,14 +309,6 @@ function selectWebChannel(value) {
     webUpdate.notice = "";
   }
   refreshWebReleaseResult();
-}
-
-function selectWebSource(target) {
-  if (!target.isConnected || target.disabled || !webUpdateVisible() || !webCanSelectSource() ||
-      !["github", "gitee"].includes(target.value)) return;
-  webUpdate.draft.source = target.value;
-  webUpdate.notice = "";
-  refreshWebReleaseResult({result:false});
 }
 
 function editWebUpdateOption(target) {
@@ -367,7 +356,7 @@ function runWebUpdateAction(button) {
       const times = [config.startup && "服务启动时", config.scheduled && "每天北京时间 04:00、22:00"].filter(Boolean);
       const check = times.length ? `${times.join("及")}由主机访问 api.github.com 检查本项目的公开发行版，可使用 Web 专用代理。` : "不自动检查。";
       const install = config.auto_install ? "仅对主机已按版本和 SHA256 预授权的更新自动下载、校验、备份、安装并重启服务。" : "不自动安装。";
-      if (!window.confirm(`保存${WEB_INSTANCES[local.instance]}的 Web 设置？\n渠道：${config.channel === "stable" ? "稳定版" : "稳定版及 Beta / RC"}\n${check}\n${webDownloadPlan(config)}\n${install}`)) return;
+      if (!window.confirm(`保存${WEB_INSTANCES[local.instance]}的 Web 设置？\n渠道：${config.channel === "stable" ? "稳定版" : "稳定版及 Beta / RC"}\n${check}\n${webDownloadPlan()}\n${install}`)) return;
       if (!ready() || !webCanSave() || !sameWebConfig(config, draft)) return;
       return requestWebUpdate("config", {revision:local.revision, config, confirm:"web-settings"});
     }
@@ -375,7 +364,7 @@ function runWebUpdateAction(button) {
       if (!webCanInstall()) return;
       const item = local.snapshot[local.config.channel];
       const {tag, asset:{sha256, size}} = item;
-      if (!window.confirm(`确认更新${WEB_INSTANCES[local.instance]}的 Web 控制台？\n${local.current} → ${tag}（${size} 字节）\nSHA256: ${sha256}\n\n${webDownloadPlan(local.config)}校验后备份、安装并重启 Web 服务。连接会暂时中断，请勿重复提交。`)) return;
+      if (!window.confirm(`确认更新${WEB_INSTANCES[local.instance]}的 Web 控制台？\n${local.current} → ${tag}（${size} 字节）\nSHA256: ${sha256}\n\n${webDownloadPlan()}校验后备份、安装并重启 Web 服务。连接会暂时中断，请勿重复提交。`)) return;
       if (!ready() || !webCanInstall()) return;
       return requestWebUpdate("install", {revision:local.revision, tag, sha256, confirm:"install-web"});
     }
@@ -440,7 +429,10 @@ async function requestWebUpdate(kind, payload, manual = null) {
           if (webUpdate.poll === timer) return requestWebUpdate("state");
         }, WEB_POLL_INTERVAL);
         webUpdate.poll = timer;
-      } else webUpdate.notice = "等待超时，请稍后刷新本地状态。";
+      } else {
+        webUpdate.notice = "等待超时，请稍后刷新本地状态。";
+        webUpdate.local.progress = null;
+      }
       refreshWebReleaseResult({options:true});
     }
   }

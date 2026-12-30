@@ -18,6 +18,7 @@ from app.storage import ProfileStore
 from app.update_checking import GITHUB_RESOURCE_VERSION, UpdateChecker
 from app.update_history import UpdateHistory
 from app.update_helpers import install_resources
+from app.update_progress import UpdateProgress
 from app.update_transport import InvalidPackage, download, failure
 from test_versions_update import make_service, resource_json, write_json
 
@@ -155,6 +156,44 @@ class Updates(TestCase):
         result = failure('resource', 'install', error)
         self.assertEqual((result['reason'], result['http_status'], result['stage']), ('policy', 403, 'download'))
         self.assertNotIn('sensitive-url', json.dumps(result))
+
+    def test_progress_excludes_resumed_bytes_and_stops_reporting_speed_after_stall(self):
+        with patch('app.update_progress.monotonic', return_value=0) as clock:
+            progress = UpdateProgress()
+            progress.stage('download', offset=4096, total=8192, attempt=2)
+            clock.return_value = 2
+            progress.received(6144)
+            self.assertEqual(progress.snapshot()['speed'], 1024)
+            clock.return_value = 14
+            self.assertEqual(progress.snapshot()['speed'], 0)
+            progress.stage('verify')
+            self.assertIsNone(progress.snapshot()['total'])
+            self.assertEqual(progress.snapshot()['elapsed'], 14)
+
+    def test_stream_progress_reflects_real_reads_and_omits_unpublished_lengths(self):
+        for length, key in [(4, 'core_action'), (None, 'resource_action')]:
+            response = Response()
+            if length is None:
+                response.headers.clear()
+            progress = self.service._progress = UpdateProgress(source='Github')
+            action = {'state': 'running'}
+            setattr(self.service, '_' + key, action)
+            read = response.read1
+            frames = []
+
+            def capture(size):
+                frames.append(self.service.state[key]['progress'])
+                return read(min(2, size))
+
+            response.read1 = capture
+            with patch('urllib.request.build_opener') as builder:
+                builder.return_value.open.return_value = response
+                download('https://example.invalid/package', self.root / key, '', progress=progress)
+            self.assertEqual([f['downloaded'] for f in frames], [0, 2, 4])
+            self.assertTrue(all(f['stage'] == 'download' and f['total'] == length for f in frames))
+            self.assertEqual(progress.snapshot()['stage'], 'verify')
+            action['state'] = 'completed'
+            self.assertNotIn('progress', self.service.state[key])
 
     def test_bounded_retry_atomic_cache_and_no_replay_of_signed_request(self):
         target = self.root / 'package.zip'

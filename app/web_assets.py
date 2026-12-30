@@ -39,7 +39,7 @@ class _Attempt:
     stage = 'api'
     status: int | None = None
 
-    def fetch(self, asset_id: int, size: int, deadline: float) -> bytes:
+    def fetch(self, asset_id: int, size: int, deadline: float, progress=None) -> bytes:
         host, target = 'api.github.com', _asset_path(asset_id)
         for hop in range(2):
             self.stage = 'cdn' if hop else 'api'
@@ -71,7 +71,8 @@ class _Attempt:
                                 response.getheader('Retry-After') is not None
                                 or response.getheader('X-RateLimit-Remaining') == '0'):
                             raise ReleaseLimited
-                    return bytes(_read_body(response, sock, size, deadline, _MEDIA, exact=True, read_timeout=_READ_TIMEOUT))
+                    return bytes(_read_body(response, sock, size, deadline, _MEDIA, exact=True,
+                                            read_timeout=_READ_TIMEOUT, progress=progress))
             finally:
                 connection.close()
         raise ReleaseError
@@ -109,7 +110,7 @@ def _failure(stage: str, category: str, attempts: int, status: int | None = None
     return error
 
 
-def download_release(tag: str, asset: dict, *, deadline: float | None = None) -> bytes:
+def download_release(tag: str, asset: dict, *, deadline: float | None = None, progress=None) -> bytes:
     """Use only the server-side tag and asset projection from WebReleaseChecks.check()."""
     if not release_key(tag) or not _valid_asset(asset):
         raise _failure('input', 'invalid', 0)
@@ -120,9 +121,13 @@ def download_release(tag: str, asset: dict, *, deadline: float | None = None) ->
         # Never retry a signed URL or stitch bytes from different responses together.
         attempt = _Attempt()
         try:
-            raw = attempt.fetch(asset_id, size, deadline)
+            if progress:
+                progress.stage("connect", source="Github", attempt=number)
+            raw = attempt.fetch(asset_id, size, deadline, progress)
             _remaining(deadline)
             attempt.stage = 'verify'
+            if progress:
+                progress.stage("verify")
             # decode verifies the pinned digest before opening the ZIP and enforces canonical layout.
             info, _ = web_package.decode(raw, sha256)
             _remaining(deadline)

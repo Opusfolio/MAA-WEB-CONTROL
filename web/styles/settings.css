@@ -598,6 +598,51 @@
   flex: 1;
   border-top: 1px solid var(--line-soft);
 }
+.settingsUpdateGrid { width: 100%; grid-template-columns: minmax(0, 210px) minmax(0, 286px); }
+.settingsUpdateGrid .settingsFieldRow { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.settingsUpdateGrid .settingsFieldText { text-align: left; }
+.settingsUpdateGrid .settingsControlL, .settingsUpdateGrid .settingsFieldRow select { width: 170px; }
+.updateChoices { justify-items: start; padding-inline: 8px; }
+.updateChoices .settingsButtonSmall, .updateChoices .webSourceHint { justify-self: center; }
+.updateChoices .settingsUpdateTitle:not(:first-child) { margin-top: 5px; }
+.settingsUpdates .settingsBadgeRow {
+  gap: 0;
+  min-height: 22px;
+  align-items: stretch;
+  grid-template-columns: auto minmax(86px, 1fr);
+  width: fit-content;
+  text-align: center;
+  border-radius: 3px;
+  overflow: hidden;
+}
+.settingsUpdates .settingsBadgeRow > * {
+  padding: 3px 6px;
+  color: white;
+  background: #555;
+  line-height: 16px;
+  align-content: center;
+}
+.settingsUpdates .settingsBadgeRow strong { border-radius: 0; background: #6866ad; }
+.settingsUpdates .settingsVersionColumn > details { width: 100%; text-align: center; }
+.settingsUpdates .settingsVersionColumn > details > summary { color: var(--info-fg); cursor: pointer; }
+.settingsUpdates .settingsVersionColumn > details[open] > summary { margin-bottom: 6px; }
+.settingsUpdates .versionReview { padding: 6px 8px; }
+.settingsUpdates .webVersionReview:not([open]) { border-color: transparent; padding-block: 0; }
+.settingsUpdates .webVersionReview > div { text-align: left; }
+.coreVersionReview .settingsButtonSmall { margin-top: 6px; }
+.updateStatusLine:empty, [data-update-progress]:empty, .updateMeter small:empty { display: none; }
+[data-update-progress] { width: 100%; }
+.updateMeter { display: grid; gap: 4px; text-align: left; font-variant-numeric: tabular-nums; color: var(--info-fg); }
+.updateMeter strong { float: right; }
+.updateMeter progress { width: 100%; height: 10px; accent-color: var(--info-fg); }
+.updateMeter small { color: var(--muted); font-size: var(--fs-xs); }
+@media (max-width: 640px) {
+  .settingsUpdates .settingsUpdateGrid { grid-template-columns: minmax(0, 1fr); }
+  .settingsUpdateGrid .settingsVersionColumn { grid-row: 1; justify-items: center; }
+  .settingsUpdateGrid .settingsFieldRow, .settingsUpdateGrid .settingsFieldRow select,
+  .settingsUpdateGrid .settingsControlL { width: 100%; }
+  .settingsUpdateGrid .updateChoices { padding: 0; }
+}
 .settingsUpdateGrid [data-web-options] { display: contents; }
 .webSourceHint {
   margin: 0;
@@ -662,6 +707,7 @@
 .webPreflight ul, .updateHistory ol { margin: 0; padding: 0; list-style: none; color: var(--muted); }
 .webPreflight li, .updateHistory li { border-top: 1px solid var(--line-soft); padding-block: 6px; }
 .webPreflight summary { color: var(--text); }
+.updateHistory:empty { display: none; }
 .updateHistory .webReleaseActions { margin: 0; }
 .updateHistory .webReleaseActions strong { margin-right: auto; }
 .updateHistory ol { max-height: min(44vh, 24em); overflow: auto; }

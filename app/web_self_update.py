@@ -9,6 +9,7 @@ from time import monotonic
 from uuid import uuid4
 
 from . import backup
+from .update_progress import UpdateProgress
 from .version import WEB_VERSION
 from .web_managed import DEFAULTS, OUTCOMES, Managed, compatible, document, save, settings
 from .web_preflight import Preflight
@@ -97,7 +98,7 @@ class WebSelfUpdate:
         self._valid_until = 0.0
         self._auth = bool(os.environ.get('MAA_WEB_ACCESS_TOKEN', '').strip())
         self.config = DEFAULTS.copy()
-        self._source = 'github'
+        self._progress = UpdateProgress()
         self._damaged = False
         try:
             if backup._stat(self._file):
@@ -110,10 +111,6 @@ class WebSelfUpdate:
         if managed.root != self._file.parent.parent:
             raise ValueError('维护实例不匹配。')
         self._managed, self._restart = managed, restart
-        try:
-            self._source = managed.download_source()
-        except (OSError, ValueError):
-            self._damaged = True
 
     def outcome(self, phase: str) -> None:
         self._phase, self._message = phase, OUTCOMES[phase]
@@ -186,10 +183,11 @@ class WebSelfUpdate:
 
     def state(self) -> dict:
         view = self._preflight()
-        config = dict(self.config, source=self._source) if self.managed else self.config.copy()
+        progress = self._progress.snapshot() if self._phase in ('downloading', 'restarting') else None
         return dict(current=WEB_VERSION, instance=self._instance, managed=bool(self._managed),
                     allow_preview=self._instance != 'production', can_configure=self._auth and not self._damaged,
-                    revision=self._revision, config=config, snapshot=self._snapshot,
+                    revision=self._revision, config=self.config.copy(), snapshot=self._snapshot,
+                    progress=progress, automatic_source=self.managed,
                     checking=self._checking, checked_reason=self._reason, can_check=self.can_check,
                     reason=view.message, can_install=not view.message, preflight=view.public(),
                     phase=self._phase, message=self._message)
@@ -200,12 +198,6 @@ class WebSelfUpdate:
 
     def configure(self, revision: str, config: dict) -> dict:
         self._authorize(revision)
-        source = self._source
-        if self._managed and isinstance(config, dict) and 'source' in config:
-            config = config.copy()
-            source = config.pop('source')
-            if source not in ('github', 'gitee'):
-                raise ValueError('不支持的 Web 下载源。')
         config = settings(config)
         if ((self._instance == 'production' and config['channel'] != 'stable')
                 or (config['auto_install'] and not self._managed)):
@@ -215,23 +207,10 @@ class WebSelfUpdate:
                 raise WebConflict('配置已由外部修改，请重启后重新确认。')
             if self._managed:
                 self._managed.verify()
-                if self._managed.download_source() != self._source:
-                    raise WebConflict('下载源已由外部修改，请重启后重新确认。')
-            if source != self._source:
-                path = self._managed.workspace / 'download-source.json'
-                save(path, {'source': source})
-                try:
-                    if config != self.config:
-                        save(self._file, config)
-                except (OSError, ValueError):
-                    save(path, {'source': self._source})
-                    raise
-            else:
-                save(self._file, config)
+            save(self._file, config)
         except (OSError, ValueError):
             raise WebConflict('无法验证或保存 Web 更新配置，请检查权限与原文件。') from None
         self.config = config
-        self._source = source
         self._revision = uuid4().hex
         return self.state()
 
@@ -293,8 +272,8 @@ class WebSelfUpdate:
             raise WebConflict('已发现新版；缺少本实例对该版本和摘要的一次性预授权，未自动安装。')
         self._revision = uuid4().hex
         self._phase = 'downloading'
-        self._message = ('正在从 Gitee 获取版本标签并核对 GitHub 发行包摘要。'
-                         if self._source == 'gitee' else '正在下载并校验 Web 发行包，尚未切换。')
+        self._progress = UpdateProgress("fetch", "Gitee")
+        self._message = '正在从 Gitee 获取版本标签并核对 GitHub 发行包摘要。'
         self._download = asyncio.create_task(self._stage(tag, candidate['asset'].copy(), automatic, record))
         # A shutdown can cancel the task before its coroutine even starts.
         self._download.add_done_callback(lambda task: self._cancelled(task, record))
@@ -308,15 +287,13 @@ class WebSelfUpdate:
 
     async def _transfer(self, tag, asset):
         from .web_assets import DOWNLOAD_TIMEOUT, download_release
-        if self._source == 'github':
-            return await asyncio.to_thread(download_release, tag, asset)
         from .web_mirror import MirrorUnavailable, download_mirror
         deadline = monotonic() + DOWNLOAD_TIMEOUT
         try:
-            return await asyncio.to_thread(download_mirror, tag, asset)
+            return await asyncio.to_thread(download_mirror, tag, asset, progress=self._progress)
         except MirrorUnavailable:
             self._message = 'Gitee 镜像暂不可用，正在从 GitHub 下载同一发行包。'
-        return await asyncio.to_thread(download_release, tag, asset, deadline=deadline)
+        return await asyncio.to_thread(download_release, tag, asset, deadline=deadline, progress=self._progress)
 
     async def _stage(self, tag, asset, automatic, record):
         reserved = False
@@ -325,6 +302,7 @@ class WebSelfUpdate:
             from .web_assets import DOWNLOAD_TIMEOUT
             raw = await asyncio.wait_for(self._transfer(tag, asset), DOWNLOAD_TIMEOUT + 10)
             stage = 'handoff'
+            self._progress.stage('handoff')
             view = self._preflight(staging=True)
             if not view.message:
                 await asyncio.to_thread(self._managed.prepare, WEB_VERSION, tag, asset['sha256'], automatic, raw)
@@ -351,6 +329,7 @@ class WebSelfUpdate:
                          'storage' if isinstance(exc, OSError) else 'unknown')
                 self._finish(record, 'failed', stage=stage, reason=issue)
         else:
+            self._progress.stage('restart')
             self._phase, self._message = 'restarting', '已校验，正在停服备份并切换 Web。重连后请核对结果。'
             self._finish(record, 'pending_restart', stage='handoff')
         finally:

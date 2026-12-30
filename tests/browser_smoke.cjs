@@ -1655,8 +1655,30 @@ async function exercise() {
     const previous=JSON.stringify(SETTINGS_STATE.updateState), token=state.runnerStartToken;
     const choose=value=>{channel.value=value;channel.dispatchEvent(new Event('change',{bubbles:true}));};
     await until(()=>!!document.querySelector('.webPreflight summary'));
-    if(!source?.disabled || source.value!=='github' || !source.querySelector('option[value="gitee"]') ||
-       document.querySelectorAll('.settingsUpdateGrid').length!==2) throw Error('Invalid standalone download source or update layout');
+    if(source || document.querySelectorAll('.settingsUpdateGrid').length!==1 ||
+       document.querySelectorAll('.settingsUpdates .settingsBadgeRow').length!==5 ||
+       document.querySelectorAll('[data-update-progress]').length!==3) throw Error('Invalid automatic source or update layout');
+    {
+      const local=webUpdate.local, saved=SETTINGS_STATE.updateState, busy=SETTINGS_STATE.updateBusy;
+      for(const kind of ['web','core','resource']){
+        const progress={stage:'download',source:'Github',downloaded:1048576,total:kind==='resource'?null:4194304,speed:21504,elapsed:70};
+        if(kind==='web') webUpdate.local={...local,phase:'downloading',progress};
+        else {
+          SETTINGS_STATE.updateBusy=kind;
+          SETTINGS_STATE.updateState={[kind+'_action']:{state:'running',progress}};
+        }
+        refreshUpdateProgress(kind);
+        const meter=document.querySelector('[data-update-progress="'+kind+'"] progress');
+        if(!meter?.clientWidth || (kind==='resource' ? meter.hasAttribute('value') : meter.value!==25) ||
+           !meter.parentElement.textContent.includes('21.0 KiB/s')) throw Error('Invalid live progress '+kind);
+        await inspect('live progress '+kind);
+        webUpdate.local=local;
+        Object.assign(SETTINGS_STATE,{updateState:saved,updateBusy:busy});
+        refreshUpdateProgress(kind);
+        if(meter.isConnected) throw Error('Stale progress '+kind);
+      }
+    }
+    if(!document.querySelector('.webVersionReview').open) click('.webVersionReview > summary');
     click('.webPreflight summary');
     if(!document.querySelector('[data-web-status]').textContent.includes('可手动检查版本') ||
        !document.querySelector('[data-web-status]').textContent.includes('主机时间') ||

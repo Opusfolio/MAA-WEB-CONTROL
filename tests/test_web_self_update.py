@@ -51,6 +51,7 @@ class Setup:
         self.busy = Mock(return_value=False)
         self.service = WebSelfUpdate(self.root, self.runner, busy=self.busy, **self.service_options())
         self.check = self.enterContext(patch.object(self.service._checks, 'check', return_value=RESULT))
+        self.mirror = self.enterContext(patch('app.web_mirror.download_mirror', side_effect=MirrorUnavailable))
         self.download = self.enterContext(patch('app.web_assets.download_release', return_value=RAW))
         self.restart = Mock()
         self.manager = Managed(self.root, 'production', 'a' * 32)
@@ -68,66 +69,52 @@ class Setup:
 
 
 class WebTimers(Setup, unittest.IsolatedAsyncioTestCase):
-    async def test_mirror_preference_survives_restart_without_changing_legacy_checkpoint_schema(self):
+    async def test_legacy_source_is_retired_and_no_manual_source_is_saved(self):
         self.attach()
-        self.assertEqual(self.service.state()['config']['source'], 'github')
-        self.configure(source='gitee', startup=True)
-        self.assertEqual(document(self.data / 'web_update.json'), dict(DEFAULTS, startup=True))
-        other = WebSelfUpdate(self.root, self.runner)
-        other.attach(self.manager, self.restart)
-        self.assertEqual(other.state()['config']['source'], 'gitee')
-        self.check.assert_not_called()
-        self.configure(scheduled=True)  # Old clients omit the preference.
-        self.assertEqual(self.service.state()['config']['source'], 'gitee')
-        save(self.area / 'download-source.json', {'source':'github'})
-        with self.assertRaises(WebConflict):
-            self.configure(source='gitee')
-
-    async def test_failed_settings_write_restores_the_previous_download_source(self):
-        self.attach()
-        self.configure(source='gitee')
-        revision = self.service.state()['revision']
-
-        def fail_config_write(path, value):
-            if path == self.data / 'web_update.json':
-                raise OSError('fixture')
-            save(path, value)
-
-        with patch('app.web_self_update.save', side_effect=fail_config_write):
-            with self.assertRaises(WebConflict):
-                self.configure(source='github', startup=True)
-        self.assertEqual(self.manager.download_source(), 'gitee')
-        self.assertEqual(self.service.state()['revision'], revision)
-        self.assertEqual(self.service.state()['config'], dict(DEFAULTS, source='gitee'))
-
-    async def test_invalid_mirror_settings_fail_closed_and_do_not_authorize_network(self):
-        self.attach()
-        for bad in ('auto', 'https://example.invalid', None, {}, True):
+        self.assertTrue(self.service.state()['automatic_source'])
+        for prior in ('github', 'gitee'):
+            save(self.area / 'download-source.json', {'source': prior})
+            other = WebSelfUpdate(self.root, self.runner)
+            other.attach(self.manager, self.restart)
+            self.assertTrue(other.state()['automatic_source'])
+            self.assertNotIn('source', other.state()['config'])
+            self.configure(startup=True)
+            self.assertEqual(document(self.data / 'web_update.json'), dict(DEFAULTS, startup=True))
+            self.assertEqual(document(self.area / 'download-source.json'), {'source': prior})
+        for bad in ('github', 'gitee', 'https://example.invalid', None, {}, True):
             with self.assertRaises(ValueError):
                 self.configure(source=bad)
-        save(self.area / 'download-source.json', {'source':'private'})
-        other = WebSelfUpdate(self.root, self.runner)
-        other.attach(self.manager, self.restart)
-        self.assertFalse(other.state()['can_configure'])
-        self.assertNotIn('private', str(other.state()))
+        self.check.assert_not_called()
+        self.download.assert_not_called()
+        self.mirror.assert_not_called()
+
+    async def test_update_progress_is_transient_and_failure_clears_it(self):
+        self.attach()
+        await self.service.check()
+        self.mirror.side_effect = MirrorMismatch
+        start = self.service.install(self.service.state()['revision'], TAG, SHA)
+        self.assertEqual(start['progress']['source'], 'Gitee')
+        self.assertEqual(start['progress']['stage'], 'fetch')
+        self.assertIsNone(start['progress']['total'])
+        await self.service._download
+        self.assertIsNone(self.service.state()['progress'])
         self.download.assert_not_called()
 
     async def test_mirror_still_requires_approval_and_exact_package_for_automatic_install(self):
         self.attach()
-        self.configure(startup=True, auto_install=True, source='gitee')
+        self.configure(startup=True, auto_install=True)
         with patch('app.web_mirror.download_mirror', return_value=RAW) as mirror:
             await self.service.tick(SLOT, startup=True)
             mirror.assert_not_called()
             self.approve()
             await self.service.tick(SLOT, startup=True)
             await self.service._download
-            mirror.assert_called_once_with(TAG, ASSET)
+            mirror.assert_called_once_with(TAG, ASSET, progress=self.service._progress)
             self.download.assert_not_called()
         self.assertEqual(self.manager.consume('0.4.1'), (RAW, TAG, SHA))
 
     async def test_mirror_only_falls_back_for_unavailable_transport(self):
         self.attach()
-        self.configure(source='gitee')
         await self.service.check()
         with patch('app.web_mirror.download_mirror', side_effect=MirrorMismatch('private')):
             self.service.install(self.service.state()['revision'], TAG, SHA)
@@ -174,7 +161,9 @@ class WebTimers(Setup, unittest.IsolatedAsyncioTestCase):
         self.download.assert_not_called()
         await self.service.tick(SLOT, startup=True)
         await self.service._download
-        self.download.assert_called_once_with(TAG, ASSET)
+        self.download.assert_called_once()
+        self.assertEqual(self.download.call_args.args, (TAG, ASSET))
+        self.assertIn('progress', self.download.call_args.kwargs)
         self.assertEqual(self.service.state()['phase'], 'restarting')
         self.assertTrue(self.runner.is_running())
         self.restart.assert_called_once_with()
@@ -411,7 +400,9 @@ class WebMaintenance(Setup, unittest.IsolatedAsyncioTestCase):
         self.service.install(revision, TAG, SHA)
         self.window.return_value = blocked
         await self.service._download
-        self.download.assert_called_once_with(TAG, ASSET)
+        self.download.assert_called_once()
+        self.assertEqual(self.download.call_args.args, (TAG, ASSET))
+        self.assertIn('progress', self.download.call_args.kwargs)
         self.assertEqual(self.service.state()['phase'], 'failed')
         self.assertEqual(self.entries[0]['status'], 'blocked')
         self.assertEqual(self.entries[0]['reason'], 'busy')
@@ -522,7 +513,9 @@ class WebMaintenance(Setup, unittest.IsolatedAsyncioTestCase):
         await self.service.stop()
         self.assertEqual(self.entries[0]['status'], 'interrupted')
         self.assertEqual(self.entries[0]['reason'], 'cancelled')
-        self.download.assert_called_once_with(TAG, ASSET)
+        self.download.assert_called_once()
+        self.assertEqual(self.download.call_args.args, (TAG, ASSET))
+        self.assertIn('progress', self.download.call_args.kwargs)
 
 
 class WebEndpoints(Setup, unittest.TestCase):
