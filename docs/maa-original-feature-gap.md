@@ -130,6 +130,8 @@
 
 ### 更新数据的独立周期
 
+对照[桌面端的未勾选和周期未到提示](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/a85c5aff0b965341724b39dbf2c84fedd67fd639/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/UserDataUpdateTaskUserControlModel.cs#L96-L109)，使用执行账本时，预览和日志按仓库、干员箱分别说明跳过原因及下个周期的区服时间。整队无需连接和前序识别成功后跳过都会记录。
+
 对照 [dev-v2 的 UserDataUpdate](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/UserDataUpdateTaskUserControlModel.cs)，Web 按身份分别记录仓库、干员箱成功日期，预览和派发复用同一周期判断。保留原有的仓库先行顺序和分服换日规则。没有分项日期时仍支持旧的整项成功记录，旧派发文件不导入。此行为依赖执行账本，未启用账本的旧运行方式仍按任务处理。未接入一图流在线同步。
 
 ### 干员培养计划粘贴与复制

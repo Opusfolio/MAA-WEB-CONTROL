@@ -19,7 +19,7 @@ from .fight_targets import FightReceipts, StockReading, complete_drop_list, read
 from .infrast_plans import InfrastPlan, native_schedule
 from .mall_policy import daily_for, has_daily_limit
 from .progression import progress_action
-from .queue_rules import game_day, mall_params, scan_due, selected_plan, userdata_due
+from .queue_rules import game_day, mall_params, scan_due, scan_skip_reason, selected_plan, userdata_due
 from .recruit_receipts import RecruitReceipts, daily_recruit, read_receipts
 from .recruit_recognition import RecognitionResult
 from .resource_paths import normalize_client_type, resolve_maa_root
@@ -481,6 +481,9 @@ class ExecutionLedger:
             return scan_due(self._state(), task_id, kind, self._day(), interval)
         last = self._state().get("userdata", {}).get(task_id)
         return userdata_due(last, self._day(), interval)
+
+    def scan_skip_reason(self, task_id: str, interval: str, kind: str) -> str | None:
+        return scan_skip_reason(self._state(), task_id, kind, self._day(), interval)
 
     def mark_userdata(self, task_id: str) -> None:
         if self._switch_task is not None and not self.account_verified:

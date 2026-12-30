@@ -120,6 +120,24 @@ class RecognitionFaults(unittest.IsolatedAsyncioTestCase):
         self.profile.tasks[0].params['update_oper_box'] = True
         self.assertEqual([r['status'] for r in runner.preview(self.profile, at=self.clock)['rows']], ['ready', 'ready'])
 
+    @staticmethod
+    def scan_logs(runner):
+        return [entry["content"] for card in runner._logs.cards() for entry in card["items"]
+                if "下个周期" in entry["content"] or "均未勾选" in entry["content"]]
+
+    async def test_unselected_scans_are_not_reported_as_recent_successes(self):
+        runner = self.runner()
+        self.profile.tasks[0].params['update_depot'] = False
+        preview = runner.preview(self.profile, at=self.clock)['rows'][0]
+        self.assertEqual(preview['status'], 'skipped')
+        self.assertIn('均未勾选', preview['detail'])
+        self.assertNotIn('已更新', preview['detail'])
+        with patch.object(self.adapter, 'connect') as connect:
+            await runner.run(self.profile)
+            self.assertEqual((await runner.wait_for_completion()).state, 'Stopped')
+            connect.assert_not_awaited()
+        self.assertEqual(self.scan_logs(runner), [preview['detail'] + '。'])
+
     async def test_partial_success_only_retries_missing_kind_then_skips_before_connection(self):
         runner = self.runner()
         self.profile.tasks[0].params['update_oper_box'] = True
@@ -143,6 +161,7 @@ class RecognitionFaults(unittest.IsolatedAsyncioTestCase):
         self.adapter.start = roster
         await runner.run(self.profile)
         await runner.wait_for_completion()
+        self.assertEqual(self.scan_logs(runner), ['跳过仓库识别：本游戏日已更新，下个周期从区服时间 2026-12-23 04:00 开始。'])
         self.assertEqual(set(self.ledger.snapshot(self.profile)['userdata_sync']), {'Depot', 'OperBox'})
         self.assertEqual([r['status'] for r in runner.preview(self.profile, at=self.clock)['rows']], ['skipped', 'skipped'])
         self.profile.tasks[0].id = 'copy'
@@ -152,11 +171,15 @@ class RecognitionFaults(unittest.IsolatedAsyncioTestCase):
             connect.assert_not_awaited()
             post.assert_not_awaited()
         self.assertEqual([s['reason'] for s in self.latest()['steps']], ['not_due', 'not_due'])
+        self.assertEqual(self.scan_logs(runner), [
+            f'跳过{target}识别：本游戏日已更新，下个周期从区服时间 2026-12-23 04:00 开始。'
+            for target in ('仓库', '干员箱')])
 
     async def test_combined_scans_recheck_previous_receipt_but_every_time_still_runs(self):
         runner = self.runner()
         second = self.profile.tasks[0].model_copy(deep=True)
         second.id = 'second'
+        second.params['trigger_interval'] = 'Weekly'
         always = second.model_copy(deep=True)
         always.id = 'always'
         always.params['trigger_interval'] = 'EveryTime'
@@ -165,6 +188,7 @@ class RecognitionFaults(unittest.IsolatedAsyncioTestCase):
         await runner.wait_for_completion()
         self.assertEqual([c.task_id for c in self.adapter.calls], ['scan:depot', 'always:depot'])
         self.assertEqual(self.latest()['steps'][1]['reason'], 'not_due')
+        self.assertEqual(self.scan_logs(runner), ['跳过仓库识别：本周已更新，下个周期从区服时间 2026-12-28 04:00 开始。'])
 
     async def test_external_depot_storage_failure(self):
         runner = self.runner()

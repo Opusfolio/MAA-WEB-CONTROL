@@ -123,6 +123,24 @@ def scan_due(state: dict, task_id: str, kind: str, day: str, interval: str) -> b
     return userdata_due(last, day, interval)
 
 
+def empty_scan_reason(params: dict) -> str | None:
+    if params.get("update_depot", True) or params.get("update_oper_box", True):
+        return None
+    return "仓库和干员箱均未勾选，跳过更新数据"
+
+
+def scan_skip_reason(state: dict, task_id: str, kind: str, day: str, interval: str) -> str | None:
+    """Use the same server game day for the decision and its displayed boundary."""
+    if scan_due(state, task_id, kind, day, interval):
+        return None
+    current = date.fromisoformat(day)
+    weekly = interval == "Weekly"
+    following = current + timedelta(days=7 - current.weekday() if weekly else 1)
+    period = "本周" if weekly else "本游戏日"
+    record = "（沿用旧任务记录）" if "userdata_sync" not in state else ""
+    return f"{period}已更新{record}，下个周期从区服时间 {following} {YJ_DAY_START_HOUR:02d}:00 开始"
+
+
 def shift_cursors(state: dict, task_id: str) -> dict:
     shifts = state.get("infrast", {})
     if not isinstance(shifts, dict) or not isinstance(shifts.get(task_id, {}), dict):

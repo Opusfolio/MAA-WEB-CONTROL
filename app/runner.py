@@ -26,7 +26,7 @@ from .manual_review import ManualReview
 from .mapper import TaskMappingError, profile_to_append_calls
 from .models import AppendCall, EventRecord, PostAction, Profile, RunnerStatus, TaskDefinition
 from .queue_preview import queue_preview
-from .queue_rules import bind_shift_reviews, game_day, validate_compiled_calls, validate_queue_source
+from .queue_rules import bind_shift_reviews, empty_scan_reason, game_day, validate_compiled_calls, validate_queue_source
 from .recruit_calc import recruit_tags
 from .run_guard import ReviewRequired, RunGuard
 from .run_reports import RunReports
@@ -633,25 +633,35 @@ class MaaRunnerService:
         with suppress(Exception):
             await task
 
+    def _skip_scan(self, call: AppendCall, reason: str) -> None:
+        self.reports.skip(call.task_id, "not_due")
+        target = "仓库" if call.type == "Depot" else "干员箱"
+        self._logs.append(f"跳过{target}识别：{reason}。")
+
     async def _run_profile(self, profile: Profile, plan: CompiledQueue,
                            reviewed_action: PostAction | None = None, *, login: ScheduledLogin | None = None) -> None:
         calls = plan.calls
         run_post_action = True
         try:
+            for task in profile.tasks:
+                if task.enabled and task.type == "UserDataUpdate" and (reason := empty_scan_reason(task.params)):
+                    self._logs.append(f"{reason}。")
             if self.ledger:
                 self.ledger.begin(self._profile or profile, run_id=self._status.run_id)
                 # For a scan-only queue, skip before connecting. Mixed queues
                 # recheck each scan at dispatch after earlier receipts arrive.
                 sources = _userdata_sources(profile)
-                if calls and all(c.task_id in sources and not self.ledger.userdata_due(
+                if calls and all(c.task_id in sources for c in calls):
+                    reasons = [self.ledger.scan_skip_reason(
                         sources[c.task_id].id, sources[c.task_id].params.get("trigger_interval", "EveryTime"), c.type)
-                        for c in calls):
-                    for call in calls:
-                        self.reports.skip(call.task_id, "not_due")
-                    run_post_action = False
-                    self._stop("所选数据在本周期内均已更新。")
-                    await self._fire_run_event("stopped", "所选数据在本周期内均已更新。")
-                    return
+                        for c in calls]
+                    if all(reasons):
+                        for call, reason in zip(calls, reasons):
+                            self._skip_scan(call, reason)
+                        run_post_action = False
+                        self._stop("所选数据在本周期内均已更新。")
+                        await self._fire_run_event("stopped", "所选数据在本周期内均已更新。")
+                        return
             if (not any(c.params.get("enable") is not False for c in calls)
                     and any(task.enabled and task.type in ("Fight", "Infrast", "Mall", "Award", "Roguelike",
                                                            "OperProgress", "DepotMaintain", "SwitchTheme", "UserDataUpdate")
@@ -859,8 +869,9 @@ class MaaRunnerService:
                 # period. The other half of a combined scan is independent.
                 if interval in ("Daily", "Weekly") and any(c.type == call.type for c in batch):
                     await flush()
-                if not self.ledger.userdata_due(source.id, interval, call.type):
-                    self.reports.skip(call.task_id, "not_due")
+                reason = self.ledger.scan_skip_reason(source.id, interval, call.type)
+                if reason:
+                    self._skip_scan(call, reason)
                     continue
             if call.type == "DepotMaintain":
                 await flush()

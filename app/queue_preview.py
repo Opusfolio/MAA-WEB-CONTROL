@@ -13,7 +13,8 @@ from .infrast_policy import INFRAST_FACILITY_VALUES
 from .inventory import CORE_UNLIMITED_TIMES, inventory_medicine_days
 from .mall_policy import daily_for, has_daily_limit
 from .queue_rules import (
-    UNLIMITED_TASK_TIMES, checked_count, game_day, inventory_allowance, mall_params, scan_due, selected_plan,
+    UNLIMITED_TASK_TIMES, checked_count, empty_scan_reason, game_day, inventory_allowance,
+    mall_params, scan_skip_reason, selected_plan,
 )
 from .resource_paths import normalize_client_type
 from .roguelike_policy import describe_roguelike
@@ -312,7 +313,7 @@ def queue_preview(profile: Profile, calls: list[AppendCall], *, state: dict, sou
         why = {"Fight": "今日周计划为空或无开放候选关卡", "Infrast": "今日不在换班计划内"}.get(task.type, "没有展开步骤")
         if task.type == "UserDataUpdate":
             ids = [task.id + ":depot", task.id + ":operbox"]
-            why = "本周期已更新或未勾选识别项"
+            why = empty_scan_reason(task.params) or "本周期已更新"
         matching = [by_id[key] for key in ids if key in by_id]
         goal = (stock_goals or {}).get(task.id) if task.type == "Fight" else None
         if not matching:
@@ -331,9 +332,9 @@ def queue_preview(profile: Profile, calls: list[AppendCall], *, state: dict, sou
             status, detail = _describe(call, state, day, source_dir, now, budget, warnings)
             if task.type == "UserDataUpdate" and status != "skipped":
                 interval = task.params.get("trigger_interval", "EveryTime")
-                if not scan_due(state, task.id, call.type, day, interval):
-                    period = "本周" if interval == "Weekly" else "本游戏日"
-                    status, detail = "skipped", f"{detail} · {period}已更新"
+                skip = scan_skip_reason(state, task.id, call.type, day, interval)
+                if skip:
+                    status, detail = "skipped", f"{detail} · {skip}"
                 else:
                     if call.type in earlier_scans and interval in ("Daily", "Weekly"):
                         status, detail = "conditional", f"{detail} · 前序同类识别成功后跳过"

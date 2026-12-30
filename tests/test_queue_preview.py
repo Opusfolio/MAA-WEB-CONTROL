@@ -2,7 +2,7 @@ import json
 import tempfile
 import unittest
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import patch
@@ -177,14 +177,35 @@ class ProjectionTest(unittest.TestCase):
         result = self.preview(draft, calls, state)
         self.assertEqual([row["status"] for row in result["rows"]], ["skipped", "ready", "conditional"])
         self.assertIn("本游戏日已更新", result["rows"][0]["detail"])
+        self.assertIn("区服时间 2026-12-22 04:00", result["rows"][0]["detail"])
+        self.assertNotIn("旧任务记录", result["rows"][0]["detail"])
         self.assertIn("前序同类识别成功后跳过", result["rows"][2]["detail"])
         state["userdata_sync"]["OperBox"] = "2026-12-21"
         result = self.preview(draft, calls, state, action="run_command")
         self.assertEqual(result["post_action"], "无")
         self.assertIn("本周已更新", result["rows"][2]["detail"])
+        self.assertIn("区服时间 2026-12-28 04:00", result["rows"][2]["detail"])
         for value in (False, [], "bad", "2026-12-22"):
             state["userdata_sync"]["Depot"] = value
             self.assertEqual(self.preview(draft, calls, state)["rows"][0]["status"], "ready")
+
+    def test_scan_boundary_follows_server_game_day_across_iso_year(self):
+        draft = profile(task("u", "UserDataUpdate", trigger_interval="Weekly"))
+        draft.adb.client_type = "YoStarJP"
+        state = {"userdata": {"u": "2026-12-31"}}
+        calls = [call("u:depot", "Depot")]
+        boundary = datetime(2027, 1, 3, 19, 0, tzinfo=timezone.utc)
+
+        def at(instant):
+            return queue_preview(draft, calls, state=state, source_dir=self.root, now=instant,
+                                 messages=[], post_action=NS(type="none"))["rows"][0]
+
+        before = at(boundary - timedelta(seconds=1))
+        self.assertEqual(before["status"], "skipped")
+        self.assertIn("沿用旧任务记录", before["detail"])
+        self.assertIn("区服时间 2027-01-04 04:00", before["detail"])
+        self.assertEqual(at(boundary)["status"], "ready")
+        self.assertNotIn("下个周期", at(boundary)["detail"])
 
     def test_daily_and_weekly_success_do_not_consume_or_reopen_limits(self):
         draft = profile(task("u", "UserDataUpdate", trigger_interval="Weekly"), task("m", "Mall"))
