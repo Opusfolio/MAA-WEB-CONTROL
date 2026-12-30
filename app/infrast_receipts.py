@@ -1,4 +1,4 @@
-"""Bounded diagnostics only. No selection, accounting or task outcome decisions."""
+"""Bounded infrastructure receipts. Only explicit final evidence qualifies a custom shift."""
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 
@@ -30,13 +30,30 @@ def _room_key(d):
     return None
 
 
+def missing_dorms(data: dict) -> list[int]:
+    """Only require a staffing action for planned rooms. Keeping eligible candidates is intentional."""
+    dorms = data.get('planned', {}).get('Dorm', [])
+    settled = {r['index'] for r in data['rooms'] if r['facility'] == 'Dorm' and (r['confirms'] or r.get('kept'))}
+    return [i + 1 for i, intent in enumerate(dorms) if intent not in ('skip', 'keep') and i not in settled]
+
+
+def infrast_warning(data: dict) -> str:
+    notes = [f"宿舍 {i} 缺少换班确认" for i in missing_dorms(data)]
+    if data.get('assistant') == 'failed':
+        notes.append('更换助理失败')
+    elif data.get('assistant') == 'unconfirmed':
+        notes.append('更换助理缺少确认')
+    return '，'.join(notes)
+
+
 def valid_infrast(data) -> bool:
-    if not (type(data) is dict and data.keys() - {'planned'} == {'plan_index', 'rooms', 'process', 'truncated'}
+    if not (type(data) is dict and data.keys() - {'planned', 'assistant'} == {'plan_index', 'rooms', 'process', 'truncated'}
             and (data['plan_index'] is None or _number(data['plan_index'], 0, 2147483647))
             and ('planned' not in data or _number(data['plan_index'], 0, 31) and valid_intents(data['planned']))
             and type(data['truncated']) is bool and type(data['rooms']) is list and len(data['rooms']) <= _LIMIT
             and type(data['process']) is list and len(data['process']) <= len(_FACILITIES) + 1
-            and (data['rooms'] or data['process'] or data.get('planned'))):
+            and ('assistant' not in data or data['assistant'] in ('failed', 'unconfirmed'))
+            and (data['rooms'] or data['process'] or data.get('planned') or data.get('assistant'))):
         return False
     seen = set()
     for room in data['rooms']:
@@ -78,11 +95,24 @@ class InfrastReceipts:
                          rooms=[], process=[], truncated=False)
         if _number(plan, 0, 31) and valid_intents(planned):
             self.data['planned'] = {k: list(v) for k, v in planned.items()}
+        facilities = params.get('facility')
+        self._assistant_expected = type(facilities) is list and 'AssistantChange' in facilities
+        self._assistant_failed = False
+        self._assistant_confirmed = False
         self._rooms, self._process = {}, {}
         self._room = self._entered = self._previous = None
         self._in_room = False
         self._facility = None
         self._pending_errors = 0
+
+    def conclude(self) -> str:
+        """Only on an admitted, non-interrupted TaskChainCompleted, never on login recovery."""
+        if self._assistant_failed:
+            self.data['assistant'] = 'failed'
+            return 'task_error'
+        if self._assistant_expected and not self._assistant_confirmed:
+            self.data['assistant'] = 'unconfirmed'
+        return 'missing_receipt' if self.data.get('assistant') or missing_dorms(self.data) else ''
 
     def recent_room(self) -> int | None:
         # In-memory hint only. First-visit order is not reliable on re-entry.
@@ -140,6 +170,13 @@ class InfrastReceipts:
     def observe(self, msg: int, outer: dict, now: Callable[[], datetime]) -> None:
         sub = outer.get('subtask')
         facility = _SUBTASKS.get(sub) if type(sub) is str else None
+        if facility == 'AssistantChange':
+            if msg == 20001:
+                self._assistant_expected = True
+                self._assistant_confirmed = False
+            elif msg == 20000:
+                # Entry can fail before a Control room or a ProcessTask is ever reported.
+                self._assistant_failed = True
         if msg == 20002 and sub == 'ProcessTask' and self._in_room and self._room:
             # Only completed list operations inside this visit, never generic swipes,
             # retry limits, UI transitions or OCR results.
@@ -183,6 +220,8 @@ class InfrastReceipts:
                 if what in _SIGNALS:
                     if self._increment(self._room, _SIGNALS[what]) and assistant:
                         self._increment(self._room, 'assistant_confirms')
+                        self._assistant_confirmed = True
+                        self._assistant_failed = False
                 elif what in _ISSUES and _ISSUES[what] not in self._room['issues']:
                     self._room['issues'].append(_ISSUES[what])
                 elif what == 'CustomInfrastRoomKeptUnchanged' and details.get('reason') in _KEPT:

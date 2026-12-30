@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from datetime import date
 
+from .infrast_receipts import infrast_warning, valid_infrast
+
 
 _COSTS = {'sanity': '理智', 'medicine': '药剂', 'expiring_medicine': '临期药', 'stone': '源石'}
 _OUTCOMES = {'failed': '失败', 'partial': '部分失败', 'review': '待核', 'unconfirmed': '结果待核',
@@ -92,6 +94,8 @@ def _infrast(steps):
         if step.get('kind') != 'Infrast':
             continue
         detail = _record(step.get('infrast'))
+        if valid_infrast(detail) and (note := infrast_warning(detail)):
+            yield note
         for room in _items(detail.get('rooms')):
             flags = _items(_record(room).get('issues'))
             issues.update(k for k in _ISSUES if k in flags)

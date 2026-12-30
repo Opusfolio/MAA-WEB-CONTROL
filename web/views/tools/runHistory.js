@@ -101,23 +101,29 @@ function projectRun(row) {
     const target = step.target ? {target:step.target} : {};
     const observed = simulated === false && started && ["running", "completed", "failed", "stopped", "unconfirmed", "recovered"].includes(step.status);
     const infrast = observed && step.kind === "Infrast" && typeof projectInfrast === "function" && projectInfrast(step.infrast);
+    // Old archives only recorded the native terminal. Retain timing samples without claiming success.
+    const incomplete = infrast && step.status === "completed" && !why && ended && infrastWarnings(infrast).length > 0;
     const fight = observed && step.kind === "Fight" && projectFightReadings(step.fight);
     steps.push({ order: step.order, kind: runEnum(step.kind, runKinds), ...target, attempt: step.attempt,
       ...(infrast ? {infrast} : {}), ...(fight && (!fight.exhausted || ended) ? {fight} : {}),
-      status: runOutcome(runEnum(step.status, runStepStatuses, "unconfirmed"), why || !started || !ended, simulated),
+      ...(incomplete ? {chainEnded:true} : {}),
+      status: incomplete ? "unconfirmed" : runOutcome(runEnum(step.status, runStepStatuses, "unconfirmed"), why || !started || !ended, simulated),
       reason: why, started_at: started, ended_at: ended });
   }
   const status = runOutcome(runEnum(row.status, runStatuses, "unconfirmed"), reason, simulated);
   const run = { id: row.id, day: row.day, started_at: runTime(row.started_at), ended_at: runTime(row.ended_at),
     source: runEnum(row.source, runSources), schedule: runSchedule(row.schedule), status, simulated, reason,
     post_action: runEnum(row.post_action, runPostActions), steps, omitted, linked: null };
+  if (run.status === "completed" && steps.some(s => s.chainEnded)) {
+    run.status = "partial";
+  }
   if (steps.some(s => s.status === "recovered")) {
     const login = runLoginEvidence(run);
     for (const s of steps) {
       if (s.status === "recovered" && !(login?.confirmed && login.first === s)) s.status = "unconfirmed";
     }
   }
-  if (status === "completed" && (omitted !== 0 || !run.ended_at || !run.started_at || !steps.some(s => s.status === "completed")
+  if (run.status === "completed" && (omitted !== 0 || !run.ended_at || !run.started_at || !steps.some(s => s.status === "completed")
       || steps.some(s => !["completed", "skipped", "recovered"].includes(s.status)))) run.status = "unconfirmed";
   return run;
 }
@@ -177,7 +183,7 @@ function renderRunRow(run) {
   const why = row => row.reason ? ` · ${runReasons[row.reason]}` : "";
   const steps = run.steps.map(step => `<details class="runStep"><summary>第 ${step.order} 步${step.target ? ` · 库存目标 #${step.target}` : ""} · ${escapeHtml(runKinds[step.kind])} · 第 ${step.attempt} 次 · ${runStepStatuses[step.status]}${why(step)}</summary>
     <p>${runInterval(step)}</p>${step.fight ? `<p>${fightReadingsText(step.fight)}</p>` : ""}
-    ${step.infrast ? renderInfrastReview(step.infrast) : ""}</details>`).join("");
+    ${step.infrast ? renderInfrastReview(step.infrast, step.status) : ""}</details>`).join("");
   const warning = run.linked?.uncertain_rounds ? " · 结算待核" : "";
   const login = runLoginEvidence(run);
   const badge = login ? ` · 登录失效：${loginStates[login.state]}` : "";

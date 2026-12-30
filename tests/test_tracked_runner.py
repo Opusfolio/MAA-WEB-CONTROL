@@ -245,6 +245,50 @@ class TrackedRunnerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(shift.params['inline_plan'],document)
         self.assertNotIn('filename',shift.params)
 
+    async def test_infrast_chain_completion_does_not_mask_missing_dorm_and_failed_assistant(self):
+        self.adapter._core_dir = Path(self.temp.name)
+        rooms = {"dormitory": [{"autofill": True}] * 4}
+        shift = TaskDefinition(id="shift", type="Infrast", params={
+            "mode": 10000, "facility": ["Dorm", "AssistantChange"], "plan_mode": "fixed",
+            "inline_plan": {"plans": [{"rooms": rooms}]}, "plan_index": 0})
+        results = []
+        self.runner.set_run_event_callback(lambda name, payload: results.append(name))
+        emit = self.adapter.emit
+        for ok in (False, True):
+            def replay(message, key, **outer):
+                if message == 10002 and self.adapter.calls[key - 1].type == 'Infrast':
+                    dorm, assistant = 'InfrastDormTask', 'InfrastAssistantChangeTask'
+                    emit(20001, key, subtask=dorm)
+                    for i in range(4):
+                        for event in ('EnterFacility', 'CustomInfrastRoomOperators', 'InfrastConfirmButton'):
+                            if ok or i < 3 or event != 'InfrastConfirmButton':
+                                emit(20003, key, what=event, subtask=dorm, details={'facility': 'Dorm', 'index': i})
+                    emit(20000, key, subtask='ProcessTask')
+                    emit(20002, key, subtask=dorm)
+                    emit(20001, key, subtask=assistant)
+                    if ok:
+                        for event in ('EnterFacility', 'InfrastConfirmButton'):
+                            emit(20003, key, what=event, subtask=assistant, details={'facility': 'Control', 'index': 0})
+                    emit(20002 if ok else 20000, key, subtask=assistant)
+                emit(message, key, **outer)
+
+            self.adapter.emit = replay
+            result = await self.run_profile([shift, TaskDefinition(id='after', type='Award')])
+            history = self.history()[0]
+            first, second = history['steps']
+            self.assertEqual(second['status'], 'completed')
+            self.assertEqual(result.state, 'Completed' if ok else 'Partial')
+            self.assertEqual(history['status'], 'completed' if ok else 'partial')
+            self.assertEqual(first['status'], 'completed' if ok else 'failed')
+            self.assertEqual(results[-1], 'complete' if ok else 'completed_with_errors')
+            if not ok:
+                self.assertIn('宿舍 4', result.last_error)
+                self.assertIn('更换助理失败', result.last_error)
+                self.assertEqual(first['infrast']['assistant'], 'failed')
+                self.assertNotIn('complete', results)
+            else:
+                self.assertFalse(result.last_error)
+
     async def test_resource_changed_while_waiting_aborts_before_append(self):
         folder = Path(self.temp.name) / 'resource/custom_infrast'
         folder.mkdir(parents=True)

@@ -10,7 +10,7 @@ function infrastSamples(runs) {
     listed += steps.length;
     if (!steps.length || run.omitted !== 0 || !(runSeconds(run) > 0) ||
         !["completed", "partial", "failed", "stopped", "interrupted"].includes(run.status)) continue;
-    const completed = steps.filter(s => s.status === "completed");
+    const completed = steps.filter(s => s.status === "completed" || s.chainEnded);
     // The executor is serial. Don't choose between duplicate completions or
     // overlapping chains. A recovered attempt is not itself a completion.
     if (new Set(completed.map(s => s.order)).size !== completed.length ||

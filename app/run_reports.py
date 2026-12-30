@@ -451,6 +451,12 @@ class RunReports:
             if msg == 10002 and (step['kind'] in ('Depot', 'OperBox', 'OperProgress') or
                                  step['kind'] == 'Recruit' and self._external):
                 status, reason = 'unconfirmed', 'missing_receipt'
+            if msg == 10002 and not expired and key in self._infrast:
+                receipts = self._infrast[key]
+                reason = receipts.conclude()
+                if reason:
+                    step['infrast'] = receipts.data
+                    status = 'failed' if reason == 'task_error' else 'unconfirmed'
             if expired:
                 status, reason = ('failed' if msg == 10000 else 'unconfirmed'), 'login_expired'
                 if self._active['source'] == 'scheduled':
@@ -480,7 +486,7 @@ class RunReports:
             status, reason = 'unconfirmed', 'simulated'
         elif row['post_action'] == 'error':
             status, reason = 'partial', 'post_action'
-        elif partial or outcomes.intersection({'failed', 'stopped'}):
+        elif partial or state == 'Partial' or outcomes.intersection({'failed', 'stopped'}):
             status, reason = 'partial', 'task_error'
         elif not outcomes or outcomes == {'skipped'}:
             status, reason = 'skipped', 'conditions'

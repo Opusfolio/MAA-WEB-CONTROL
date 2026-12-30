@@ -22,6 +22,7 @@ from .game_update import load_game_update
 from .host_commands import validate_adb_path
 from .image_codec import encode_log_preview
 from .inference import prepare_inference, read_inference_config
+from .infrast_capture import InfrastCapture
 from .infrast_logs import append_assignment_log
 from .login_screen import is_wake_screen, wake_template
 from .logs import MaaLogService
@@ -110,6 +111,7 @@ class OfficialMaaAdapter:
         self._receipts = CallbackBarrier()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._poll_interval = poll_interval
+        self._infrast_capture = InfrastCapture()
         self._last_image_error: str | None = None
         self._screenshot_benchmark: dict[str, Any] | None = None
         self._connection_diagnostics = ConnectionDiagnostics()
@@ -346,6 +348,7 @@ class OfficialMaaAdapter:
                                           poll=self._poll_interval, timeout=CALLBACK_DRAIN_TIMEOUT_SECONDS)
             finally:
                 self._faulted = self.uncertain_reason == "stop_failed"
+                self._capture_hint(3, None)
             self._has_started = False
             return True
 
@@ -616,6 +619,8 @@ class OfficialMaaAdapter:
             self._capture_result_changed.set()
         if not accepted:
             return
+        if self._has_started or self.uncertain_reason:
+            self._capture_hint(message, decoded_details)
         # Error thumbnails run after a delay. Do not let a failed daily chain
         # photograph the subsequent login screen, even on this same handle.
         if offline_stop(message, decoded_details) or message == 10001 and login_callback(decoded_details):
@@ -633,6 +638,13 @@ class OfficialMaaAdapter:
             self._publish_callback_event(semantic_event)
         if message == 4 and isinstance(decoded_details, dict) and decoded_details.get("what") == "Screencap":
             self._accept_capture_result(decoded_details)
+
+    def _capture_hint(self, message: int, details: Any) -> None:
+        try:
+            self._infrast_capture.observe(message, details)
+        except OSError:
+            # A diagnostic bridge must never swallow the task callback or prevent shutdown.
+            self._publish_adb_event("adb.capture_warning", "基建原生截图通道切换失败，请检查运行目录。", level="warning")
 
     def _accept_capture_result(self, details: dict[str, Any]) -> None:
         call_id = details.get("async_call_id")
@@ -739,6 +751,9 @@ class OfficialMaaAdapter:
             )
             return
         if what == "TaskChainCompleted":
+            if details.get("taskchain") == "Infrast":
+                self._log_service.append("基建任务链结束，换班结果以房间和助理回执为准。", color_key="MessageLogBrush", raw=raw_detail)
+                return
             message = f"完成任务: {task_name}"
             sanity = _sanity_suffix(details)
             if sanity:
@@ -1178,6 +1193,7 @@ class OfficialMaaAdapter:
         await batch.wait(asst.running, poll=self._poll_interval, timeout=CALLBACK_DRAIN_TIMEOUT_SECONDS,
                          interrupt=interrupt)
         if batch is self._receipts:
+            self._capture_hint(3, None)
             self._has_started = False
 
     def _require_asst(self) -> Any:

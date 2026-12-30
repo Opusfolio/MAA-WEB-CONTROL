@@ -155,6 +155,7 @@ class MaaRunnerService:
         self.ledger = ledger if ledger is not None and ledger.available else None
         self.reports = RunReports(ledger.path.with_name("run_history.json") if ledger else None, events)
         self._run_had_errors = False
+        self._shift_warning = ""
         self._appended_work = False
         self._ownership = asyncio.Lock()
         self._switching = False
@@ -419,6 +420,7 @@ class MaaRunnerService:
             self._timed_out = False
             self._profile = context
             self._run_had_errors = False
+            self._shift_warning = ""
             self._appended_work = False
             self._logs.clear()
             self._logs.append(_build_resource_log(), color_key="TraceLogBrush")
@@ -517,6 +519,7 @@ class MaaRunnerService:
         try:
             status.run_id = self.guard.begin()
             self._run_had_errors = False
+            self._shift_warning = ""
             if target is not None:
                 source = "remote" if remote else "copilot" if status.copilot else "tool"
                 self.reports.begin(status.run_id, profile_identity(target), game_day(target.adb.client_type, datetime.now(timezone.utc)).isoformat(),
@@ -582,6 +585,9 @@ class MaaRunnerService:
                 publication = self._finish_recognition(status) if call.type in ("Recruit", "OperBox") else ""
                 reason = publication or self.ledger.missing_evidence(call)
                 self.reports.evidence(call.task_id, reason)
+                if call.type == "Infrast" and reason and status == "Completed":
+                    self._status.last_error = self.ledger.shift_warning(call.task_id)
+                    status = "Partial"
                 if reason == "storage_error":
                     self._status.last_error = "识别历史或周期写入失败，请检查存储。"
                     status = "Failed"
@@ -1038,6 +1044,10 @@ class MaaRunnerService:
             for call in calls:
                 reason = self.ledger.missing_evidence(call)
                 self.reports.evidence(call.task_id, reason)
+                if call.type == "Infrast" and reason:
+                    self._run_had_errors = True
+                    self._shift_warning = self.ledger.shift_warning(call.task_id)
+                    self._logs.append(self._shift_warning, color_key="WarningLogBrush")
                 if reason == "storage_error":
                     self._run_had_errors = True
                     self._logs.append("识别历史或周期写入失败，下次执行可能再次识别，请检查存储。",
@@ -1342,6 +1352,9 @@ class MaaRunnerService:
         self._status.current_task = None
         if self._run_had_errors:
             message = "任务队列已完成，但部分任务失败，请检查日志。"
+            if self._shift_warning:
+                self._status.state = "Partial"
+                message = f"任务队列部分完成，{self._shift_warning}。"
             self._status.last_error = message
             self._logs.complete_run(f"{message}\n(用时 {self._logs.elapsed_text()})")
             self._events.publish(EventRecord.now("runner.completed_with_errors", message, level="warning"))

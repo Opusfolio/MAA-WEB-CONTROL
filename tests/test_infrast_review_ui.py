@@ -18,6 +18,22 @@ const data = {plan_index:0, rooms:[room, {...room,facility:'Dorm',issues:[],elap
         result = subprocess.run(['node', '-'], input=script + body, encoding='utf-8', capture_output=True, cwd=root, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_missing_dorm_and_assistant_error_are_distinct(self):
+        self.check('''
+data.planned = {Dorm:['keep','skip','auto','roster']};
+data.rooms[1].index = 2;
+data.assistant = 'failed';
+const html = renderInfrastReview(data);
+assert(html.includes('宿舍 4 未见换班确认'));
+assert(html.includes('更换助理失败'));
+assert(!infrastBrief(data, 'running').includes('未见换班确认'));
+assert(!html.includes('宿舍 3 未见换班确认'));
+data.rooms.push({...data.rooms[1],index:3,confirms:0,kept:'candidates_working'});
+assert(!infrastBrief(data).includes('未见换班确认'));
+assert.equal(projectInfrast({...data, assistant:'<img>'}), null);
+assert(infrastBrief({plan_index:null, rooms:[], process:[], truncated:false, assistant:'unconfirmed'}).includes('更换助理未见确认'));
+''')
+
     def test_signals_duration_summary_and_fresh_projection(self):
         self.check('''
 const p = projectInfrast(data);

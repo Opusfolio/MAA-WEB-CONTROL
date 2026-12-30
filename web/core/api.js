@@ -109,8 +109,9 @@ function applyRunnerStatus(status) {
   state.runnerState = status.state;
   if (typeof notifyRunMonitor === "function") notifyRunMonitor(status);
   state.runnerCopilotRunId = status.copilot === true && typeof status.run_id === "string" && /^[0-9a-f]{32}$/.test(status.run_id) ? status.run_id : "";
-  setText("runnerState", status.state);
-  setText("sideRunnerState", status.state);
+  const stateLabel = status.state === "Partial" ? "部分完成" : status.state;
+  setText("runnerState", stateLabel);
+  setText("sideRunnerState", stateLabel);
   setText("taskProgress", `${status.appended_tasks} / ${status.total_tasks}`);
   setText("sideTaskProgress", `${status.appended_tasks} / ${status.total_tasks}`);
   syncRunnerControls();

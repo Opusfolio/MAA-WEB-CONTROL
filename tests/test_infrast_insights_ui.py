@@ -41,6 +41,17 @@ class InfrastInsightsTest(unittest.TestCase):
                                 input=FIXTURE + ROOMS + script, capture_output=True, encoding='utf-8', timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_legacy_missing_confirmations_still_have_timing_but_are_not_success(self):
+        self.js(r"""
+const original=row(1);
+const s=select(original);
+assert.equal(s.items.length,1);
+assert.equal(s.items[0].run.status,'partial');
+assert.equal(s.items[0].step.status,'unconfirmed');
+assert.equal(original.status,'completed');
+assert.match(renderRunHistory(snapshot),/宿舍 1 未见换班确认/);
+""")
+
     def test_bounded_closed_projection_and_ignored_steps(self):
         self.js(r"""
 const malformed=[{truncated:true},{rooms:[room,room]}, {rooms:[{...room,names:['private']}]},

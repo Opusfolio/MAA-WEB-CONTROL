@@ -59,7 +59,7 @@ function monitorContent(run, asOf, linked, rawSteps = [], watch = null) {
       <div><h3>${title}</h3><b>${runStepStatuses[s.status]}${why(s)}</b><span>${runDuration(s, asOf)}</span></div>
       ${s.fight ? `<p>${fightReadingsText(s.fight)}</p>` : ""}
       ${recent ? `<p>最近进房：${infrastReviewNames[recent.facility]} ${String(recent.index+1).padStart(2, "0")}</p>` : ""}
-      ${s.infrast ? `<p>${infrastBrief(s.infrast)}</p><details data-monitor-room="${i}"><summary>逐房间耗时与异常</summary>${renderInfrastReview(s.infrast)}</details>` : ""}</section>`;
+      ${s.infrast ? `<p>${infrastBrief(s.infrast, s.status)}</p><details data-monitor-room="${i}"><summary>逐房间耗时与异常</summary>${renderInfrastReview(s.infrast, s.status)}</details>` : ""}</section>`;
   }).join("");
   const evidence = receipts ? monitorRecruit(receipts.recruit) + monitorFights(receipts) : "";
   return `<div class="monitorHeading"><strong>${label}${why(run)}</strong><span>${runDuration(run, asOf)}</span>

@@ -160,6 +160,33 @@ class InfrastTests(unittest.TestCase):
                 del room[field]
                 read_run_history(json.dumps(doc).encode())
 
+    def test_assistant_error_before_room_entry_is_not_an_ordinary_process_retry(self):
+        self.start()
+        self.emit(10001)
+        self.emit(20001, subtask='InfrastAssistantChangeTask')
+        self.emit(20000, subtask='InfrastAssistantChangeTask')
+        self.emit(10002)
+        self.history.finish('Completed', None)
+        doc = json.loads(self.path.read_bytes())
+        row = read_run_history(self.path.read_bytes())[0]
+        self.assertEqual((row['status'], row['steps'][0]['status']), ('partial', 'failed'))
+        detail = doc['runs'][0]['steps'][0]['infrast']
+        self.assertEqual((detail['rooms'], detail['process'], detail['assistant']), ([], [], 'failed'))
+        detail['assistant'] = 'private'
+        with self.assertRaises(ValueError):
+            read_run_history(json.dumps(doc).encode())
+
+    def test_assistant_requires_its_own_confirmation(self):
+        self.start()
+        self.emit(10001)
+        for event in ('EnterFacility', 'InfrastConfirmButton'):
+            self.extra(event, 'Control', subtask='InfrastControlTask')
+        self.emit(20001, subtask='InfrastAssistantChangeTask')
+        self.emit(20002, subtask='InfrastAssistantChangeTask')
+        self.emit(10002)
+        self.assertEqual(self.step()['status'], 'unconfirmed')
+        self.assertEqual(self.step()['infrast']['assistant'], 'unconfirmed')
+
     def test_invalid_or_late_receipts_never_attach(self):
         self.start()
         self.extra()

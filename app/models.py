@@ -17,6 +17,7 @@ RunnerStateName = Literal[
     "Stopping",
     "Stopped",
     "Completed",
+    "Partial",
     "Failed",
 ]
 

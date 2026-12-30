@@ -16,6 +16,7 @@ from .depot_receipts import depot_counts
 from .events import EventBus
 from .fight_attempts import medicine_count
 from .fight_targets import FightReceipts, StockReading, complete_drop_list, read_inventory, read_stock, settled_unit
+from .infrast_receipts import InfrastReceipts, infrast_warning
 from .infrast_plans import InfrastPlan, native_schedule
 from .mall_policy import daily_for, has_daily_limit
 from .progression import progress_action
@@ -90,6 +91,8 @@ class ExecutionLedger:
         self._depot_pending: dict[int, dict[str, int]] = {}
         self._prepared_plans: dict[str, tuple[str, InfrastPlan]] = {}
         self._rotations: dict[int, InfrastPlan] = {}
+        self._infrast_checks: dict[int, InfrastReceipts] = {}
+        self._shift_warnings: dict[str, tuple[str, str]] = {}
         self._completed_shifts: dict[str, InfrastPlan] = {}
         self._batch = BatchReceipts()
         self._pending_fights: dict[int, dict[str, Any]] = {}
@@ -111,6 +114,7 @@ class ExecutionLedger:
         self._bindings.clear()
         self._started.clear()
         self._succeeded.clear()
+        self._shift_warnings.clear()
         self._growth.clear()
         self._publication_errors.clear()
         self._roster_payloads.clear()
@@ -143,6 +147,7 @@ class ExecutionLedger:
     def _discard_shifts(self) -> None:
         self._prepared_plans.clear()
         self._rotations.clear()
+        self._infrast_checks.clear()
         self._completed_shifts.clear()
 
     def bind(self, core_id: int, call: AppendCall) -> dict[str, list[str]] | None:
@@ -180,6 +185,8 @@ class ExecutionLedger:
         self._sessions.pop(core_id, None)
         self._rotations.pop(core_id, None)
         if call.type == "Infrast":
+            self._shift_warnings.pop(call.task_id, None)
+            planned = None
             prepared = self._prepared_plans.pop(call.task_id, None)
             if prepared:
                 filename, plan = prepared
@@ -189,7 +196,9 @@ class ExecutionLedger:
                         self._rotations[core_id] = plan
                     facilities = call.params.get('facility')
                     if isinstance(facilities, list) and call.params.get('enable', True) is not False:
-                        return {k: list(entries) for k, entries in plan.intents if k in facilities} or None
+                        planned = {k: list(entries) for k, entries in plan.intents if k in facilities} or None
+            self._infrast_checks[core_id] = InfrastReceipts(call.params, planned)
+            return planned
         return None
 
     def dispatch_batch(self, *, tags: set[str] | None = None, monitored: bool = False) -> None:
@@ -302,8 +311,13 @@ class ExecutionLedger:
         record = self._data['profiles'].get(identity, {})
         return {key: record.get(key, []) for key in ('reports', 'recruit_receipts')}
 
+    def shift_warning(self, task_id: str) -> str:
+        return self._shift_warnings.get(task_id, ('', ''))[1]
+
     def missing_evidence(self, call: AppendCall) -> str:
         """Do not mistake the end of a recognition chain for its payload."""
+        if call.type == "Infrast":
+            return self._shift_warnings.get(call.task_id, ('', ''))[0]
         if call.task_id in self._publication_errors:
             return "storage_error"
         if call.type == "OperBox" and call.task_id not in self._roster_payloads:
@@ -602,6 +616,14 @@ class ExecutionLedger:
                 self._recognition = RecognitionResult(core_id, call.type)
             if not matches or not self._recognition or self._recognition.core_id != core_id:
                 return
+        if call.type == "Infrast" and core_id in self._infrast_checks:
+            checks = self._infrast_checks[core_id]
+            if message in (20000, 20001, 20002, 20003):
+                checks.observe(message, outer, self._now)
+            elif message in (10000, 10002, 10004):
+                self._infrast_checks.pop(core_id)
+                if message == 10002 and (reason := checks.conclude()):
+                    self._shift_warnings[call.task_id] = reason, infrast_warning(checks.data)
         if self._recognition:
             self._recognition.observe(message, outer)
         detail = outer.get("details", {})
@@ -737,9 +759,10 @@ class ExecutionLedger:
                 if not self._stock_steps and inventory and inventory.pop("pending_batch", None):
                     changed = True
             plan = self._rotations.pop(core_id, None)
-            if plan and message == 10002 and self.account_verified and call.params.get("enable", True):
+            verified = call.type != "Infrast" or call.task_id not in self._shift_warnings
+            if plan and verified and message == 10002 and self.account_verified and call.params.get("enable", True):
                 self._completed_shifts[call.task_id] = plan
-            self._succeeded[call.task_id] = message == 10002 and call.type != "Depot"
+            self._succeeded[call.task_id] = verified and message == 10002 and call.type != "Depot"
             if call.type == "OperBox":
                 self._succeeded[call.task_id] = False
                 if admitted and message == 10002 and self._recognition:

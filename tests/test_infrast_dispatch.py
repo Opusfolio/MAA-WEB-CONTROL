@@ -257,11 +257,27 @@ class ShiftTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'记录'):
             validate_compiled_calls(self.profile,[call],has_ledger=False)
 
+    def confirm_dorm(self):
+        for what in ('EnterFacility', 'InfrastConfirmButton'):
+            self.send(20003, what=what, subtask='InfrastDormTask', details={'facility': 'Dorm', 'index': 0})
+
+    def test_missing_dorm_confirmation_prevents_cursor_advance(self):
+        self.append()
+        self.send(10001)
+        self.send(20003, what='EnterFacility', details={'facility': 'Dorm', 'index': 0})
+        self.send(20002, subtask='InfrastDormTask')
+        self.send(10002)
+        self.ledger.finish_rotations(True)
+        self.assertFalse(self.ledger.task_succeeded('base'))
+        self.assertEqual(self.report()['selected'], 0)
+        self.assertIn('宿舍 1', self.ledger.shift_warning('base'))
+
     def test_rotate_only_after_drain_restart_resume_and_plan_isolation(self):
         reviewed = self.arm(self.call())
         self.assertEqual(self.append(),0)
         self.send(10002)
         self.send(10001)
+        self.confirm_dorm()
         self.send(10002)
         self.send(10002)
         self.assertFalse(self.path.exists())
@@ -338,7 +354,7 @@ class ShiftTests(unittest.TestCase):
 
     def test_failed_write_does_not_publish_a_cursor_in_memory_or_on_disk(self):
         self.append()
-        self.send(10001); self.send(10002)
+        self.send(10001); self.confirm_dorm(); self.send(10002)
         with patch('app.storage._replace_with_retry',side_effect=PermissionError('private')):
             self.ledger.finish_rotations(True)
         self.assertFalse(self.path.exists())
