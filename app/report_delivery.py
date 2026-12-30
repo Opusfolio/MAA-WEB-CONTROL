@@ -21,7 +21,7 @@ from .slot_binding import SchedulerConflict
 
 
 _DISPATCH = {'expired': '已错过单次定时', 'conflict': '同分钟冲突，已跳过', 'busy': '已有任务运行，已跳过',
-             'launch_failed': '模拟器或容器启动失败', 'review': '需复核', 'policy_rejected': '策略拒绝派发',
+             'launch_failed': '容器启动失败', 'review': '需复核', 'policy_rejected': '策略拒绝派发',
              'error': '派发异常', 'cancelled': '派发已取消', 'missing_profile': '未找到配置，已跳过'}
 _MAX_DELAY = timedelta(seconds=120)
 

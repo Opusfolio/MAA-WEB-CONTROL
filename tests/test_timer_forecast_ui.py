@@ -157,7 +157,7 @@ class TimerForecastUITest(unittest.TestCase):
         invalidateTimerForecast('own save');transport=()=>response({...week,revision:5});
         put.resolve(response({...config,revision:5}));await Promise.all([saving,reading]);
         assert.equal(calls[1].url,'/api/scheduler/forecast?revision=5');assert.match(status.textContent,/候选/);
-        state.postAction={type:'sleep'};await check(0);assert.equal(calls.length,2);assert.equal(output.innerHTML,'');close();
+        state.postAction={type:'exit_game'};await check(0);assert.equal(calls.length,2);assert.equal(output.innerHTML,'');close();
         transport=()=>response('private-command',400);await syncTimersToScheduler();await open();
         assert.equal(calls.length,3);assert.match(status.textContent,/未保存/);assert.ok(!schedulerConflict);close();
         await loadSchedulerConfig();SETTINGS_STATE.timers[2].hour=21;await open();assert.equal(calls.length,3);close();
@@ -167,7 +167,7 @@ class TimerForecastUITest(unittest.TestCase):
         self.js(r"""
         for(const change of [()=>schedulerRequest++,()=>schedulerRevision++,()=>schedulerSave=Promise.resolve(),
             ()=>schedulerBindings=schedulerBindings.slice(),()=>SETTINGS_STATE.timers[2].minute=35,
-            ()=>state.postAction={type:'shutdown'},()=>schedulerConflict=true]){
+            ()=>state.postAction={type:'stop_redroid'},()=>schedulerConflict=true]){
           await loadSchedulerConfig();transport=latest;await open();const pendingDetail=pending();
           transport=()=>pendingDetail.promise;const reading=check(0);change();pendingDetail.resolve(response(detail));
           await reading;assert.match(status.textContent,/已变化/);assert.equal(output.innerHTML,'');close();

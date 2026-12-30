@@ -682,7 +682,7 @@ class ManualQueueApiTests(unittest.TestCase):
         adapter.connect = AsyncMock(return_value=True)
         self.runner = MaaRunnerService(adapter, events)
         self.runner._run_profile = AsyncMock()  # only verify the queue handed to the worker
-        self.runner.set_post_action(PostAction(type="sleep"))
+        self.runner.set_post_action(PostAction(type="exit_game"))
         app = FastAPI()
         app.include_router(create_api_router(self.store, self.runner, events))
         self.client = self.enterContext(TestClient(app))
@@ -729,7 +729,7 @@ class ManualQueueApiTests(unittest.TestCase):
         self.assertFalse(submitted.tasks[0].enabled)
         self.assertEqual([c.task_id for c in calls], ["fight"])
         self.assertEqual((calls[0].params["times"], calls[0].params["medicine"], calls[0].params["stone"]), (2, 0, 0))
-        self.assertEqual((action.type, self.runner.post_action.type), ("none", "sleep"))
+        self.assertEqual((action.type, self.runner.post_action.type), ("none", "exit_game"))
         self.assertEqual(self.store.load("manual", expected=self.headers["If-Match"]), self.profile)
 
     def test_queue_changes_or_changed_global_action_block_before_approval(self):

@@ -103,6 +103,12 @@ run(`
   for (const {key, render} of SETTINGS_SECTIONS) {
     assert(sections.some(r => r.key === key && !r.selector));
     let html = render();
+    assert.doesNotMatch(html, /DirectML|MAA[.]Updater|Windows|[.]exe|MaaCore[.]dll|暂未接入|托盘|阻止休眠|主界面可选择按钮功能/);
+    if (['game','startup','ui'].includes(key)) assert.doesNotMatch(html, / disabled/);
+    if (key === 'maacore') assert.match(html, /libMaaCore[.]so/);
+    if (key === 'startup') assert.match(html, /docker start redroid/);
+    if (key === 'notification') assert.match(html, /taskTimeoutMinutes/);
+    if (key === 'connection') assert.match(html, /自动检测连接/);
     if (key === 'update') {
       SETTINGS_STATE.updateSource = 'MirrorChyan';
       html += render();
@@ -144,11 +150,11 @@ run(`
     assert.equal(state.profile.adb.connect_config.preset, 'General');
     assert(!Object.hasOwn(state.profile.adb, 'ld_player_extras'));
   }
-  state.profile = {adb:{connect_config:{preset:'custom'}}, tasks:[{type:'StartUp',params:{connection:'蓝叠模拟器'}}]};
+  state.profile = {adb:{connect_config:{preset:'custom'}}, tasks:[{type:'StartUp',params:{connection:'custom-template'}}]};
   syncSettingsFromProfile();
   applySettingsToProfile();
   assert.equal(state.profile.adb.connect_config.preset, 'custom');
-  assert.equal(state.profile.tasks[0].params.connection, '蓝叠模拟器');
+  assert.equal(state.profile.tasks[0].params.connection, 'custom-template');
   assert(renderConnectionSection().includes('自定义（保留）'));
 `);
 ''')

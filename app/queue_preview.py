@@ -26,9 +26,7 @@ if TYPE_CHECKING:
 
 
 POST_ACTIONS = {
-    "none": "无", "exit_game": "请求停止核心（不保证退出游戏）",
-    "exit_emulator": "请求停止核心（不保证关闭模拟器）", "exit_maa": "退出 MAA（当前未执行）",
-    "shutdown": "宿主机关机", "sleep": "宿主机睡眠", "hibernate": "宿主机休眠",
+    "none": "无", "exit_game": "退出游戏", "stop_redroid": "停止 redroid 容器",
     "run_command": "运行宿主机命令",
 }
 
@@ -365,10 +363,14 @@ def queue_preview(profile: Profile, calls: list[AppendCall], *, state: dict, sou
             warnings.append("仅换号唤醒，不执行全局后置动作。")
         elif action != "none":
             warnings.append("换号队列仅在后续任务也顺利完成时执行后置动作。")
+    elif action in ("exit_game", "stop_redroid"):
+        warnings.append("只有本轮任务顺利完成才执行后置动作。")
     elif action != "none" and any(c.type == "Infrast" and c.params.get("mode") == 10000
                                   and c.params.get("enable") is not False for c in calls):
         warnings.append("含自定义排班，只有整轮顺利完成才执行全局后置动作。")
     elif action != "none":
         warnings.append("已设置全局后置动作，停止或失败后也可能触发，请在启动前核对。")
+    if action == "stop_redroid":
+        warnings.append("将停止 Web 主机 Docker 中名为 redroid 的容器，影响共享该容器的所有会话。")
     return dict(client_type=client, game_day=day, rows=rows, warnings=list(dict.fromkeys(warnings)),
                 risks=risks, budget=budget, post_action=POST_ACTIONS[action])

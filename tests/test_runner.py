@@ -3,11 +3,11 @@ import platform
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from app.events import EventBus
 from app.models import AppendCall, PostAction, Profile, TaskDefinition
-from app.runner import MaaRunnerService
+from app.runner import DryRunMaaAdapter, MaaRunnerService
 from app.run_guard import ReviewRequired, RunGuard
 
 
@@ -87,6 +87,119 @@ def _extract_card_text(card) -> str:
     if not isinstance(card, dict):
         return ""
     return "\n".join(item.get("content", "") for item in card.get("items", []))
+
+
+class DevicePostActionTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.docker = self.enterContext(patch("app.host_commands._docker", new_callable=AsyncMock))
+        self.adapter = SequenceStatusAdapter(["Completed", "Completed"])
+        self.adapter.task_completed = Mock(return_value=True)
+        self.adapter.invalidate_connection = Mock()
+        self.notices = []
+        self.events = EventBus()
+
+        async def notify(kind, payload):
+            self.notices.append(kind)
+
+        self.runner = MaaRunnerService(self.adapter, self.events, run_event_callback=notify)
+        self.profile = profile_with_task()
+        self.profile.adb.client_type = "Bilibili"
+
+    async def finish(self, action):
+        self.runner.set_post_action(PostAction(type=action, command="docker stop unrelated"))
+        await self.runner.run(self.profile)
+        return await self.runner.wait_for_completion()
+
+    def types(self):
+        return [e.type for e in self.events.recent()]
+
+    async def test_close_game_requires_a_separate_batch_and_exact_native_receipt(self):
+        append = self.adapter.append_task
+
+        async def numbered(call):
+            await append(call)
+            return 99 + len(self.adapter.appended)
+
+        self.adapter.append_task = numbered
+        result = await self.finish("exit_game")
+        self.assertEqual((result.state, result.appended_tasks, result.total_tasks), ("Completed", 1, 1))
+        self.assertEqual(self.adapter.start_calls, 2)
+        self.assertEqual([c.type for c in self.adapter.appended], ["Award", "CloseDown"])
+        self.assertEqual(self.adapter.appended[-1].params["client_type"], "Bilibili")
+        self.adapter.task_completed.assert_called_once_with(101)
+        self.assertFalse(self.adapter.stop_called)
+        self.assertLess(self.types().index("runner.post_action.completed"), self.types().index("runner.completed"))
+        self.docker.assert_not_awaited()
+
+    async def test_explicit_last_close_reuses_its_exact_receipt(self):
+        self.profile.tasks = [TaskDefinition(id="end", type="CloseDown", params={"client_type": "Bilibili"})]
+        result = await self.finish("exit_game")
+        self.assertEqual(result.state, "Completed")
+        self.assertEqual([c.type for c in self.adapter.appended], ["CloseDown"])
+        self.adapter.task_completed.assert_called_once_with(100)
+
+    async def test_missing_close_receipt_blocks_success_and_further_runs(self):
+        self.adapter.task_completed.return_value = False
+        result = await self.finish("exit_game")
+        self.assertEqual((result.state, result.review["reason"]), ("Failed", "missing_receipt"))
+        self.assertIn("runner.post_action.error", self.types())
+        self.assertNotIn("complete", self.notices)
+
+    async def test_native_failure_makes_successful_queue_partial(self):
+        self.adapter.statuses = ["Completed", "Failed"]
+        result = await self.finish("exit_game")
+        self.assertEqual(result.state, "Partial")
+        self.assertIn("退出游戏", result.last_error)
+        self.assertEqual(self.notices, ["start", "completed_with_errors"])
+        self.assertNotIn("runner.completed", self.types())
+
+    async def test_stop_same_redroid_by_id_then_verify(self):
+        key = "a" * 64
+        self.docker.side_effect = [f"/redroid|{key}|running", key, f"/redroid|{key}|exited"]
+        result = await self.finish("stop_redroid")
+        self.assertEqual(result.state, "Completed")
+        self.assertEqual([c.args[-1] for c in self.docker.await_args_list], ["redroid", key, key])
+        self.assertEqual([c.args[0] for c in self.docker.await_args_list], ["inspect", "stop", "inspect"])
+        self.assertEqual(self.adapter.start_calls, 1)
+        self.assertFalse(self.adapter.stop_called)
+        self.adapter.invalidate_connection.assert_called_once()
+        self.assertIn("runner.post_action.completed", self.types())
+
+    async def test_docker_command_success_without_exit_is_partial(self):
+        observed = "/redroid|" + "b" * 64 + "|running"
+        self.docker.side_effect = [observed, "", observed]
+        result = await self.finish("stop_redroid")
+        self.assertEqual(result.state, "Partial")
+        self.assertIn("未确认", result.last_error)
+        self.assertNotIn("complete", self.notices)
+        self.assertIn("runner.post_action.error", self.types())
+        self.adapter.invalidate_connection.assert_called_once()
+
+    async def test_post_action_changed_during_inspect_never_stops_container(self):
+        async def inspect(*args):
+            self.runner.set_post_action(PostAction())
+            return "/redroid|" + "a" * 64 + "|running"
+
+        self.docker.side_effect = inspect
+        result = await self.finish("stop_redroid")
+        self.assertEqual(result.state, "Partial")
+        self.docker.assert_awaited_once()
+
+    async def test_dry_run_has_no_device_effects(self):
+        self.runner.set_adapter(DryRunMaaAdapter())
+        await self.finish("stop_redroid")
+        await self.finish("exit_game")
+        self.docker.assert_not_awaited()
+        self.assertEqual(self.types().count("runner.post_action.skipped"), 2)
+
+    async def test_failed_or_stopped_queues_skip_both_device_actions(self):
+        for outcome, action in (("Failed", "exit_game"), ("Stopped", "stop_redroid"), ("Failed", "stop_redroid")):
+            self.adapter.statuses = [outcome]
+            result = await self.finish(action)
+            self.assertEqual(result.state, outcome)
+        self.assertNotIn("runner.post_action", self.types())
+        self.assertEqual(self.adapter.start_calls, 3)
+        self.docker.assert_not_awaited()
 
 
 class RunnerStateTest(unittest.IsolatedAsyncioTestCase):

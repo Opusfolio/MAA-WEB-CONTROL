@@ -4,9 +4,9 @@ function renderMaaCoreSection() {
     <p class="settingsGlobalTip">配置 MAA 核心适配器。当前运行中：<strong>${escapeHtml(SETTINGS_STATE.maaActiveType)}</strong></p>
     ${fieldRow("适配器类型", selectBox([
       { label: "DryRun（模拟运行，不实际操作）", value: "" },
-      { label: "Official（使用本地 MaaCore DLL）", value: "official" }
+      { label: "Official（使用本机 MaaCore）", value: "official" }
     ], SETTINGS_STATE.maaAdapterType, "maaAdapterType"))}
-    ${isOfficial ? fieldRow("MaaCore 目录", textBox(SETTINGS_STATE.maaCoreDir, "settingsControlXXL", "maaCoreDir"), "MAA 安装目录，包含 MaaCore.dll 的文件夹") : ""}
+    ${isOfficial ? fieldRow("MaaCore 目录", textBox(SETTINGS_STATE.maaCoreDir, "settingsControlXXL", "maaCoreDir"), "Linux 上填写包含 libMaaCore.so 的安装目录") : ""}
     <div class="settingsInlinePair">
       <button class="settingsButtonSmall" type="button" data-settings-action="applyAdapter">应用并切换</button>
       <span id="maaAdapterStatus" class="settingsLineText"></span>

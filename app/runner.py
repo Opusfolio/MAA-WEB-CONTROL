@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import platform
-import subprocess
 from contextlib import nullcontext, suppress
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -14,13 +12,13 @@ from .adb_connection import connection_target
 from .events import EventBus
 from .execution_ledger import ExecutionLedger, profile_identity
 from .fight_targets import StockGoal, bind_stock_goals
-from .host_commands import arbitrary_shell_allowed, spawn_command, validate_command
+from .host_commands import spawn_command, stop_redroid, validate_command
 from .inventory import (
     inventory_context, inventory_medicine_days, inventory_paused, inventory_plan,
     inventory_reading, inventory_target_label, stock_with_dual_chips,
 )
 from .login_recovery import ChainReceipt, ScheduledLogin, monitored_chain
-from .resource_paths import resolve_maa_root
+from .resource_paths import CLIENT_OPTIONS, normalize_client_type, resolve_maa_root
 from .logs import MaaLogService
 from .mall_policy import bind_mall_reviews, has_daily_limit, mall_params
 from .manual_review import ManualReview
@@ -158,6 +156,7 @@ class MaaRunnerService:
         self._run_had_errors = False
         self._shift_warning = ""
         self._appended_work = False
+        self._last_close: tuple[str, int] | None = None
         self._ownership = asyncio.Lock()
         self._switching = False
         self._maintenance = False
@@ -385,7 +384,7 @@ class MaaRunnerService:
         calls = plan.calls
         if blocker := self._switch_blocker(calls):
             raise ValueError(blocker)
-        reviewed_action = None
+        reviewed_action = self.post_action
         if manual:
             if force_start or context_profile is not None or confirmation is None:
                 raise ValueError("临时队列只能由当前页面直接确认执行。")
@@ -423,6 +422,7 @@ class MaaRunnerService:
             self._run_had_errors = False
             self._shift_warning = ""
             self._appended_work = False
+            self._last_close = None
             self._logs.clear()
             self._logs.append(_build_resource_log(), color_key="TraceLogBrush")
             for warning in plan.messages:
@@ -432,7 +432,7 @@ class MaaRunnerService:
                       else "single" if context_profile is not None else "queue")
             self.reports.begin(run_id, profile_identity(context), game_day(context.adb.client_type, datetime.now(timezone.utc)).isoformat(),
                                calls, tasks=profile.tasks, source=source, schedule=schedule,
-                               post_action=(reviewed_action or self._post_action).type != "none",
+                               post_action=reviewed_action.type != "none",
                                simulated=isinstance(self._adapter, DryRunMaaAdapter))
             login = None
             if (schedule is not None and not remote and manual is None and context_profile is None
@@ -498,7 +498,7 @@ class MaaRunnerService:
         if self.is_running():
             raise RuntimeError("已有任务正在运行，请先停止。")
         if profile is None and (not self._adapter.is_connected or getattr(self._adapter, "connection_target", None)):
-            raise RuntimeError("没有可用的配置，无法连接模拟器。")
+            raise RuntimeError("没有可用的配置，无法连接 Android 设备。")
         context = profile or self._profile
         if context is not None:
             validate_switch_context(None, context)
@@ -646,7 +646,7 @@ class MaaRunnerService:
         self._logs.append(f"跳过{target}识别：{reason}。")
 
     async def _run_profile(self, profile: Profile, plan: CompiledQueue,
-                           reviewed_action: PostAction | None = None, *, login: ScheduledLogin | None = None) -> None:
+                           reviewed_action: PostAction, *, login: ScheduledLogin | None = None) -> None:
         calls = plan.calls
         run_post_action = True
         try:
@@ -683,14 +683,14 @@ class MaaRunnerService:
             if self._task_timeout_minutes > 0:
                 try:
                     await asyncio.wait_for(
-                        self._run_calls_and_finish(profile, plan, login),
+                        self._run_calls_and_finish(profile, plan, login, reviewed_action),
                         timeout=self._task_timeout_minutes * 60,
                     )
                 except asyncio.TimeoutError:
                     self._timed_out = True
                     await self._handle_timeout()
             else:
-                await self._run_calls_and_finish(profile, plan, login)
+                await self._run_calls_and_finish(profile, plan, login, reviewed_action)
         except asyncio.CancelledError:
             self.guard.protect("cancelled")
             await self._cleanup_after_error()
@@ -710,13 +710,18 @@ class MaaRunnerService:
             if self._status.appended_tasks:
                 with suppress(ReviewRequired):
                     self.guard.check_adapter(self._adapter)
-            if (run_post_action and not self.guard.blocked and not self._switching and not self._stop_tasks
-                    and not (login and login.interrupted)
-                    and (self._appended_work or not (switching(calls) or plan.stock_goals
-                                                      or any(c.type == "DepotMaintain" for c in calls)
-                                                      or (bool(calls) and all(c.type in ("Depot", "OperBox") for c in calls))))
-                    and allow_post_action(calls, self._status.state, stopped=self._stop_requested, errors=self._run_had_errors)):
+            # Custom commands retain their existing terminal/cleanup policy.
+            if (run_post_action and reviewed_action.type in ("none", "run_command")
+                    and self._may_run_post(plan, login, self._status.state)):
                 await self._execute_post_action(reviewed_action)
+
+    def _may_run_post(self, plan: CompiledQueue, login: ScheduledLogin | None, status: str) -> bool:
+        calls = plan.calls
+        needs_work = (switching(calls) or plan.stock_goals or any(c.type == "DepotMaintain" for c in calls)
+                      or (bool(calls) and all(c.type in ("Depot", "OperBox") for c in calls)))
+        return (not self.guard.blocked and not self._switching and not self._stop_tasks
+                and not (login and login.interrupted) and (self._appended_work or not needs_work)
+                and allow_post_action(calls, status, stopped=self._stop_requested, errors=self._run_had_errors))
 
     async def _execute_native(self, *, started: Callable[[], None] | None = None,
                               require_task: int | None = None, monitor: ChainReceipt | None = None) -> str:
@@ -727,7 +732,7 @@ class MaaRunnerService:
             result = await self.guard.execute(self._adapter, started=started, stopped=lambda: self._stop_requested,
                                               require_task=require_task, verify=verify)
             if monitor and monitor.needs_title_check(result):
-                # A cancellation midway must not release shutdown/other post-actions.
+                # A cancellation midway must not release any post-actions.
                 monitor.checking_screen = True
                 await self._check_login_screen(monitor, result)
                 monitor.checking_screen = False
@@ -790,7 +795,21 @@ class MaaRunnerService:
             return "storage_error"
         return "" if info["saved"] else "missing_receipt"
 
-    async def _run_calls_and_finish(self, profile: Profile, plan: CompiledQueue, login: ScheduledLogin | None) -> None:
+    async def _run_calls_and_finish(self, profile: Profile, plan: CompiledQueue, login: ScheduledLogin | None,
+                                    action: PostAction) -> None:
+        status = await self._run_calls(profile, plan, login)
+        # Device actions need the live session, the run guard and the task timeout.
+        # Wait for their own confirmation before sending a completion notification.
+        error = None
+        if (action.type in ("exit_game", "stop_redroid") and status == "Completed"
+                and not self._run_had_errors and not self._stop_requested
+                and self._status.appended_tasks and self._may_run_post(plan, login, status)):
+            error = await self._execute_post_action(action)
+            if self._stop_requested:
+                raise RunStopped("后置动作期间收到停止请求。")
+        await self._finish_from_status(status, post_error=error)
+
+    async def _run_calls(self, profile: Profile, plan: CompiledQueue, login: ScheduledLogin | None) -> str:
         calls = plan.calls
         if not calls:
             raise RunStopped("No enabled tasks selected.")
@@ -800,8 +819,7 @@ class MaaRunnerService:
             status = await self._run_startup_with_retry(profile, calls[0], cfg)
             remaining = calls[1:]
             if not remaining:
-                await self._finish_from_status(status)
-                return
+                return status
             # Keep the same handle after a switch. Only the update overlay must
             # be unloaded; preserve legacy retry reconnects for unnamed logins.
             if cfg.auto_update_game or not cfg.switch_account:
@@ -814,7 +832,7 @@ class MaaRunnerService:
             save()
         if self.ledger:
             await self._run_tracked_calls(profile, remaining, plan.stock_goals, login)
-            return
+            return "Completed"
         if any(call.type == "DepotMaintain" for call in remaining):
             raise RuntimeError("库存保持需要启用执行记录服务。")
         # Even with the optional ledger disabled, re-check the game day when
@@ -826,7 +844,10 @@ class MaaRunnerService:
                     raise RuntimeError("前序任务未完成，不继续信用作战。")
                 start = index
         await self._append_tasks(remaining[start:])
-        await self._start_and_finish()
+        self._status.state = "Running"
+        self._logs.append("正在运行中……", color_key="MessageLogBrush")
+        self._events.publish(EventRecord.now("runner.running", "MaaCore start requested."))
+        return await self._execute_native()
 
     async def _run_tracked_calls(self, profile: Profile, calls: list[AppendCall],
                                  goals: dict[str, StockGoal], login: ScheduledLogin | None) -> None:
@@ -914,7 +935,6 @@ class MaaRunnerService:
             if source:
                 batch_sources.add(source.id)
         await flush(final=True)
-        await self._finish_from_status("Completed")
 
     async def _run_segment(self, call: AppendCall, login: ScheduledLogin | None) -> str:
         if login:
@@ -1157,8 +1177,8 @@ class MaaRunnerService:
         if self._stop_requested and not capture_only:
             raise RunStopped("任务已停止，未重新连接。")
         self.guard.check()
-        self._logs.append("正在连接模拟器……", color_key="MessageLogBrush")
-        self._events.publish(EventRecord.now("runner.connecting", "Connecting to emulator."))
+        self._logs.append("正在连接 Android 设备……", color_key="MessageLogBrush")
+        self._events.publish(EventRecord.now("runner.connecting", "Connecting to Android device."))
         connect = self._adapter.connect
         if update_game:
             connect = getattr(self._adapter, "connect_for_game_update", None)
@@ -1221,8 +1241,11 @@ class MaaRunnerService:
             raise RunStopped("任务已停止，未启动刚追加的任务。")
         if type(core_id) is not int or core_id <= 0:
             raise RuntimeError(f"MaaCore append failed: {target.type}")
-        if target.type != "StartUp" and target.params.get("enable", True) is not False:
-            self._appended_work = True
+        if target.params.get("enable", True) is not False:
+            if target.type != "StartUp":
+                self._appended_work = True
+            self._last_close = ((normalize_client_type(target.params.get("client_type")), core_id)
+                                if target.type == "CloseDown" else None)
         planned_rooms = None
         if self.ledger and self._profile is not None:
             planned_rooms = self.ledger.bind(core_id, target)
@@ -1230,12 +1253,6 @@ class MaaRunnerService:
         if receipt:
             receipt.bind(core_id, target)
         return core_id
-
-    async def _start_and_finish(self) -> None:
-        self._status.state = "Running"
-        self._logs.append("正在运行中……", color_key="MessageLogBrush")
-        self._events.publish(EventRecord.now("runner.running", "MaaCore start requested."))
-        await self._finish_from_status(await self._execute_native())
 
     async def _run_startup_with_retry(self, profile: Profile, startup: AppendCall, cfg: StartupRetryConfig) -> str:
         status = await run_startup_attempts(
@@ -1333,7 +1350,7 @@ class MaaRunnerService:
         if self._stop_requested:
             raise RunStopped("任务已停止，取消后续恢复命令。")
 
-    async def _finish_from_status(self, final_status: str) -> None:
+    async def _finish_from_status(self, final_status: str, *, post_error: str | None = None) -> None:
         self.guard.check_adapter(self._adapter)
         if final_status not in ("Completed", "Failed", "Stopped"):
             self.guard.protect("missing_receipt")
@@ -1351,9 +1368,13 @@ class MaaRunnerService:
             return
         self._status.state = "Completed"
         self._status.current_task = None
-        if self._run_had_errors:
+        if self._run_had_errors or post_error:
+            self._run_had_errors = True
             message = "任务队列已完成，但部分任务失败，请检查日志。"
-            if self._shift_warning:
+            if post_error:
+                self._status.state = "Partial"
+                message = f"任务队列部分完成，{post_error}"
+            elif self._shift_warning:
                 self._status.state = "Partial"
                 message = f"任务队列部分完成，{self._shift_warning}。"
             self._status.last_error = message
@@ -1403,41 +1424,82 @@ class MaaRunnerService:
                 )
             )
 
+    async def _exit_game(self) -> None:
+        assert self._profile is not None
+        client = normalize_client_type(self._profile.adb.client_type)
+        if client not in {option["value"] for option in CLIENT_OPTIONS}:
+            raise RuntimeError("当前区服无法确认。")
+        if self._last_close and self._last_close[0] == client:
+            completed = getattr(self._adapter, "task_completed", None)
+            if not callable(completed) or completed(self._last_close[1]) is not True:
+                self.guard.protect("missing_receipt")
+                raise ReviewRequired("末项退出游戏缺少成功回执，请先复核。")
+            return
+        # A separate native batch keeps the user's task counts and receipts intact.
+        call = AppendCall(task_id="post:close", type="CloseDown", params={"client_type": client})
+        task_id = await self._adapter.append_task(call)
+        self.guard.check_adapter(self._adapter)
+        if type(task_id) is not int or task_id <= 0:
+            raise RuntimeError("核心未接受退出游戏任务。")
+        if self._post_action.type != "exit_game":
+            raise RuntimeError("后置动作已变化，取消退出游戏。")
+        status = await self.guard.execute(self._adapter, stopped=lambda: self._stop_requested, require_task=task_id)
+        if status != "Completed":
+            raise RuntimeError("核心未确认退出游戏。")
 
-    async def _execute_post_action(self, reviewed_action: PostAction | None = None) -> None:
-        action = reviewed_action if reviewed_action is not None else self._post_action
+    async def _execute_post_action(self, action: PostAction) -> str | None:
         if action.type == "none":
-            return
-        if reviewed_action is not None and action != self._post_action:
-            self._events.publish(EventRecord.now(
-                "runner.post_action.skipped", "后置动作与启动时核对的内容不同，本次不执行。", level="warning",
-            ))
-            return
-        self._events.publish(EventRecord.now(
-            "runner.post_action",
-            f"Executing post-action: {action.type}",
-            detail={"action": action.type},
-        ))
+            return None
+        if action != self._post_action:
+            self._events.emit("runner.post_action.skipped", "后置动作已变化，本次不执行。", level="warning")
+            return None
+        device = action.type in ("exit_game", "stop_redroid")
+        if device and isinstance(self._adapter, DryRunMaaAdapter):
+            self._events.emit("runner.post_action.skipped", "模拟运行不执行设备后置动作。")
+            return None
+        self.guard.check_adapter(self._adapter)
+        self._events.emit("runner.post_action", f"Executing post-action: {action.type}", detail={"action": action.type})
         try:
-            if action.type == "exit_game":
-                await self._stop_adapter()
-            elif action.type == "exit_emulator":
-                await self._stop_adapter()
-                self._logs.append("后置动作: 已请求关闭模拟器（通过 ADB stop）", color_key="WarningLogBrush")
-            elif action.type == "shutdown":
-                await self._run_power_action("shutdown")
-            elif action.type == "sleep":
-                await self._run_power_action("sleep")
-            elif action.type == "hibernate":
-                await self._run_power_action("hibernate")
-            elif action.type == "run_command":
+            if action.type == "run_command":
                 await self._run_post_command(action.command, action.command_timeout_seconds)
+                return None
+            if action.type == "exit_game":
+                await self._exit_game()
+                message = "MaaCore 已确认退出游戏任务完成。"
+            elif action.type == "stop_redroid":
+                def on_target() -> None:
+                    self.guard.check_adapter(self._adapter)
+                    if self._stop_requested or self._switching:
+                        raise RunStopped("已取消停止 redroid 容器。")
+                    if self._post_action != action:
+                        raise RuntimeError("后置动作已变化，未执行停止命令。")
+                    # Invalidate before the intentional disconnect, even if Docker later times out.
+                    invalidate = getattr(self._adapter, "invalidate_connection", None)
+                    if callable(invalidate):
+                        invalidate()
+
+                await stop_redroid(on_target)
+                message = "已确认 redroid 容器停止。"
+            else:
+                raise RuntimeError("未知的后置动作。")
+            self._logs.append(message)
+            self._events.emit("runner.post_action.completed", message)
+        except RunStopped:
+            raise
+        except ReviewRequired:
+            self._events.emit("runner.post_action.error", "后置动作结果待复核。", level="error")
+            raise
         except Exception as exc:
-            self._events.publish(EventRecord.now(
-                "runner.post_action.error",
-                f"Post-action failed: {exc}",
-                level="error",
-            ))
+            if action.type == "exit_game":
+                await self._cleanup_after_error()
+                message = "退出游戏未获确认，请检查设备。"
+            elif action.type == "stop_redroid":
+                message = f"停止 redroid 容器失败。{exc}"
+            else:
+                message = f"Post-action failed: {exc}"
+            self._events.emit("runner.post_action.error", message, level="error")
+            return message
+        return None
 
     async def _run_post_command(self, command: str, timeout_seconds: int) -> None:
         command = (command or "").strip()
@@ -1483,32 +1545,6 @@ class MaaRunnerService:
             self._logs.append(f"  ↳ stderr: {stderr[:512]}", color_key="ErrorLogBrush" if rc else "TraceLogBrush")
         if rc != 0:
             raise RuntimeError(f"自定义命令退出码 {rc}")
-
-    async def _run_power_action(self, action: str) -> None:
-        if not arbitrary_shell_allowed():
-            raise ValueError("默认禁止执行宿主机电源操作。")
-        system = platform.system()
-        LINUX_COMMANDS = {
-            "shutdown": ["shutdown", "-h", "now"],
-            "sleep": ["systemctl", "suspend"],
-            "hibernate": ["systemctl", "hibernate"],
-        }
-        WINDOWS_COMMANDS = {
-            "shutdown": ["shutdown", "/s", "/t", "0"],
-            "sleep": ["rundll32.exe", "powrprof.dll,SetSuspendState", "0", "1", "0"],
-            "hibernate": ["shutdown", "/h"],
-        }
-        if system == "Linux" and action in LINUX_COMMANDS:
-            self._logs.append(f"后置动作: {action}…", color_key="WarningLogBrush")
-            await asyncio.to_thread(subprocess.Popen, LINUX_COMMANDS[action])
-        elif system == "Windows" and action in WINDOWS_COMMANDS:
-            self._logs.append(f"后置动作: {action}…", color_key="WarningLogBrush")
-            await asyncio.to_thread(subprocess.Popen, WINDOWS_COMMANDS[action])
-        else:
-            self._logs.append(
-                f"后置动作: {action}（当前平台 {system} 暂不支持，请手动执行）",
-                color_key="WarningLogBrush",
-            )
 
 
 def _build_resource_log() -> str:

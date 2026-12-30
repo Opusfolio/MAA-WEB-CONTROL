@@ -3,7 +3,7 @@ import os
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from app.host_commands import arbitrary_shell_allowed, is_docker_command, spawn_command, validate_command
+from app.host_commands import arbitrary_shell_allowed, is_docker_command, spawn_command, stop_redroid, validate_command
 
 
 class HostCommandTest(unittest.IsolatedAsyncioTestCase):
@@ -55,3 +55,21 @@ class HostCommandTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 await spawn_command(command)
         self.shell.assert_awaited_once_with(command, stderr=asyncio.subprocess.DEVNULL)
+
+    async def test_container_identity_and_status_before_stopping(self):
+        proc = self.execute.return_value
+        proc.returncode = 0
+        key = "f" * 64
+        for value in ("", f"/other|{key}|running", f"/redroid|{key}|paused", "/redroid|--help|running"):
+            proc.communicate.return_value = (value.encode(), None)
+            with self.assertRaises(RuntimeError):
+                await stop_redroid(lambda: self.fail("unexpected stop"))
+        proc.communicate.return_value = (f"/redroid|{key}|exited".encode(), None)
+        await stop_redroid(lambda: None)
+        proc.returncode = 1
+        with self.assertRaises(RuntimeError):
+            await stop_redroid(lambda: self.fail("unexpected stop"))
+        for command in self.execute.await_args_list:
+            self.assertEqual(command.args[:3], ("docker", "container", "inspect"))
+            self.assertEqual(command.args[-1], "redroid")
+        self.shell.assert_not_called()

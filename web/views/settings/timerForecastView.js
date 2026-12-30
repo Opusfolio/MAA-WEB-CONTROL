@@ -150,7 +150,7 @@ function forecastQueueView(data, slot, at, revision) {
     const reset = after.summary && data.summary.game_day !== after.summary.game_day;
     const change = reset ? `跨区服换日（${escapeHtml(data.summary.game_day)} → ${escapeHtml(after.summary.game_day)}）` : "预检或队列摘要变化";
     wait = `<p class="forecastCheck ${same ? "" : "timerWarning"}">等待 ${after.seconds} 秒后 · ${after.at} · ${same ? "预检和队列摘要不变" : change + " · " + FORECAST_CHECKS[after.status]}</p>`;
-    if (after.status !== "eligible") wait += '<p class="timerWarning">若到期时结果相同，模拟器或容器可能已启动，但不会继续派发游戏任务。</p>';
+    if (after.status !== "eligible") wait += '<p class="timerWarning">若到期时结果相同，容器可能已启动，但不会继续派发游戏任务。</p>';
   }
   return { status: `预计触发 · 主机 ${at}`, html: `${forecastSlot(slot)}
     ${slot.force_start ? '<p class="timerWarning">强启可能中断当时正在运行的任务。</p>' : ""}

@@ -23,7 +23,7 @@ function renderConnectionSection() {
     ${fieldRow("触控模式", selectBox(["Minitouch（默认）", "MaaTouch（实验功能）", "ADB Input（不推荐使用）", "MaaFramework（实验功能）"], SETTINGS_STATE.touchMode, "touchMode"))}
     <div class="settingsInlinePair">${checkLine("退出时释放 ADB", false, "", "killAdbOnExit")}${checkLine("使用 ADB Lite（实验性功能）", false, "", "adbLiteEnabled", modified)}</div>
     ${checkLine("连接失败后重启 ADB Server", true, "MaaCore 第一次连接失败时自动执行 adb kill-server 后重试。", "allowAdbRestart")}
-    ${checkLine("连接失败后强制结束 ADB 进程", false, "Windows 上执行 taskkill /F /IM adb.exe，Linux 上执行 pkill -9 adb，作为最后的兜底。", "allowAdbHardRestart")}
+    ${checkLine("连接失败后强制结束 ADB 进程", false, "Linux 上执行 pkill -9 adb，会中断本机其他 ADB 会话。", "allowAdbHardRestart")}
     <button class="settingsButtonSmall" type="button" data-settings-action="screenshotTest">截图测试</button>
     <p class="settingsLineText" id="screenshotTestResult" role="status">点击「截图测试」检查当前连接，查看核心最近回报的分辨率、帧率和截图耗时。</p>
   `);

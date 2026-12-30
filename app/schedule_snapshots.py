@@ -164,7 +164,7 @@ def _startup_targets(tasks: dict[str, dict]) -> list[dict]:
             targets.append({
                 "enabled": task.get("enabled", True), "enable": p.get("enable", True),
                 "account": p.get("account_name", p.get("account", "")),
-                **{k: p[k] for k in ("start_game_enabled", "client_type", "connection", "auto_detect", "detect_every_time",
+                **{k: p[k] for k in ("start_game_enabled", "client_type", "connection",
                                       "address", "adb_path", "switch_account") if k in p},
             })
     return targets

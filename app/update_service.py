@@ -553,7 +553,7 @@ class UpdateService:
         if install:
             if self._blocked():
                 return _late_conflict()
-            response.update(start_updater(core_dir, package_path, package_path.name, show_console=self._config.show_updater_console))
+            response.update(start_updater(core_dir, package_path, package_path.name))
         self._events.publish(EventRecord.now("update.core.downloaded", response["message"], detail=_action_view(response)))
         return response
 

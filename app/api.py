@@ -1581,9 +1581,9 @@ async def ensure_adapter_connected(runner: MaaRunnerService, profile: Profile | 
     if getattr(runner.adapter, "is_connected", True):
         return
     if profile is None:
-        raise RuntimeError("没有可用的配置，无法连接模拟器。")
+        raise RuntimeError("没有可用的配置，无法连接 Android 设备。")
     if not await runner.adapter.connect(profile):
-        raise RuntimeError("连接模拟器失败，请检查连接设置。")
+        raise RuntimeError("连接 Android 设备失败，请检查连接设置。")
 
 
 async def _start_copilot(
@@ -1714,7 +1714,7 @@ def _resolve_run_profile(request: RunRequest, store: ProfileStore, *, expected: 
 
 
 def _resolve_tool_profile(store: ProfileStore, runner: MaaRunnerService, profile_name: str = "") -> Profile | None:
-    """小工具/自动战斗要连接模拟器时用哪套配置：优先前端指定，其次运行器当前配置。"""
+    """小工具/自动战斗要连接 Android 设备时用哪套配置：优先前端指定，其次运行器当前配置。"""
     # An empty string is the legacy no-selection sentinel. Do not turn a
     # malformed explicit target into that sentinel or another valid name.
     if profile_name:
@@ -1879,7 +1879,7 @@ def _detect_adb_devices(profile: Profile | None) -> dict[str, Any]:
             found.append(address)
 
     if not found:
-        return {"ok": False, "devices": [], "message": "未检测到可用的模拟器/设备"}
+        return {"ok": False, "devices": [], "message": "未检测到可用的 ADB 设备"}
     return {"ok": True, "devices": found, "address": found[0], "message": f"检测到 {len(found)} 个设备"}
 
 

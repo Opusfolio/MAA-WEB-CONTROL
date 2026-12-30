@@ -72,7 +72,7 @@ function selectedStartUpConnection(value) {
     if (profileAdbPreset(state.profile.adb) === "ModifiedADB") return "ModifiedADB";
     if (value === "ModifiedADB") return CONNECTION_PRESETS[0];
   }
-  return startUpConnectionChoice(value);
+  return value === "ModifiedADB" ? value : CONNECTION_PRESETS[0];
 }
 
 function renderStartUpGeneral(p, escapeHtml) {
@@ -101,7 +101,6 @@ function renderStartUpGeneral(p, escapeHtml) {
       <strong class="sectionTitle">以下选项为多任务共用</strong>
       ${checkRow("start_game_enabled", "是否启动客户端", p.start_game_enabled ?? false)}
       <label for="paramClientType">客户端类型（与当前配置同步）</label><select id="paramClientType">${selectOptions(clientTypeOptionsList(), client, escapeHtml)}</select>
-      ${unsupportedLine("自动检测连接", "已改到「设置 → 连接设置 → 自动检测连接」按钮，那里会真正扫描 adb 设备。")}
       <span>连接配置</span><select id="paramConnection">${selectOptions(CONNECTION_PRESETS.map(value =>
         value === "通用模式" ? {value, label:"通用ADB"} : value === "ModifiedADB" ? {value, label:"快速ADB"} : value
       ), selectedStartUpConnection(p.connection), escapeHtml)}</select>
@@ -186,8 +185,8 @@ function collectStartUpParams(previous = {}) {
   const start = $("start_game_enabled");
   if (start && start.checked !== Boolean(previous.start_game_enabled)) params.start_game_enabled = start.checked;
   const connection = $("paramConnection");
-  if (connection && startUpConnectionChoice(connection.value) !== selectedStartUpConnection(previous.connection)) {
-    params.connection = startUpConnectionChoice(connection.value);
+  if (connection && CONNECTION_PRESETS.includes(connection.value) && connection.value !== selectedStartUpConnection(previous.connection)) {
+    params.connection = connection.value;
   }
   for (const [key, id, fallback] of [
     ["touch_mode", "paramTouchMode", TOUCH_MODES[0]],

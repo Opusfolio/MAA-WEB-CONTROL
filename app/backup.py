@@ -210,7 +210,7 @@ def _validate(name: str, raw: bytes) -> dict:
         from .scheduler import _Runtime
         try:
             if name == "scheduler.json":
-                SchedulerConfig.model_validate(doc)
+                SchedulerConfig.model_validate(doc, context={"from_disk": True})
                 _Runtime.model_validate(doc.get("_runtime", {}))
                 for record in doc.get("_snapshots", {}).values():
                     Profile.model_validate(record["profile"])

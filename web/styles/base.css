@@ -266,22 +266,6 @@ p {
   to { opacity: 1; transform: translateY(0); }
 }
 
-/* ── 「暂未接入」标记：MaaCore 不消费的参数统一这样呈现 ── */
-.unsupportedRow {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-.unsupportedBadge {
-  margin-left: 6px;
-  padding: 0 5px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  color: var(--muted);
-  font-size: var(--fs-xs);
-  white-space: nowrap;
-}
-
 /* 状态文本 */
 .ok { color: var(--success-fg); }
 .err { color: var(--danger-fg); }

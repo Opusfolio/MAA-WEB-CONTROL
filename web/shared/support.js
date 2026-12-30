@@ -1,7 +1,7 @@
 // A diagnostic export is not a data backup. Never collect form fields, local logs or browser storage.
 const supportGroups = {
   core: ["核心", "核对核心版本和资源是否匹配"], queue: ["队列", "先校验队列，再核对失败步骤"],
-  connection: ["连接", "检查模拟器、连接配置与唤醒"], runner: ["运行", "核对当前状态与待复核提示，不要重复启动"],
+  connection: ["连接", "检查设备、ADB 配置与唤醒"], runner: ["运行", "核对当前状态与待复核提示，不要重复启动"],
   scheduler: ["定时", "检查派发记录、时间和快照来源"], ledger: ["记录", "检查存储空间、权限和账本状态"],
   notification: ["通知", "核对通知渠道与发送状态"], update: ["更新", "核对更新源、版本与代理"],
   remote: ["远控", "核对远控连接和最近汇报"], other: ["其他", "在本地查看近期告警"]

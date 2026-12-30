@@ -15,7 +15,7 @@ def _defaults(files: dict[str, bytes]) -> dict[str, dict]:
 
     # Match the reservations in main.start_services. Do not allow an absent
     # source to become runnable merely because it has a built-in profile ID.
-    scheduler = SchedulerConfig.model_validate_json(files.get('data/scheduler.json', b'{}'))
+    scheduler = SchedulerConfig.model_validate_json(files.get('data/scheduler.json', b'{}'), context={'from_disk': True})
     remote = backup._document(files.get('data/remote_control.json', b'{}'))
     reserved = {slot.profile_name.casefold() for slot in scheduler.slots}
     reserved.add(RemoteControlConfig.model_validate(remote.get('config', {})).profile_name.casefold())
@@ -70,7 +70,7 @@ def _check_dispatch(scheduler, files: dict[str, bytes]) -> None:
     from .scheduler import _HISTORY_LIMIT, _Runtime
 
     doc = backup._document(files.get('data/scheduler.json', b'{}'))
-    config = SchedulerConfig.model_validate(doc)
+    config = SchedulerConfig.model_validate(doc, context={"from_disk": True})
     if config.revision is None:
         config.revision = 0
     runtime = _Runtime.model_validate(doc.get('_runtime', {}))

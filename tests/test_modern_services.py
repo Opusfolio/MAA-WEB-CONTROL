@@ -349,6 +349,18 @@ class ImageInferenceDiagnosticsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             pixel_paint("not-an-image")
 
+    def test_retired_backend_can_only_be_read_from_legacy_files(self):
+        with self.assertRaises(ValueError):
+            InferenceConfig(backend="directml")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "data").mkdir()
+            path = root / "data/inference.json"
+            original = b'{"backend":"directml","device":3}'
+            path.write_bytes(original)
+            self.assertEqual(read_inference_config(root), InferenceConfig(device=3))
+            self.assertEqual(path.read_bytes(), original)
+
     def test_inference_sets_user_directory_before_static_options(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

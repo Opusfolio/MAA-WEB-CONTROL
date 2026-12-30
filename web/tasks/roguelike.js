@@ -212,7 +212,6 @@ function renderRoguelikeAdvanced(p) {
       <p class="rogueNote">仅萨卡兹刷源石锭且选择点刺成锭分队或后勤分队时生效。限 1–64 位字母、数字、下划线或短横线，不能为 true 或 false。留空不启用。</p>
       ${checkRow("start_with_seed", "使用指定种子", v.start_with_seed)}
       ${rogueText("paramRoguelikeSeed", "种子", v.seed, "请输入种子", !v.start_with_seed && (!v.seed || validRogueSeed(v.seed)))}`, seeded) : ""}
-    ${rogueGroup("other", "其他选项", unsupportedRow("战斗结束前延迟停止", "此为桌面端行为，核心没有对应参数。"), false)}
   </div>`;
 }
 

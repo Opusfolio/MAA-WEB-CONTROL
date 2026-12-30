@@ -109,13 +109,6 @@
   display: none;
 }
 
-/* 最小化和关闭仍为装饰。 */
-.windowTools .windowDecor {
-  opacity: 0.3;
-  cursor: default;
-  user-select: none;
-}
-
 .mainNav {
   height: 25px;
   background: var(--bar);

@@ -92,7 +92,7 @@ class SchedulerApiConfigTest(unittest.TestCase):
         client = self.enterContext(TestClient(app))
         for revision in (None, 42):
             headers = {} if revision is None else {'X-MAA-Scheduler-Revision': str(revision)}
-            stale = client.put('/api/post-action', json={'type':'sleep'}, headers=headers)
+            stale = client.put('/api/post-action', json={'type':'exit_game'}, headers=headers)
             self.assertEqual(stale.status_code, 409)
             config = {} if revision is None else {'revision':revision}
             self.assertEqual(client.put('/api/scheduler', json=config).status_code, 409)
@@ -126,6 +126,35 @@ class SchedulerApiConfigTest(unittest.TestCase):
             self.assertNotIn("_runtime", client.get("/api/scheduler").json())
             self.assertEqual(client.get("/api/scheduler").json()["revision"], 0)
 
+    def test_retired_actions_load_as_none_but_cannot_be_set_by_api(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "scheduler.json"
+            events = EventBus()
+            retired = ("exit_emulator", "exit_maa", "sleep", "hibernate", "shutdown")
+            for kind in retired:
+                doc = dict(enabled=True, revision=7, slots=[dict(profile_name="demo", time="13:00")],
+                           post_action=dict(type=kind))
+                path.write_text(json.dumps(doc), encoding="utf-8")
+                scheduler = SchedulerService(events, path)
+                scheduler.check_readable()
+                self.assertTrue(scheduler.config.enabled)
+                self.assertEqual(scheduler.config.slots[0].profile_name, "demo")
+                self.assertEqual(scheduler.config.revision, 7)
+                self.assertEqual(scheduler.config.post_action.type, "none")
+                self.assertEqual(json.loads(path.read_text(encoding="utf-8")), doc)
+            app = FastAPI()
+            runner = MaaRunnerService(DryRunMaaAdapter(), events)
+            app.include_router(create_api_router(ProfileStore(root / "profiles"), runner, events,
+                                                 scheduler=scheduler, project_root=root))
+            client = TestClient(app)
+            for kind in retired:
+                self.assertEqual(client.put("/api/post-action", json={"type": kind}).status_code, 422)
+                self.assertEqual(client.put("/api/scheduler", json=dict(
+                    revision=7, post_action={"type": kind})).status_code, 422)
+            self.assertEqual(runner.post_action.type, "none")
+            self.assertEqual(scheduler.config.revision, 7)
+
     def test_post_action_endpoint_persists_in_scheduler_config(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -144,21 +173,21 @@ class SchedulerApiConfigTest(unittest.TestCase):
 
             response = TestClient(app).put(
                 "/api/post-action",
-                json={"type": "sleep", "only_if_no_other_maa": True},
+                json={"type": "exit_game", "only_if_no_other_maa": True},
             )
 
             self.assertEqual(response.status_code, 200)
-            self.assertEqual(runner.post_action.type, "sleep")
+            self.assertEqual(runner.post_action.type, "exit_game")
             self.assertEqual(response.headers["X-MAA-Scheduler-Revision"], "1")
-            stale = TestClient(app).put("/api/post-action", json={"type": "shutdown"},
+            stale = TestClient(app).put("/api/post-action", json={"type": "stop_redroid"},
                                         headers={"X-MAA-Scheduler-Revision": "0"})
             self.assertEqual(stale.status_code, 409)
-            self.assertEqual(runner.post_action.type, "sleep")
+            self.assertEqual(runner.post_action.type, "exit_game")
             data = json.loads(config_path.read_text(encoding="utf-8"))
             self.assertEqual(data["revision"], 1)
-            self.assertEqual(data["post_action"]["type"], "sleep")
+            self.assertEqual(data["post_action"]["type"], "exit_game")
             self.assertTrue(data["post_action"]["only_if_no_other_maa"])
-            self.assertEqual(SchedulerService(events, config_path).config.post_action.type, "sleep")
+            self.assertEqual(SchedulerService(events, config_path).config.post_action.type, "exit_game")
 
     def test_scheduler_update_keeps_runner_post_action_in_sync(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -179,16 +208,16 @@ class SchedulerApiConfigTest(unittest.TestCase):
             response = client.put("/api/scheduler", json={
                 "enabled": True,
                 "slots": [],
-                "post_action": {"type": "hibernate", "only_if_no_other_maa": False},
+                "post_action": {"type": "exit_game", "only_if_no_other_maa": False},
             })
 
             self.assertEqual(response.status_code, 200)
-            self.assertEqual(runner.post_action.type, "hibernate")
+            self.assertEqual(runner.post_action.type, "exit_game")
             self.assertEqual(scheduler.config.revision, 1)
-            stale = client.put("/api/scheduler", json={"revision": 0, "post_action": {"type": "shutdown"}})
+            stale = client.put("/api/scheduler", json={"revision": 0, "post_action": {"type": "stop_redroid"}})
             self.assertEqual(stale.status_code, 409)
-            self.assertEqual(runner.post_action.type, "hibernate")
-            self.assertEqual(scheduler.config.post_action.type, "hibernate")
+            self.assertEqual(runner.post_action.type, "exit_game")
+            self.assertEqual(scheduler.config.post_action.type, "exit_game")
             self.assertEqual(scheduler.config.revision, 1)
 
     def test_rearming_a_disabled_once_requires_the_current_revision(self):
@@ -234,7 +263,7 @@ class SchedulerApiConfigTest(unittest.TestCase):
             config_path.write_text(json.dumps({
                 "enabled": False,
                 "slots": [],
-                "post_action": {"type": "shutdown", "only_if_no_other_maa": False},
+                "post_action": {"type": "stop_redroid", "only_if_no_other_maa": False},
             }), encoding="utf-8")
             events = EventBus()
             scheduler = SchedulerService(events, config_path)
@@ -249,7 +278,7 @@ class SchedulerApiConfigTest(unittest.TestCase):
                 project_root=root,
             ))
 
-            self.assertEqual(runner.post_action.type, "shutdown")
+            self.assertEqual(runner.post_action.type, "stop_redroid")
 
 
 if __name__ == "__main__":

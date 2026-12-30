@@ -114,8 +114,6 @@ def _startup_params() -> dict[str, object]:
         "start_game_enabled": True,
         "auto_update_game": False,
         "client_type": "Official",
-        "auto_detect": True,
-        "detect_every_time": True,
         "connection": "通用模式",
         "touch_mode": "Minitouch（默认）",
     }

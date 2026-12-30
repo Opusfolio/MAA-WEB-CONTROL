@@ -57,11 +57,13 @@ class StartUpFormTest(unittest.TestCase):
             assert.deepEqual(collectStartUpParams(task.params), {});
           }
           task.params = {connection:'custom-preset'};
-          assert.match(manifest(), /<option value="custom-preset" selected>/);
+          assert.doesNotMatch(manifest(), /custom-preset/);
+          const choices=manifest().split('id="paramConnection">')[1].split('</select>')[0];
+          assert.deepEqual(Array.from(choices.matchAll(/>([^<>]+)<[/]option>/g),m=>m[1]), ['通用ADB','快速ADB']);
           select.value = 'custom-preset';
           assert.deepEqual(collectStartUpParams(task.params), {});
           select.value = '蓝叠模拟器';
-          assert.deepEqual(collectStartUpParams(task.params), {connection:'蓝叠模拟器'});
+          assert.deepEqual(collectStartUpParams(task.params), {});
         """)
 
     def test_startup_changes_the_active_profile_and_follows_the_connection_settings(self):

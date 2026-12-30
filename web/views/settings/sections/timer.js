@@ -7,7 +7,7 @@ function renderTimerSection() {
       <span class="timerHint">${schedulerLegacy ? "当前服务端不支持定时预览。" : "按主机时间查看冲突，按预计触发时刻核对队列和消耗。"}</span>
     </div>
     <p class="timerHint">定时按服务器本地时间和勾选的星期执行，错过不补跑。“仅一次”在启用或更改时间、星期时绑定首个匹配日期，普通保存不会延期。到期即停用，忙碌、失败或冲突也不重试；错过即过期，不顺延。</p>
-    <p class="timerHint">同一分钟只尝试派发列表中第一条到期定时，即使未配置或派发失败也不补位。其余记为冲突，不启动模拟器或容器。旧版未绑定日期的单次定时会被停用，请复核后重新启用。</p>
+    <p class="timerHint">同一分钟只尝试派发列表中第一条到期定时，即使未配置或派发失败也不补位。其余记为冲突，不启动容器。旧版未绑定日期的单次定时会被停用，请复核后重新启用。</p>
     <p class="timerHint">定时默认跟随已保存的配置。先选择配置，保存后可在支持快照的服务端核对计划。固定后如需更换配置，请先改回跟随。</p>
     ${schedulerEditingBlocked() || schedulerValidationMessage ? `<div class="timerWarning" role="alert">
       ${schedulerConflict ? SCHEDULER_CONFLICT_MESSAGE : schedulerValidationMessage || "尚未载入定时配置。"}

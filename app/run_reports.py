@@ -76,7 +76,7 @@ def _validate(row: dict) -> None:
              and re.fullmatch('[0-9a-f]{32}', row['id']) and date.fromisoformat(row['day']).isoformat() == row['day']
              and _time(row['started_at']) and (row['ended_at'] is None or _time(row['ended_at']))
              and row['source'] in _SOURCES and row['status'] in _STATUSES and type(row['simulated']) is bool
-             and row['reason'] in _REASONS and row['post_action'] in ('none', 'requested', 'skipped', 'error')
+             and row['reason'] in _REASONS and row['post_action'] in ('none', 'requested', 'completed', 'skipped', 'error')
              and type(row['steps']) is list and len(row['steps']) <= MAX_STEPS and _number(row['omitted'], 0))
     _require(_valid_schedule(row['schedule']) if row['source'] == 'scheduled' else row['schedule'] is None)
     for step in row['steps']:
@@ -402,7 +402,8 @@ class RunReports:
     def _observe(self, event, *, expired: bool = False) -> None:
         if not self._active:
             return
-        post = {'runner.post_action': 'requested', 'runner.post_action.error': 'error', 'runner.post_action.skipped': 'skipped'}
+        post = {'runner.post_action': 'requested', 'runner.post_action.completed': 'completed',
+                'runner.post_action.error': 'error', 'runner.post_action.skipped': 'skipped'}
         if event.type in post:
             self._active['post_action'] = post[event.type]
             self._save()

@@ -250,7 +250,7 @@ class SchedulerService:
         self._coverage = None
         try:
             data = json.loads(self._config_path.read_text(encoding="utf-8"), object_pairs_hook=_unique)
-            config = SchedulerConfig.model_validate(data)
+            config = SchedulerConfig.model_validate(data, context={"from_disk": True})
             records = data.get("_snapshots", {})
             validate_snapshots(_slots(config), records)
             for record in records.values():
@@ -423,7 +423,7 @@ class SchedulerService:
                 except ValueError:
                     return "policy_rejected", "安全策略拒绝启动命令"
                 except Exception as exc:
-                    return "launch_failed", f"模拟器或容器启动失败：{type(exc).__name__}"
+                    return "launch_failed", f"容器启动失败：{type(exc).__name__}"
                 self._guard.check(epoch)
                 if self._load_source:
                     target, _ = self.resolve(slot, self._load_source, generation=generation, previous_etag=etag)
@@ -462,7 +462,7 @@ class SchedulerService:
 
     async def _launch_emulator(self, cfg: EmulatorLaunchConfig) -> None:
         self._events.publish(EventRecord.now(
-            "scheduler.emulator.launch", "正在启动模拟器或容器", detail={"wait_seconds": cfg.wait_seconds},
+            "scheduler.emulator.launch", "正在启动容器", detail={"wait_seconds": cfg.wait_seconds},
         ))
         proc = await spawn_command(
             cfg.command, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
@@ -472,7 +472,7 @@ class SchedulerService:
             remaining = cfg.wait_seconds
             while remaining > 0 and proc.returncode in (None, 0):
                 self._events.publish(EventRecord.now(
-                    "scheduler.emulator.waiting", f"等待模拟器就绪: 还剩 {remaining}s",
+                    "scheduler.emulator.waiting", f"等待容器就绪，还剩 {remaining} 秒",
                     detail={"remaining": remaining},
                 ))
                 step = min(10, remaining)
@@ -492,4 +492,4 @@ class SchedulerService:
                 except ProcessLookupError:
                     pass
                 await proc.wait()
-        self._events.publish(EventRecord.now("scheduler.emulator.ready", "模拟器等待完成，开始执行任务"))
+        self._events.publish(EventRecord.now("scheduler.emulator.ready", "容器启动等待结束，开始执行任务"))

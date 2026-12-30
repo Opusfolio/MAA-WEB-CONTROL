@@ -17,7 +17,7 @@ const runReasons = {
   stopped: "已停止", simulated: "模拟执行", insufficient: "库存目标未达标", not_reached: "未执行到此步",
   login_expired: "登录认证失效"
 };
-const runPostActions = { none: "无", requested: "已请求（未确认完成）", skipped: "已跳过", error: "出错" };
+const runPostActions = { none: "无", requested: "已请求（未确认完成）", completed: "已确认完成", skipped: "已跳过", error: "出错" };
 const runKinds = {
   ...TASK_NAMES, Copilot: "自动战斗", SSSCopilot: "保全派驻", ParadoxCopilot: "悖论模拟",
   Depot: "仓库识别", OperBox: "干员识别", StrongholdProtocol: "卫戍协议", unknown: "未知任务"

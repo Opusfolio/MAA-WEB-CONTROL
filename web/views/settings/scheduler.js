@@ -43,7 +43,7 @@ function schedulerValidationHint(error) {
   const detail = error.message || "";
   if (/每日免费单抽/.test(detail)) return "定时配置不能包含每日免费单抽。";
   if (/寻访|票据商店/.test(detail)) return "定时配置不能包含寻访或票据商店任务。";
-  if (/宿主机命令|docker |emulator_launch|post_action/.test(detail)) return "请检查模拟器启动命令和后置动作是否符合宿主机限制。";
+  if (/宿主机命令|docker |emulator_launch|post_action/.test(detail)) return "请检查容器启动命令和后置动作是否符合宿主机限制。";
   if (/Profile not found|来源配置/.test(detail)) return "来源配置缺失或不匹配，请检查已启用定时的配置。";
   return "请检查定时参数、已启用的来源配置及任务限制。";
 }

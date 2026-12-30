@@ -30,7 +30,7 @@ const STARTUP_CLIENT_TYPES = [
   { label: "韩服 (YostarKR)", value: "YoStarKR" },
   { label: "繁中服 (txwy)", value: "txwy" }
 ];
-const CONNECTION_PRESETS = ["通用模式", "ModifiedADB", "蓝叠模拟器", "应用宝模拟器", "Android 虚拟设备（AVD）", "夜神模拟器", "逍遥模拟器", "PC 端", "WSA 旧版本", "兼容模式", "第二分辨率", "通用模式（屏蔽异常输出）"];
+const CONNECTION_PRESETS = ["通用模式", "ModifiedADB"];
 const TOUCH_MODES = ["Minitouch（默认）", "MaaTouch（实验功能）", "ADB Input（不推荐使用）", "MaaFramework（实验功能）"];
 const INFRAST_MODES = ["常规模式", "队列轮换", "自定义基建配置"];
 const DRONE_OPTIONS = ["不使用无人机", "贸易站-龙门币", "贸易站-合成玉", "制造站-经验书", "制造站-赤金", "制造站-源石碎片", "制造站-芯片组"];
@@ -371,8 +371,7 @@ function collectTaskEditor(task) {
 
 function syncProfileClientFromStartup(task, changed = task.params) {
   if (task.type !== "StartUp" || typeof state === "undefined" || !state.profile) return;
-  if (changed?.connection && (["通用模式", "ModifiedADB"].includes(changed.connection) ||
-      profileAdbPreset(state.profile.adb) === "ModifiedADB")) {
+  if (CONNECTION_PRESETS.includes(changed?.connection)) {
     setProfileAdbPreset(state.profile, changed.connection === "ModifiedADB" ? "ModifiedADB" : "General");
     task.params.connection = changed.connection;
   }
@@ -421,17 +420,6 @@ function checkNumberRow(id, text, inputId, enabled, value, fallback) {
 function checkRow(id, text, value, className = "", disabled = false) {
   const disabledAttr = disabled ? " disabled" : "";
   return `<label class="toggleRow ${className}"><input id="${id}" type="checkbox" ${checked(value)}${disabledAttr} />${text}</label>`;
-}
-
-const UNSUPPORTED_TIP = "MaaCore 未提供该参数，Web 版暂未接入。";
-
-// 明确标注「点了也不会生效」的控件，避免误导（MaaCore 不消费这些参数）。
-function unsupportedRow(text, tip = UNSUPPORTED_TIP) {
-  return `<label class="toggleRow unsupportedRow" title="${escapeHtmlFallback(tip)}"><input type="checkbox" disabled />${text}<span class="unsupportedBadge">暂未接入</span></label>`;
-}
-
-function unsupportedLine(text, tip = UNSUPPORTED_TIP) {
-  return `<div class="subLine unsupportedRow" title="${escapeHtmlFallback(tip)}">${text}<span class="unsupportedBadge">暂未接入</span></div>`;
 }
 
 function timeRow(id, value, disabled = false) {

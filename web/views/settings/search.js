@@ -23,7 +23,7 @@ const SETTINGS_SEARCH_GROUPS = {
   ],
   performance: [
     ["", "性能"],
-    ["inference.backend", "推理后端", "显卡 CPU GPU WebGPU DirectML"],
+    ["inference.backend", "推理后端", "显卡 CPU GPU WebGPU"],
     ["inference.device", "设备序号", "GPU 显卡"]
   ],
   connection: [
@@ -40,11 +40,11 @@ const SETTINGS_SEARCH_GROUPS = {
   maacore: [
     ["", "核心"],
     ["maaAdapterType", "适配器类型", "模拟运行 dryrun official"],
-    ["maaCoreDir", "MaaCore 目录", "安装路径 核心路径 dll path"]
+    ["maaCoreDir", "MaaCore 目录", "安装路径 核心路径 libMaaCore.so path"]
   ],
   startup: [
     ["", "启动"],
-    ["emulatorLaunchEnabled", "自动启动模拟器或容器", "模拟器启动 docker"],
+    ["emulatorLaunchEnabled", "自动启动 redroid 容器", "模拟器启动 docker"],
     ["emulatorLaunchCommand", "启动命令", "模拟器 容器 docker"],
     ["emulatorLaunchWait", "等待秒数", "模拟器 容器"]
   ],
@@ -102,7 +102,6 @@ const SETTINGS_SEARCH_GROUPS = {
     ["scheduledUpdateCheck", "定时检查更新"],
     ["autoDownloadUpdatePackage", "自动下载更新包"],
     ["autoInstallUpdatePackage", "自动安装更新包"],
-    ["showUpdaterConsole", "显示 MAA.Updater 控制台输出"],
     ["forceGithubGlobalSource", "强制使用 GitHub"],
     ["updateChannel", "更新渠道", "版本"],
     ["updateSource", "更新源", "镜像 GitHub Mirror酱 MirrorChyan"],

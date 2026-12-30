@@ -206,7 +206,7 @@ class QueuePreviewUiTest(unittest.TestCase):
           await old;
           assert.match(message(),/退出游戏/);
           for (const change of [()=>state.profile.tasks[1].enabled=false,()=>bumpProfileEditVersion(),
-                                ()=>state.postAction.type='sleep',()=>state.currentView='tools']) {
+                                ()=>state.postAction.type='exit_game',()=>state.currentView='tools']) {
             dialog.close();
             const pending = button.click();
             change();

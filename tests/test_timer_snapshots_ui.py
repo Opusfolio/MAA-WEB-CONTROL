@@ -243,7 +243,7 @@ class TimerSnapshotsUITest(unittest.TestCase):
           await Promise.all([writing,pendingPanel]);
           assert.match(calls.at(-1).url,/revision=6$/); assert.ok(!pin.hidden);
           transport=({body})=>({...response(body),headers:{get:()=>'7'}});
-          await savePostAction('sleep'); await pin.click(); assert.match(status.textContent,/已变化/);
+          await savePostAction('exit_game'); await pin.click(); assert.match(status.textContent,/已变化/);
           assert.equal(calls.length,3); assert.equal(calls[2].url,'/api/post-action');
           assert.equal(schedulerRevision,7); assert.ok(!prompts.length);
         """)

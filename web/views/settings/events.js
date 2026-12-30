@@ -312,7 +312,6 @@ function isUpdateSettingsField(field) {
     "scheduledUpdateCheck",
     "autoDownloadUpdatePackage",
     "autoInstallUpdatePackage",
-    "showUpdaterConsole",
     "updateChannel",
     "updateSource",
     "forceGithubGlobalSource",

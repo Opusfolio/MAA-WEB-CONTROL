@@ -25,7 +25,7 @@ def read_inference_config(root: Path) -> InferenceConfig:
     if not path.exists():
         return InferenceConfig()
     try:
-        return InferenceConfig.model_validate_json(path.read_text(encoding="utf-8"))
+        return InferenceConfig.model_validate_json(path.read_text(encoding="utf-8"), context={"from_disk": True})
     except (OSError, ValueError):
         _CONFIG_ERRORS[str(root.resolve())] = "推理配置无法读取，已保留原文件并使用核心默认配置。"
         return InferenceConfig()
@@ -36,8 +36,6 @@ def inference_config_error(root: Path) -> str:
 
 
 def save_inference_config(root: Path, config: InferenceConfig) -> None:
-    if config.backend == "directml" and platform.system() != "Windows":
-        raise ValueError("DirectML 仅支持 Windows；Linux 可使用 CPU 或 WebGPU。")
     path = root / "data" / "inference.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".json.tmp")
@@ -60,8 +58,6 @@ def prepare_inference(core_dir: Path, config: InferenceConfig, user_dir: Path) -
             filename = {"Windows": "MaaCore.dll", "Linux": "libMaaCore.so", "Darwin": "libMaaCore.dylib"}.get(system)
             if filename is None:
                 raise RuntimeError("当前操作系统不受支持")
-            if config.backend == "directml" and system != "Windows":
-                raise RuntimeError("DirectML 仅支持 Windows")
             if system == "Windows":
                 with os.add_dll_directory(key):
                     library = ctypes.WinDLL(str(core_dir / filename))

@@ -180,7 +180,6 @@
     padding: max(4px, env(safe-area-inset-top)) var(--edge) 4px;
   }
   .windowTools { display: contents; }
-  .windowTools .windowDecor { display: none; }
   #accessWarning {
     grid-column: 1 / -1;
     grid-row: 2;

@@ -8,7 +8,7 @@ const quickChoices = [
   ["copilot", "copilot", "自动战斗", "前往作业与编队"],
   ["search", "settings", "搜索设置", "按名称或别名查找"],
   ["timer", "settings", "定时计划", "查看跟随配置与快照"],
-  ["connection", "settings", "连接设置", "查看 ADB 与模拟器配置"],
+  ["connection", "settings", "连接设置", "查看 ADB 与设备配置"],
   ["support", "", "诊断预览", "核对摘要与备份范围"]
 ];
 

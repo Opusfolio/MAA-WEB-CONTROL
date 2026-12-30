@@ -1,10 +1,7 @@
 const POST_ACTION_OPTIONS = [
   { label: "无动作", value: "none" },
   { label: "退出游戏", value: "exit_game" },
-  { label: "关闭模拟器", value: "exit_emulator" },
-  { label: "睡眠", value: "sleep" },
-  { label: "休眠", value: "hibernate" },
-  { label: "关机", value: "shutdown" },
+  { label: "停止 redroid 容器", value: "stop_redroid" },
   { label: "自定义命令…", value: "run_command" }
 ];
 const POST_ACTION_VALUES = new Set(POST_ACTION_OPTIONS.map((option) => option.value));
@@ -29,7 +26,7 @@ function renderPostActionControl() {
   const disabled = isRunnerBusy() ? " disabled" : "";
   const showCommand = current === "run_command";
   root.innerHTML = `<label class="afterRunLabel" for="postActionInput">完成后</label>
-    <select id="postActionInput" class="afterRunSelect"${disabled}>
+    <select id="postActionInput" class="afterRunSelect" title="退出游戏和停止 redroid 容器只在本轮成功后执行。停止容器会影响使用同一容器的所有会话。"${disabled}>
       ${POST_ACTION_OPTIONS.map((option) => {
         const selected = option.value === current ? " selected" : "";
         return `<option value="${escapeHtml(option.value)}"${selected}>${escapeHtml(option.label)}</option>`;

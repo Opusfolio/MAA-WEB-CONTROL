@@ -47,6 +47,19 @@ class RunReportTests(unittest.TestCase):
     def latest(self):
         return self.history.snapshot(self.identity)['runs'][0]
 
+    def test_verified_post_action_is_distinct_from_an_unconfirmed_request(self):
+        self.begin(post_action=True)
+        self.append()
+        self.history.dispatch()
+        self.emit(10001)
+        self.emit(10002)
+        self.history.drained()
+        self.events.emit('runner.post_action', 'request')
+        self.assertEqual(self.latest()['post_action'], 'requested')
+        self.events.emit('runner.post_action.completed', 'confirmed')
+        self.history.finish('Completed', None)
+        self.assertEqual(read_run_history(self.path.read_bytes())[0]['post_action'], 'completed')
+
     def test_fight_summary_is_read_only_bounded_and_strictly_scoped(self):
         from test_fight_attempts import REPLAY, reading
         self.begin()

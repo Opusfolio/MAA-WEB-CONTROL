@@ -349,10 +349,10 @@ def mirror_resource_root(extract_dir: Path) -> Path:
     return extract_dir
 
 
-def start_updater(core_dir: Path, package_path: Path, package_name: str, *, show_console: bool) -> dict[str, Any]:
+def start_updater(core_dir: Path, package_path: Path, package_name: str) -> dict[str, Any]:
     updater = core_dir / "MAA.Updater.exe"
     if not updater.exists():
-        return {"updater_started": False, "message": "缺少 MAA.Updater.exe，无法自动安装"}
+        return {"updater_started": False, "message": "缺少外部核心更新器，无法自动安装"}
 
     extract_dir = core_dir / f"maa-update-extract-{uuid4().hex}"
     extract_zip(package_path, extract_dir)
@@ -374,8 +374,6 @@ def start_updater(core_dir: Path, package_path: Path, package_name: str, *, show
         str(core_dir / "MAA.exe"),
         str(plan_path),
     ]
-    if show_console:
-        args.append("--show-console")
     subprocess.Popen([str(updater), *args], cwd=str(core_dir))
     return {"updater_started": True, "message": "核心更新器已启动；退出当前 Web 服务后会应用更新"}
 

@@ -62,7 +62,7 @@ def _validate_data(files: dict[str, bytes], *, protected=False) -> None:
             continue
         name = path[5:]
         if name in models:
-            config = models[name].model_validate(backup._document(raw), strict=True)
+            config = models[name].model_validate(backup._document(raw), strict=True, context={"from_disk": True})
             if protected and name == "adapter.json":
                 require(config.adapter == "dry-run" and not config.core_dir, "副本不是模拟适配器。")
             if protected and name == "update_config.json":

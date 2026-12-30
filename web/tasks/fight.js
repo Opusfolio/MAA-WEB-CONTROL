@@ -289,11 +289,9 @@ function renderFightAdvanced(p, escapeHtml) {
       ${checkRow("dr_grandet", `饿朗台模式${hint("仅在已允许使用源石时生效。碎石前等待下一点理智恢复，不会自动启用源石。", escapeHtml)}`, (p.DrGrandet ?? p.dr_grandet) === true)}
       ${checkRow("use_expiring_medicine", "无限吃 N 小时内过期的理智药", p.use_expiring_medicine ?? (p.medicine_expire_days > 0))}
       <div class="subLine">└ <select id="paramMedicineExpireHours">${selectOptions(MEDICINE_EXPIRE_OPTIONS, expireHours, escapeHtml)}</select></div>
-      ${unsupportedLine("过期理智药使用上限", "MaaCore 已废弃 expiring_medicine，改用上面的「N 小时内过期」时限控制。")}
       ${checkRow("use_activity_expire", `活动结束前 48 小时使用当周过期的理智药${hint("此开关独立生效。与普通临期药同时开启时，取两者中较长的有效期限。", escapeHtml)}`, p.use_activity_expire)}
       ${activityExpiryHint(escapeHtml)}
       ${checkRow("hide_series", `隐藏代理倍率${hint("沿用已设置的倍率。超出当前资源上限时仍会显示倍率供修正。", escapeHtml)}`, p.hide_series === true)}
-      ${unsupportedRow("允许使用源石保存状态", "原版 WPF 的界面行为开关，MaaCore 不消费。")}
       ${checkRow("report_to_penguin", "上报 PenguinStats 掉落数据", p.report_to_penguin === true || p.report_to_penguin === 1)}
       <div class="subLine"><span>企鹅物流 ID（留空自动）</span><input id="paramPenguinId" class="wideInput" value="${escapeHtml(p.penguin_id || "")}" /></div>
       ${checkRow("report_to_yituliu", "上报一图流", p.report_to_yituliu === true || p.report_to_yituliu === 1)}

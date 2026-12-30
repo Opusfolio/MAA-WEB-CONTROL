@@ -1,7 +1,7 @@
 # Ubuntu 后台 + redroid + 一键长草 静默运行手册
 
 本文档描述如何把 `maa-web-control` 部署在 Ubuntu 服务器后台，配合 Docker
-里的 redroid 容器实现「定时启动模拟器 → 跑长草 → 关掉模拟器 → 静默
+里的 redroid 容器实现「定时启动容器 → 跑长草 → 停止容器 → 静默
 等待下一轮」的完整自动化闭环。
 
 适用范围：面向 MaaCore v6.23.5 的开发分支。下文是部署建议，不是已在 Linux 实机验证的记录。命令会修改系统、访问网络或控制设备，仅在授权主机操作。先阅读 [README 的权限和执行限制](../README.md)。
@@ -21,8 +21,8 @@ emulator_launch.command:  docker start redroid
 ADB 连接 127.0.0.1:5555  →  MaaCore 跑 profile（一键长草）
    │
    ▼
-PostAction.type = run_command
-PostAction.command  = docker stop redroid
+PostAction.type = stop_redroid
+   │ 核对容器 ID 并确认退出
    │
    ▼
 NotificationService.dispatch_run_event("complete", …)
@@ -147,12 +147,12 @@ sudo usermod -aG docker maa
 3. **定时执行**
    - 启用 1 个 slot：例如主机本地 `04:00` → profile `daily`，选择星期。建议保持强制启动关闭；开启后会停止当前任务。单次槽在派发前即关闭，失败不会自动补跑。
    - 关卡按区服 04:00 日切判断，注意区服与主机的时差。不要给无人值守任务配置单抽、碎石等需手动确认的操作。
-   - 「启动模拟器命令」填：`docker start redroid`，
+   - 在「启动设置」勾选「自动启动 redroid 容器」，启动命令填 `docker start redroid`，
      等待秒数 `60`（redroid 冷启动通常 30–60s，可按宿主性能调整）。
 
 4. **后置动作（关键）**
-   - 选「自定义命令…」，命令填 `docker stop redroid`。
-   - 超时填 `60` 秒。
+   - 在「完成后」选「停止 redroid 容器」。任务顺利完成后，服务核对名称和容器 ID，停止该容器并复查状态。多个会话共享同一容器时请改用「退出游戏」或「无动作」。
+   - 其他容器名可使用「自定义命令…」。自定义命令在手动停止或失败后也可能执行，且不会自动核对容器退出状态。
    - 默认仅接受单条 `docker start|stop|restart 容器名`。不要拼接 `&&`、等待脚本或宿主电源命令。
 
 5. **外部通知**

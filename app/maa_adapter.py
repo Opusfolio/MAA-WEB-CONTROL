@@ -207,6 +207,13 @@ class OfficialMaaAdapter:
         # 连接失败后仍为非 None，会让小工具/自动战斗永远跳过重连。
         return self._asst is not None and self._connected and not self._update_connection and not self.uncertain_reason
 
+    def invalidate_connection(self) -> None:
+        """Retire a drained handle before deliberately stopping its container."""
+        self._generation = object()  # Ignore late disconnects from this handle only.
+        self._connected = False
+        self.connection_target = None
+        self._screenshot_benchmark = None
+
     @property
     def screenshot_benchmark(self) -> dict[str, Any] | None:
         if self._screenshot_benchmark is None:

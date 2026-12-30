@@ -26,6 +26,9 @@ def retired_connection(value: object) -> bool:
     # Accept old exports without passing retired presets to MaaCore.
     return isinstance(value, str) and "".join(value.split()).casefold() in {
         "ldplayer", "雷电模拟器", "mumuemulator12", "mumu模拟器", "mumuemulator", "mumu",
+        # Legacy StartUp labels, never executable host presets.
+        "蓝叠模拟器", "应用宝模拟器", "android虚拟设备（avd）", "夜神模拟器", "逍遥模拟器",
+        "pc端", "wsa旧版本", "兼容模式", "第二分辨率", "通用模式（屏蔽异常输出）",
     }
 
 
@@ -63,8 +66,11 @@ class TaskDefinition(BaseModel):
     @field_validator("params")
     @classmethod
     def normalize_startup(cls, params: dict[str, Any], info: ValidationInfo) -> dict[str, Any]:
-        if info.data.get("type") == "StartUp" and retired_connection(params.get("connection")):
-            return {**params, "connection": "通用模式"}
+        if info.data.get("type") == "StartUp":
+            params.pop("auto_detect", None)
+            params.pop("detect_every_time", None)
+            if retired_connection(params.get("connection")):
+                params["connection"] = "通用模式"
         return params
 
 
@@ -179,13 +185,20 @@ class RedroidStatus(BaseModel):
 
 
 class PostAction(BaseModel):
-    type: Literal[
-        "none", "exit_game", "exit_emulator", "exit_maa",
-        "hibernate", "shutdown", "sleep", "run_command",
-    ] = "none"
+    type: Literal["none", "exit_game", "stop_redroid", "run_command"] = "none"
     only_if_no_other_maa: bool = False
     command: str = ""
     command_timeout_seconds: int = 60
+
+    @field_validator("type", mode="before")
+    @classmethod
+    def retired_action(cls, value: Any, info: ValidationInfo) -> Any:
+        # Existing timers must never acquire permission to stop a container.
+        if (info.context or {}).get("from_disk") and value in (
+            "exit_emulator", "exit_maa", "shutdown", "hibernate", "sleep"
+        ):
+            return "none"
+        return value
 
 
 class TimerSlot(BaseModel):
@@ -332,8 +345,13 @@ class AdapterConfig(BaseModel):
 
 
 class InferenceConfig(BaseModel):
-    backend: Literal["default", "cpu", "auto", "webgpu", "directml"] = "default"
+    backend: Literal["default", "cpu", "auto", "webgpu"] = "default"
     device: int = Field(default=0, ge=0, le=128)
+
+    @field_validator("backend", mode="before")
+    @classmethod
+    def retired_backend(cls, value: Any, info: ValidationInfo) -> Any:
+        return "default" if (info.context or {}).get("from_disk") and value == "directml" else value
 
 
 class RemoteControlConfig(BaseModel):
@@ -351,7 +369,6 @@ class UpdateConfig(BaseModel):
     scheduled_update_check: bool = False
     auto_download_update_package: bool = True
     auto_install_update_package: bool = False
-    show_updater_console: bool = False
     update_channel: Literal["stable", "beta", "alpha"] = "stable"
     update_source: Literal["Github", "MirrorChyan"] = "Github"
     force_github_global_source: bool = False

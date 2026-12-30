@@ -1,8 +1,8 @@
 function renderPerformanceSection() {
   const inference = SETTINGS_STATE.inference || {backend:"default",device:0};
   return settingsColumn(`
-    <p class="settingsGlobalTip">进程级设置，保存后重启服务生效。WebGPU 需对应驱动/核心支持；DirectML 仅支持 Windows。参数被接受不代表实际使用 GPU，核心可能回退 CPU，实际后端需在部署机核验。</p>
-    ${fieldRow("推理后端", selectBox([{value:"default",label:"保持核心默认"},{value:"cpu",label:"CPU"},{value:"auto",label:"GPU 自动选择"},{value:"webgpu",label:"WebGPU（实验）"},{value:"directml",label:"DirectML（Windows）"}], inference.backend,"inference.backend"))}
+    <p class="settingsGlobalTip">保存后需重启服务。Linux 上使用 WebGPU 需要相应的驱动和核心支持。核心可能回退到 CPU，请在主机核对实际推理后端。</p>
+    ${fieldRow("推理后端", selectBox([{value:"default",label:"保持核心默认"},{value:"cpu",label:"CPU"},{value:"auto",label:"GPU 自动选择"},{value:"webgpu",label:"WebGPU（实验）"}], inference.backend,"inference.backend"))}
     ${fieldRow("设备序号", numberBox(String(inference.device),"settingsControlS","inference.device"))}
     <button class="settingsButtonSmall" type="button" data-settings-action="saveInference">保存推理设置</button>
     <p class="settingsLineText">${escapeHtml(SETTINGS_STATE.inferenceStatus || "")}</p>

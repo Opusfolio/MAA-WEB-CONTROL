@@ -2,7 +2,7 @@
 let dailyPanel = null;
 const dailyDispatch = {
   pending:"已触发 · 等待派发", busy:"已有任务运行 · 已跳过", cancelled:"派发已取消", error:"派发异常",
-  conflict:"同分钟冲突 · 已跳过", expired:"已错过单次定时", review:"已跳过 · 需复核", launch_failed:"模拟器或容器启动失败",
+  conflict:"同分钟冲突 · 已跳过", expired:"已错过单次定时", review:"已跳过 · 需复核", launch_failed:"容器启动失败",
   missing_profile:"配置缺失", policy_rejected:"策略拒绝派发", interrupted:"派发中断 · 结果未知", unknown:"待核对",
   clock:"主机时刻有歧义 · 待核对", occupied:"分钟已占用 · 归属待核对", overlap:"预计同分钟冲突",
   unclaimed:"未见触发 · 请核对主机时钟和服务", unverified:"按现规则已过时 · 当时计划待核对",

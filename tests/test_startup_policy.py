@@ -135,10 +135,10 @@ class AccountRoutingTest(unittest.TestCase):
                 profile.tasks.append(task("Award", "daily"))
                 calls.append(call("Award", "daily"))
             result = queue_preview(profile, calls, state={}, source_dir=Path("."), now=datetime.now(timezone.utc),
-                                   messages=[], post_action=Row(type="shutdown"))
+                                   messages=[], post_action=Row(type="stop_redroid"))
             self.assertNotIn(PRIVATE, json.dumps(result, ensure_ascii=False))
             self.assertIn("未验证登录状态", result["rows"][0]["detail"])
-            self.assertEqual(result["post_action"], "宿主机关机" if follow else "无")
+            self.assertEqual(result["post_action"], "停止 redroid 容器" if follow else "无")
             self.assertTrue(switching(calls))
             for status in ("Failed", "Stopped", "Completed"):
                 for stopped, errors in ((False, False), (True, False), (False, True)):

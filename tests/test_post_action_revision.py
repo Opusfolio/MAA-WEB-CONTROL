@@ -21,7 +21,7 @@ class PostActionConcurrencyTest(unittest.TestCase):
             const body=JSON.parse(options.body);
             requests.push([url,options.headers?.['X-MAA-Scheduler-Revision'] ?? body.revision]);
             if(url==='/api/scheduler')return {...body,revision:body.revision+1};
-            if(body.type==='shutdown')throw Object.assign(Error('conflict'),{status:409});
+            if(body.type==='stop_redroid')throw Object.assign(Error('conflict'),{status:409});
             onResponse({headers:{get:()=>String(Number(options.headers['X-MAA-Scheduler-Revision'])+1)}});
             return body;
           }});
@@ -30,13 +30,16 @@ class PostActionConcurrencyTest(unittest.TestCase):
         let done=false;
         process.on('beforeExit',()=>assert.ok(done,'unresolved scheduler queue'));
         vm.runInContext(`(async()=>{
+          assert.deepEqual(POST_ACTION_OPTIONS.map(o=>o.value),['none','exit_game','stop_redroid','run_command']);
+          for(const type of ['exit_emulator','exit_maa','shutdown','sleep','hibernate'])
+            assert.equal(normalizePostAction({type}).type,'none');
           schedulerRevision=4;
-          await Promise.all([savePostAction('sleep'),syncTimersToScheduler(),savePostAction('none')]);
+          await Promise.all([savePostAction('exit_game'),syncTimersToScheduler(),savePostAction('none')]);
           assert.equal(JSON.stringify(requests), JSON.stringify([
             ['/api/post-action','4'],['/api/scheduler',5],['/api/post-action','6']]));
           assert.equal(schedulerRevision,7);
           assert.equal(state.postAction.type,'none');
-          const stale=savePostAction('shutdown');
+          const stale=savePostAction('stop_redroid');
           const queued=syncTimersToScheduler();
           await assert.rejects(stale,/conflict/);await queued;
           assert.equal(state.postAction.type,'none');

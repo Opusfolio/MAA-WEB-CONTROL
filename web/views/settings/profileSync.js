@@ -28,11 +28,7 @@ function syncSettingsFromProfile() {
   if (typeof adb.allow_adb_restart === "boolean") SETTINGS_STATE.allowAdbRestart = adb.allow_adb_restart;
   if (typeof adb.allow_adb_hard_restart === "boolean") SETTINGS_STATE.allowAdbHardRestart = adb.allow_adb_hard_restart;
   const startup = firstTaskParams("StartUp");
-  if (startup) {
-    SETTINGS_STATE.autoDetectConnection = startup.auto_detect ?? SETTINGS_STATE.autoDetectConnection;
-    SETTINGS_STATE.detectEveryTime = startup.detect_every_time ?? SETTINGS_STATE.detectEveryTime;
-    if (!adb.touch_mode) SETTINGS_STATE.touchMode = touchModeLabel(startup.touch_mode) || SETTINGS_STATE.touchMode;
-  }
+  if (startup && !adb.touch_mode) SETTINGS_STATE.touchMode = touchModeLabel(startup.touch_mode) || SETTINGS_STATE.touchMode;
 }
 
 // profile 里存的可能是归一化后的 "minitouch"/"maatouch"，下拉框的值域却是中文标签。
@@ -85,8 +81,6 @@ function applySettingsToProfile() {
   if (startup) {
     startup.client_type = clientType;
     startup.connection = startUpConnectionChoice(startup.connection);
-    startup.auto_detect = SETTINGS_STATE.autoDetectConnection;
-    startup.detect_every_time = SETTINGS_STATE.detectEveryTime;
     startup.touch_mode = SETTINGS_STATE.touchMode;
   }
 }

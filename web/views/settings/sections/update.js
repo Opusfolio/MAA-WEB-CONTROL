@@ -179,7 +179,6 @@ function renderUpdateSection() {
         ${checkLine("定时检查更新", false, "鹰角历 0:00 / 18:00 检查更新。", "scheduledUpdateCheck")}
         ${checkLine("自动下载更新包", true, "", "autoDownloadUpdatePackage")}
         ${checkLine("自动安装更新包", false, "", "autoInstallUpdatePackage")}
-        ${checkLine("显示 MAA.Updater 控制台输出", false, "", "showUpdaterConsole")}
         ${isGithub ? checkLine("强制使用 GitHub", false, "忽略 Maa API 返回的镜像下载地址。", "forceGithubGlobalSource") : ""}
         ${fieldRow("更新渠道", selectBox([
           { label: "稳定版", value: "stable" },
@@ -465,7 +464,6 @@ function applyUpdateConfig(data) {
   SETTINGS_STATE.scheduledUpdateCheck = Boolean(data.scheduled_update_check);
   SETTINGS_STATE.autoDownloadUpdatePackage = data.auto_download_update_package !== false;
   SETTINGS_STATE.autoInstallUpdatePackage = Boolean(data.auto_install_update_package);
-  SETTINGS_STATE.showUpdaterConsole = Boolean(data.show_updater_console);
   SETTINGS_STATE.updateChannel = data.update_channel || "stable";
   SETTINGS_STATE.updateSource = data.update_source === "MirrorChyan" ? "MirrorChyan" : "Github";
   SETTINGS_STATE.forceGithubGlobalSource = Boolean(data.force_github_global_source);
@@ -482,7 +480,6 @@ function updateConfigPayload() {
     scheduled_update_check: Boolean(SETTINGS_STATE.scheduledUpdateCheck),
     auto_download_update_package: Boolean(SETTINGS_STATE.autoDownloadUpdatePackage),
     auto_install_update_package: Boolean(SETTINGS_STATE.autoInstallUpdatePackage),
-    show_updater_console: Boolean(SETTINGS_STATE.showUpdaterConsole),
     update_channel: SETTINGS_STATE.updateChannel || "stable",
     update_source: SETTINGS_STATE.updateSource === "MirrorChyan" ? "MirrorChyan" : "Github",
     force_github_global_source: Boolean(SETTINGS_STATE.forceGithubGlobalSource || SETTINGS_STATE.forceGithub),

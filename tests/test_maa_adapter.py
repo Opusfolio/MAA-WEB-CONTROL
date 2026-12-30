@@ -136,6 +136,25 @@ class OfficialMaaAdapterTest(unittest.IsolatedAsyncioTestCase):
         FakeAsst.reset()
         self.enterContext(patch("app.maa_adapter.subprocess.run"))  # never invoke local ADB
 
+    async def test_container_stop_retires_old_handle_and_ignores_only_its_disconnect(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        adapter = OfficialMaaAdapter(core_dir=root, user_dir=root, asst_cls=FakeAsst)
+        profile = Profile(name="test")
+        await adapter.connect(profile)
+        previous = FakeAsst.instances[-1]
+        adapter.invalidate_connection()
+        self.assertFalse(adapter.is_connected)
+        self.assertIsNone(adapter.connection_target)
+        previous.callback(2, b'{"what":"Disconnect"}', None)
+        self.assertIsNone(adapter.uncertain_reason)
+        await adapter.connect(profile)
+        current = FakeAsst.instances[-1]
+        self.assertIsNot(previous, current)
+        previous.callback(2, b'{"what":"Disconnect"}', None)
+        self.assertTrue(adapter.is_connected)
+        current.callback(2, b'{"what":"Disconnect"}', None)
+        self.assertEqual(adapter.uncertain_reason, "disconnected")
+
     async def test_modified_adb_uses_host_entry_for_retry_and_general_core_template(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         wrapper, fast = root / "bridge", root / "fast"

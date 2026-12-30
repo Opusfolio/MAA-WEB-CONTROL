@@ -10,7 +10,9 @@ from app.models import Profile, TaskDefinition
 class DefaultProfilesTest(unittest.TestCase):
     def test_old_emulator_profiles_load_as_general_without_native_extensions(self):
         for key in ("preset", "config", "name"):
-            for value in ("LDPlayer", "雷电模拟器", "MuMuEmulator12", "MuMu 模拟器", " mumu "):
+            for value in ("LDPlayer", "雷电模拟器", "MuMuEmulator12", "MuMu 模拟器", " mumu ",
+                          "蓝叠模拟器", "应用宝模拟器", "Android 虚拟设备（AVD）", "夜神模拟器", "逍遥模拟器",
+                          "PC 端", "WSA 旧版本", "兼容模式", "第二分辨率", "通用模式（屏蔽异常输出）"):
                 profile = Profile.model_validate({
                     "name": "legacy",
                     "adb": {"connect_config": {key: value}, "ld_player_extras": {"enabled": True, "path": "old"}},
