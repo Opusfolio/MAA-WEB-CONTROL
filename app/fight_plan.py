@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .fight_stages import FOLLOW_REGULAR
 from .mapper import profile_to_append_calls
 from .models import AdbConfig, Profile, TaskDefinition
-from .options import CLIENT_TIMEZONE_OFFSETS
+from .options import CLIENT_TIMEZONE_OFFSETS, _stage_client_data, activity_expiry_window
 from .queue_rules import game_day
 
 
@@ -67,4 +67,5 @@ def preview_fight_plan(request: FightPlanRequest, source: Path, *, now: datetime
             detail = "跟随常规" + ("，" + detail if detail else "")
         rows.append(dict(day=day.isoformat(), weekday=day.weekday(), stage=stage, detail=detail,
                          medicine_expire_days=expire_days))
-    return dict(client_type=client, local_time=local.strftime("%H:%M"), rows=rows)
+    window = activity_expiry_window(_stage_client_data(source, client), client, instant)
+    return dict(client_type=client, local_time=local.strftime("%H:%M"), rows=rows, activity_expiry=window)

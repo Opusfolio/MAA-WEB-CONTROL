@@ -11,7 +11,7 @@ from .fight_targets import read_inventory, valid_item
 from .inventory_presets import inventory_quantity_limit
 from .options import (
     _activity_is_open, _load_activity_stages, _load_drop_options, _read_json, _stage_client_data,
-    activity_group_stages, calendar_medicine_days, orundum_rate, stage_availability,
+    activity_expiry_window, activity_group_stages, orundum_rate, stage_availability,
 )
 from .resource_paths import CLIENT_OPTIONS, normalize_client_type, resource_client_type
 
@@ -66,11 +66,13 @@ def inventory_context(source: Path, client: str) -> dict[str, Any]:
     now = datetime.now(timezone.utc)
     activity = _stage_client_data(source, client)
     availability = stage_availability(source, client, now)
+    window = activity_expiry_window(activity, client, now)
     return {
         "open_stages": {stage for stage, available in availability.items() if available},
         "known_stages": set(availability),
         "activity_open": bool(_load_activity_stages(activity, now)),
-        "activity_expire_days": calendar_medicine_days(activity, client, now),
+        "activity_expire_days": window["medicine_days"] if window else 0,
+        "activity_expiry": window,
         "resource_open": _activity_is_open(activity.get("resourceCollection"), now),
         "items": inventory_definitions(source),
     }

@@ -480,6 +480,31 @@ function expiredFightStage(value) {
   return Array.isArray(options?.expired_stages) && options.expired_stages.includes(value);
 }
 
+function activityExpiryText(window) {
+  if (window === null) return "当前区服日历未列出进行中的主活动，活动临期药条件未满足。";
+  const stamp = value => typeof value === "string" && /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(value);
+  if (!window || !stamp(window.checked_at) || !stamp(window.expires_at) || typeof window.name !== "string" ||
+      !Number.isInteger(window.remaining_days) || window.remaining_days < 0 || !Number.isInteger(window.medicine_days) ||
+      window.medicine_days < 0 || window.medicine_days > 7 || (window.remaining_days < 2) !== (window.medicine_days > 0)) return "";
+  const remaining = window.remaining_days ? `剩余 ${window.remaining_days} 天以上` : "剩余不足 1 天";
+  const effect = window.medicine_days ? `距结束不足 48 小时，开启活动临期药后期限为 ${window.medicine_days} 天` :
+    "距结束至少 48 小时，活动临期药条件未满足";
+  return `区服日历（${window.checked_at}）· ${window.name || "未命名活动"} · ${window.expires_at} 结束，${remaining}。${effect}。`;
+}
+
+function activityExpiryHint(escape) {
+  const text = activityExpiryText(selectedStageCalendar()?.activity_expiry);
+  return `<p class="formNote" data-activity-expiry ${text ? "" : "hidden"}>${escape(text)}</p>`;
+}
+
+function refreshActivityExpiry(form, data) {
+  if (!Object.hasOwn(data, "activity_expiry")) return;
+  const node = form?.querySelector?.("[data-activity-expiry]");
+  if (!node) return;
+  node.textContent = activityExpiryText(data.activity_expiry);
+  node.hidden = !node.textContent;
+}
+
 // 草稿不带 paramStagePlan 名称，未确认时不能被表单收集为「当前/上次」。
 function openFightStageDraft(params = {}) {
   const list = $("fightStageList");

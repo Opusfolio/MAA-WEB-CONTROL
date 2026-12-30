@@ -385,7 +385,7 @@ def _collect_start_operators(value: Any) -> list[str]:
 
 def _load_stage_options(
     source: Path, client_type: str, *, now_utc: datetime | None = None,
-) -> dict[str, list]:
+) -> dict[str, Any]:
     now = _aware_utc(now_utc)
     client_data = _stage_client_data(source, client_type)
     day_of_week = _maa_day_of_week(client_type, now)
@@ -405,6 +405,7 @@ def _load_stage_options(
         "stages": _unique_options(opened),
         "closed_stages": [option for option in closed if option["value"] not in open_values],
         "expired_stages": _expired_activity_codes(client_data, now),
+        "activity_expiry": activity_expiry_window(client_data, client_type, now),
     }
 
 
@@ -437,10 +438,16 @@ def activity_medicine_days(source: Path, client_type: str, now: datetime) -> int
 
 
 def calendar_medicine_days(client_data: dict, client_type: str, now: datetime) -> int:
+    window = activity_expiry_window(client_data, client_type, now)
+    return window["medicine_days"] if window else 0
+
+
+def activity_expiry_window(client_data: dict, client_type: str, now: datetime) -> dict | None:
+    """Match the first active SideStory used by both Fight and DepotMaintain."""
     now = _aware_utc(now)
     groups = client_data.get("sideStoryStage")
     if not isinstance(groups, dict):
-        return 0
+        return None
     for group in groups.values():
         if not isinstance(group, dict):
             continue
@@ -450,10 +457,19 @@ def calendar_medicine_days(client_data: dict, client_type: str, now: datetime) -
         start = _parse_activity_time(activity, "UtcStartTime")
         end = _parse_activity_time(activity, "UtcExpireTime")
         if start and end and start <= now < end:
-            if end - now >= timedelta(hours=48):
-                return 0
-            return (7 - _maa_day_of_week(client_type, now)) % 7 + 1
-    return 0
+            remaining = end - now
+            days = (7 - _maa_day_of_week(client_type, now)) % 7 + 1 if remaining < timedelta(hours=48) else 0
+            zone = timezone(timedelta(hours=CLIENT_TIMEZONE_OFFSETS.get(normalize_client_type(client_type), 8)))
+            label = activity.get("StageName")
+            if not isinstance(label, str) or not label.isprintable() or len(label) > 100:
+                label = ""
+            try:
+                expires = end.astimezone(zone).strftime("%Y-%m-%d %H:%M:%S")
+            except OverflowError:
+                expires = ""
+            return dict(name=label.strip(), remaining_days=remaining.days, medicine_days=days,
+                        checked_at=now.astimezone(zone).strftime("%Y-%m-%d %H:%M:%S"), expires_at=expires)
+    return None
 
 
 def stage_availability(source: Path, client_type: str, now: datetime) -> dict[str, bool]:

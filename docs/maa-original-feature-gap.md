@@ -178,6 +178,8 @@
 
 ### 库存保持的活动临期药
 
+对照[桌面端 RefreshActivityInfo](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/a85c5aff0b965341724b39dbf2c84fedd67fd639/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/FightTaskUserControlModel.cs#L1574-L1590)，理智作战和库存保持共用活动名称、结束时间、剩余天数和临期药条件提示。显示与执行使用同一套区服日历规则，试算时按查询时刻刷新。
+
 对照 [dev-v2 桌面端 GetMedicineExpireDays](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/DepotMaintainTaskUserControlModel.cs) 与 [v6.23.5 的 Fight 参数](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/Interface/FightTask.cpp)，库存保持沿用普通作战的区服活动日历。固定 2 天和活动期限独立开启，取较长者。试算、队列和派发均核对期限，逐目标派发只能在启动及计划上限内使用。旧档默认关闭活动开关，模板导入和仅用自然理智会关闭两项。已模拟跨日、活动结束和普通药石关闭的队列，未验证实机消耗。
 
 ### 自定义任务候选与高级参数

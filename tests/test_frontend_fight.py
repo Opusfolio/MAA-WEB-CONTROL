@@ -258,6 +258,29 @@ class FrontendFightTest(unittest.TestCase):
           assert.throws(()=>fightStageInputValue('@regular'));
         """)
 
+    def test_activity_hint_uses_selected_server_and_validates_read_only_calendar(self):
+        self.check_js(r"""
+          const windowInfo = {name:'活动<img>',checked_at:'2026-11-09 04:00:00',expires_at:'2026-11-10 04:00:00',
+            remaining_days:1,medicine_days:7};
+          setTaskFormOptions({by_client:{Official:{activity_expiry:windowInfo},YoStarEN:{activity_expiry:null}}});
+          const html = renderFightAdvanced({},escapeHtml);
+          assert.match(html,/活动&lt;img&gt;/);
+          assert.match(html,/开启活动临期药后期限为 7 天/);
+          assert.doesNotMatch(html,/<img>|id="use_activity_expire"[^>]* checked/);
+          assert.match(activityExpiryText({...windowInfo,medicine_days:0,remaining_days:2}),/至少 48 小时/);
+          for(const bad of [{medicine_days:8},{remaining_days:-1},{remaining_days:2},{checked_at:'invalid'}])
+            assert.equal(activityExpiryText({...windowInfo,...bad}),"");
+          state.profile.adb.client_type='YoStarEN';
+          assert.match(activityExpiryHint(escapeHtml),/未列出/);
+          state.profile.adb.client_type='YoStarJP';
+          assert.doesNotMatch(activityExpiryHint(escapeHtml),/活动&lt;img&gt;|未列出/);
+          const node={};
+          refreshActivityExpiry({querySelector:()=>node},{activity_expiry:windowInfo});
+          assert.equal(node.hidden,false);
+          assert.match(node.textContent,/活动<img>/);
+          assert.deepEqual(task.params,{});
+        """)
+
     def test_expiring_activity_and_reopen_warning(self):
         self.check_js(r"""
           elements.use_activity_expire = {checked:true};

@@ -128,6 +128,7 @@ async function previewFightPlan() {
   try {
     const plan = await api("/api/fight/stage-preview", {method:"POST", body, cache:"no-store", redirect:"error"});
     if (!current()) return;
+    if (plan.client_type !== JSON.parse(body).client_type) throw Error("预览区服不符");
     const showMedicine = task.params.use_activity_expire ||
       (task.params.use_expiring_medicine ?? task.params.medicine_expire_days > 0);
     const lines = plan.rows.map(({day, weekday, stage, detail, medicine_expire_days: days}) => {
@@ -138,6 +139,7 @@ async function previewFightPlan() {
     if (plan.rows.some(row => row.medicine_expire_days > 0)) {
       lines.push("临期药按期限使用，不受普通药剂数量限制。");
     }
+    refreshActivityExpiry($("taskEditor"), plan);
     output.textContent = [`${plan.client_type} · 每个游戏日按区服时间 ${plan.local_time} 试算`,
       ...lines, "仅试算本任务，不检查启用状态或安排执行。"].join("\n");
   } catch {
@@ -168,6 +170,7 @@ function renderFightGeneral(p, escapeHtml) {
         </div>
         <div id="fightStageAdvice" aria-live="polite">${fightStageAdvice(p)}</div>
       </div>
+      ${p.use_activity_expire === true ? activityExpiryHint(escapeHtml) : ""}
       ${fightPlanPreviewControls()}
       <div id="fightReopenNote">${fightReopenNote(p)}</div>
     </div>
@@ -288,6 +291,7 @@ function renderFightAdvanced(p, escapeHtml) {
       <div class="subLine">└ <select id="paramMedicineExpireHours">${selectOptions(MEDICINE_EXPIRE_OPTIONS, expireHours, escapeHtml)}</select></div>
       ${unsupportedLine("过期理智药使用上限", "MaaCore 已废弃 expiring_medicine，改用上面的「N 小时内过期」时限控制。")}
       ${checkRow("use_activity_expire", `活动结束前 48 小时使用当周过期的理智药${hint("此开关独立生效。与普通临期药同时开启时，取两者中较长的有效期限。", escapeHtml)}`, p.use_activity_expire)}
+      ${activityExpiryHint(escapeHtml)}
       ${checkRow("hide_series", `隐藏代理倍率${hint("沿用已设置的倍率。超出当前资源上限时仍会显示倍率供修正。", escapeHtml)}`, p.hide_series === true)}
       ${unsupportedRow("允许使用源石保存状态", "原版 WPF 的界面行为开关，MaaCore 不消费。")}
       ${checkRow("report_to_penguin", "上报 PenguinStats 掉落数据", p.report_to_penguin === true || p.report_to_penguin === 1)}

@@ -371,6 +371,7 @@ def create_api_router(
             if runner.is_running() or runner.guard.start_token != epoch:
                 raise HTTPException(409, "运行状态已变化，请重新试算。")
             return dict(trusted=counts is not None, scanned_at=scanned, rows=rows,
+                        activity_expiry=context.get("activity_expiry"),
                         update_depot=call.params["update_depot"], paused=inventory_paused(call.params, context))
         except ProfileConflict as exc:
             raise HTTPException(412, str(exc)) from exc

@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from app.inventory import activity_inventory_presets
+from app.inventory import activity_inventory_presets, inventory_context
 from app.options import activity_medicine_days, build_ui_options, fight_series_max, orundum_rate, stage_availability
 
 
@@ -149,6 +149,30 @@ class ActivityResourceTest(unittest.TestCase):
         for client in ("Bilibili", "Official"):
             self.assertEqual(by_client[client]["expired_stages"], ["AA-1", "EE-5"])
         self.assertEqual(by_client["YoStarEN"]["expired_stages"], [])
+
+    def test_expiry_hint_shares_first_active_window_and_server_clock_with_both_tasks(self):
+        now = datetime(2026, 11, 8, 20, tzinfo=timezone.utc)
+        first = {"UtcStartTime":"2026/11/07 04:00:00", "UtcExpireTime":"2026/11/11 04:00:00",
+                 "TimeZone":8, "StageName":"首项"}
+        other = {**first, "UtcExpireTime":"2026/11/10 04:00:00", "StageName":"更早结束"}
+        data = {"sideStoryStage": {"missing": {}, "first": {"activity":first}, "other": {"Activity":other}}}
+        self.write("cache/gui/StageActivityV2.json", {"Official":data, "YoStarEN":data})
+        clients = build_ui_options(self.root, now_utc=now)["by_client"]
+        info = clients["Bilibili"]["activity_expiry"]
+        self.assertEqual(info, {"name":"首项", "remaining_days":2, "medicine_days":0,
+                                "checked_at":"2026-11-09 04:00:00", "expires_at":"2026-11-11 04:00:00"})
+        self.assertEqual(clients["YoStarEN"]["activity_expiry"]["expires_at"], "2026-11-10 13:00:00")
+        self.assertIsNone(clients["YoStarJP"]["activity_expiry"])
+        instant = now + timedelta(seconds=1)
+        for client, days in (("Official",7),("Bilibili",7),("YoStarEN",1)):
+            with patch("app.inventory.datetime") as clock:
+                clock.now.return_value = instant
+                context = inventory_context(self.root, client)
+            self.assertEqual(context["activity_expire_days"], days)
+            self.assertEqual(context["activity_expiry"]["medicine_days"], days)
+            self.assertEqual(context["activity_expiry"]["remaining_days"], 1)
+            self.assertEqual(activity_medicine_days(self.root, client, instant), days)
+        self.assertIsNone(build_ui_options(self.root, now_utc=now+timedelta(days=2))["activity_expiry"])
 
     def test_strict_48_hour_boundary_and_client_week(self):
         # Sunday 20:00 UTC = Monday 04:00 CN; still Sunday on EN.

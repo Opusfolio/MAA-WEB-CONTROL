@@ -91,6 +91,12 @@ class FightPlanTest(unittest.TestCase):
         self.assertEqual(days(weekly_schedule=True, weekly_plan={"1": ["1-7"]}), [0] * 7)
         self.assertEqual(days(times=0), [0] * 7)
         self.assertEqual(days(use_activity_expire=False), [0] * 7)
+        current = preview_fight_plan(FightPlanRequest(client_type="Official", **params), self.root,
+                                     now=RESET + timedelta(days=1, seconds=1))
+        self.assertEqual(current["activity_expiry"]["name"], "")
+        self.assertEqual(current["activity_expiry"]["remaining_days"], 1)
+        self.assertEqual(current["activity_expiry"]["medicine_days"], current["rows"][0]["medicine_expire_days"])
+        self.assertEqual(current["activity_expiry"]["expires_at"], "2026-11-12 04:00:00")
 
     def test_resource_event_changes_during_projection(self):
         path = self.root / "cache/gui/StageActivityV2.json"

@@ -227,7 +227,9 @@ function mockApi(url, request) {
       assert.equal(body.client_type,'Official');
       assert.ok(body.weekly_schedule && body.weekly_plan[0][0]==='1-7' && body.use_activity_expire===true);
       for (const field of ['adb','drops','stone','medicine','penguin_id','name','profile']) assert.ok(!(field in body));
-      return {client_type:'Official',local_time:'04:00',rows:Array.from({length:7}, (_,weekday)=>({
+      return {client_type:'Official',local_time:'04:00',
+        activity_expiry:{name:'模拟活动<img>',checked_at:'2026-11-16 04:00:00',expires_at:'2026-11-17 03:59:59',
+          remaining_days:0,medicine_days:7},rows:Array.from({length:7}, (_,weekday)=>({
         day:'2026-11-'+(16+weekday),weekday,stage:weekday ? null : '1-7',medicine_expire_days:weekday ? 0 : 7,
         detail:weekday ? '周计划未安排' : '第 2 项 <img src="unexpected">'
       }))};
@@ -342,7 +344,9 @@ function mockApi(url, request) {
       assert.equal(headers['if-match'],profileTag());
       assert.ok(!headers['x-maa-start-token'] && !headers['x-maa-confirmation']);
       assert.deepEqual(JSON.parse(request.postData),{task_id:'stock'});
-      return {trusted:true,scanned_at:'2026-12-23T01:01:01+00:00',paused:false,update_depot:true,rows:[
+      return {trusted:true,scanned_at:'2026-12-23T01:01:01+00:00',paused:false,update_depot:true,
+        activity_expiry:{name:'另一场活动',checked_at:'2026-12-23 09:01:01',expires_at:'2026-12-24 10:00:00',
+          remaining_days:1,medicine_days:5},rows:[
         {index:0,item_id:'30012',stage:'1-7',quantity:30,current:null,raw:null,deficit:null,status:'unknown',priority:null,medicine:0,stone:0,medicine_expire_days:5},
         {index:1,item_id:'30011',stage:'1-7',quantity:40,current:31,raw:31,deficit:9,status:'run',priority:1,medicine:2,stone:0,medicine_expire_days:5}]};
     }
@@ -1987,6 +1991,9 @@ async function exercise() {
   click('#use_activity_expire');
   click('[data-fight-preview]');
   await until(()=>document.querySelector('#fightPlanResult')?.textContent.includes('临期药 7 天'));
+  const expiryHint = () => document.querySelector('#taskEditor [data-activity-expiry]');
+  if (expiryHint().hidden || expiryHint().querySelector('img') || !expiryHint().textContent.includes('模拟活动<img>') ||
+      !expiryHint().textContent.includes('剩余不足 1 天')) throw Error('Missing or unsafe activity preview');
   await inspect('advanced fight expiry');
   click('#fightFollow1');
   const following = () => document.querySelector('#fightWeek1');
@@ -2555,6 +2562,8 @@ async function exercise() {
   inventoryButton('preview');
   const inventoryResult = () => document.querySelector('[data-inventory-result]').textContent;
   await until(()=>inventoryResult().includes('缺 9'));
+  if (expiryHint().hidden || !expiryHint().textContent.includes('另一场活动') ||
+      !expiryHint().textContent.includes('期限为 5 天')) throw Error('Missing refreshed inventory activity');
   if (!state.profile.tasks[9].params.use_activity_expire || state.profile.tasks[9].params.use_expiring_medicine ||
       !inventoryResult().includes('临期药 5 天')) throw Error('Inventory activity medicine window');
   if (!inventoryResult().includes('不按 0') || !inventoryResult().includes('预计顺序：#2') || profileEditVersion!==stockVersion) throw Error('Invalid inventory projection');

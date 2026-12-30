@@ -222,6 +222,7 @@ function renderDepotMaintainGeneral(p, escapeHtml) {
       <small>2147483647 表示不限场次。关闭前置识别时沿用同配置账面库存；离线消耗后请重新识别。缺少读数不会按 0 补足。</small>
     </fieldset>
     <fieldset><legend>理智恢复</legend><div class="inventoryGrid">${flags.slice(7).join("")}</div>
+      ${activityExpiryHint(escapeHtml)}
       <small>普通药剂和源石须同时开启总开关和本项开关，每项独立计数。两种临期药剂可单独开启，同时开启时取较长的期限，不受普通药剂数量上限约束。请在队列预览中核对实际天数。</small>
     </fieldset>
     <div class="inventoryActions"><strong>材料目标 · ${rows.length}/100</strong>
@@ -414,6 +415,7 @@ async function previewInventory(button, task) {
     });
     if (current()) {
       const projection = inventoryProjection(data, targets);
+      refreshActivityExpiry(form, data);
       output.textContent = projection.text;
       showInventoryReadings(projection.readings);
     }
