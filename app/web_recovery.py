@@ -164,7 +164,7 @@ def _protect(files: dict[str, bytes]) -> dict[str, bytes]:
     return result
 
 
-REVIEWED_THROUGH = release_key('v0.4.3')
+REVIEWED_THROUGH = release_key('v0.4.4')
 
 
 def _review(files: dict[str, bytes]) -> dict:
@@ -172,7 +172,7 @@ def _review(files: dict[str, bytes]) -> dict:
     # Only this release line has been reviewed for the guard, scheduler and
     # outbox layouts. Do not guess that a newer release has the same defaults.
     require(release_key("v0.4.0-beta.1") <= release_key("v" + version) <= REVIEWED_THROUGH,
-            "此检查点格式只支持 0.4.0 Beta 1 至 0.4.3。")
+            "此检查点格式只支持 0.4.0 Beta 1 至 0.4.4。")
     _validate_data(files)
     return {"web_version": version, "files": len(files), "data_files": sum(n.startswith("data/") for n in files),
             "bytes": sum(map(len, files.values()))}

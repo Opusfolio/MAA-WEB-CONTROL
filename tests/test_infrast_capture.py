@@ -1,6 +1,5 @@
 """No device or server required."""
 import os
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -44,20 +43,11 @@ class CaptureTests(unittest.TestCase):
             self.send(20001)
             self.assertFalse(self.path.exists())
 
-    @unittest.skipUnless(os.name == "posix", "Linux shell wrapper")
-    def test_only_exact_screencap_is_routed(self):
-        script = (Path(__file__).resolve().parents[1] / "tools/maa-adb-infrast.sh").read_text()
-        fast, native = (self.root / name for name in ("fast", "native"))
-        for path in (fast, native):
-            path.write_text("#!/bin/sh\necho " + path.name + "\n")
-            path.chmod(0o700)
-        env = dict(os.environ, MAA_WEB_FAST_ADB_PATH=str(fast))
-        def invoke(*args):
-            return subprocess.check_output(["sh", "-c", script.replace("/usr/bin/adb", str(native)), "adb", *args],
-                                           text=True, env=env).strip()
-        png = ["-s", "device", "exec-out", "screencap", "-p"]
-        self.assertEqual(invoke(*png), "fast")
+    def test_general_adb_does_not_modify_the_host_marker(self):
+        self.capture = InfrastCapture(enabled=False)
+        self.send(10001)
+        self.send(20001)
+        self.assertFalse(self.path.exists())
         self.path.mkdir()
-        self.assertEqual(invoke(*png), "native")
-        for other in (png + ["file"], ["devices"], ["-s", "device", "shell", "screencap", "-p"]):
-            self.assertEqual(invoke(*other), "fast")
+        self.send(10002)
+        self.assertTrue(self.path.is_dir())

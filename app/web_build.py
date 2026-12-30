@@ -19,7 +19,10 @@ from .web_snapshot import PROGRAM_ROOT, SnapshotError, digest, local, read_file,
 
 
 ROOT = Path(__file__).resolve().parents[1]
+# Existing managed installations accept only the standard Web ZIP layout.
+# The optional Linux bridge and its shell integration test ship independently.
 _INPUTS = sorted(PROGRAM_ROOT | {"app", "web", "tests", "docs", "tools"})
+_HOST_FILES = {"tools/maa-adb-infrast.sh": "100755", "tests/test_adb_host.py": "100644"}
 _SCREENS = {(1280, 800), (1440, 960), (960, 540), (800, 600), (844, 390), (640, 800), (390, 844), (320, 640)}
 
 
@@ -55,8 +58,10 @@ def _export(commit: str, label: str) -> dict[str, bytes]:
     for item in listing.removesuffix(b"\0").split(b"\0"):
         header, name = item.decode("ascii").split("\t", 1)
         mode, kind, _, size = header.split()
-        package.check_member(name)
-        require(kind == "blob" and mode == ("100755" if name == "run.sh" else "100644"), "拒绝链接、子模块或异常权限。")
+        if name not in _HOST_FILES:
+            package.check_member(name)
+        expected = _HOST_FILES.get(name, "100755" if name == "run.sh" else "100644")
+        require(kind == "blob" and mode == expected, "拒绝链接、子模块或异常权限。")
         names.add(name)
         total += int(size)
         require(len(names) <= package.MAX_FILES and int(size) <= package.MAX_FILE and total <= package.MAX_PACKAGE,
@@ -66,7 +71,7 @@ def _export(commit: str, label: str) -> dict[str, bytes]:
         members = [f for f in archive.infolist() if not f.is_dir()]
         require(archive.comment == commit.encode() and len(members) == len(names)
                 and names == {f.filename for f in members}, "Git 导出与清单不一致。")
-        files = {f.filename: archive.read(f) for f in members}
+        files = {f.filename: archive.read(f) for f in members if f.filename not in _HOST_FILES}
     require(files.get(".git_archival.txt") == f"{label}\n{commit}\n".encode(), "Git 归档版本与预期不符。")
     return files
 

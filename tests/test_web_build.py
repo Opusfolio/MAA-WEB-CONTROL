@@ -112,8 +112,10 @@ class BundleGates(unittest.TestCase):
             return self.label.encode()
         self.assertIn(COMMIT, args)
         files = fixture(self.label)
+        files.update({"tools/maa-adb-infrast.sh": b"#!/bin/sh\n", "tests/test_adb_host.py": b"# host test\n"})
         if args[0] == "ls-tree":
-            return b"".join(f"{100755 if name == 'run.sh' else 100644} blob {COMMIT} {len(raw)}\t{name}\0".encode()
+            executable = {"run.sh", "tools/maa-adb-infrast.sh"}
+            return b"".join(f"{100755 if name in executable else 100644} blob {COMMIT} {len(raw)}\t{name}\0".encode()
                             for name, raw in files.items())
         self.assertEqual(args[0], "archive")
         out = io.BytesIO()
@@ -159,7 +161,8 @@ class BundleGates(unittest.TestCase):
             self.assertEqual(build.build(self.out, COMMIT, TAG)["kind"], "release")
 
     def test_checkout_link_or_unknown_path_stops_before_git_archive(self):
-        for mode, path in ((120000, "app/test.py"), (100644, "tests/.env"), (100755, "app/run.py")):
+        for mode, path in ((120000, "app/test.py"), (100644, "tests/.env"), (100755, "app/run.py"),
+                           (120000, "tools/maa-adb-infrast.sh"), (100755, "tools/other.sh")):
             self.git.side_effect = None
             self.git.return_value = f"{mode} blob {COMMIT} 3\t{path}\0".encode()
             with self.assertRaises(snapshot.SnapshotError):

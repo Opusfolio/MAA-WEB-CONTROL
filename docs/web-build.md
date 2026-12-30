@@ -29,6 +29,8 @@ python -B -m app.web_build build /isolated/check-01 --commit "$commit" --offline
 
 ### 通过条件
 
+Linux 快速ADB 入口是单独的宿主附件。为兼容旧版 Web 更新器，标准 ZIP 不包含 `tools/maa-adb-infrast.sh` 和对应的宿主集成测试。发布该附件时，在同一提交的 Git 工作区运行 `python -B tests/test_adb_host.py`（Linux 使用 sh，Windows 使用 Git for Windows 的 sh），核对脚本与提交中的原始字节一致，和 ZIP 一起列入 `SHA256SUMS.txt`。该测试只使用模拟的 ADB。
+
 - **来源与范围**：只从该提交用 `git archive` 导出应用、页面、说明、测试、校验工具、许可证、启动脚本、项目与版本元数据。导出前核对文件清单、权限、大小与路径。`data/`、核心、日志、环境、外来作业、Git 数据库和未跟踪文件不入包。白名单不能发现开发者误写进源文件或文档的隐私信息，仍需人工审查。
 - **实际被测内容**：先将文件写入内存 ZIP，再读出并与导出内容逐项比对。测试在这些字节生成的私有目录运行，不使用本机工作区的程序或数据。分别在新进程执行全量 `unittest` 和[离线白名单](../tests/offline.py)，复核归档副本报告的版本和全部 Python、JS/CJS 文件语法。两套测试有重叠，不相加。零用例、跳过、预期失败、异常退出或阶段超时都不放行。
 - **浏览器**：以临时配置、调试管道和模拟请求复跑 [8 档尺寸](../tests/browser_smoke.cjs)。每档必须有检查和点击，尺寸不能缺失或重复，布局、资源和控制台错误必须为零。不连接已打开的浏览器或 Web 实例。
