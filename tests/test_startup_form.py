@@ -68,12 +68,12 @@ class StartUpFormTest(unittest.TestCase):
         self.check_js(r"""
           const select=add('paramConnection','ModifiedADB');
           state.profile.adb.adb_lite_enabled=true;
-          assert.ok(manifest().includes('selected>原版 ADB</option>'));
+          assert.ok(manifest().includes('selected>通用ADB</option>'));
           collectTaskEditor(task);
           assert.equal(state.profile.adb.connect_config.preset,'ModifiedADB');
           assert.equal(state.profile.adb.adb_lite_enabled,false);
           task.params.connection='通用模式';
-          assert.ok(manifest().includes('selected>修改版 ADB</option>'));
+          assert.ok(manifest().includes('selected>快速ADB</option>'));
           assert.deepEqual(collectStartUpParams(task.params),{});
           select.value='通用模式';
           collectTaskEditor(task);

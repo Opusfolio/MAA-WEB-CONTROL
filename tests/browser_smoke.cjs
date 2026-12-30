@@ -2671,7 +2671,7 @@ async function exercise() {
   click('[data-view="settings"]');
   if (!SETTINGS_STATE.expanded.connection) click('[data-settings-toggle="connection"]');
   const adbPreset = () => document.querySelector('[data-settings-field="connectConfig"]');
-  if (Array.from(adbPreset().options,o=>o.text).join('|')!=='原版 ADB|修改版 ADB') throw Error('ADB presets');
+  if (Array.from(adbPreset().options,o=>o.text).join('|')!=='通用ADB|快速ADB') throw Error('ADB presets');
   for (const mode of ['ModifiedADB', 'General']) {
     setValue(adbPreset(),mode);
     await until(()=>profileSession.savedVersion===profileEditVersion && !profileSession.pending);

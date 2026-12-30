@@ -137,8 +137,8 @@ run(`
     syncSettingsFromProfile();
     assert.equal(SETTINGS_STATE.connectConfig, 'General');
     const html = renderConnectionSection();
-    assert(html.includes('<option value="General" selected>原版 ADB</option>'));
-    assert(html.includes('<option value="ModifiedADB">修改版 ADB</option>'));
+    assert(html.includes('<option value="General" selected>通用ADB</option>'));
+    assert(html.includes('<option value="ModifiedADB">快速ADB</option>'));
     assert.doesNotMatch(html, /雷电|LDPlayer|MuMu|ldExtras/);
     applySettingsToProfile();
     assert.equal(state.profile.adb.connect_config.preset, 'General');
@@ -157,7 +157,9 @@ run(`
         self.node(r'''
 load('../../tasks/index'); load('../../tasks/startup'); load('profileSync'); load('sections/connection');
 run(`
-  assert.equal(settingsSearchResults("修改版 ADB")[0].selector, '[data-settings-field="connectConfig"]');
+  for (const query of ["通用ADB", "快速ADB", "通用 ADB", "快速 ADB"]) {
+    assert.equal(settingsSearchResults(query)[0].selector, '[data-settings-field="connectConfig"]');
+  }
   for (const key of ['preset', 'name', 'config']) {
     state.profile = {adb:{adb_path:'adb', address:'device-1', connect_config:{[key]:'General',extra:42},
       adb_lite_enabled:true},tasks:[{type:'StartUp', params:{connection:'通用模式'}}]};
@@ -176,12 +178,12 @@ run(`
     syncSettingsFromProfile();
     profileSession.adbBridge = 'ready';
     const html = renderConnectionSection();
-    assert(html.includes('<option value="ModifiedADB" selected>修改版 ADB</option>'));
+    assert(html.includes('<option value="ModifiedADB" selected>快速ADB</option>'));
     assert(html.includes('原生截图'));
     assert(html.includes('data-settings-field="adbPath" readonly'));
     assert(html.includes('data-settings-field="adbLiteEnabled" disabled'));
     profileSession.adbBridge = 'unavailable';
-    assert(renderConnectionSection().includes('尚未配置修改版 ADB'));
+    assert(renderConnectionSection().includes('尚未配置快速ADB'));
     SETTINGS_STATE.connectConfig='General';
     applySettingsToProfile();
     assert.equal(state.profile.adb.address,'device-1');
@@ -194,7 +196,7 @@ run(`
   state.profile = {adb:{adb_path:profileSession.directAdbPath,connect_config:{preset:'General'}}};
   syncSettingsFromProfile();
   assert.equal(SETTINGS_STATE.connectConfig,'ModifiedADB');
-  assert(renderConnectionSection().includes('旧版快速 ADB'));
+  assert(renderConnectionSection().includes('旧版快速ADB'));
   applySettingsToProfile();
   assert.equal(state.profile.adb.adb_path,profileSession.directAdbPath);
   SETTINGS_STATE.connectConfig='General';

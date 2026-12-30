@@ -36,11 +36,11 @@ def _modified_entry() -> tuple[str, bool]:
             return pinned, False
     fast, folder = Path(delegate or ""), Path(directory or "")
     if not all(p.is_absolute() for p in (entry, fast, folder)):
-        raise ValueError("修改版 ADB 尚未配置，请检查宿主机的基建截图入口或选择原版 ADB。")
+        raise ValueError("快速ADB 尚未配置，请检查宿主机的基建截图入口或选择通用ADB。")
     if not all(p.is_file() and os.access(p, os.X_OK) for p in (entry, fast)) or entry.samefile(fast):
-        raise ValueError("修改版 ADB 需要两个不同且可执行的宿主入口。")
+        raise ValueError("快速ADB 需要两个不同且可执行的宿主入口。")
     if not folder.is_dir() or not os.access(folder, os.W_OK | os.X_OK):
-        raise ValueError("修改版 ADB 的截图运行目录不可用。")
+        raise ValueError("快速ADB 的截图运行目录不可用。")
     return pinned, True
 
 
@@ -61,11 +61,11 @@ def adb_executable(adb: AdbConfig) -> str:
     if connection_preset(adb) != MODIFIED_ADB:
         return adb.adb_path
     if adb.adb_lite_enabled:
-        raise ValueError("修改版 ADB 需要关闭 ADB Lite。")
+        raise ValueError("快速ADB 需要关闭 ADB Lite。")
     try:
         return _modified_entry()[0]
     except OSError as exc:
-        raise ValueError("无法检查修改版 ADB 的宿主配置。") from exc
+        raise ValueError("无法检查快速ADB 的宿主配置。") from exc
 
 
 def connection_target(adb: AdbConfig) -> tuple[str, str, str]:

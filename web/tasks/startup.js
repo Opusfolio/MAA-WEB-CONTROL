@@ -103,7 +103,7 @@ function renderStartUpGeneral(p, escapeHtml) {
       <label for="paramClientType">客户端类型（与当前配置同步）</label><select id="paramClientType">${selectOptions(clientTypeOptionsList(), client, escapeHtml)}</select>
       ${unsupportedLine("自动检测连接", "已改到「设置 → 连接设置 → 自动检测连接」按钮，那里会真正扫描 adb 设备。")}
       <span>连接配置</span><select id="paramConnection">${selectOptions(CONNECTION_PRESETS.map(value =>
-        value === "通用模式" ? {value, label:"原版 ADB"} : value === "ModifiedADB" ? {value, label:"修改版 ADB"} : value
+        value === "通用模式" ? {value, label:"通用ADB"} : value === "ModifiedADB" ? {value, label:"快速ADB"} : value
       ), selectedStartUpConnection(p.connection), escapeHtml)}</select>
       <span>触控模式</span><select id="paramTouchMode">${selectOptions(TOUCH_MODES, p.touch_mode, escapeHtml)}</select>
     </div>

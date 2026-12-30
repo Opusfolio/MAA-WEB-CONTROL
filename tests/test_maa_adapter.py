@@ -175,9 +175,9 @@ class OfficialMaaAdapterTest(unittest.IsolatedAsyncioTestCase):
         for key in ("name", "config", "preset"):
             p = Profile(name="daily", adb=AdbConfig(connect_config={key: "ModifiedADB", "path": "bad.exe"}))
             self.assertEqual(bridge_status(p.adb), "unavailable")
-            with self.assertRaisesRegex(ValueError, "修改版 ADB"):
+            with self.assertRaisesRegex(ValueError, "快速ADB"):
                 validate_queue_source(p)
-            with self.assertRaisesRegex(ValueError, "修改版 ADB"):
+            with self.assertRaisesRegex(ValueError, "快速ADB"):
                 await adapter.connect(p)
         self.assertFalse(FakeAsst.instances)
         old = root / "maa-adb-fast"
