@@ -7,7 +7,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-from .fight_targets import valid_item
+from .fight_targets import read_inventory, valid_item
 from .inventory_presets import inventory_quantity_limit
 from .options import (
     _activity_is_open, _load_activity_stages, _load_drop_options, _read_json, _stage_client_data,
@@ -56,19 +56,23 @@ def activity_inventory_presets(source: Path, client: str, *, now_utc: datetime |
     return result
 
 
+def inventory_definitions(source: Path) -> dict[str, Any]:
+    definitions = _read_json(source / "resource" / "item_index.json")
+    return definitions if isinstance(definitions, dict) else {}
+
+
 def inventory_context(source: Path, client: str) -> dict[str, Any]:
     client = resource_client_type(client)
     now = datetime.now(timezone.utc)
     activity = _stage_client_data(source, client)
     availability = stage_availability(source, client, now)
-    definitions = _read_json(source / "resource" / "item_index.json")
     return {
         "open_stages": {stage for stage, available in availability.items() if available},
         "known_stages": set(availability),
         "activity_open": bool(_load_activity_stages(activity, now)),
         "activity_expire_days": calendar_medicine_days(activity, client, now),
         "resource_open": _activity_is_open(activity.get("resourceCollection"), now),
-        "items": definitions if isinstance(definitions, dict) else {},
+        "items": inventory_definitions(source),
     }
 
 
@@ -164,6 +168,24 @@ def stock_with_dual_chips(item_id: str, items: dict[str, int] | None, definition
     if not matched and re.fullmatch(r"32[1-8]2", item_id):
         raise RuntimeError("缺少双芯片折算配方。")
     return count
+
+
+def review_chip_totals(inventory: dict | None, definitions: dict[str, Any]) -> dict[str, dict[str, int]]:
+    """Read the same snapshot shown in history, without crediting unscanned products."""
+    counts, _ = read_inventory(inventory)
+    totals = {}
+    if not counts or not definitions:
+        return totals
+    for job in range(1, 9):
+        key = f"32{job}2"
+        if key not in counts:
+            continue
+        try:
+            current = stock_with_dual_chips(key, counts, definitions, True)
+        except RuntimeError:
+            continue  # A missing recipe or product leaves just this pack unconfirmed.
+        totals[key] = {"raw": counts[key], "current": current}
+    return totals
 
 
 def inventory_medicine_days(params: dict, activity_days: int = 0) -> int:

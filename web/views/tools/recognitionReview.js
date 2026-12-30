@@ -63,15 +63,21 @@ function reviewRoster(box) {
   return {operators, names, nameById, note:`干员识别于 ${time}`};
 }
 
-function reviewStockTarget(row, convert, items, labels) {
+function reviewStockTarget(row, convert, items, labels, totals) {
   const id = typeof row?.item_id === "string" ? row.item_id.trim() : Number.isSafeInteger(row?.item_id) ? String(row.item_id) : "";
-  if (!inventoryItem(id) || !reviewNumber(row.quantity, 1, 999999)) return "库存目标格式异常，仍需复核";
+  if (!inventoryItem(id) || !reviewNumber(row.quantity, 1, inventoryQuantityLimit(id))) return "库存目标格式异常，仍需复核";
   const count = items.get(id);
   let status = "库存未知（未确认或未扫描）";
   if (count !== undefined) {
     const conversion = convert !== false && convert !== undefined && /^32[1-8]2$/.test(id);
-    status = conversion ? `原库存 ${count}，双芯片折算待核，请查看库存预览` :
-      `库存 ${count}，${count >= row.quantity ? "已达到" : `还缺 ${row.quantity - count}`}`;
+    const total = totals?.[id];
+    if (conversion && (convert !== true || total?.raw !== count || !Number.isSafeInteger(total.current) || total.current < count)) {
+      status = `原库存 ${count}，双芯片折算待核，请查看库存预览`;
+    } else {
+      const current = conversion ? total.current : count;
+      const source = conversion ? `库存 ${current}（原有 ${count} + 折算 ${current - count}）` : `库存 ${current}`;
+      status = `${source}，${current >= row.quantity ? "已达到" : `还缺 ${row.quantity - current}`}`;
+    }
   }
   return `${labels.get(id) || id} · 目标 ${row.quantity} · ${status}`;
 }
@@ -185,7 +191,8 @@ function reviewTargets(data, roster, stock, panel) {
     }
     if (!targets.length) continue;
     if (!plans) {
-      groups.push(list(targets.map(target => prefix + reviewStockTarget(target, params.count_dual_chips, stock.items, labels))));
+      groups.push(list(targets.map(target => prefix + reviewStockTarget(target, params.count_dual_chips,
+        stock.items, labels, data.chip_totals))));
       continue;
     }
     const {rows, remaining, text} = reviewGrowthTask(targets, data, roster);

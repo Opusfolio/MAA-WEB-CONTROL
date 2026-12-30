@@ -89,6 +89,30 @@ class RecognitionReviewTest(unittest.TestCase):
         row.actions.push(actual);renderToolsView();assert.match(html,/技能 2 专精：回执 2，已达到/);
         ''')
 
+    def test_stock_review_uses_signed_off_raw_counts_and_material_caps(self):
+        self.js(r'''
+        targets.push({item_id:4001,quantity:5000000});
+        data.inventory.items['4001']=4999999;
+        data.chip_totals={'3212':{raw:1,current:7}};
+        renderToolsView();assert.match(html,/目标 5000000 · 库存 4999999，还缺 1/);
+        assert.match(html,/库存 7（原有 1 \+ 折算 6），已达到/);
+        click('export');const snap=JSON.parse(await blob.text());
+        assert.equal(snap.items.find(row=>row.id==='3212').count,1);
+        assert.ok(!('chip_totals' in snap));
+        for(const item of [{item_id:'4001',quantity:5000001},{item_id:'30011',quantity:1000000}]){
+          assert.match(reviewStockTarget(item,false,new Map(),new Map()),/格式异常/);
+        }
+        for(const wrong of [null,{raw:2,current:8},{raw:1,current:0},{raw:1,current:1.2},{raw:1,current:true}]){
+          data.chip_totals['3212']=wrong;renderToolsView();assert.match(html,/原库存 1，双芯片折算待核/);
+        }
+        data.chip_totals['3212']={raw:1,current:3};renderToolsView();
+        assert.match(html,/原有 1 \+ 折算 2），还缺 2/);
+        state.profile.tasks[1].params.count_dual_chips=false;renderToolsView();
+        assert.match(html,/3212 .*库存 1，还缺 4/);assert.doesNotMatch(html,/折算/);
+        state.profile.tasks[1].params.count_dual_chips=true;
+        data.inventory.unscanned_items.push('3212');renderToolsView();assert.match(html,/3212 .*库存未知/);
+        ''')
+
     def test_plan_matches_confirmed_form_only(self):
         self.js(r'''
         const roles = ['Caster','Warrior','Medic'];

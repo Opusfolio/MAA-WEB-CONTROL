@@ -218,6 +218,47 @@ class PreviewEndpointTest(unittest.TestCase):
         self.assertEqual(response.status_code,412)
         self.assertNotIn('private',response.text)
 
+    def test_history_chip_conversion_is_scoped_confirmed_read_only_and_optional(self):
+        self.profile.tasks.append(TaskDefinition(id="chips", type="DepotMaintain", params={
+            "count_dual_chips": True, "targets": [{"item_id": "3212", "quantity": 8, "stage": "PR-A-2"}]}))
+        self.store.save(self.profile)
+        self.open_app()
+        identity = profile_identity(self.profile)
+        url = "/api/execution/state?profile_name=daily&identity=" + identity
+        _, tag = self.store.load_versioned("daily")
+        inventory = dict(trusted=True, updated_at="2026-12-29T08:00:00+08:00", items={
+            "3212": 1, "3213": 3, "3222": 0, "3223": 0, "3232": 2, "3233": 1, "3242": 5})
+        entry = {"inventory": inventory}
+        self.runner.ledger._data["profiles"][identity] = entry
+        self.runner.ledger._data["profiles"]["other"] = {"inventory": {**inventory, "items": {"3212": 99, "3213": 99}}}
+        index = self.root / "resource" / "item_index.json"
+        index.parent.mkdir(parents=True, exist_ok=True)
+        index.write_text(json.dumps({
+            "3213": {"formula": {"3212": 2, "32001": 1}, "secret": "not-in-history"},
+            "3223": {"formula": {"3222": 2, "32001": 1}},
+            "3233": {"formula": {"3232": True, "32001": 1}},
+        }), encoding="utf-8")
+        before = self.files()
+        response = self.client.get(url, headers={"If-Match": tag})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["chip_totals"], {
+            "3212": {"raw": 1, "current": 7}, "3222": {"raw": 0, "current": 0}})
+        self.assertNotIn("not-in-history", response.text)
+        self.assertEqual(response.json()["inventory"], inventory)
+        self.assertNotIn("chip_totals", entry)
+        self.assertEqual(self.files(), before)
+        for change in ({"trusted": False}, {"pending_batch": True}, {"uncertain_drops": True},
+                       {"unscanned_items": ["3212"]}, {"unscanned_items": ["3213"]}):
+            entry["inventory"] = {**inventory, **change}
+            self.assertNotIn("3212", self.client.get(url).json().get("chip_totals", {}))
+        with patch("app.api.inventory_definitions", side_effect=RecursionError):
+            self.assertNotIn("chip_totals", self.client.get(url).json())
+        self.profile.tasks[-1].params["count_dual_chips"] = False
+        self.store.save(self.profile)
+        with patch("app.api.inventory_definitions", side_effect=AssertionError):
+            self.assertNotIn("chip_totals", self.client.get(url).json())
+        self.assertEqual(self.client.get(url, headers={"If-Match": tag}).status_code, 412)
+
     def test_inventory_preview_saved_targets_only_public_read_only_and_version_bound(self):
         targets = [dict(item_id=item, quantity=10, stage="1-7") for item in ("30011", "30012", "30013")]
         self.profile.tasks.append(TaskDefinition(id="stock", type="DepotMaintain", enabled=False,

@@ -27,7 +27,10 @@ from .fight_targets import valid_item
 from .host_commands import validate_adb_path, validate_command
 from .image_codec import encode_peep_frame
 from .infrast_preview import preview_shifts
-from .inventory import activity_inventory_presets, inventory_context, inventory_paused, inventory_plan
+from .inventory import (
+    activity_inventory_presets, inventory_context, inventory_definitions, inventory_paused, inventory_plan,
+    review_chip_totals,
+)
 from .logs import MaaLogService
 from .mapper import TaskMappingError, task_to_append_call
 from .manual_queue import ManualQueueError, ManualSourceChanged, prepare_manual
@@ -539,8 +542,19 @@ def create_api_router(
                 roster = await asyncio.to_thread(read_completed_roster, project_root, current)
             except (OSError, ValueError, TypeError, RecursionError, OverflowError):
                 roster = None  # A damaged tool file must not hide the execution history.
+            definitions = {}
+            if runner.ledger and any(task.type == "DepotMaintain" and task.params.get("count_dual_chips") is True
+                                     for task in profile.tasks):
+                try:
+                    source = resolve_maa_root(adapter=runner.adapter, project_root=project_root)
+                    definitions = await asyncio.to_thread(inventory_definitions, source)
+                except (OSError, ValueError, TypeError, RecursionError, OverflowError):
+                    pass  # Missing resources must not block unrelated history.
             store.load(profile_name, expected=revision)
             result = runner.ledger.snapshot(profile) if runner.ledger else {}
+            result.pop("chip_totals", None)
+            if definitions:
+                result["chip_totals"] = review_chip_totals(result.get("inventory"), definitions)
             return {**result, "identity": current, "operbox": roster, "ledger_available": bool(runner.ledger and runner.ledger.available),
                     **runner.reports.snapshot(current),
                     "game_utc_offset": CLIENT_TIMEZONE_OFFSETS.get(normalize_client_type(profile.adb.client_type)),
