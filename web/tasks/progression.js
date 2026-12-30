@@ -6,7 +6,9 @@ const PROGRESS_FIELDS = ["name", "role", "elite", "skill_level", "skill_mastery"
 const progressionRole = (role) => OPER_ROLES.find(option => option.value === role)?.label;
 
 function progressionOperators() {
-  const operators = activeClientOptions()?.operators;
+  // A different client's catalogue cannot establish available forms or skills.
+  const clients = UI_OPTIONS?.by_client;
+  const operators = clients ? clients[activeClientType()]?.operators : activeClientOptions()?.operators;
   return Array.isArray(operators) ? operators.filter(o => o?.name && o.role && progressionRole(o.role)) : [];
 }
 
@@ -60,6 +62,13 @@ function progressionFormatError(plan) {
   return "";
 }
 
+function progressionSkillCount(plan, operators) {
+  const name = plan.name.trim();
+  const matches = operators.filter(op => op.name === name && (!plan.role || op.role === plan.role));
+  const count = matches.length === 1 ? matches[0].skill_count : undefined;
+  return Number.isInteger(count) && count >= 0 && count <= 3 ? count : 3;
+}
+
 function progressionError(plan, others, operators) {
   const format = progressionFormatError(plan);
   if (format) return format;
@@ -73,6 +82,8 @@ function progressionError(plan, others, operators) {
     const roles = new Set(operators.filter(o => o.name === name).map(o => o.role));
     if (!roles.size || (plan.role && !roles.has(plan.role))) return "干员名或职业与当前客户端资源不匹配";
     if (!plan.role && roles.size > 1) return "存在同名干员，请指定职业";
+    const count = progressionSkillCount(plan, operators);
+    if (plan.skill_mastery?.slice(count).some(Boolean)) return `指定了不存在的技能，当前形态有 ${count} 个技能。请改为不指定`;
   }
   return "";
 }
@@ -114,7 +125,25 @@ function progressionPreview(plans, operators, esc) {
   return `<strong>执行顺序 · ${plans.length} 项</strong><ol>${items.join("")}</ol>${risk ? `<div class="progressionRisk">${risk}</div>` : ""}`;
 }
 
-function progressionFields(plan, esc) {
+function progressionSlotHint(unavailable, value) {
+  return unavailable ? (value ? "（请清除旧值）" : "（无此技能）") : "";
+}
+
+function syncProgressionSkills(row, plan, operators) {
+  if (progressionFormatError(plan)) return;
+  const count = progressionSkillCount(plan, operators);
+  for (let i = 0; i < 3; i++) {
+    const select = row.querySelector(`[data-plan-mastery="${i}"]`);
+    const hint = row.querySelector(`[data-plan-slot-hint="${i}"]`);
+    const value = plan.skill_mastery?.[i];
+    // A saved nonzero value stays editable so it can be cleared explicitly.
+    if (select) select.disabled = i >= count && !value;
+    if (hint) hint.textContent = progressionSlotHint(i >= count, value);
+  }
+}
+
+function progressionFields(plan, esc, operators = progressionOperators()) {
+  const count = progressionSkillCount(plan, operators);
   const choices = (labels, start = 1, empty = "") => [{ value: empty, label: "不指定" },
     ...labels.map((label, i) => ({ value: i + start, label }))];
   const select = (key, label, options) => `<label>${label}<select data-plan-field="${key}">${selectOptions(options, plan[key] ?? "", esc)}</select></label>`;
@@ -123,7 +152,11 @@ function progressionFields(plan, esc) {
     ${select("role", "职业（同名必选）", OPER_ROLES)}
     ${select("elite", "精英化目标", choices(["精一", "精二"]))}
     ${select("skill_level", "技能等级目标", choices([2, 3, 4, 5, 6, 7], 2))}
-  </div><div class="progressionSkills">${[0, 1, 2].map(i => `<label>技能 ${i + 1} 专精<select data-plan-mastery="${i}">${selectOptions(choices(["专一", "专二", "专三"], 1, 0), plan.skill_mastery?.[i] ?? 0, esc)}</select></label>`).join("")}</div>`;
+  </div><div class="progressionSkills">${[0, 1, 2].map(i => {
+    const value = plan.skill_mastery?.[i] ?? 0;
+    return `<label><span>技能 ${i + 1} 专精<small data-plan-slot-hint="${i}">${progressionSlotHint(i >= count, value)}</small></span>
+      <select data-plan-mastery="${i}"${i >= count && !value ? " disabled" : ""}>${selectOptions(choices(["专一", "专二", "专三"], 1, 0), value, esc)}</select></label>`;
+  }).join("")}</div>`;
 }
 
 function progressionButton(action, label, index = -1, disabled = false) {
@@ -225,7 +258,7 @@ function renderOperProgressGeneral(p, esc) {
       return `<details data-oper-plan="${i}" open>
         <summary>${esc(progressionCaption(plan, i, operators))}</summary>
         <fieldset aria-label="计划 ${i + 1}">
-        ${issue ? `<div class="progressionError">${esc(issue)}，已保留原值。请核对后重建或删除。<code>${esc(JSON.stringify(plan))}</code></div>` : progressionFields(plan, esc)}
+        ${issue ? `<div class="progressionError">${esc(issue)}，已保留原值。请核对后重建或删除。<code>${esc(JSON.stringify(plan))}</code></div>` : progressionFields(plan, esc, operators)}
         <div class="progressionActions">${progressionButton("edit", issue ? "重建" : "检索 / 编辑", i)}${progressionButton("copy", "复制", i, !!issue)}${progressionButton("up", "上移", i, i === 0)}${progressionButton("down", "下移", i, i === plans.length - 1)}${progressionButton("remove", "删除本行", i)}</div>
         </fieldset>
       </details>`;
@@ -279,6 +312,7 @@ function refreshProgressionPreview() {
   const plans = progressionRows(task.params.plans || [], false);
   preview.innerHTML = progressionPreview(plans, operators, escapeHtml);
   document.querySelectorAll("[data-oper-plan]").forEach((row, i) => {
+    syncProgressionSkills(row, plans[i], operators);
     const caption = row.querySelector("summary");
     if (caption) caption.textContent = progressionCaption(plans[i], i, operators);
   });
@@ -286,6 +320,7 @@ function refreshProgressionPreview() {
   if (!draft) return;
   if (draft.dataset.progressDraft === "batch") return previewProgressionBatch(draft, plans, operators);
   const plan = readProgressionRow(draft);
+  syncProgressionSkills(draft, plan, operators);
   const error = progressionError(plan, plans.filter((_, i) => i !== Number(draft.dataset.progressDraft)), operators);
   const status = draft.querySelector("[data-progress-status]");
   status.textContent = error || [progressionSummary(plan), progressionRisk([plan])].filter(Boolean).join(" · ");

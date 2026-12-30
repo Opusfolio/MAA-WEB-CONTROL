@@ -104,6 +104,45 @@ class ProgressionFormTest(unittest.TestCase):
         }
         """)
 
+    def test_missing_client_does_not_apply_another_clients_slots(self):
+        self.run_js(r"""
+        UI_OPTIONS={by_client:{Official:{operators:[{name:'乙',role:'Medic',skill_count:0}]}}};
+        global.state={profile:{adb:{client_type:'YoStarEN'}}};
+        const goal={name:'乙',role:'Medic',skill_mastery:[0,0,1]};
+        assert.deepEqual(progressionOperators(),[]);
+        assert.equal(progressionError(goal,[],progressionOperators()),'');
+        assert.throws(()=>parseProgressionBatch(JSON.stringify([goal]),[],progressionOperators()),/目录/);
+        state.profile.adb.client_type='Official';
+        assert.match(progressionError(goal,[],progressionOperators()),/不存在的技能/);
+        """)
+
+    def test_slot_limits_follow_role_preserve_old_values_and_block_invalid_import(self):
+        self.run_js(r"""
+        operators[0].skill_count=3;operators[1].skill_count=2;operators[2].skill_count=0;
+        const third={name:'甲',role:'Warrior',elite:1,skill_mastery:[0,0,3]};
+        assert.match(progressionError(third,[],operators),/不存在的技能/);
+        assert.equal(progressionError({...third,role:'Caster'},[],operators),'');
+        assert.throws(()=>parseProgressionBatch(JSON.stringify([third]),[],operators),/第 1 行.*不存在的技能/);
+        const markup=renderOperProgressGeneral({plans:[third]},escapeHtml);
+        assert.match(markup,/请清除旧值/);assert.doesNotMatch(markup,/data-plan-mastery="2" disabled/);
+        assert.match(markup,/value="3" selected>专三/);
+        rows=[controls(third)];
+        assert.deepEqual(collectOperProgressParams({plans:[third]}).plans,[third]);
+        renderEditor();click('add');click('pick',2);
+        const slot=i=>draft.querySelector('[data-plan-mastery="'+i+'"]');
+        assert.ok([0,1,2].every(i=>slot(i).disabled));
+        click('pick',0);assert.ok([0,1,2].every(i=>!slot(i).disabled));
+        slot(2).value='3';click('pick',1);
+        assert.equal(slot(2).value,'3');assert.equal(slot(2).disabled,false);
+        assert.ok(draft.querySelector('[data-progress-action="commit"]').disabled);
+        slot(2).value='0';slot(1).value='2';refreshProgressionPreview();
+        assert.ok(slot(2).disabled);assert.ok(!slot(1).disabled);click('commit');
+        assert.deepEqual(task.params.plans[1],{name:'甲',role:'Warrior',skill_mastery:[0,2,0]});
+        for (const count of [undefined,null,true,-1,4,'2']) {
+          operators[1].skill_count=count;assert.equal(progressionSkillCount(third,operators),3);
+        }
+        """)
+
     def test_desktop_json_import_normalizes_names_short_mastery_and_omitted_fields(self):
         self.run_js(r"""
         const source = [{name:'  ALPHA ',role:'Unknown',elite:0,skill_level:7,skill_mastery:[0,3]},

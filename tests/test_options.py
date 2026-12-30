@@ -11,6 +11,8 @@ from fastapi.testclient import TestClient
 from app.api import create_api_router
 from app.events import EventBus
 from app.inventory import activity_inventory_presets
+from app.mapper import TaskMappingError, profile_to_append_calls
+from app.models import Profile, TaskDefinition
 from app.options import build_ui_options, operator_options
 from app.resource_paths import resolve_maa_root
 from app.runner import DryRunMaaAdapter, MaaRunnerService
@@ -18,6 +20,36 @@ from app.storage import ProfileStore
 
 
 class ResourceOptionsTest(unittest.TestCase):
+    def test_growth_slots_use_the_same_form_in_options_and_mapping(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            chars = {f"char_{n}": {"name": str(n), "profession": "MEDIC", "rarity": n} for n in range(1, 7)}
+            chars.update({
+                "char_002_amiya": {"name": "阿米娅", "profession": "CASTER", "rarity": 5},
+                "char_1001_amiya2": {"name": "阿米娅", "profession": "WARRIOR", "rarity": 5},
+                "char_old": {"name": "旧", "profession": "MEDIC", "rarity": True},
+            })
+            self._write_json(root / "resource" / "battle_data.json", {"chars": chars})
+            rows = build_ui_options(root)["by_client"]["Official"]["operators"]
+            counts = {row["id"]: row.get("skill_count") for row in rows}
+            self.assertEqual([counts[f"char_{n}"] for n in range(1, 7)], [0, 0, 1, 2, 2, 3])
+            self.assertEqual(counts["char_002_amiya"], 3)
+            self.assertEqual(counts["char_1001_amiya2"], 2)
+            self.assertIsNone(counts["char_old"])
+            for plan, valid in [({"name": "阿米娅", "role": "Caster"}, True),
+                                ({"name": "阿米娅", "role": "Warrior"}, False),
+                                ({"name": "4"}, False), ({"name": "6"}, True), ({"name": "旧"}, True)]:
+                row = {**plan, "skill_mastery": [0, 0, 2]}
+                profile = Profile(name="test", tasks=[TaskDefinition(
+                    id="grow", type="OperProgress", enabled=True, params={"plans": [row]})])
+                if valid:
+                    call, = profile_to_append_calls(profile, source_dir=root)
+                    self.assertEqual(call.params["plans"], [row])
+                else:
+                    with self.assertRaisesRegex(TaskMappingError, "不存在的技能"):
+                        profile_to_append_calls(profile, source_dir=root)
+                self.assertEqual(profile.tasks[0].params["plans"][0]["skill_mastery"], [0, 0, 2])
+
     def test_only_valid_resource_stars_reach_the_ui_picker(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

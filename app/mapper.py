@@ -222,7 +222,8 @@ def _single_append_call(
         if params.get("enable") is False:
             return None
         try:
-            operators = operator_options(source_dir or resolve_maa_root(), normalize_client_type(client_type), strict=True)
+            operators = operator_options(source_dir or resolve_maa_root(), normalize_client_type(client_type),
+                                         strict=True, include_ids=True)
             params = compile_progression(params, operators)
         except ValueError as exc:
             raise TaskMappingError(str(exc)) from exc

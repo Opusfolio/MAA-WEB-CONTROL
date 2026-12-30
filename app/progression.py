@@ -66,10 +66,15 @@ def compile_progression(
     if not isinstance(rows, list) or not rows:
         raise ValueError("干员培养 plans 必须是非空列表，请添加培养计划。")
     catalog: dict[str, set[str]] = {}
+    skill_counts: dict[tuple[str, str], int | None] = {}
     for operator in operators or ():
         name, role = operator.get("name"), operator.get("role")
         if isinstance(name, str) and name and isinstance(role, str) and role in _ROLES:
             catalog.setdefault(name, set()).add(role)
+            count = operator.get("skill_count")
+            key = (name, role)
+            # Duplicate or legacy records cannot establish a slot limit.
+            skill_counts[key] = count if key not in skill_counts and type(count) is int and 0 <= count <= 3 else None
 
     plans = []
     seen: dict[str, set[str]] = {}
@@ -77,6 +82,11 @@ def compile_progression(
         item = _plan(row, index, catalog)
         roles = seen.setdefault(item["name"], set())
         role = item.get("role", "")
+        if "skill_mastery" in item and catalog:
+            resolved = role or next(iter(catalog[item["name"]]))  # _plan rejects ambiguous roles
+            count = skill_counts[item["name"], resolved]
+            if count is not None and any(item["skill_mastery"][count:]):
+                raise ValueError(f"培养计划第 {index} 行指定了不存在的技能，当前形态有 {count} 个技能。")
         if roles and (not role or "" in roles or role in roles):
             raise ValueError(f"培养计划第 {index} 行干员重复，请合并目标或区分同名干员的职业。")
         roles.add(role)

@@ -134,6 +134,8 @@
 
 ### 干员培养计划粘贴与复制
 
+对照[桌面端 SkillCount](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/a85c5aff0b965341724b39dbf2c84fedd67fd639/src/MaaWpfGui/ViewModels/Items/OperProgressPlanItemViewModel.cs#L60-L84)，Web 从当前区服资源按形态解析技能数。表单、批量粘贴和后端编译共同检查不存在的技能，保留旧计划原值供修正。下发给核心的专精数组仍固定三个位置。
+
 参照[桌面端按目标移除已达成项](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/a85c5aff0b965341724b39dbf2c84fedd67fd639/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/OperProgressTaskUserControlModel.cs#L373-L407)，Web 在执行记录中按队列项预览并复制剩余培养计划。使用当前已保存配置的历史识别与回执，训练启动保留原目标。复制前按当前区服重新校验粘贴结果，原任务保持不变。
 
 培养回执沿用桌面端的分项展示，补充中文职业、材料不足和训练室占用等说明。执行记录区分最新结果和历史等级，逐轮明细只读取对应轮次的动作。

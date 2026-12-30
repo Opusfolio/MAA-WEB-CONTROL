@@ -174,6 +174,9 @@ def operator_options(source: Path, client_type: str, *, strict: bool = False,
                 rarity = item.get("rarity")
                 if type(rarity) is int and 1 <= rarity <= 6:
                     record["rarity"] = rarity
+                    # Match the desktop OperProgress picker. The caster
+                    # form of Amiya is the five-star exception.
+                    record["skill_count"] = 3 if char_id == "char_002_amiya" else (0, 0, 1, 2, 2, 3)[rarity - 1]
             result.append(record)
     return sorted(result, key=lambda item: (item["name"], item["role"]))
 

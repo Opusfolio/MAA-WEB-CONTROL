@@ -2408,7 +2408,8 @@ async function exercise() {
   state.profile.tasks.pop();
   const originalClients = UI_OPTIONS.by_client;
   UI_OPTIONS.by_client = {Official:{operators:[{name:'阿米娅',role:'Caster',names:{en:'Amiya'}},
-    {name:'阿米娅',role:'Warrior',names:{en:'Amiya'}},{name:'闪灵',role:'Medic',names:{en:'Shining'}},
+    {name:'阿米娅',role:'Warrior',names:{en:'Amiya'}},{name:'闪灵',role:'Medic',skill_count:3,names:{en:'Shining'}},
+    {name:'模拟双技能',role:'Caster',skill_count:2,rarity:4},
     {name:'能天使',role:'Sniper',id:'char_103_angel',rarity:6,names:{en:'Exusiai'}},
     {name:'阿米娅',role:'Medic',id:'char_1037_amiya3',rarity:5,names:{en:'Amiya'}}]}};
   state.profile.tasks.push({id:'grow',name:'干员培养',type:'OperProgress',enabled:false,params:{plans:[]}},
@@ -2420,12 +2421,19 @@ async function exercise() {
   const progressButton = action => click(`[data-progress-action="${action}"]`);
   progressButton('add');
   const beforeGrow = profileEditVersion;
+  editPlan('name','模拟双技能');
+  progressButton('pick');
+  const growthSlot = i => document.querySelector(`[data-progress-draft] [data-plan-mastery="${i}"]`);
+  if (!growthSlot(2).disabled || growthSlot(1).disabled || !growthSlot(2).closest('label').textContent.includes('无此技能'))
+    throw Error('Unavailable mastery not disabled');
+  await inspect('growth slot limits');
   editPlan('name','CHAR_103_angel');
   const suggestions = () => document.querySelector('[data-progress-matches]').textContent;
   if (!suggestions().includes('6★') || !suggestions().includes('能天使')) throw Error('Missing operator ID match');
   editPlan('name','amiya');
   if (suggestions().includes('医疗')) throw Error('Unverified form offered in picker');
   progressButton('pick');
+  if (growthSlot(2).disabled) throw Error('Stale mastery slot limit');
   editPlan('elite','2');
   editPlan('skill_level','7');
   setValue(document.querySelector('[data-progress-draft] [data-plan-mastery="1"]'),'3');
