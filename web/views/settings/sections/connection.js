@@ -1,23 +1,45 @@
 function renderConnectionSection() {
   const detectResult = SETTINGS_STATE.adbDetectResult || "";
+  const modified = SETTINGS_STATE.connectConfig === "ModifiedADB";
+  const presets = [{label: "原版 ADB", value: "General"}, {label: "修改版 ADB", value: "ModifiedADB"}];
+  if (SETTINGS_STATE.connectConfig === "Custom") presets.push({label: "自定义（保留）", value: "Custom"});
+  const bridge = typeof profileSession !== "undefined" && profileSession?.adbBridge;
+  const legacyFast = modified && ["fast", "direct-fast"].includes(bridge);
+  const unavailable = modified && bridge === "unavailable";
+  const note = legacyFast ? "当前沿用旧版快速 ADB。宿舍和助理的原生截图需要新版宿主入口。"
+    : unavailable ? "宿主机尚未配置修改版 ADB，请配置截图入口或选择原版 ADB。"
+    : "日常使用快速截图，宿舍和更换助理时切到原生截图。修改版会关闭 ADB Lite。";
   return settingsColumn(`
     <div class="settingsInlinePair">
       <button class="settingsButtonSmall" type="button" data-settings-action="detectAdb">自动检测连接</button>
       <button class="settingsButtonSmall" type="button" data-settings-action="redroidStatus">检查 redroid 容器</button>
     </div>
     ${detectResult ? `<p class="settingsLineText ${SETTINGS_STATE.adbDetectLevel || ""}">${escapeHtml(detectResult)}</p>` : ""}
-    ${fieldRow("连接配置", selectBox([
-      { label: "通用", value: "General" }
-    ], SETTINGS_STATE.connectConfig, "connectConfig"), "", "settingsControlXL")}
+    ${fieldRow("连接配置", selectBox(presets, SETTINGS_STATE.connectConfig, "connectConfig"),
+      "原版使用下方 ADB 路径。修改版使用宿主机配置的快速截图入口，重新连接后生效。", "settingsControlXL")}
+    ${modified ? `<p class="settingsLineText ${unavailable ? "err" : ""}" role="status">${note}</p>` : ""}
     ${fieldRow("连接地址", textBox(SETTINGS_STATE.adbAddress, "settingsControlXL", "adbAddress"), "写入当前 profile.adb.address")}
-    ${fieldRow("ADB 路径", textBox(SETTINGS_STATE.adbPath, "settingsControlXL", "adbPath"))}
+    ${fieldRow("ADB 路径", textBox(modified ? "由宿主机管理" : SETTINGS_STATE.adbPath, "settingsControlXL", "adbPath", modified ? " readonly" : ""))}
     ${fieldRow("触控模式", selectBox(["Minitouch（默认）", "MaaTouch（实验功能）", "ADB Input（不推荐使用）", "MaaFramework（实验功能）"], SETTINGS_STATE.touchMode, "touchMode"))}
-    <div class="settingsInlinePair">${checkLine("退出时释放 ADB", false, "", "killAdbOnExit")}${checkLine("使用 ADB Lite（实验性功能）", false, "", "adbLiteEnabled")}</div>
+    <div class="settingsInlinePair">${checkLine("退出时释放 ADB", false, "", "killAdbOnExit")}${checkLine("使用 ADB Lite（实验性功能）", false, "", "adbLiteEnabled", modified)}</div>
     ${checkLine("连接失败后重启 ADB Server", true, "MaaCore 第一次连接失败时自动执行 adb kill-server 后重试。", "allowAdbRestart")}
     ${checkLine("连接失败后强制结束 ADB 进程", false, "Windows 上执行 taskkill /F /IM adb.exe，Linux 上执行 pkill -9 adb，作为最后的兜底。", "allowAdbHardRestart")}
     <button class="settingsButtonSmall" type="button" data-settings-action="screenshotTest">截图测试</button>
     <p class="settingsLineText" id="screenshotTestResult" role="status">点击「截图测试」检查当前连接，查看核心最近回报的分辨率、帧率和截图耗时。</p>
   `);
+}
+
+async function settingsAdbRequest(path) {
+  const session = typeof profileSession !== "undefined" && profileSession;
+  if (!session) return api(path, {method: "POST"});
+  const version = profileEditVersion;
+  if (session.deferred) await session.deferred.done;
+  if (session.pending) await session.pending;
+  const current = () => session === profileSession && version === profileEditVersion && session.savedVersion === version;
+  if (!current()) throw new Error("连接配置尚未保存或已切换，请重试。");
+  const result = await profileRequest(session, path + "?profile_name=" + encodeURIComponent(session.name), {method: "POST"});
+  if (!current()) throw new Error("连接配置已变化，请重新检测。");
+  return result;
 }
 
 async function runSettingsScreenshotTest() {
@@ -28,7 +50,7 @@ async function runSettingsScreenshotTest() {
   if (resultEl) resultEl.textContent = "截图测试中……";
   try {
     const t0 = Date.now();
-    const result = await api("/api/adb/test-screenshot", { method: "POST" });
+    const result = await settingsAdbRequest("/api/adb/test-screenshot");
     const elapsed = Date.now() - t0;
     if (resultEl) {
       resultEl.textContent = result.ok
@@ -75,7 +97,7 @@ async function runSettingsAdbDetect() {
   SETTINGS_STATE.adbDetectLevel = "";
   renderSettingsView();
   try {
-    const result = await api("/api/adb/detect", { method: "POST" });
+    const result = await settingsAdbRequest("/api/adb/detect");
     if (result.ok && result.address) {
       SETTINGS_STATE.adbAddress = result.address;
       SETTINGS_STATE.adbDetectResult = `${result.message}：${result.devices.join("、")}，已填入连接地址`;

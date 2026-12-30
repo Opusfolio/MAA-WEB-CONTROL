@@ -12,6 +12,7 @@ from fastapi import APIRouter, Header, HTTPException, Request, Response, WebSock
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 
+from .adb_connection import adb_executable, bridge_status, connection_target
 from .backup import _document, backup_scope
 from .capabilities import build_capabilities
 from .copilot_files import CopilotFileError, save_upload
@@ -24,7 +25,7 @@ from .events import EventBus
 from .execution_ledger import profile_identity
 from .fight_plan import FightPlanRequest, preview_fight_plan
 from .fight_targets import valid_item
-from .host_commands import validate_adb_path, validate_command
+from .host_commands import validate_command
 from .image_codec import encode_peep_frame
 from .infrast_preview import preview_shifts
 from .inventory import (
@@ -691,6 +692,7 @@ def create_api_router(
     async def get_profile(name: str, response: Response):
         try:
             profile, revision = store.load_versioned(name)
+            response.headers["X-MAA-ADB-Bridge"] = bridge_status(profile.adb)
             response.headers["Cache-Control"] = "no-store"
             response.headers["ETag"] = revision
             return complete_profile_tasks(profile)
@@ -708,6 +710,7 @@ def create_api_router(
                 check_profile_binding(name)
             saved = complete_profile_tasks(profile.model_copy(update={"name": name}))
             revision = store.save_versioned(saved, expected=if_match)
+            response.headers["X-MAA-ADB-Bridge"] = bridge_status(saved.adb)
             response.headers["ETag"] = revision
             response.headers["X-Profile-ETag"] = revision
             response.headers["Cache-Control"] = "no-store"
@@ -876,13 +879,24 @@ def create_api_router(
 
     # ── ADB & Device ───────────────────────────────────────────────
 
+    def adb_profile(name: str, revision: str | None) -> Profile | None:
+        if not name:
+            return _resolve_status_profile(store, runner)
+        try:
+            return store.load(name, expected=revision)
+        except ProfileConflict as exc:
+            raise HTTPException(status_code=412, detail=str(exc)) from exc
+        except (FileNotFoundError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="请重新加载当前连接配置。") from exc
+
     @router.get("/adb/devices")
     async def adb_devices():
         profile = _resolve_status_profile(store, runner)
         return await asyncio.to_thread(_inspect_adb_status, profile)
 
     @router.post("/adb/test-screenshot")
-    async def adb_test_screenshot():
+    async def adb_test_screenshot(profile_name: str = "", if_match: str | None = Header(default=None)):
+        profile = adb_profile(profile_name, if_match) if profile_name else None
         adapter = runner.adapter
         get_image = getattr(adapter, "get_image", None)
         if not callable(get_image):
@@ -890,8 +904,12 @@ def create_api_router(
         try:
             if getattr(adapter, "is_connected", None) is False:
                 return {"ok": False, "message": "设备尚未连接，请先连接后再测试。"}
+            target = connection_target(profile.adb) if profile else None
+            if target and getattr(adapter, "connection_target", None) != target:
+                return {"ok": False, "message": "当前连接与所选配置不同，请重新连接后再测试。"}
             image_data = await get_image()
-            if adapter is not runner.adapter or getattr(adapter, "is_connected", None) is False:
+            if (adapter is not runner.adapter or getattr(adapter, "is_connected", None) is False
+                    or target and getattr(adapter, "connection_target", None) != target):
                 return {"ok": False, "message": "设备连接已变化，请重新测试。"}
             if image_data:
                 result = {
@@ -1083,8 +1101,8 @@ def create_api_router(
             raise HTTPException(status_code=500, detail="小游戏设置保存失败，未覆盖原文件。") from exc
 
     @router.post("/adb/detect")
-    async def detect_adb():
-        return await asyncio.to_thread(_detect_adb_devices, _resolve_status_profile(store, runner))
+    async def detect_adb(profile_name: str = "", if_match: str | None = Header(default=None)):
+        return await asyncio.to_thread(_detect_adb_devices, adb_profile(profile_name, if_match))
 
     @router.post("/copilot/upload")
     async def upload_copilot(request: CopilotUploadRequest):
@@ -1771,12 +1789,11 @@ def _inspect_redroid(container: str) -> RedroidStatus:
 def _inspect_adb_status(profile: Profile | None) -> AdbStatus:
     if profile is None:
         return AdbStatus(message="ADB 未配置")
-    adb_path = (profile.adb.adb_path or "adb").strip()
     address = (profile.adb.address or "").strip()
     if not address:
         return AdbStatus(message="ADB 未配置")
     try:
-        validate_adb_path(adb_path)
+        adb_path = adb_executable(profile.adb)
     except ValueError as exc:
         return AdbStatus(message=str(exc))
     try:
@@ -1830,10 +1847,9 @@ ADB_PROBE_PORTS = [5555, 5556, 5558, 21503, 21513, 59865, 62001, 62025]
 
 def _detect_adb_devices(profile: Profile | None) -> dict[str, Any]:
     """「自动检测连接」：先看 adb devices，再对常见模拟器端口探测一次。"""
-    adb_path = ((profile.adb.adb_path if profile else "") or "adb").strip() or "adb"
     found: list[str] = []
     try:
-        validate_adb_path(adb_path)
+        adb_path = adb_executable(profile.adb) if profile else "adb"
     except ValueError as exc:
         return {"ok": False, "devices": [], "message": str(exc)}
     try:

@@ -119,7 +119,7 @@ run(`
 `);
 ''')
 
-    def test_only_general_connection_is_offered_even_with_old_profile_and_cache(self):
+    def test_two_adb_presets_are_offered_even_with_old_profile_and_cache(self):
         self.node(r'''
 load('../../tasks/index'); load('../../tasks/startup'); load('profileSync'); load('sections/connection');
 run(`
@@ -137,7 +137,8 @@ run(`
     syncSettingsFromProfile();
     assert.equal(SETTINGS_STATE.connectConfig, 'General');
     const html = renderConnectionSection();
-    assert(html.includes('<option value="General" selected>通用</option>'));
+    assert(html.includes('<option value="General" selected>原版 ADB</option>'));
+    assert(html.includes('<option value="ModifiedADB">修改版 ADB</option>'));
     assert.doesNotMatch(html, /雷电|LDPlayer|MuMu|ldExtras/);
     applySettingsToProfile();
     assert.equal(state.profile.adb.connect_config.preset, 'General');
@@ -148,6 +149,60 @@ run(`
   applySettingsToProfile();
   assert.equal(state.profile.adb.connect_config.preset, 'custom');
   assert.equal(state.profile.tasks[0].params.connection, '蓝叠模拟器');
+  assert(renderConnectionSection().includes('自定义（保留）'));
+`);
+''')
+
+    def test_modified_adb_round_trip_and_legacy_direct_entry(self):
+        self.node(r'''
+load('../../tasks/index'); load('../../tasks/startup'); load('profileSync'); load('sections/connection');
+run(`
+  assert.equal(settingsSearchResults("修改版 ADB")[0].selector, '[data-settings-field="connectConfig"]');
+  for (const key of ['preset', 'name', 'config']) {
+    state.profile = {adb:{adb_path:'adb', address:'device-1', connect_config:{[key]:'General',extra:42},
+      adb_lite_enabled:true},tasks:[{type:'StartUp', params:{connection:'通用模式'}}]};
+    syncSettingsFromProfile();
+    SETTINGS_STATE.connectConfig='ModifiedADB';
+    applySettingsToProfile();
+    const saved = JSON.stringify(state.profile);
+    assert.equal(state.profile.adb.connect_config[key], 'ModifiedADB');
+    assert.equal(state.profile.adb.connect_config.extra, 42);
+    assert.equal(state.profile.adb.adb_lite_enabled, false);
+    assert.equal(state.profile.tasks[0].params.connection, 'ModifiedADB');
+    state.profile = {adb:{adb_path:'adb'}};
+    syncSettingsFromProfile();
+    assert.equal(SETTINGS_STATE.connectConfig, 'General');
+    state.profile = JSON.parse(saved);
+    syncSettingsFromProfile();
+    profileSession.adbBridge = 'ready';
+    const html = renderConnectionSection();
+    assert(html.includes('<option value="ModifiedADB" selected>修改版 ADB</option>'));
+    assert(html.includes('原生截图'));
+    assert(html.includes('data-settings-field="adbPath" readonly'));
+    assert(html.includes('data-settings-field="adbLiteEnabled" disabled'));
+    profileSession.adbBridge = 'unavailable';
+    assert(renderConnectionSection().includes('尚未配置修改版 ADB'));
+    SETTINGS_STATE.connectConfig='General';
+    applySettingsToProfile();
+    assert.equal(state.profile.adb.address,'device-1');
+    assert.equal(state.profile.adb.adb_path,'adb');
+    assert.equal(state.profile.adb.connect_config[key],'General');
+    assert.equal(state.profile.tasks[0].params.connection,'通用模式');
+  }
+  profileSession.adbBridge = 'direct-fast';
+  profileSession.directAdbPath = '/opt/maa-adb-fast';
+  state.profile = {adb:{adb_path:profileSession.directAdbPath,connect_config:{preset:'General'}}};
+  syncSettingsFromProfile();
+  assert.equal(SETTINGS_STATE.connectConfig,'ModifiedADB');
+  assert(renderConnectionSection().includes('旧版快速 ADB'));
+  applySettingsToProfile();
+  assert.equal(state.profile.adb.adb_path,profileSession.directAdbPath);
+  SETTINGS_STATE.connectConfig='General';
+  applySettingsToProfile();
+  assert.equal(state.profile.adb.adb_path,'adb');
+  SETTINGS_STATE.connectConfig='ModifiedADB';
+  applySettingsToProfile();
+  assert.equal(state.profile.adb.connect_config.preset,'ModifiedADB');
 `);
 ''')
 

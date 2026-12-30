@@ -64,6 +64,23 @@ class StartUpFormTest(unittest.TestCase):
           assert.deepEqual(collectStartUpParams(task.params), {connection:'蓝叠模拟器'});
         """)
 
+    def test_startup_changes_the_active_profile_and_follows_the_connection_settings(self):
+        self.check_js(r"""
+          const select=add('paramConnection','ModifiedADB');
+          state.profile.adb.adb_lite_enabled=true;
+          assert.ok(manifest().includes('selected>原版 ADB</option>'));
+          collectTaskEditor(task);
+          assert.equal(state.profile.adb.connect_config.preset,'ModifiedADB');
+          assert.equal(state.profile.adb.adb_lite_enabled,false);
+          task.params.connection='通用模式';
+          assert.ok(manifest().includes('selected>修改版 ADB</option>'));
+          assert.deepEqual(collectStartUpParams(task.params),{});
+          select.value='通用模式';
+          collectTaskEditor(task);
+          assert.equal(state.profile.adb.connect_config.preset,'General');
+          assert.equal(task.params.connection,'通用模式');
+        """)
+
     def test_masked_value_is_escaped_once_and_never_part_of_the_notes(self):
         self.check_js(r"""
           task.params={account_name:'"><img src=x>PRIVATE',account:'STALE'};

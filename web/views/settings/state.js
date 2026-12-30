@@ -9,6 +9,7 @@ const SETTINGS_WRITE_SELECTOR = [
 ].join(", ");
 const TIMER_WEEKDAYS = [0, 1, 2, 3, 4, 5, 6]; // 周一到周日
 const SETTINGS_CONDITIONAL_FIELDS = new Set([
+  "connectConfig",
   "forceStart",
   "customConfig",
   "autoDetectConnection",

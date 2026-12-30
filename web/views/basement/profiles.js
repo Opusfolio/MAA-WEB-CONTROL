@@ -129,6 +129,7 @@ async function loadProfile(name) {
   const session = { name, tag: null, pending: null, conflict: false };
   const loaded = await api(profileUrl(name), { cache: "no-store" }, response => {
     session.tag = responseRevision(response);
+    session.adbBridge = response.headers.get("X-MAA-ADB-Bridge");
   });
   if (request !== profileLoadRequest) return;
   if (version !== profileEditVersion) throw new Error("载入期间草稿有变化，已取消配置切换。");
@@ -140,6 +141,7 @@ function applyLoadedProfile(loaded, session) {
   cancelProfileTimers();
   if (typeof clearManualSession === "function") clearManualSession();
   profileSession = session;
+  if (["direct-fast", "direct"].includes(session.adbBridge)) session.directAdbPath = loaded.adb?.adb_path;
   state.profile = loaded;
   state.profileLabels?.set(session.name, loaded.display_name || "");
   $("profileConflictButton").hidden = true;
@@ -240,7 +242,10 @@ async function createProfileFrom(profile) {
   try {
     saved = await api(profileUrl(name), {
       method: "PUT", headers: { "If-None-Match": "*" }, body: JSON.stringify(profile)
-    }, response => { session.tag = responseRevision(response); });
+    }, response => {
+      session.tag = responseRevision(response);
+      session.adbBridge = response.headers.get("X-MAA-ADB-Bridge");
+    });
   } catch (error) {
     if (error.status === 412) throw new Error("同名配置已经存在，请换一个名称。原配置未被覆盖。");
     if (error.status === 409) throw new Error("请检查定时或远控是否仍引用此 ID，或使用其他新 ID。");

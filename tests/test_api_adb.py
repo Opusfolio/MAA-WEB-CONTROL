@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -73,6 +73,58 @@ class RedroidApiTest(unittest.TestCase):
 
 
 class AdbApiTest(unittest.TestCase):
+    def test_detect_and_screenshot_use_selected_saved_transport(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        wrapper, fast = directory / "bridge", directory / "fast"
+        for executable in (wrapper, fast):
+            executable.touch()
+            executable.chmod(0o700)
+        self.enterContext(patch.dict("os.environ", MAA_WEB_ADB_PATH=str(wrapper),
+                                     MAA_WEB_FAST_ADB_PATH=str(fast), MAA_WEB_ADB_CAPTURE_DIR=str(directory)))
+        store = ProfileStore(directory / "profiles")
+        events = EventBus()
+        logs = MaaLogService(events)
+        runner = MaaRunnerService(DryRunMaaAdapter(), events, logs)
+        runner._profile = Profile(name="previous")
+        store.save(runner._profile)
+        store.save(Profile(name="daily"))
+        app = FastAPI()
+        app.include_router(create_api_router(store, runner, events, logs))
+        client = self.enterContext(TestClient(app))
+        original = client.get("/api/profiles/daily")
+        self.assertEqual(original.headers["X-MAA-ADB-Bridge"], "ready")
+        self.assertNotIn(str(wrapper), original.text)
+        profile = original.json()
+        profile["adb"]["connect_config"] = {"preset": "ModifiedADB"}
+        old = {"If-Match": original.headers["ETag"]}
+        saved = client.put("/api/profiles/daily", headers=old, json=profile)
+        self.assertEqual(saved.status_code, 200)
+        headers = {"If-Match": saved.headers["ETag"]}
+        self.assertEqual(client.get("/api/profiles/daily").json()["adb"], profile["adb"])
+        url = "/api/adb/detect?profile_name=daily"
+        with patch("app.api.subprocess.run") as run, patch("app.api.ADB_PROBE_PORTS", []):
+            self.assertEqual(client.post(url, headers=old).status_code, 412)
+            run.assert_not_called()
+            run.return_value.stdout = "List of devices attached\ndevice\tdevice\n"
+            self.assertTrue(client.post(url, headers=headers).json()["ok"])
+            self.assertEqual(run.call_args.args[0], [str(wrapper), "devices"])
+        class Connected:
+            is_connected = True
+            get_image = AsyncMock(return_value=b"png")
+            connection_target = ("adb", "127.0.0.1:5555", "Official")
+        runner.set_adapter(Connected())
+        url = "/api/adb/test-screenshot?profile_name=daily"
+        self.assertFalse(client.post(url, headers=headers).json()["ok"])
+        runner.adapter.get_image.assert_not_called()
+        runner.adapter.connection_target = (str(wrapper), "127.0.0.1:5555", "Official")
+        self.assertTrue(client.post(url, headers=headers).json()["ok"])
+
+        async def reconnect():
+            runner.adapter.connection_target = ("adb", "127.0.0.1:5555", "Official")
+            return b"png"
+        runner.adapter.get_image = reconnect
+        self.assertFalse(client.post(url, headers=headers).json()["ok"])
+
     def test_detection_keeps_general_adb_without_retired_probes(self):
         from app.api import ADB_PROBE_PORTS
 

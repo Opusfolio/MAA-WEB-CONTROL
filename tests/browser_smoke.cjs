@@ -2668,6 +2668,21 @@ async function exercise() {
   renderTasks();
   renderEditor();
   await flushProfileSave();
+  click('[data-view="settings"]');
+  if (!SETTINGS_STATE.expanded.connection) click('[data-settings-toggle="connection"]');
+  const adbPreset = () => document.querySelector('[data-settings-field="connectConfig"]');
+  if (Array.from(adbPreset().options,o=>o.text).join('|')!=='原版 ADB|修改版 ADB') throw Error('ADB presets');
+  for (const mode of ['ModifiedADB', 'General']) {
+    setValue(adbPreset(),mode);
+    await until(()=>profileSession.savedVersion===profileEditVersion && !profileSession.pending);
+    if (state.profile.adb.connect_config.preset!==mode || adbPreset().value!==mode ||
+        document.querySelector('[data-settings-field="adbLiteEnabled"]').disabled!==(mode==='ModifiedADB') ||
+        document.querySelector('[data-settings-field="adbPath"]').readOnly!==(mode==='ModifiedADB')) throw Error('ADB switch failed');
+    await inspect('connection ' + mode);
+  }
+  state.profile=JSON.parse(beforeSwitch);
+  await flushProfileSave();
+  click('[data-view="basement"]');
   for (const log of state.logs) if (log.level === 'error') issues.push(log.message);
   return {viewport:[innerWidth,innerHeight],checks,hits,issues:[...new Set(issues)].slice(0,18)};
 }

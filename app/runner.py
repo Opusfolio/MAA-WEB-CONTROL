@@ -10,6 +10,7 @@ from inspect import isawaitable
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Protocol
 
+from .adb_connection import connection_target
 from .events import EventBus
 from .execution_ledger import ExecutionLedger, profile_identity
 from .fight_targets import StockGoal, bind_stock_goals
@@ -473,7 +474,7 @@ class MaaRunnerService:
         getter = getattr(self._adapter, "capture_image", None)
         if getter is None:
             raise RuntimeError("当前适配器不支持截图")
-        target = (profile.adb.adb_path, profile.adb.address, profile.adb.client_type)
+        target = connection_target(profile.adb)
         matched = self._adapter.is_connected and getattr(self._adapter, "connection_target", None) == target
         if self.is_running():
             if not matched:
@@ -755,7 +756,7 @@ class MaaRunnerService:
             return
         assert self._profile and self.ledger
         adb = self._profile.adb
-        target = (adb.adb_path, adb.address, adb.client_type)
+        target = connection_target(adb)
         if getattr(self._adapter, 'connection_target', None) != target:
             raise RuntimeError('连接目标已改变，未复核登录状态。')
         matched = await probe(receipt.core_id)
@@ -931,7 +932,7 @@ class MaaRunnerService:
         self.guard.check_adapter(self._adapter)
         self.guard.check_receipts(self.ledger.check)
         adb = self._profile.adb
-        target = (adb.adb_path, adb.address, adb.client_type)
+        target = connection_target(adb)
         if (getattr(self._adapter, 'is_connected', False) is not True
                 or getattr(self._adapter, 'connection_target', None) != target
                 or not self.ledger.available or not self.ledger.account_verified

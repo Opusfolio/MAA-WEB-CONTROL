@@ -37,6 +37,44 @@ function startUpConnectionChoice(value) {
   return value;
 }
 
+function directAdbEntry(adb) {
+  return Boolean(adb?.adb_path && typeof profileSession !== "undefined" &&
+    profileSession?.directAdbPath === adb.adb_path);
+}
+
+function profileAdbPreset(adb) {
+  const config = adb?.connect_config || {};
+  const preset = [config.name, config.config, config.preset].find(v => typeof v === "string" && v.trim());
+  if (preset === "ModifiedADB") return preset;
+  if (startUpConnectionChoice(preset) !== CONNECTION_PRESETS[0]) return "Custom";
+  return directAdbEntry(adb) ? "ModifiedADB" : "General";
+}
+
+function setProfileAdbPreset(profile, preset) {
+  if (!["General", "ModifiedADB"].includes(preset)) return;
+  const adb = profile.adb ||= {};
+  const config = adb.connect_config ||= {};
+  // Older profiles may have a higher-priority name/config alias or point
+  // straight at the host wrapper. Keep unrelated connection options.
+  for (const key of ["name", "config"]) {
+    if (typeof config[key] === "string" && config[key].trim()) config[key] = preset;
+  }
+  config.preset = preset;
+  if (directAdbEntry(adb)) adb.adb_path = "adb";
+  if (preset === "ModifiedADB") adb.adb_lite_enabled = false;
+  for (const task of profile.tasks || []) {
+    if (task.type === "StartUp") (task.params ||= {}).connection = preset === "ModifiedADB" ? preset : CONNECTION_PRESETS[0];
+  }
+}
+
+function selectedStartUpConnection(value) {
+  if (typeof state !== "undefined" && state.profile?.adb) {
+    if (profileAdbPreset(state.profile.adb) === "ModifiedADB") return "ModifiedADB";
+    if (value === "ModifiedADB") return CONNECTION_PRESETS[0];
+  }
+  return startUpConnectionChoice(value);
+}
+
 function renderStartUpGeneral(p, escapeHtml) {
   const profileClient = typeof state !== "undefined" && state.profile?.adb?.client_type;
   const client = canonicalClientType(p.client_type || profileClient || activeClientType());
@@ -64,7 +102,9 @@ function renderStartUpGeneral(p, escapeHtml) {
       ${checkRow("start_game_enabled", "是否启动客户端", p.start_game_enabled ?? false)}
       <label for="paramClientType">客户端类型（与当前配置同步）</label><select id="paramClientType">${selectOptions(clientTypeOptionsList(), client, escapeHtml)}</select>
       ${unsupportedLine("自动检测连接", "已改到「设置 → 连接设置 → 自动检测连接」按钮，那里会真正扫描 adb 设备。")}
-      <span>连接配置</span><select id="paramConnection">${selectOptions(CONNECTION_PRESETS, startUpConnectionChoice(p.connection), escapeHtml)}</select>
+      <span>连接配置</span><select id="paramConnection">${selectOptions(CONNECTION_PRESETS.map(value =>
+        value === "通用模式" ? {value, label:"原版 ADB"} : value === "ModifiedADB" ? {value, label:"修改版 ADB"} : value
+      ), selectedStartUpConnection(p.connection), escapeHtml)}</select>
       <span>触控模式</span><select id="paramTouchMode">${selectOptions(TOUCH_MODES, p.touch_mode, escapeHtml)}</select>
     </div>
   `;
@@ -146,7 +186,7 @@ function collectStartUpParams(previous = {}) {
   const start = $("start_game_enabled");
   if (start && start.checked !== Boolean(previous.start_game_enabled)) params.start_game_enabled = start.checked;
   const connection = $("paramConnection");
-  if (connection && startUpConnectionChoice(connection.value) !== startUpConnectionChoice(previous.connection)) {
+  if (connection && startUpConnectionChoice(connection.value) !== selectedStartUpConnection(previous.connection)) {
     params.connection = startUpConnectionChoice(connection.value);
   }
   for (const [key, id, fallback] of [

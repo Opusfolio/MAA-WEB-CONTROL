@@ -6,8 +6,8 @@ from pathlib import Path
 class InfrastCapture:
     """Tell the fast ADB wrapper when a compressed frame is unsafe for recognition."""
 
-    def __init__(self):
-        folder = os.environ.get("MAA_WEB_ADB_CAPTURE_DIR")
+    def __init__(self, *, enabled: bool = True):
+        folder = os.environ.get("MAA_WEB_ADB_CAPTURE_DIR") if enabled else None
         self.marker = Path(folder) / "infrast-native" if folder and os.path.isabs(folder) else None
         self.task = None
 

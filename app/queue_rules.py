@@ -5,8 +5,9 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .adb_connection import adb_executable
 from .fight_stages import UNLIMITED_TASK_TIMES as UNLIMITED_TASK_TIMES
-from .host_commands import validate_adb_path, validate_command
+from .host_commands import validate_command
 from .infrast_plans import InfrastPlan, select_infrast_plan
 from .inventory import CORE_UNLIMITED_TIMES
 from .mall_policy import has_daily_limit, mall_params as mall_params
@@ -25,7 +26,7 @@ def game_day(client: str, now: datetime) -> date:
 
 
 def validate_queue_source(profile: Profile) -> None:
-    validate_adb_path(profile.adb.adb_path)
+    adb_executable(profile.adb)
     if normalize_client_type(profile.adb.client_type) not in CLIENT_TIMEZONE_OFFSETS:
         raise ValueError("连接区服无法识别，请先检查客户端设置。")
     first = next((t for t in profile.tasks if t.enabled), None)

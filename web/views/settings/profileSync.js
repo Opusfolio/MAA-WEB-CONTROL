@@ -17,7 +17,10 @@ function syncSettingsFromProfile() {
     ? canonicalClientType(adb.client_type || SETTINGS_STATE.clientType)
     : (adb.client_type || SETTINGS_STATE.clientType);
   SETTINGS_STATE.adbAddress = adb.address || SETTINGS_STATE.adbAddress;
-  SETTINGS_STATE.adbPath = adb.adb_path || SETTINGS_STATE.adbPath;
+  SETTINGS_STATE.adbPath = adb.adb_path || "adb";
+  const preset = profileAdbPreset(adb);
+  if (SETTINGS_STATE.connectConfig !== preset) SETTINGS_STATE.adbDetectResult = "";
+  SETTINGS_STATE.connectConfig = preset;
   SETTINGS_STATE.touchMode = touchModeLabel(adb.touch_mode) || SETTINGS_STATE.touchMode;
   SETTINGS_STATE.deploymentWithPause = Boolean(adb.deployment_with_pause);
   SETTINGS_STATE.adbLiteEnabled = Boolean(adb.adb_lite_enabled);
@@ -52,6 +55,14 @@ function firstTaskParams(type) {
 
 function applySettingsToProfile() {
   if (typeof state === "undefined" || !state.profile || isSettingsEditingLocked()) return;
+  // A connection-only edit must not materialize unrelated StartUp defaults,
+  // change the account scope or rewrite a custom ADB path.
+  if (SETTINGS_STATE.connectConfig !== profileAdbPreset(state.profile.adb)) {
+    setProfileAdbPreset(state.profile, SETTINGS_STATE.connectConfig);
+    SETTINGS_STATE.adbDetectResult = "";
+    syncSettingsFromProfile();
+    return;
+  }
   const clientType = typeof canonicalClientType === "function" ? canonicalClientType(SETTINGS_STATE.clientType) : SETTINGS_STATE.clientType;
   SETTINGS_STATE.clientType = clientType;
   state.profile.adb = state.profile.adb || {};
@@ -64,15 +75,10 @@ function applySettingsToProfile() {
   state.profile.adb.kill_adb_on_exit = Boolean(SETTINGS_STATE.killAdbOnExit);
   state.profile.adb.allow_adb_restart = Boolean(SETTINGS_STATE.allowAdbRestart);
   state.profile.adb.allow_adb_hard_restart = Boolean(SETTINGS_STATE.allowAdbHardRestart);
-  // Only replace a missing or retired preset. Preserve unrelated custom settings.
-  const config = state.profile.adb.connect_config || {};
-  const current = config.name || config.config || config.preset;
-  if (!current || startUpConnectionChoice(current) === CONNECTION_PRESETS[0]) {
-    state.profile.adb.connect_config = { ...config, preset: "General" };
-    for (const key of ["name", "config"]) {
-      if (config[key] && startUpConnectionChoice(config[key]) === CONNECTION_PRESETS[0]) {
-        state.profile.adb.connect_config[key] = "General";
-      }
+  if (SETTINGS_STATE.connectConfig === "General") {
+    const config = state.profile.adb.connect_config || {};
+    for (const key of ["name", "config", "preset"]) {
+      if (config[key] && startUpConnectionChoice(config[key]) === CONNECTION_PRESETS[0]) config[key] = "General";
     }
   }
   const startup = firstTaskParams("StartUp");

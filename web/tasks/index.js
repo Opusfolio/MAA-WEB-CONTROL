@@ -30,7 +30,7 @@ const STARTUP_CLIENT_TYPES = [
   { label: "韩服 (YostarKR)", value: "YoStarKR" },
   { label: "繁中服 (txwy)", value: "txwy" }
 ];
-const CONNECTION_PRESETS = ["通用模式", "蓝叠模拟器", "应用宝模拟器", "Android 虚拟设备（AVD）", "夜神模拟器", "逍遥模拟器", "PC 端", "WSA 旧版本", "兼容模式", "第二分辨率", "通用模式（屏蔽异常输出）"];
+const CONNECTION_PRESETS = ["通用模式", "ModifiedADB", "蓝叠模拟器", "应用宝模拟器", "Android 虚拟设备（AVD）", "夜神模拟器", "逍遥模拟器", "PC 端", "WSA 旧版本", "兼容模式", "第二分辨率", "通用模式（屏蔽异常输出）"];
 const TOUCH_MODES = ["Minitouch（默认）", "MaaTouch（实验功能）", "ADB Input（不推荐使用）", "MaaFramework（实验功能）"];
 const INFRAST_MODES = ["常规模式", "队列轮换", "自定义基建配置"];
 const DRONE_OPTIONS = ["不使用无人机", "贸易站-龙门币", "贸易站-合成玉", "制造站-经验书", "制造站-赤金", "制造站-源石碎片", "制造站-芯片组"];
@@ -371,6 +371,11 @@ function collectTaskEditor(task) {
 
 function syncProfileClientFromStartup(task, changed = task.params) {
   if (task.type !== "StartUp" || typeof state === "undefined" || !state.profile) return;
+  if (changed?.connection && (["通用模式", "ModifiedADB"].includes(changed.connection) ||
+      profileAdbPreset(state.profile.adb) === "ModifiedADB")) {
+    setProfileAdbPreset(state.profile, changed.connection === "ModifiedADB" ? "ModifiedADB" : "General");
+    task.params.connection = changed.connection;
+  }
   if (changed?.client_type) {
     const client = canonicalClientType(changed.client_type);
     (state.profile.adb ||= {}).client_type = client;

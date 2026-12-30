@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 from typing import Any, Mapping
 
+from .adb_connection import MODIFIED_ADB, connection_preset, connection_target
 from .callback_privacy import decode_callback_details, login_callback, offline_stop
 from .callback_safety import CallbackBarrier, require_native_bool
 from .connection_diagnostics import ConnectionDiagnostics, public_connection
@@ -19,7 +20,6 @@ from .events import EventBus
 from .execution_ledger import profile_identity
 from .fight_logs import FightLog
 from .game_update import load_game_update
-from .host_commands import validate_adb_path
 from .image_codec import encode_log_preview
 from .inference import prepare_inference, read_inference_config
 from .infrast_capture import InfrastCapture
@@ -111,7 +111,7 @@ class OfficialMaaAdapter:
         self._receipts = CallbackBarrier()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._poll_interval = poll_interval
-        self._infrast_capture = InfrastCapture()
+        self._infrast_capture = InfrastCapture(enabled=False)
         self._last_image_error: str | None = None
         self._screenshot_benchmark: dict[str, Any] | None = None
         self._connection_diagnostics = ConnectionDiagnostics()
@@ -250,7 +250,11 @@ class OfficialMaaAdapter:
             self._capture_result_changed.set()
             self._connected = False
             self.connection_target = None
-            operation = asyncio.create_task(self._connect_with_retry(profile))
+            target = connection_target(profile.adb)
+            # Older profiles selected this same wrapper directly in adb_path.
+            self._infrast_capture = InfrastCapture(enabled=target[0] == os.environ.get("MAA_WEB_ADB_PATH"))
+            self._capture_hint(3, None)
+            operation = asyncio.create_task(self._connect_with_retry(profile, target[0]))
             try:
                 connected = await asyncio.shield(operation)
             except asyncio.CancelledError:
@@ -258,7 +262,7 @@ class OfficialMaaAdapter:
                 raise
             self._receipts.check()
             if connected:
-                self.connection_target = (profile.adb.adb_path, profile.adb.address, profile.adb.client_type)
+                self.connection_target = target
                 self._connected = True
             return connected
 
@@ -418,7 +422,6 @@ class OfficialMaaAdapter:
         return capture(handle, False)
 
     def _prepare_handle(self, profile: Profile) -> bool:
-        validate_adb_path(profile.adb.adb_path)
         self._update_connection = self._update_requested
         self._tools_identity = profile_identity(profile)
         asst_cls = self._resolve_asst_cls()
@@ -442,7 +445,7 @@ class OfficialMaaAdapter:
             raise RuntimeError(f"MaaCore connect failed for ADB address: {profile.adb.address}") from exc
         return True
 
-    async def _connect_with_retry(self, profile: Profile) -> bool:
+    async def _connect_with_retry(self, profile: Profile, adb_path: str) -> bool:
         if not await asyncio.to_thread(self._prepare_handle, profile):
             return False
         if self._log_service is not None:
@@ -460,25 +463,25 @@ class OfficialMaaAdapter:
                 self._publish_adb_event("adb.hard_restart" if hard else "adb.restart",
                                         "强制结束 ADB 进程后重试连接……" if hard else "重启 ADB 服务后重试连接……",
                                         level="warning")
-                await asyncio.to_thread(self._restart_adb_server, adb.adb_path, hard=hard)
+                await asyncio.to_thread(self._restart_adb_server, adb_path, hard=hard)
                 self._receipts.check()
-            await asyncio.to_thread(self._ensure_adb_connected, profile)
+            await asyncio.to_thread(self._ensure_adb_connected, adb_path, adb.address)
             self._receipts.check()
             try:
-                if await asyncio.to_thread(self._asst.connect, adb.adb_path, adb.address,
+                if await asyncio.to_thread(self._asst.connect, adb_path, adb.address,
                                            _profile_connect_config(profile, self._connect_config)):
                     return True
             except Exception as exc:
                 raise RuntimeError(f"MaaCore connect failed for ADB address: {adb.address}") from exc
         return False
 
-    def _ensure_adb_connected(self, profile: Profile) -> None:
-        address = (profile.adb.address or "").strip()
+    def _ensure_adb_connected(self, adb_path: str, address: str) -> None:
+        address = address.strip()
         if not _looks_like_tcp_adb_address(address):
             return
         try:
             subprocess.run(
-                [profile.adb.adb_path or "adb", "connect", address],
+                [adb_path, "connect", address],
                 capture_output=True,
                 timeout=10,
                 check=False,
@@ -1266,15 +1269,8 @@ def _resolve_python_dir(value: str | None, core_dir: Path) -> Path:
 
 
 def _profile_connect_config(profile: Profile, default: str) -> str:
-    config = profile.adb.connect_config
-    if isinstance(config, str) and config.strip():
-        return config
-    if isinstance(config, dict):
-        for key in ("name", "config", "preset"):
-            value = config.get(key)
-            if isinstance(value, str) and value.strip():
-                return value
-    return default
+    value = connection_preset(profile.adb, default)
+    return "General" if value == MODIFIED_ADB else value
 
 
 def _normalize_client_type(value: Any) -> str:

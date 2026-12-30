@@ -28,9 +28,9 @@ const SETTINGS_SEARCH_GROUPS = {
   ],
   connection: [
     ["", "自动检测连接 截图测试 redroid 容器"],
-    ["connectConfig", "连接配置", "通用 General"],
     ["adbAddress", "ADB 连接地址", "端口 IP port adb地址"],
     ["adbPath", "ADB 路径", "adb路径"],
+    ["connectConfig", "连接配置", "通用 General 原版ADB 修改版ADB ModifiedADB 快速截图 原生截图"],
     ["touchMode", "触控模式", "触摸 minitouch maatouch maaframework"],
     ["killAdbOnExit", "退出时释放 ADB"],
     ["adbLiteEnabled", "使用 ADB Lite"],

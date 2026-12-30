@@ -286,7 +286,7 @@
 | `Depot` / `OperBox` / 公招识别 | 已覆盖 | 回调解析已按 MaaCore 真实字段重写，结果落盘 `data/tools_state.json` |
 | `Gacha` / `MiniGame` | 部分覆盖 | 常驻功能和分服动态活动共用菜单。限时条目从本地日历加载，启动前复核。卫戍协议等使用独立任务 |
 | `SingleStep` / `VideoRecognition` | 未覆盖 | 无 UI / API / mapper 白名单 |
-| 连接与实例选项 | 部分覆盖 | TouchMode/DeploymentWithPause/AdbLite/KillAdbOnExit/ClientType/ADB 重启均已实现，连接设置仅提供通用 ADB。按 dev-v2 的 AsstProxy 与 v6.23.5 连接回调提示重连、错误和帧率异常。截图测试按连接展示测速和滚动统计，取决于核心回报，仅离线回放验证 |
+| 连接与实例选项 | 部分覆盖 | TouchMode/DeploymentWithPause/AdbLite/KillAdbOnExit/ClientType/ADB 重启均已实现。连接设置提供原版 ADB 和宿主配置的修改版 ADB。按 dev-v2 的 AsstProxy 与 v6.23.5 连接回调提示重连、错误和帧率异常。截图测试按连接展示测速和滚动统计，取决于核心回报，仅离线回放验证 |
 | 定时执行 / 后置动作 | 已覆盖 | 8 个槽位 + `run_command` 后置命令（`docker stop redroid` 场景） |
 | 外部通知 | 部分覆盖 | 通用 Webhook（POST/PUT + 自定义头）已实现；SMTP/ServerChan/Bark 等专用渠道未接入 |
 | 远程控制协议 | 暂未接入 | 只有占位 UI，无轮询/汇报执行器 |
@@ -334,7 +334,7 @@
 ## 主要任务逐项状态
 
 ### `StartUp`
-`client_type` / `start_game_enabled` / `account_name` 已覆盖。连接配置与触控模式由 profile 的 `adb.*` 决定（`_profile_connect_config` + `_set_instance_options`），表单里的同名字段只做镜像。
+`client_type` / `start_game_enabled` / `account_name` 已覆盖。连接配置与触控模式由 profile 的 `adb.*` 决定。「开始唤醒」中的两种 ADB 预设与连接设置双向同步，修改版通过宿主入口连接，使用核心的 General 模板。
 本项目额外提供原版没有的「开始唤醒失败重试」（失败后执行命令 A → 等待 → 命令 B → 重试，用于 `docker restart redroid`）。
 
 ### `Fight`

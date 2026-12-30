@@ -5,10 +5,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
+from app.adb_connection import adb_executable, bridge_status
 from app.events import EventBus
 from app.logs import MaaLogService, PLACEHOLDER_PNG
 from app.maa_adapter import LOG_THUMBNAIL_CAPTURE_DELAY, OfficialMaaAdapter, SCREENSHOT_BUFFER_SIZE, create_maa_adapter
 from app.models import AdbConfig, AppendCall, Profile
+from app.queue_rules import validate_queue_source
 from app.runner import DryRunMaaAdapter
 
 
@@ -133,6 +135,67 @@ class OfficialMaaAdapterTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         FakeAsst.reset()
         self.enterContext(patch("app.maa_adapter.subprocess.run"))  # never invoke local ADB
+
+    async def test_modified_adb_uses_host_entry_for_retry_and_general_core_template(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        wrapper, fast = root / "bridge", root / "fast"
+        for path in (wrapper, fast):
+            path.touch()
+            path.chmod(0o700)
+        self.enterContext(patch.dict("os.environ", MAA_WEB_ADB_PATH=str(wrapper),
+                                     MAA_WEB_FAST_ADB_PATH=str(fast), MAA_WEB_ADB_CAPTURE_DIR=str(root)))
+        profile = Profile(name="daily", adb=AdbConfig(connect_config={"preset": "ModifiedADB"}))
+        self.assertEqual(bridge_status(profile.adb), "ready")
+        validate_queue_source(profile)
+        adapter = OfficialMaaAdapter(core_dir=root, user_dir=root, asst_cls=FakeAsst)
+        with patch("subprocess.run") as run, patch.object(FakeAsst, "connect", side_effect=[False, True]) as connect:
+            self.assertTrue(await adapter.connect(profile))
+        addr = profile.adb.address
+        self.assertEqual([c.args for c in connect.call_args_list], [(str(wrapper), addr, "General")] * 2)
+        self.assertEqual([c.args[0] for c in run.call_args_list], [
+            [str(wrapper), "connect", addr], [str(wrapper), "kill-server"], [str(wrapper), "connect", addr]])
+        self.assertEqual(adapter.connection_target, (str(wrapper), addr, "Official"))
+        self.assertEqual(profile.adb.adb_path, "adb")
+        self.assertEqual(adapter._infrast_capture.marker, root / "infrast-native")
+        profile.adb.connect_config = {"preset": "General"}
+        self.assertTrue(await adapter.connect(profile))
+        self.assertEqual(FakeAsst.instances[-1].connect_calls, [("adb", addr, "General")])
+        self.assertEqual(adapter.connection_target, ("adb", addr, "Official"))
+        self.assertIsNone(adapter._infrast_capture.marker)
+        profile.adb.adb_path = str(wrapper)
+        self.assertEqual(bridge_status(profile.adb), "direct")
+        self.assertTrue(await adapter.connect(profile))
+        self.assertEqual(adapter._infrast_capture.marker, root / "infrast-native")
+
+    async def test_modified_adb_preflight_refuses_unsafe_or_incomplete_host_settings(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict("os.environ", MAA_WEB_ADB_PATH="", MAA_WEB_ALLOW_ARBITRARY_SHELL="0",
+                                     MAA_WEB_FAST_ADB_PATH="", MAA_WEB_ADB_CAPTURE_DIR=""))
+        adapter = OfficialMaaAdapter(core_dir=root, user_dir=root, asst_cls=FakeAsst)
+        for key in ("name", "config", "preset"):
+            p = Profile(name="daily", adb=AdbConfig(connect_config={key: "ModifiedADB", "path": "bad.exe"}))
+            self.assertEqual(bridge_status(p.adb), "unavailable")
+            with self.assertRaisesRegex(ValueError, "修改版 ADB"):
+                validate_queue_source(p)
+            with self.assertRaisesRegex(ValueError, "修改版 ADB"):
+                await adapter.connect(p)
+        self.assertFalse(FakeAsst.instances)
+        old = root / "maa-adb-fast"
+        old.touch()
+        old.chmod(0o700)
+        with patch.dict("os.environ", MAA_WEB_ADB_PATH=str(old)):
+            self.assertEqual(bridge_status(p.adb), "fast")
+            self.assertEqual(adb_executable(p.adb), str(old))
+            self.assertEqual(bridge_status(AdbConfig(adb_path=str(old))), "direct-fast")
+            with patch.dict("os.environ", MAA_WEB_FAST_ADB_PATH=str(old), MAA_WEB_ADB_CAPTURE_DIR=str(root)):
+                with self.assertRaisesRegex(ValueError, "不同"):
+                    validate_queue_source(p)
+            p.adb.adb_lite_enabled = True
+            with self.assertRaisesRegex(ValueError, "ADB Lite"):
+                validate_queue_source(p)
+            p.adb.adb_path = "bad.exe"
+            with self.assertRaisesRegex(ValueError, "自定义 ADB"):
+                validate_queue_source(p)
 
     async def test_official_client_loads_main_and_cache_resources(self):
         with tempfile.TemporaryDirectory() as directory:
