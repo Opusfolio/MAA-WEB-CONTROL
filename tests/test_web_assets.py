@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from app import web_package
+from app.web_mirror import MirrorMismatch, MirrorUnavailable, download_mirror
 from app.web_assets import DOWNLOAD_TIMEOUT, download_release
 from app.web_releases import ReleaseError, ReleaseLimited, ReleaseProxyError, WebReleaseChecks, release_snapshot
 from app.web_snapshot import digest
@@ -31,6 +32,54 @@ LOCATION = 'https://release-assets.githubusercontent.com/github-production-relea
 
 def binary(raw=ZIP, **headers):
     return Page(raw, **{'Content-Type': 'application/octet-stream', **headers})
+
+
+class GiteeMirror(unittest.TestCase):
+    def test_tag_is_fixed_to_mirror_and_git_has_no_ambient_credentials(self):
+        calls = []
+        def capture(args, **kwargs):
+            calls.append((args, kwargs['env'].copy(), kwargs['cwd']))
+            self.assertTrue(0 < kwargs['timeout'] <= 90)
+            return b'ab' * 20 if 'rev-parse' in args else b''
+
+        with patch.dict(os.environ, GIT_CONFIG_COUNT='8', GIT_ASKPASS='private', HTTPS_PROXY='private',
+                        MAA_WEB_ACCESS_TOKEN='private', MAA_WEB_UPDATE_PROXY='http://127.0.0.1:12345'), \
+                patch('app.web_mirror.shutil.which', return_value='git'), \
+                patch('app.web_mirror.subprocess.check_output', side_effect=capture), \
+                patch('app.web_build._export', return_value=fixture(TAG)) as export:
+            self.assertEqual(download_mirror(TAG, ASSET), ZIP)
+        self.assertEqual(export.call_args.args, ('ab' * 20, TAG))
+        self.assertEqual(len(calls), 3)
+        args, env, folder = calls[1]
+        self.assertEqual(args[-2:], ['https://gitee.com/opusfolio/MAA-WEB-CONTROL.git',
+                                     f'refs/tags/{TAG}:refs/tags/{TAG}'])
+        for arg in ('--depth=1', '--no-tags', '--no-recurse-submodules', 'http.followRedirects=false',
+                    'credential.helper=', 'http.proxy=http://127.0.0.1:12345'):
+            self.assertIn(arg, args)
+        self.assertFalse(os.path.lexists(folder))
+        self.assertEqual([e['GIT_ALLOW_PROTOCOL'] for _, e, _ in calls], ['', 'https', ''])
+        self.assertEqual(env['GIT_TERMINAL_PROMPT'], '0')
+        self.assertFalse({'GIT_ASKPASS','GIT_CONFIG_COUNT','MAA_WEB_ACCESS_TOKEN','HTTPS_PROXY'} & env.keys())
+
+    def test_github_is_the_only_pin_and_invalid_input_does_not_spawn_git(self):
+        with patch('app.web_mirror._from_tag', return_value=ZIP) as fetch:
+            for tag, asset in [('--upload-pack=bad', ASSET), (TAG, dict(ASSET, url='file:///tmp')),
+                               (TAG, dict(ASSET, size=0)), ('master', ASSET), (DEV, ASSET)]:
+                with self.assertRaises(MirrorMismatch):
+                    download_mirror(tag, asset)
+            fetch.assert_not_called()
+            for tag, asset in [(TAG, dict(ASSET, size=len(ZIP)+1)), (TAG, dict(ASSET, sha256='a'*64)),
+                               ('v0.4.0', ASSET)]:
+                with self.assertRaises(MirrorMismatch):
+                    download_mirror(tag, asset)
+
+    def test_missing_git_and_bad_proxy_do_not_start_subprocesses(self):
+        with patch('app.web_mirror.subprocess.check_output') as run, patch('app.web_mirror.shutil.which', return_value=None):
+            with patch.dict(os.environ, MAA_WEB_UPDATE_PROXY=''), self.assertRaises(MirrorUnavailable):
+                download_mirror(TAG, ASSET)
+            with patch.dict(os.environ, MAA_WEB_UPDATE_PROXY='http://not-local.invalid'), self.assertRaises(ReleaseProxyError):
+                download_mirror(TAG, ASSET)
+            run.assert_not_called()
 
 
 class WebAssets(unittest.TestCase):

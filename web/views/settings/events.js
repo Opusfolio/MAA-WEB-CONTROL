@@ -145,6 +145,7 @@ function onSettingsClick(event) {
 
 function onSettingsChange(event) {
   if (event.target.matches("[data-web-channel]")) return selectWebChannel(event.target.value);
+  if (event.target.matches("[data-web-source]")) return selectWebSource(event.target);
   if (event.target.matches("[data-web-option]")) return editWebUpdateOption(event.target);
   if (event.target.id === "backgroundUpload") {
     uploadBackground(event.target.files?.[0]).catch(showError);

@@ -19,6 +19,7 @@ from app.scheduler import SchedulerService
 from app.storage import ProfileStore
 from app.update_history import UpdateHistory
 from app.web_managed import DEFAULTS, Managed, compatible, document, save
+from app.web_mirror import MirrorMismatch, MirrorUnavailable
 from app.web_recovery import _protect
 from app.web_releases import ReleaseBusy, ReleaseError, ReleaseLimited, ReleaseProxyError
 from app.web_self_update import WebConflict, WebSelfUpdate, scheduled_slot
@@ -67,6 +68,81 @@ class Setup:
 
 
 class WebTimers(Setup, unittest.IsolatedAsyncioTestCase):
+    async def test_mirror_preference_survives_restart_without_changing_legacy_checkpoint_schema(self):
+        self.attach()
+        self.assertEqual(self.service.state()['config']['source'], 'github')
+        self.configure(source='gitee', startup=True)
+        self.assertEqual(document(self.data / 'web_update.json'), dict(DEFAULTS, startup=True))
+        other = WebSelfUpdate(self.root, self.runner)
+        other.attach(self.manager, self.restart)
+        self.assertEqual(other.state()['config']['source'], 'gitee')
+        self.check.assert_not_called()
+        self.configure(scheduled=True)  # Old clients omit the preference.
+        self.assertEqual(self.service.state()['config']['source'], 'gitee')
+        save(self.area / 'download-source.json', {'source':'github'})
+        with self.assertRaises(WebConflict):
+            self.configure(source='gitee')
+
+    async def test_failed_settings_write_restores_the_previous_download_source(self):
+        self.attach()
+        self.configure(source='gitee')
+        revision = self.service.state()['revision']
+
+        def fail_config_write(path, value):
+            if path == self.data / 'web_update.json':
+                raise OSError('fixture')
+            save(path, value)
+
+        with patch('app.web_self_update.save', side_effect=fail_config_write):
+            with self.assertRaises(WebConflict):
+                self.configure(source='github', startup=True)
+        self.assertEqual(self.manager.download_source(), 'gitee')
+        self.assertEqual(self.service.state()['revision'], revision)
+        self.assertEqual(self.service.state()['config'], dict(DEFAULTS, source='gitee'))
+
+    async def test_invalid_mirror_settings_fail_closed_and_do_not_authorize_network(self):
+        self.attach()
+        for bad in ('auto', 'https://example.invalid', None, {}, True):
+            with self.assertRaises(ValueError):
+                self.configure(source=bad)
+        save(self.area / 'download-source.json', {'source':'private'})
+        other = WebSelfUpdate(self.root, self.runner)
+        other.attach(self.manager, self.restart)
+        self.assertFalse(other.state()['can_configure'])
+        self.assertNotIn('private', str(other.state()))
+        self.download.assert_not_called()
+
+    async def test_mirror_still_requires_approval_and_exact_package_for_automatic_install(self):
+        self.attach()
+        self.configure(startup=True, auto_install=True, source='gitee')
+        with patch('app.web_mirror.download_mirror', return_value=RAW) as mirror:
+            await self.service.tick(SLOT, startup=True)
+            mirror.assert_not_called()
+            self.approve()
+            await self.service.tick(SLOT, startup=True)
+            await self.service._download
+            mirror.assert_called_once_with(TAG, ASSET)
+            self.download.assert_not_called()
+        self.assertEqual(self.manager.consume('0.4.1'), (RAW, TAG, SHA))
+
+    async def test_mirror_only_falls_back_for_unavailable_transport(self):
+        self.attach()
+        self.configure(source='gitee')
+        await self.service.check()
+        with patch('app.web_mirror.download_mirror', side_effect=MirrorMismatch('private')):
+            self.service.install(self.service.state()['revision'], TAG, SHA)
+            await self.service._download
+            self.download.assert_not_called()
+            self.restart.assert_not_called()
+            self.assertNotIn('private', self.service.state()['message'])
+            self.assertIn('校验不符', self.service.state()['message'])
+        with patch('app.web_mirror.download_mirror', side_effect=MirrorUnavailable):
+            self.service.install(self.service.state()['revision'], TAG, SHA)
+            await self.service._download
+            self.assertEqual(self.download.call_args.args, (TAG, ASSET))
+            self.assertIn('deadline', self.download.call_args.kwargs)
+            self.assertEqual(self.manager.consume('0.4.1'), (RAW, TAG, SHA))
+
     async def test_default_off_automatic_slots_are_beijing_once_no_catchup(self):
         await self.service.tick(SLOT, startup=True)
         self.check.assert_not_called()

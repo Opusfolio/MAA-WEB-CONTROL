@@ -79,6 +79,16 @@ class Managed:
             require(info.st_uid == os.geteuid() and not stat.S_IMODE(info.st_mode) & 0o077)
         require(document(area / 'owner.json') == owner, '维护目录与实例不匹配。')
 
+    def download_source(self) -> str:
+        # The independently installed supervisor still validates exactly four
+        # fields in data/web_update.json, including when taking a checkpoint.
+        path = self.workspace / 'download-source.json'
+        if not backup._stat(path):
+            return 'github'
+        value = document(path)
+        require(value in ({'source': 'github'}, {'source': 'gitee'}))
+        return value['source']
+
     def approved(self, tag: str, sha256: str) -> bool:
         try:
             self.verify()

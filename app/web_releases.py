@@ -55,16 +55,23 @@ def _remaining(deadline: float, cap: float = 5.0) -> float:
     return min(cap, left)
 
 
-def _connection(host: str, deadline: float) -> http.client.HTTPSConnection:
+def _proxy_port() -> int | None:
     # Only this process setting can opt in. Do not normalize arbitrary proxy URLs
     # or inherit OS, core, request or credential settings.
     endpoint = os.environ.get('MAA_WEB_UPDATE_PROXY')
     if not endpoint:
-        return http.client.HTTPSConnection(host, timeout=_remaining(deadline))
+        return None
     match = re.fullmatch(r'http://127\.0\.0\.1:([1-9][0-9]{0,4})', endpoint)
     if not match or int(match[1]) > 65535:
         raise ReleaseProxyError
-    connection = http.client.HTTPSConnection('127.0.0.1', port=int(match[1]), timeout=_remaining(deadline))
+    return int(match[1])
+
+
+def _connection(host: str, deadline: float) -> http.client.HTTPSConnection:
+    port = _proxy_port()
+    if port is None:
+        return http.client.HTTPSConnection(host, timeout=_remaining(deadline))
+    connection = http.client.HTTPSConnection('127.0.0.1', port=port, timeout=_remaining(deadline))
     # HTTPSConnection sends CONNECT first, then uses the tunnel target for TLS
     # SNI and certificate verification. No target paths or credentials in CONNECT.
     connection.set_tunnel(host, port=443)

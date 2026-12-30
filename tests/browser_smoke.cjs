@@ -1651,9 +1651,12 @@ async function exercise() {
   }
   {
     const channel=document.querySelector('[data-web-channel]'),output=document.querySelector('[data-web-result]');
+    const source=document.querySelector('[data-web-source]');
     const previous=JSON.stringify(SETTINGS_STATE.updateState), token=state.runnerStartToken;
     const choose=value=>{channel.value=value;channel.dispatchEvent(new Event('change',{bubbles:true}));};
     await until(()=>!!document.querySelector('.webPreflight summary'));
+    if(!source?.disabled || source.value!=='github' || !source.querySelector('option[value="gitee"]') ||
+       document.querySelectorAll('.settingsUpdateGrid').length!==2) throw Error('Invalid standalone download source or update layout');
     click('.webPreflight summary');
     if(!document.querySelector('[data-web-status]').textContent.includes('可手动检查版本') ||
        !document.querySelector('[data-web-status]').textContent.includes('主机时间') ||

@@ -109,11 +109,12 @@ def _failure(stage: str, category: str, attempts: int, status: int | None = None
     return error
 
 
-def download_release(tag: str, asset: dict) -> bytes:
+def download_release(tag: str, asset: dict, *, deadline: float | None = None) -> bytes:
     """Use only the server-side tag and asset projection from WebReleaseChecks.check()."""
     if not release_key(tag) or not _valid_asset(asset):
         raise _failure('input', 'invalid', 0)
-    deadline = web_releases.monotonic() + DOWNLOAD_TIMEOUT
+    if deadline is None:
+        deadline = web_releases.monotonic() + DOWNLOAD_TIMEOUT
     asset_id, size, sha256 = asset['id'], asset['size'], asset['sha256']
     for number in (1, 2):
         # Never retry a signed URL or stitch bytes from different responses together.

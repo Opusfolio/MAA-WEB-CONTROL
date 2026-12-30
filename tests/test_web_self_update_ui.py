@@ -53,6 +53,7 @@ const historyClick = (key, preview=true) => {
   return onSettingsClick({target});
 };
 const channel = control('[data-web-channel]'), check = control('[data-web-check]');
+const downloadSource = control('[data-web-source]'), sourceHint = control('[data-web-source-hint]');
 control('[data-web-options]');
 const actions = {}, flags = {};
 for(const key of ['refresh','save','install']) actions[key] = control(`[data-web-action="${key}"]`, {webAction:key}, '[data-web-action]');
@@ -140,9 +141,51 @@ class WebSelfUpdateUI(unittest.TestCase):
           locked = false; syncSettingsEditingLock(); assert.equal(actions.install.disabled,false);
         """)
 
+    def test_source_is_independent_and_install_requires_confirmed_saved_choice(self):
+        self.node(r"""
+          const initial = {...config,source:'github'};
+          await load({...local, config:initial});
+          renderSettingsView();
+          assert.equal(downloadSource.value,'github');
+          assert.equal(downloadSource.disabled,false);
+          assert.equal((root.innerHTML.match(/settingsSplit settingsUpdateGrid/g)||[]).length,2);
+          assert.match(root.innerHTML,/data-web-source[\s\S]*Gitee 镜像优先/);
+          const core = JSON.stringify(updateConfigPayload());
+          change(Object.assign(downloadSource,{value:'invalid'}));
+          assert.equal(webUpdate.draft.source,'github');
+          change(Object.assign(downloadSource,{value:'gitee'}));
+          assert.ok(!actions.save.disabled && actions.install.disabled);
+          assert.match(sourceHint.textContent,/GitHub.*Git/);
+          await click('save'); assert.equal(calls.length,1);
+          assert.match(confirmations.at(-1),/Gitee.*GitHub/);
+          approve = true;
+          replies.push({...local, config:{...initial,source:'gitee'},revision:'2'.repeat(32)});
+          await click('save');
+          assert.deepEqual(JSON.parse(calls[1].body).config,{...initial,source:'gitee'});
+          assert.equal(actions.install.disabled,false);
+          approve = false;
+          await click('install'); assert.match(confirmations.at(-1),/Gitee.*GitHub/);
+          assert.equal(calls.length,2);
+          assert.equal(JSON.stringify(updateConfigPayload()),core);
+          assert.equal(reviewedWebUpdateState({...local,config:{...config,source:'bad'}}),null);
+        """)
+
+    def test_missing_source_in_save_response_cannot_confirm_a_mirror_change(self):
+        self.node(r"""
+          await load({...local, config:{...config,source:'github'}});
+          change(Object.assign(downloadSource,{value:'gitee'}));
+          approve = true;
+          replies.push({...local,revision:'2'.repeat(32)});
+          await click('save');
+          assert.equal(webUpdate.local,null);
+          assert.match(statusLine.innerHTML,/操作结果未确认/);
+          assert.ok(actions.install.disabled);
+        """)
+
     def test_only_explicit_confirmed_save_sends_the_four_web_fields(self):
         self.node(r"""
           await load({...local,config:{...config, unknown:'never echo this'}});
+          assert.ok(downloadSource.disabled);
           select('preview'); toggle('auto_install');
           assert.match(statusLine.innerHTML,/需开启/); assert.ok(actions.save.disabled);
           toggle('startup'); toggle('scheduled'); renderSettingsView();

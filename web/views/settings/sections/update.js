@@ -159,21 +159,36 @@ function renderUpdateSection() {
   const busy = Boolean(SETTINGS_STATE.updateBusy);
   const status = updateStatusText();
   const web = typeof webReleaseResult === "function";
-  return settingsColumn(`
-    <section class="webReleaseReview" aria-label="Web 控制台更新">
-      <strong>Web 控制台 · ${escapeHtml(reviewVersion(SETTINGS_STATE.webVersion) || "版本未载入")}</strong>
-      <p>从本项目的 GitHub 发行页检查更新，不使用核心的代理或凭据。切换渠道只预览，保存后生效。</p>
-      <div class="webReleaseActions"><label>Web 渠道 <select data-web-channel>
-        <option value="stable">仅稳定版</option>
-        <option value="preview"${web && webReleases.channel === "preview" ? " selected" : ""}>稳定版及 Beta / RC</option>
-      </select></label><button type="button" data-web-check${!web || webCheckBlocked() ? " disabled" : ""}>检查 Web 版本</button>
-      <button type="button" data-web-action="refresh"${!web || webRequestBusy() ? " disabled" : ""}>刷新本地状态</button></div>
-      <div data-web-options>${web ? webUpdateOptions() : ""}</div>
-      <div data-web-status role="status">${web ? webUpdateStatus() : ""}</div>
-      <div data-web-result role="status">${web ? webReleaseResult() : "请刷新页面后重试。"}</div>
+  const mirror = web && webUpdate.draft?.source === "gitee";
+  return `<div class="settingsReplica settingsUpdates">
+    <h3 class="settingsUpdateTitle">Web 控制台</h3>
+    <section class="settingsSplit settingsUpdateGrid" aria-label="Web 控制台更新">
+      <div class="settingsColumn">
+        <div data-web-options>${web ? webUpdateOptions() : ""}</div>
+        ${fieldRow("更新渠道", selectBox([
+          {label:"稳定版", value:"stable"}, {label:"稳定版及 Beta / RC", value:"preview"}
+        ], web && webReleases.channel === "preview" ? 1 : 0, "", "settingsControlL", " data-web-channel"))}
+        ${fieldRow("下载源", selectBox([
+          {label:"GitHub", value:"github"}, {label:"Gitee 镜像优先", value:"gitee"}
+        ], mirror ? 1 : 0, "", "settingsControlL", " data-web-source" + (!web || !webCanSelectSource() ? " disabled" : "")))}
+        <p class="webSourceHint" data-web-source-hint>${web ? webSourceHint() : ""}</p>
+        <button class="settingsButtonSmall" type="button" data-web-action="save"${!web || !webCanSave() ? " disabled" : ""}>保存 Web 设置</button>
+      </div>
+      <div class="settingsColumn settingsVersionColumn">
+        ${badgeRow("Web 版本", reviewVersion(SETTINGS_STATE.webVersion) || "—")}
+        <section class="versionReview webVersionReview" aria-label="Web 升级前核对">
+          <strong>升级前核对</strong>
+          <div data-web-status role="status">${web ? webUpdateStatus() : ""}</div>
+          <div data-web-result role="status">${web ? webReleaseResult() : "请刷新页面后重试。"}</div>
+        </section>
+        <div class="settingsInlinePair">
+          <button class="settingsButtonSmall" type="button" data-web-check${!web || webCheckBlocked() ? " disabled" : ""}>检查 Web 版本</button>
+          <button class="settingsButtonSmall" type="button" data-web-action="refresh"${!web || webRequestBusy() ? " disabled" : ""}>刷新本地状态</button>
+        </div>
+      </div>
     </section>
-    <p class="settingsGlobalTip">以下是 MaaCore 与资源更新设置，自动检查、下载和安装选项不适用于 Web。</p>
-    <div class="settingsSplit settingsUpdateGrid">
+    <h3 class="settingsUpdateTitle">MaaCore 与资源</h3>
+    <section class="settingsSplit settingsUpdateGrid" aria-label="MaaCore 与资源更新">
       <div class="settingsColumn">
         ${checkLine("启动时检查更新", true, "", "startupUpdateCheck")}
         ${checkLine("定时检查更新", false, "鹰角历 0:00 / 18:00 检查更新。", "scheduledUpdateCheck")}
@@ -198,7 +213,6 @@ function renderUpdateSection() {
         ${SETTINGS_STATE.proxyType ? fieldRow("Proxy 地址", textBox(SETTINGS_STATE.proxyAddress, "settingsControlL", "proxyAddress", ' autocomplete="off" spellcheck="false"'), "代理地址只保存在服务端，不用于 Web 版本检查。") : ""}
       </div>
       <div class="settingsColumn settingsVersionColumn">
-        ${badgeRow("Web 版本", SETTINGS_STATE.webVersion)}
         ${badgeRow("核心版本", SETTINGS_STATE.coreVersion || SETTINGS_STATE.maaVersion)}
         ${badgeRow("资源版本", SETTINGS_STATE.resourceVersion)}
         ${SETTINGS_STATE.resourceTime ? `<p class="settingsLineText">资源时间（主机）：${escapeHtml(SETTINGS_STATE.resourceTime)}</p>` : ""}
@@ -211,9 +225,9 @@ function renderUpdateSection() {
         <button class="settingsButtonSmall" type="button" data-settings-action="resourceUpdate"${busy ? " disabled" : ""}>资源更新</button>
         <button class="settingsButtonSmall" type="button" data-settings-action="coreRollback"${busy || !SETTINGS_STATE.rollbackAvailable ? " disabled" : ""}>回滚上一版核心</button>
       </div>
-    </div>
+    </section>
     ${typeof renderUpdateHistory === "function" ? `<section class="webReleaseReview updateHistory" aria-label="更新历史" data-update-history-panel>${renderUpdateHistory()}</section>` : ""}
-  `);
+  </div>`;
 }
 
 async function loadVersionInfo(manual = null) {

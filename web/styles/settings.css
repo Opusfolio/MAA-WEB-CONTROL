@@ -557,6 +557,7 @@
 .settingsVersionColumn .settingsBadgeRow {
   max-width: 100%;
   grid-template-columns: auto minmax(0, 1fr);
+  justify-self: center;
 }
 
 .versionReview {
@@ -579,6 +580,58 @@
 .versionReview dt, .versionReview p { color: var(--muted); }
 .versionReview p { margin: 4px 0 0; font-size: var(--fs-xs); }
 
+.settingsUpdates {
+  width: min(100%, 650px);
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.settingsUpdateTitle {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin: 0;
+  font-size: inherit;
+}
+.settingsUpdateTitle::before, .settingsUpdateTitle::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--line-soft);
+}
+.settingsUpdateGrid [data-web-options] { display: contents; }
+.webSourceHint {
+  margin: 0;
+  max-width: 240px;
+  text-align: center;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+.webVersionReview [data-web-status]:not(:empty) { margin-top: 5px; }
+.webVersionReview [data-web-result] { margin-top: 6px; color: var(--muted); }
+.webVersionReview [data-web-result] strong, .webVersionReview code { color: var(--text); }
+.webVersionReview code { user-select: all; }
+.webVersionReview .webReleaseWarning { color: var(--warning-fg); }
+.webVersionReview summary, .webVersionReview a {
+  padding-block: 4px;
+  cursor: pointer;
+  color: var(--info-fg);
+}
+.webVersionReview a { display: inline-block; }
+.webVersionReview pre {
+  max-height: 16em;
+  margin: 4px 0;
+  white-space: pre-wrap;
+  overflow: auto;
+  color: var(--text);
+}
+.webInstall { text-align: center; margin-top: 6px; }
+.webInstall button { max-width: 100%; height: auto; min-height: var(--control-h, 30px); white-space: normal; }
+@media (max-width: 640px) {
+  .settingsUpdates .settingsVersionColumn, .settingsUpdates .webSourceHint { width: 100%; max-width: 100%; }
+  .webVersionReview a { min-height: 44px; padding-block: 10px; }
+}
+
 .webReleaseReview {
   width: min(100%, 620px);
   min-width: 0;
@@ -590,20 +643,15 @@
   text-align: left;
 }
 .webReleaseReview p { margin: 6px 0; }
-.webReleaseReview > p, .webReleaseReview [data-web-options] p, .webReleaseReview [data-web-result] { color: var(--muted); }
+.webReleaseReview > p { color: var(--muted); }
 .webReleaseReview strong { color: var(--text); }
 .webReleaseReview .webReleaseWarning { color: var(--warning-fg); }
-.webReleaseActions, .webReleaseActions label, .webUpdateOptions {
+.webReleaseActions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
-.webUpdateOptions label { display: flex; align-items: center; gap: 6px; min-height: 32px; }
-.webUpdateOptions input { flex: none; margin: 0; }
-.webUpdateOptions button { min-height: 44px; padding-inline: 10px; }
-.webReleaseReview [data-web-status]:not(:empty) { margin-block: 8px; color: var(--info-fg); }
-.webReleaseReview [data-web-result] { border-top: 1px solid var(--line-soft); padding-top: 8px; }
 .webReleaseReview code { user-select: all; color: var(--text); }
 .webReleaseActions { margin-block: 10px; }
 .webReleaseActions :is(select,button) { max-width: 100%; min-width: 0; min-height: 44px; padding-inline: 10px; }

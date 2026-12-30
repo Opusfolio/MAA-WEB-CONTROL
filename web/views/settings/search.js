@@ -97,6 +97,7 @@ const SETTINGS_SEARCH_GROUPS = {
   ],
   update: [
     ["", "核心更新 资源更新 回滚 备份 更新历史 维护记录 脱敏导出 诊断 rollback resource history"],
+    ["[data-web-source]", "Web 下载源", "Gitee 码云 镜像 加速 GitHub 安装包"],
     ["[data-web-channel]", "Web 版本检查", "自更新 安装预检 维护窗口 托管 启动 定时 自动安装 发行版 稳定版 更新说明 预发布 GitHub Releases Beta RC SHA256"],
     ["startupUpdateCheck", "启动时检查更新"],
     ["scheduledUpdateCheck", "定时检查更新"],

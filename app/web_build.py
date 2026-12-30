@@ -52,8 +52,9 @@ def _baseline(commit: str, tag: str | None) -> str:
     return label
 
 
-def _export(commit: str, label: str) -> dict[str, bytes]:
-    listing = _git("ls-tree", "-rlz", commit, "--", *_INPUTS)
+def _export(commit: str, label: str, *, git=None) -> dict[str, bytes]:
+    git = git or _git
+    listing = git("ls-tree", "-rlz", commit, "--", *_INPUTS)
     names, total = set(), 0
     for item in listing.removesuffix(b"\0").split(b"\0"):
         header, name = item.decode("ascii").split("\t", 1)
@@ -66,7 +67,7 @@ def _export(commit: str, label: str) -> dict[str, bytes]:
         total += int(size)
         require(len(names) <= package.MAX_FILES and int(size) <= package.MAX_FILE and total <= package.MAX_PACKAGE,
                 "提交待归档内容过大。")
-    raw = _git("archive", "--format=zip", "-0", commit, "--", *_INPUTS)
+    raw = git("archive", "--format=zip", "-0", commit, "--", *_INPUTS)
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
         members = [f for f in archive.infolist() if not f.is_dir()]
         require(archive.comment == commit.encode() and len(members) == len(names)
