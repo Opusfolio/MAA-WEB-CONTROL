@@ -29,6 +29,7 @@ from .fight_limits import LimitConflict, ReduceFight
 from .fight_targets import valid_item
 from .host_commands import validate_command
 from .image_codec import encode_peep_frame
+from .peep_rate import PeepRate
 from .infrast_preview import preview_shifts
 from .inventory import (
     activity_inventory_presets, inventory_context, inventory_definitions, inventory_paused, inventory_plan,
@@ -2073,31 +2074,41 @@ async def peep_socket(websocket: WebSocket, runner: MaaRunnerService) -> None:
     per frame — only when it wants to change the fps.
     """
     await websocket.accept()
-    fps = 2
+    rate = PeepRate()
+    wake = asyncio.Event()
+    clock = asyncio.get_running_loop().time
 
     async def _receive_fps_updates() -> None:
-        nonlocal fps
-        while True:
-            try:
-                msg = await websocket.receive_json()
-                new_fps = msg.get("fps")
-                if new_fps is not None:
-                    fps = max(1, min(30, int(new_fps)))
-            except Exception:
-                break
+        try:
+            while True:
+                try:
+                    msg = await websocket.receive_json()
+                except (ValueError, KeyError, TypeError):
+                    continue
+                if rate.request(msg):
+                    wake.set()
+        finally:
+            wake.set()
 
     receive_task = asyncio.create_task(_receive_fps_updates())
     try:
-        while True:
-            interval = 1.0 / fps
+        while not receive_task.done():
+            start = clock()
+            wake.clear()
             adapter = runner.adapter
             get_image = getattr(adapter, "get_image", None)
             if callable(get_image):
                 image_data = await get_image()
+                if receive_task.done():
+                    break
                 if image_data:
                     frame = await asyncio.to_thread(encode_peep_frame, image_data)
+                    if receive_task.done():
+                        break
                     await websocket.send_json({
                         "ok": True,
+                        "target_fps": rate.target,
+                        "limit_fps": rate.limit,
                         "data": base64.b64encode(frame.data).decode("ascii"),
                         "media_type": frame.media_type,
                         "size": len(frame.data),
@@ -2105,9 +2116,25 @@ async def peep_socket(websocket: WebSocket, runner: MaaRunnerService) -> None:
                     })
                 else:
                     await websocket.send_json({"ok": False, "message": "截图返回空数据"})
+                    break
             else:
                 await websocket.send_json({"ok": False, "message": "截图接口不可用"})
-            await asyncio.sleep(interval)
+                break
+            sent = clock()
+            cost = sent - start
+            if not wake.is_set():
+                rate.observe(cost)
+            # Recompute from the same start time after a live setting change.
+            # Disconnects wake the producer even at the slowest frame rate.
+            while not receive_task.done():
+                wake.clear()
+                remaining = sent + rate.delay(cost) - clock()
+                if remaining <= 0:
+                    break
+                try:
+                    await asyncio.wait_for(wake.wait(), remaining)
+                except TimeoutError:
+                    break
     except (WebSocketDisconnect, asyncio.CancelledError):
         pass
     finally:

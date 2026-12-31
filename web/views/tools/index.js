@@ -128,8 +128,9 @@ TOOLS_STATE.miniRunning = false;
 TOOLS_STATE.miniDropdownOpen = false;
 
 let toolsWired = false;
-let peepMeasuredFps = 0;
-let peepLastFrameAt = 0;
+let peepMeasuredFps = null;
+let peepWindowStart = null;
+let peepFrameCount = 0;
 let miniGameStartedAt = 0;
 let peepSocket = null;
 
@@ -575,6 +576,11 @@ function onToolsChange(event) {
   if (!field) return;
   updateToolsField(field, event.target);
   persistToolsState();
+  if (field === "fps") {
+    event.target.value = String(TOOLS_STATE.fps);
+    if (TOOLS_STATE.peeping) sendPeepRequest();
+    return;
+  }
   renderToolsView();
 }
 
@@ -596,10 +602,6 @@ function onToolsInput(event) {
   const time = event.target.dataset.toolsTime;
   if (time) {
     updateRecruitTime(time, event.target.value);
-    persistToolsState();
-  }
-  if (event.target.dataset.toolsField === "fps") {
-    TOOLS_STATE.fps = clampInt(event.target.value, 1, PEEP_MAX_FPS);
     persistToolsState();
   }
 }
@@ -741,7 +743,7 @@ function syncLine(label, text) {
 }
 
 function fpsBadge() {
-  return `<span class="fpsBadge">${Number(TOOLS_STATE.fps).toFixed(2)} FPS</span>`;
+  return `<span class="fpsBadge">目标 ${Number(TOOLS_STATE.fps)} FPS</span>`;
 }
 
 function chr10() {
@@ -1018,8 +1020,7 @@ function managePeepConnection() {
 
 function startPeepSocket() {
   if (peepSocket) return;
-  peepMeasuredFps = 0;
-  peepLastFrameAt = 0;
+  resetPeepFps();
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
   const socket = new WebSocket(`${protocol}//${location.host}${appUrl("/api/peep")}`);
   peepSocket = socket;
@@ -1034,7 +1035,7 @@ function startPeepSocket() {
     }
     if (data && data.ok && data.data) {
       updatePeepFrame(data.data, data.media_type);
-      trackPeepFps();
+      trackPeepFps(data);
     } else if (data && data.message) {
       // 后端会在截图失败时推送原因，之前被完全丢弃，用户只看到一块黑屏。
       showNotice(`牛牛监控：${data.message}`, "warning");
@@ -1042,9 +1043,6 @@ function startPeepSocket() {
       closePeepSocket();
       renderToolsView();
       return;
-    }
-    if (TOOLS_STATE.peeping && peepSocket?.readyState === WebSocket.OPEN) {
-      sendPeepRequest();
     }
   };
   socket.onclose = () => {
@@ -1065,22 +1063,32 @@ function startPeepSocket() {
   };
 }
 
-function trackPeepFps() {
-  const now = Date.now();
-  if (peepLastFrameAt) {
-    const delta = now - peepLastFrameAt;
-    if (delta > 0) {
-      const instant = 1000 / delta;
-      peepMeasuredFps = peepMeasuredFps ? peepMeasuredFps * 0.7 + instant * 0.3 : instant;
-    }
+function resetPeepFps() {
+  peepMeasuredFps = peepWindowStart = null;
+  peepFrameCount = 0;
+}
+
+function trackPeepFps(data) {
+  const now = performance.now();
+  if (peepWindowStart === null) peepWindowStart = now;
+  else peepFrameCount++;
+  if (now - peepWindowStart >= 1000) {
+    peepMeasuredFps = 1000 * peepFrameCount / (now - peepWindowStart);
+    peepFrameCount = 0;
+    peepWindowStart = now;
   }
-  peepLastFrameAt = now;
+  const measured = peepMeasuredFps === null ? "测量中" : peepMeasuredFps.toFixed(1);
+  const target = TOOLS_STATE.fps;
+  const adaptive = data.target_fps === target && Number.isInteger(data.limit_fps)
+    && data.limit_fps > 0 && data.limit_fps < target;
   const badge = document.querySelector(".fpsBadge");
-  if (badge) badge.textContent = `${peepMeasuredFps.toFixed(1)} / ${Number(TOOLS_STATE.fps)} FPS`;
+  if (badge) badge.textContent = `${measured} / ${target} FPS` +
+    (adaptive ? ` · 自动限至 ${data.limit_fps} FPS` : "");
 }
 
 function sendPeepRequest() {
   if (peepSocket?.readyState === WebSocket.OPEN) {
+    resetPeepFps();
     peepSocket.send(JSON.stringify({ fps: TOOLS_STATE.fps }));
   }
 }

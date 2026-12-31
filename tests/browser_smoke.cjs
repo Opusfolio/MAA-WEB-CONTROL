@@ -1294,6 +1294,62 @@ async function exercise() {
   for (let i=0;i<10;i++) {
     click(`[data-tools-tab="${i}"]`);
     await inspect('tools-' + i);
+    if (i===4) {
+      const realWebSocket=window.WebSocket, requests=[], saved=TOOLS_STATE.fps;
+      const toggle='[data-tools-action="togglePeep"]';
+      const badge=()=>document.querySelector('.fpsBadge');
+      const change=value=>{
+        const input=document.querySelector('[data-tools-field="fps"]');
+        input.value=String(value);
+        input.dispatchEvent(new Event('change',{bubbles:true}));
+      };
+      let stream;
+      try {
+        window.WebSocket=class {
+          static OPEN=1;
+          readyState=1;
+          constructor(url) {
+            if(!url.endsWith('/api/peep')) throw Error('Unexpected stream');
+            stream=this;
+          }
+          send(value) {requests.push(JSON.parse(value).fps);}
+          close() {this.closed=true;}
+        };
+        change(25);
+        click(toggle);
+        stream.onopen();
+        const canvas=document.createElement('canvas');
+        canvas.width=1280; canvas.height=720;
+        const frame={ok:true,media_type:'image/png',data:canvas.toDataURL().split(',')[1]};
+        const emit=()=>stream.onmessage({data:JSON.stringify(frame)});
+        emit();
+        if(!badge().textContent.includes('25 FPS') || badge().textContent.includes('自动')) throw Error('Legacy FPS');
+        Object.assign(frame,{target_fps:25,limit_fps:10});
+        emit();emit();
+        const img=document.querySelector('.peepFrame');
+        await img.decode();
+        if (requests.join()!=='25' || !badge().textContent.includes('自动限至 10 FPS') || TOOLS_STATE.fps!==25)
+          throw Error('Repeated FPS or lost target');
+        const screen=document.querySelector('.peepScreen').getBoundingClientRect();
+        const picture=img.getBoundingClientRect();
+        if(picture.width<1 || picture.top<screen.top || picture.bottom>screen.bottom+1) throw Error('Frame outside display');
+        await inspect('peep throttling with large frame');
+        change(12);
+        emit();
+        if(requests.join()!=='25,12' || badge().textContent.includes('自动') || img!==document.querySelector('.peepFrame'))
+          throw Error('Stale cap or reset frame');
+        Object.assign(frame,{target_fps:12,limit_fps:12});
+        emit();
+        await inspect('monitor after live FPS change');
+        click(toggle);
+        emit();
+        if(!stream.closed || document.querySelector('.peepFrame') || requests.length!==2) throw Error('Monitor leaked');
+      } finally {
+        stopPeepStream();
+        window.WebSocket=realWebSocket;
+        change(saved);
+      }
+    }
     if (i===8) {
       const pixelField = key=>document.querySelector(`[data-pixel-field="${key}"]`);
       if (pixelField('dither').value!=='illustration' || pixelField('paint_white').checked ||
