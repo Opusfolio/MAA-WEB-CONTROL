@@ -284,7 +284,9 @@ def _describe(call: AppendCall, state: dict, day: str, root: Path, now: datetime
         budget["unknown"] = True
         detail = "消耗由任务脚本或局内情况决定，未计入固定预算"
         if kind == "Custom":
-            detail = f"{len(p['task_names'])} 个候选，仅执行首个匹配项及其后续步骤 · " + detail
+            count = len(p["task_names"])
+            mode = f"按顺序执行 {count} 项任务" if p.get("sequential") else f"{count} 个候选，仅执行首个匹配项及其后续步骤"
+            detail = mode + " · " + detail
         return "conditional", detail
     return "ready", {"Depot": "识别仓库", "OperBox": "识别干员", "CloseDown": "关闭游戏"}.get(kind, "按所选参数执行")
 

@@ -114,6 +114,7 @@ def build_ui_options(
     fallback = by_client[DEFAULT_CLIENT_TYPE]
     return {
         **fallback,
+        "custom": {"sequential": supports_core_624(core_version)},
         "inventory_presets": inventory_presets(),
         "resource": {
             "root": str(source),
@@ -384,7 +385,7 @@ def _collect_start_operators(value: Any) -> list[str]:
     return []
 
 
-def supports_auto_supplies(version: str) -> bool:
+def supports_core_624(version: str) -> bool:
     current = _game_version(version)
     return bool(current and current >= (6, 24, 0, True, ()))
 
@@ -408,7 +409,7 @@ def _load_stage_options(
     resource_collection_open = _activity_is_open(client_data.get("resourceCollection"), now)
     opened = [dict(DEFAULT_STAGE_OPTION), *_load_activity_stages(client_data, now)]
     closed = []
-    automatic = auto_supply_entries(source) if supports_auto_supplies(core_version) else set()
+    automatic = auto_supply_entries(source) if supports_core_624(core_version) else set()
     for stage in PERMANENT_STAGES:
         if stage.get("hidden"):
             continue

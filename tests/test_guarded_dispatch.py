@@ -2,7 +2,7 @@ import asyncio
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -55,6 +55,8 @@ class DispatchTest(unittest.TestCase):
                 self.assertEqual(second.status_code, 428)
                 self.assertFalse(adapter.is_connected)
                 self.assertFalse(runner.is_running())
+                adapter._asst_cls = Mock()
+                adapter._asst_cls.get_version.return_value = "v6.23.5"
                 for invalid in ({"sequential": True, "task_names": ["RecruitBegin", "AwardBegin"]},
                                 {"task_names": [False]}, {"task_names": []}):
                     bad = client.post("/api/tools/run", json={"tool": "custom", "params": invalid})

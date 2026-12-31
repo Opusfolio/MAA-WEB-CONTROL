@@ -1,4 +1,4 @@
-"""Custom candidate lists shared by profile compilation and tool requests."""
+"""Custom candidate lists and ordered sequences for profiles and tools."""
 from __future__ import annotations
 
 import re
@@ -6,10 +6,8 @@ from typing import Any
 
 
 def check_custom_mode(params: dict[str, Any]) -> None:
-    # dev-v2 has sequential, but v6.23.5 silently ignores it. Never turn a
-    # requested sequence into one candidate match on an older core.
-    if params.get("sequential", False) is not False:
-        raise ValueError("当前 MaaCore v6.23.5 不支持自定义任务顺序执行。请将 sequential 设为 false 或拆成多条任务。")
+    if type(params.get("sequential", False)) is not bool:
+        raise ValueError("自定义任务 sequential 必须是布尔值 true 或 false。")
 
 
 def custom_params(params: dict[str, Any], *, native: bool = False) -> dict[str, Any]:
@@ -24,7 +22,10 @@ def custom_params(params: dict[str, Any], *, native: bool = False) -> dict[str, 
         raise ValueError("Custom 任务未填写任务名（task_names），请在任务配置中填写至少一个任务名。")
     result = dict(params)
     result.pop("custom_tasks", None)
-    result.pop("sequential", None)
+    # Omit the default on legacy cores. The runner checks native support
+    # for a requested sequence before dispatching the entire queue.
+    if not result.get("sequential"):
+        result.pop("sequential", None)
     result["task_names"] = [name.strip() for name in value]
     # v6.23.5 accepts arbitrary suffixes and silently uses ending E for an
     # unknown token. Keep the legacy bare Begin (its documented-in-code default).

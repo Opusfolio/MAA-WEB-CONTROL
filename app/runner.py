@@ -25,7 +25,7 @@ from .mall_policy import bind_mall_reviews, has_daily_limit, mall_params
 from .manual_review import ManualReview
 from .mapper import TaskMappingError, profile_to_append_calls
 from .models import AppendCall, EventRecord, PostAction, Profile, RunnerStatus, TaskDefinition
-from .options import auto_supply_entries, supports_auto_supplies
+from .options import auto_supply_entries, supports_core_624
 from .queue_preview import queue_preview
 from .queue_rules import bind_shift_reviews, empty_scan_reason, game_day, validate_compiled_calls, validate_queue_source
 from .recruit_calc import recruit_tags
@@ -67,9 +67,11 @@ def _userdata_sources(profile: Profile) -> dict[str, TaskDefinition]:
             for step in ("depot", "operbox")}
 
 
-def _check_auto_supplies(calls: list[AppendCall], source: Path, adapter: Any, *, connected: bool) -> str:
-    """Only validate selected fights and potentially dispatched inventory targets."""
+def _check_core_features(calls: list[AppendCall], adapter: Any, *, connected: bool,
+                         source: Path | None = None) -> str:
+    """Validate v6.24 features of the calls that can actually be dispatched."""
     stages = set()
+    sequential = False
     for call in calls:
         if call.type == "Fight":
             stages.add(call.params.get("stage"))
@@ -77,19 +79,27 @@ def _check_auto_supplies(calls: list[AppendCall], source: Path, adapter: Any, *,
                 stages.add(call.params.get("remaining_sanity_stage"))
         elif call.type == "DepotMaintain":
             stages.update(row["stage"] for row in call.params["targets"])
+        elif call.type == "Custom" and call.params.get("sequential") is True:
+            sequential = True
     required = stages.intersection(SUPPLY_CALENDAR)
-    if not required:
+    if not required and not sequential:
         return ""
-    if not required <= auto_supply_entries(source):
+    if required and (source is None or not required <= auto_supply_entries(source)):
         raise TaskMappingError("资源关自动选关缺少对应的导航资源，请先更新资源，或改选带编号的关卡。")
+    features = []
+    if required:
+        features.append("资源关自动选关")
+    if sequential:
+        features.append("自定义任务顺序执行")
+    message = "、".join(features) + "需要 MaaCore v6.24.0 或以上"
     # A cold scheduler may not have loaded MaaCore yet. Never load it for a
     # preview. Recheck the connected core before appending even the first task.
     from .maa_versions import MISSING_VERSION, read_core_version
     version = read_core_version(adapter, load_if_missing=False)
     if version == MISSING_VERSION and not connected:
-        return "资源关自动选关需要 MaaCore v6.24.0 或以上，连接后将再次检查版本。"
-    if not supports_auto_supplies(version):
-        raise TaskMappingError("资源关自动选关需要 MaaCore v6.24.0 或以上，请更新核心或改选带编号的关卡。")
+        return message + "，连接后将再次检查版本。"
+    if not supports_core_624(version):
+        raise TaskMappingError(message + ("，请更新核心后重试。" if sequential else "，请更新核心或改选带编号的关卡。"))
     return ""
 
 
@@ -350,7 +360,7 @@ class MaaRunnerService:
                 if not goal.gap:
                     messages.append(goal.describe())
         validate_compiled_calls(profile, calls, has_ledger=self.ledger is not None)
-        if note := _check_auto_supplies(calls, source_dir, self._adapter, connected=False):
+        if note := _check_core_features(calls, self._adapter, source=source_dir, connected=False):
             messages.append(note)
         if any(c.type == "Mall" for c in calls):
             bind_mall_reviews(calls, self.ledger.planning_state(profile) if self.ledger else {},
@@ -540,6 +550,8 @@ class MaaRunnerService:
             raise ValueError("干员培养和库存保持须经配置队列核对计划与消耗。")
         if call.type == "Mall":
             raise ValueError("信用收支须通过配置队列校验关卡和每日限次。")
+        if call.type == "Custom":
+            _check_core_features([call], self._adapter, connected=False)
         self._approvals.check(profile, [call], confirmation or "", interactive=confirmation is not None)
         target = profile.model_copy(deep=True) if profile else None
         status = RunnerStatus(state="Connecting", current_profile=profile.name if profile else None,
@@ -588,6 +600,8 @@ class MaaRunnerService:
                 await self._connect(profile)
             if self._stop_requested:
                 raise RunStopped("任务已停止。")
+            if call.type == "Custom":
+                _check_core_features([call], self._adapter, connected=True)
             task_id = await self._append_call(call)
             if self._stop_requested:
                 raise RunStopped("任务已停止。")
@@ -711,7 +725,7 @@ class MaaRunnerService:
             update_game = bool(calls and calls[0].type == "StartUp" and calls[0].params.get("auto_update_game") is True)
             await self._connect(profile, update_game=update_game)
             try:
-                _check_auto_supplies(calls, plan.source_dir, self._adapter, connected=True)
+                _check_core_features(calls, self._adapter, source=plan.source_dir, connected=True)
             except TaskMappingError:
                 run_post_action = False
                 raise

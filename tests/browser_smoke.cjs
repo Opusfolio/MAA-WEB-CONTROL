@@ -2707,6 +2707,28 @@ async function exercise() {
       !customInfo().includes('2 个候选')) throw Error('Custom advanced editor did not replace parameters');
   setValue(customField(),'["A,B","C;D","EF"]');
   if (customTask.params.task_names.length!==3 || customTask.params.task_names[0]!=='A,B') throw Error('Custom JSON array split');
+  const customMode = () => document.querySelector('#paramCustomMode');
+  const savedCustomOptions = UI_OPTIONS.custom;
+  UI_OPTIONS.custom = {sequential:true};
+  renderEditor();
+  setValue(customMode(),'sequence');
+  setValue(customField(),'["A,B","<b>task</b>","A,B"]');
+  if (!customTask.params.sequential || !customInfo().includes('按顺序执行 3 项任务') ||
+      !customInfo().includes('3. A,B') || document.querySelector('#customCandidateSummary b') ||
+      customTask.params.params.test!==42 || customTask.enabled) throw Error('Custom sequence data loss');
+  await inspect('custom sequence');
+  click('[data-setting-mode="advanced"]');
+  if (JSON.parse(document.querySelector('#taskParamsInput').value).sequential!==true) throw Error('Missing native sequence');
+  UI_OPTIONS.custom = {sequential:false};
+  click('[data-setting-mode="general"]');
+  if (customMode().value!=='sequence' || !customMode().options[1].disabled || !customInfo().includes('v6.24.0'))
+    throw Error('Legacy core silently changed sequence');
+  setValue(customField(),'A;B');
+  if (!customTask.params.sequential) throw Error('Name edit changed unsupported mode');
+  setValue(customMode(),'match');
+  if (customTask.params.sequential!==false || !customInfo().includes('2 个候选')) throw Error('Cannot restore candidate mode');
+  if (savedCustomOptions === undefined) delete UI_OPTIONS.custom;
+  else UI_OPTIONS.custom = savedCustomOptions;
   click('[data-task-select="6"]');
   UI_OPTIONS.by_client = originalClients;
   cancelProfileTimers();

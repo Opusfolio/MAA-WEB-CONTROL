@@ -1,13 +1,18 @@
-"""Isolated coverage of the v6.23.5 candidate-list contract."""
+"""Custom candidate-list compatibility and native v6.24 sequences."""
 import shutil
 import subprocess
+import tempfile
 import unittest
 from copy import deepcopy
 from pathlib import Path
+from unittest.mock import AsyncMock, Mock
 
+from app.events import EventBus
 from app.mapper import TaskMappingError, task_to_append_call
 from app.models import AppendCall, Profile, TaskDefinition, ToolRequest
+from app.options import build_ui_options
 from app.run_safety import check_scheduled_profile, risk_reasons
+from app.runner import DryRunMaaAdapter, MaaRunnerService
 from app.tool_tasks import tool_append_call
 
 
@@ -84,8 +89,8 @@ class CustomTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             tool_append_call(ToolRequest(tool="custom", params={"task_names": "Foo,Bar"}))
 
-    def test_incompatible_sequence_never_becomes_a_single_match(self):
-        for flag in (True, "false", 0, None):
+    def test_sequence_requires_a_literal_boolean_in_all_paths(self):
+        for flag in ("true", "false", 0, 1, None, [], {}):
             task = custom(task_names=["A", "B"], sequential=flag)
             with self.subTest(sequential=flag):
                 with self.assertRaisesRegex(TaskMappingError, "sequential"):
@@ -98,10 +103,13 @@ class CustomTests(unittest.TestCase):
                     risk_reasons([AppendCall(task_id="t", type="Custom", params=task.params)])
 
     def test_later_candidate_still_requires_confirmation_and_blocks_schedule(self):
-        task = custom(custom_tasks="Safe，Store@RedTicket")
-        self.assertIn("红票商店", str(risk_reasons([task_to_append_call(task)])))
-        with self.assertRaisesRegex(ValueError, "商店"):
-            check_scheduled_profile(Profile(name="demo", tasks=[task]))
+        for mode in (False, True):
+            task = custom(custom_tasks="Safe，Store@RedTicket", sequential=mode)
+            self.assertIn("红票商店", str(risk_reasons([task_to_append_call(task)])))
+            with self.assertRaisesRegex(ValueError, "商店"):
+                check_scheduled_profile(Profile(name="demo", tasks=[task]))
+            with self.assertRaisesRegex(ValueError, "开始唤醒"):
+                risk_reasons([task_to_append_call(custom(task_names=["A", "WebGameUpdate"], sequential=mode))])
 
     @unittest.skipUnless(shutil.which("node"), "Node not available")
     def test_editor_uses_only_explicit_names_and_rejects_invalid_json_atomically(self):
@@ -130,7 +138,97 @@ class CustomTests(unittest.TestCase):
         collectTaskEditor(task);
         assert.deepEqual(task.params,{task_names:['A;B','C'],sequential:false});
         assert.equal(task.enabled,false);
+        setTaskFormOptions({custom:{sequential:true}});
+        fields.taskParamsInput.value='{"task_names":["A;B","C","A;B"],"sequential":true,"params":{"extra":1}}';
+        collectTaskEditor(task);
+        assert.equal(task.params.sequential,true);
+        assert.match(customCandidateSummary(task.params),/3\. A;B/);
+        fields.taskParamsInput.value='{"sequential":1}';
+        assert.throws(()=>collectTaskEditor(task),/sequential/);
+        delete fields.taskParamsInput;
+        setTaskFormOptions({});
+        fields.paramCustomTaskNames={value:'["A;B","D"]'};
+        fields.paramCustomMode={value:"sequence"};
+        collectTaskEditor(task);
+        assert.deepEqual(task.params,{task_names:['A;B','D'],sequential:true,params:{extra:1}});
+        assert.match(customCandidateSummary(task.params),/v6\.24\.0/);
+        fields.paramCustomMode.value="match";
+        collectTaskEditor(task);
+        assert.equal(task.params.sequential,false);
+        fields.paramCustomMode.value="sequence";
+        assert.throws(()=>collectTaskEditor(task),/v6\.24\.0/);
         """
         result = subprocess.run(["node", "-"], cwd=Path(__file__).resolve().parents[1], input=code,
                                 capture_output=True, encoding="utf-8", timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+
+class SequenceDispatchTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.adapter = DryRunMaaAdapter()
+        self.adapter._core_dir = Path(tmp.name)
+        self.adapter._asst_cls = Mock()
+        self.version = self.adapter._asst_cls.get_version
+        self.adapter.append_task = AsyncMock(return_value=202)
+        self.runner = MaaRunnerService(self.adapter, EventBus())
+        self.task = custom(task_names=["A;B", "C", "A;B"], sequential=True, params={"opaque": 42})
+        self.profile = Profile(name="demo", tasks=[self.task])
+        self.tool = tool_append_call(ToolRequest(tool="custom", params=self.task.params))
+
+    def test_options_and_preview_require_a_compatible_core(self):
+        for version, allowed in (("v6.23.5", False), ("v6.24.0-beta.2", False), ("unknown", False),
+                                 ("v6.24.0", True), ("6.25.0+local", True)):
+            with self.subTest(version=version):
+                self.version.return_value = version
+                options = build_ui_options(self.adapter._core_dir, adapter=self.adapter)
+                self.assertIs(options["custom"]["sequential"], allowed)
+                if allowed:
+                    detail = self.runner.preview(self.profile)["rows"][0]["detail"]
+                    self.assertIn("按顺序执行 3 项任务", detail)
+                    self.assertNotIn("A;B", detail)
+                else:
+                    with self.assertRaisesRegex(TaskMappingError, "顺序执行"):
+                        self.runner.preview(self.profile)
+        self.assertFalse(self.adapter.is_connected)
+
+    async def test_old_core_rejects_both_entry_points_before_connecting(self):
+        self.version.return_value = "v6.23.5"
+        with self.assertRaisesRegex(TaskMappingError, "v6.24.0"):
+            await self.runner.run(self.profile)
+        with self.assertRaisesRegex(TaskMappingError, "v6.24.0"):
+            await self.runner.run_external(self.profile, self.tool)
+        self.assertFalse(self.adapter.is_connected)
+        self.task.enabled = False
+        self.profile.tasks.append(TaskDefinition(id="startup", type="StartUp"))
+        await self.runner.run(self.profile)
+        self.assertEqual((await self.runner.wait_for_completion()).state, "Completed")
+        self.adapter.append_task.assert_awaited_once()
+
+    async def test_version_change_stops_whole_queue_before_first_append(self):
+        self.profile.tasks.insert(0, TaskDefinition(id="startup", type="StartUp"))
+        self.version.side_effect = lambda: "v6.23.5" if self.adapter.is_connected else "v6.24.0"
+        await self.runner.run(self.profile)
+        result = await self.runner.wait_for_completion()
+        self.assertEqual(result.state, "Failed")
+        self.assertIn("顺序执行", result.last_error)
+        self.adapter.append_task.assert_not_awaited()
+
+    async def test_cold_tool_with_unreadable_version_cannot_fall_back_to_match(self):
+        self.version.return_value = ""
+        with self.assertRaisesRegex(TaskMappingError, "顺序执行"):
+            await self.runner.run_external(self.profile, self.tool)
+        self.adapter.append_task.assert_not_awaited()
+
+    async def test_cold_queue_sends_one_native_sequence_and_preserves_duplicates(self):
+        self.version.side_effect = lambda: "v6.24.0" if self.adapter.is_connected else ""
+        self.assertIn("连接后将再次检查", str(self.runner.preview(self.profile)["warnings"]))
+        self.adapter._asst_cls.load.assert_not_called()
+        await self.runner.run(self.profile)
+        self.assertEqual((await self.runner.wait_for_completion()).state, "Completed")
+        self.adapter.append_task.assert_awaited_once()
+        call = self.adapter.append_task.await_args.args[0]
+        self.assertEqual(call.type, "Custom")
+        self.assertEqual(call.params, {**self.task.params, "enable": True})
+        self.assertEqual(self.tool.params, self.task.params)
