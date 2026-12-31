@@ -427,6 +427,9 @@ class ExecutionLedger:
     def earlier_fights_confirmed(self) -> bool:
         return self._fight_receipts.confirmed
 
+    def reduce_fight_limit(self, core_id: int, times: int) -> None:
+        self._fight_receipts.reduce_limit(core_id, times)
+
     def stock(self, item_id: str) -> int:
         items = self.inventory()
         if item_id not in items:

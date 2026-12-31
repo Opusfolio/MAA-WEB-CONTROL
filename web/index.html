@@ -262,8 +262,18 @@
         <button type="button" id="runMonitorClose" autofocus>关闭</button>
       </header>
       <div id="runMonitorBody" tabindex="0">
-        <p id="runMonitorHint">仅看当前配置最近一轮。运行时每 4 秒刷新；仅读取记录，不操作设备。</p>
+        <p id="runMonitorHint">只显示当前配置最近一轮。每 4 秒刷新记录。调整作战上限需要单独确认。</p>
         <p id="runMonitorStatus" role="status"></p>
+        <details id="runLimit" hidden>
+          <summary>下调本次作战上限</summary>
+          <p>输入本项的总上限。已开始的战斗及已消耗的药剂无法撤回。调整只影响本轮，不修改保存的配置。</p>
+          <div>
+            <label>作战次数<input id="runLimitTimes" type="number" min="1" step="1" required></label>
+            <label>普通药剂<input id="runLimitMedicine" type="number" min="0" step="1" required></label>
+            <button type="button" id="runLimitApply">确认下调</button>
+          </div>
+        </details>
+        <p id="runLimitStatus" role="status"></p>
         <div id="runMonitorContent"></div>
         <button type="button" id="runMonitorNext">查看下次定时候选</button>
         <p id="runMonitorForecast" role="status"></p>

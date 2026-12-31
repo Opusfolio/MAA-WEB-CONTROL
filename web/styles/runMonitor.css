@@ -3,6 +3,12 @@
 #runMonitorDialog { width: min(700px, calc(100vw - 16px)); }
 #runMonitorBody { line-height: 1.55; font-variant-numeric: tabular-nums; }
 #runMonitorBody p { margin: 4px 0; }
+#runLimit[hidden] { display: none; }
+#runLimit { padding: 7px 10px; margin-block: 8px; border: 1px solid var(--line); border-radius: 5px; }
+#runLimit summary { color: var(--blue-fg); cursor: pointer; }
+#runLimit > div, #runLimit label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#runLimit input { width: 108px; max-width: 100%; }
+#runLimitStatus { color: var(--blue-fg); }
 #runMonitorHint, #runMonitorBody small { color: var(--muted); }
 #runMonitorStatus { color: var(--info-fg); }
 #runMonitorStatus.err, #runMonitorContent .monitorWarn { color: var(--warning-fg); }

@@ -316,6 +316,23 @@ class OfficialMaaAdapter:
             self._queued_switches.add(task_id)
         return task_id
 
+    async def reduce_fight(self, core_id: int, params: dict, current) -> bool:
+        batch, generation = self._receipts, self._generation
+        async with self._native_lock:
+            if (not current() or not self._has_started or generation is not self._generation
+                    or batch is not self._receipts or not batch.task_open(core_id)):
+                return False
+            setter = getattr(self._require_asst(), "set_task_params", None)
+            if not callable(setter):
+                return False
+            operation = asyncio.create_task(asyncio.to_thread(setter, core_id, params))
+            try:
+                accepted = await asyncio.shield(operation)
+            except asyncio.CancelledError:
+                await operation
+                raise
+            return accepted is True and current() and batch.task_open(core_id)
+
     async def start(self, wait: bool = True) -> bool:
         """wait=False 用于小工具/自动战斗：立刻返回，不阻塞 HTTP 请求到任务链结束。"""
         # Keep stop behind the native start call, but never behind the idle wait.

@@ -14,6 +14,7 @@ from .events import EventBus
 from .execution_ledger import ExecutionLedger, profile_identity
 from .fight_stages import LOWER_SUPPLIES, ORDINARY_STAGE, SUPPLY_CALENDAR
 from .fight_targets import StockGoal, bind_stock_goals
+from .fight_limits import FightLimit, LimitConflict, ReduceFight
 from .host_commands import spawn_command, stop_redroid, validate_command
 from .inventory import (
     inventory_context, inventory_medicine_days, inventory_paused, inventory_plan,
@@ -239,6 +240,8 @@ class MaaRunnerService:
         self._ownership = asyncio.Lock()
         self._switching = False
         self._maintenance = False
+        self._fight_limits: dict[int, FightLimit] = {}
+        self._adjustable: dict[str, AppendCall] = {}
         self._approvals = RunApprovals()
         self._external_reserved = False
         self._external_task: asyncio.Task[None] | None = None
@@ -262,6 +265,51 @@ class MaaRunnerService:
     def status(self) -> RunnerStatus:
         return self._status.model_copy(update={"review": self.guard.review(idle=self._review_ready()),
                                                "start_token": self.guard.start_token})
+
+    def _active_limit(self, identity: str, run_id: str):
+        if (not self._fight_limits or self._status.state != "Running" or self._status.run_id != run_id
+                or self._stop_requested or self._timed_out or self.guard.blocked or self._switching):
+            return None
+        active = [(key, item) for key, item in self._fight_limits.items()
+                  if self.reports.running_fight(run_id, identity, key)]
+        return active[0] if len(active) == 1 else None
+
+    def fight_limit_view(self, identity: str, run_id: str) -> dict | None:
+        active = self._active_limit(identity, run_id)
+        return active[1].view() if active and not active[1].busy else None
+
+    async def reduce_fight(self, identity: str, request: ReduceFight) -> None:
+        active = self._active_limit(identity, request.run_id)
+        if not active:
+            raise LimitConflict("本轮没有可调整的普通作战，请刷新摘要。")
+        key, item = active
+        params = item.reduced(request)
+        item.busy = True
+
+        def current():
+            match = self._active_limit(identity, request.run_id)
+            return match is not None and match[0] == key and match[1] is item
+
+        try:
+            accepted = await self._adapter.reduce_fight(key, params, current)
+            if accepted is not True or not current():
+                raise LimitConflict("未确认核心接受调整，请核对任务状态。")
+            if request.times < item.view()["times"]:
+                self.reports.reduce_fight_limit(key, request.times)
+                if self.ledger:
+                    self.ledger.reduce_fight_limit(key, request.times)
+            if replacement := FightLimit.offer(params):
+                self._fight_limits[key] = replacement
+            count = "不限" if request.times in (99999, 2147483647) else f"{request.times} 次"
+            self._logs.append(f"核心已接受本轮作战上限调整，作战次数 {count}，普通药剂最多 {request.medicine} 个。")
+        except LimitConflict:
+            raise
+        except Exception:
+            raise LimitConflict("调整结果未确认，已停用本项调整，请核对任务状态。") from None
+        finally:
+            # Never retry or restore the previous cap after an ambiguous native call.
+            if self._fight_limits.get(key) is item:
+                self._fight_limits.pop(key)
 
     def _review_ready(self) -> bool:
         return (not self.is_running() and not self._stop_unconfirmed
@@ -517,6 +565,10 @@ class MaaRunnerService:
             self._status = RunnerStatus(state="Connecting", current_profile=profile.name, run_id=run_id)
             source = ("scheduled" if schedule is not None else "remote" if remote else "manual" if manual
                       else "single" if context_profile is not None else "queue")
+            self._fight_limits.clear()
+            self._adjustable = ({c.task_id: c for c in calls if c.type == "Fight" and c.task_id not in plan.stock_goals}
+                                if source in ("manual", "single", "queue") and callable(getattr(self._adapter, "reduce_fight", None))
+                                else {})
             self.reports.begin(run_id, profile_identity(context), game_day(context.adb.client_type, datetime.now(timezone.utc)).isoformat(),
                                calls, tasks=profile.tasks, source=source, schedule=schedule,
                                post_action=reviewed_action.type != "none",
@@ -775,6 +827,10 @@ class MaaRunnerService:
             await self._connect(profile, update_game=update_game)
             try:
                 _check_core_features(calls, self._adapter, source=plan.source_dir, connected=True)
+                if self._adjustable:
+                    from .maa_versions import read_core_version
+                    if not supports_core_624(read_core_version(self._adapter, load_if_missing=False)):
+                        self._adjustable.clear()
             except TaskMappingError:
                 run_post_action = False
                 raise
@@ -802,6 +858,8 @@ class MaaRunnerService:
             self._fail(str(exc))
             await self._fire_run_event("error", str(exc))
         finally:
+            self._adjustable.clear()
+            self._fight_limits.clear()
             if self.ledger:
                 self.ledger.end()
             # A disconnect can arrive while the terminal notification is in flight.
@@ -839,6 +897,7 @@ class MaaRunnerService:
                 confirmed = getattr(self._adapter, 'login_stop_confirmed', None)
                 monitor.interrupt_confirmed = callable(confirmed) and confirmed(monitor.core_id) is True
         finally:
+            self._fight_limits.clear()
             expired = monitor is not None and monitor.offline
             self.reports.drained(returned=status is not None, login_expired=expired)
             if monitor and self.ledger:
@@ -1314,6 +1373,10 @@ class MaaRunnerService:
                 raise RunStopped("Run stopped before start.")
             self._status.current_task = call.task_id
             task_id = await self._append_call(call, receipt=receipt)
+            # Ledger.prepare deep-copies the approved call. Match its full value,
+            # never just the task id of a dynamically generated step.
+            if self._adjustable.get(call.task_id) == call and (offer := FightLimit.offer(call.params)):
+                self._fight_limits[task_id] = offer
             self._status.appended_tasks += 1
             detail = {"task_id": call.task_id, "maa_task_id": task_id, "type": call.type}
             self._events.publish(EventRecord.now("task.appended", f"Appended {call.type}.", detail=detail))

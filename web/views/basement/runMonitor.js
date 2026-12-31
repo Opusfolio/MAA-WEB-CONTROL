@@ -132,8 +132,81 @@ function monitorMessage(text, error = false) {
   label.classList.toggle("err", error);
 }
 
+function monitorTimes(value) {
+  return [99999,2147483647].includes(value) ? "不限" : value+" 次";
+}
+
+function displayRunLimit(panel, run, limit) {
+  const section=$("runLimit");
+  if (!section) return;
+  if (panel.id!==run?.id) $("runLimitStatus").textContent="";
+  if (!limit || run?.status!=="running" || run.simulated!==false || !["queue","single","manual"].includes(run.source) ||
+      !run.steps?.some(step=>step.kind==="Fight" && step.status==="running") || !/^[a-f0-9]{32}$/.test(limit.token) ||
+      !Number.isInteger(limit.times) || limit.times<1 || limit.times>2147483647 ||
+      !Number.isInteger(limit.medicine) || limit.medicine<0 || limit.medicine>999) {
+    panel.limit=null;
+    section.hidden=true;
+    section.open=false;
+    return;
+  }
+  if (panel.limit?.token===limit.token && panel.id===run.id) return;
+  panel.limit={...limit,scope:monitorScope()};
+  for (const [key,id] of [["times","runLimitTimes"],["medicine","runLimitMedicine"]]) {
+    const field=$(id);
+    const unlimited=key==="times" && monitorTimes(limit[key])==="不限";
+    field.max=String(limit[key]);
+    field.value=unlimited ? "" : field.max;
+    field.placeholder=unlimited ? "不限" : "";
+    field.required=!unlimited;
+    field.disabled=limit[key]===Number(field.min);
+  }
+  section.open=false;
+  section.hidden=false;
+  $("runLimitApply").disabled=!!panel.adjusting;
+}
+
+async function lowerRunLimit() {
+  const panel=runMonitor, limit=panel?.limit;
+  const current=()=>panel===runMonitor && limit===panel.limit && panel.session===profileSession &&
+    !state.eventsDisconnected && !document.hidden && limit.scope && limit.scope===monitorScope();
+  if (!limit || panel.adjusting || !current()) return;
+  const input=$("runLimitTimes"), medicine=Number($("runLimitMedicine").value);
+  const times=input.value==="" && !input.required && !input.validity?.badInput ? limit.times : Number(input.value);
+  const message=$("runLimitStatus");
+  if (!Number.isInteger(times) || times<1 || times>limit.times || !$("runLimitMedicine").value ||
+      !Number.isInteger(medicine) || medicine<0 || medicine>limit.medicine ||
+      (times===limit.times && medicine===limit.medicine)) {
+    message.textContent="请至少下调一项，作战次数不能低于 1，药剂不能低于 0。";
+    return;
+  }
+  if (!window.confirm(`只调整当前作战的总上限？\n作战次数 ${monitorTimes(limit.times)} → ${monitorTimes(times)}\n普通药剂 ${limit.medicine} → ${medicine}\n已开始的战斗仍可能完成。`) || !current()) return;
+  panel.adjusting=true;
+  $("runLimitApply").disabled=true;
+  message.textContent="正在向核心提交本轮调整…";
+  const id=panel.id;
+  const query=new URLSearchParams({profile_name:profileSession.name});
+  let result="未确认调整结果。请刷新核对，页面不会自动重试。";
+  try {
+    const data=await api(`/api/execution/reduce-fight?${query}`,{method:"POST",cache:"no-store",redirect:"error",
+      headers:{"If-Match":profileSession.tag,"X-MAA-Tools-Identity":toolsIdentity},
+      body:JSON.stringify({run_id:id,token:limit.token,times,medicine})});
+    if (data?.accepted===true) result=`核心已接受本次调整，作战总上限 ${monitorTimes(times)}，普通药剂上限 ${medicine} 个。`;
+  } catch (_) {
+    // A lost response is never proof that the previous limits still apply.
+  } finally {
+    panel.adjusting=false;
+    if (panel===runMonitor && id===panel.id && limit.scope===monitorScope()) {
+      message.textContent=result;
+      if (panel.limit===limit) displayRunLimit(panel,{id},null);
+      $("runLimitApply").disabled=false;
+      refreshRunMonitor();
+    }
+  }
+}
+
 function pauseRunMonitor() {
   if (!runMonitor) return;
+  displayRunLimit(runMonitor,null,null);
   invalidateMonitorForecast();
   $("runMonitorForecast").textContent = "";
   clearTimeout(runMonitor.timer);
@@ -161,6 +234,7 @@ function closeRunMonitor() {
 }
 
 function showMonitorRun(panel, run, data) {
+  displayRunLimit(panel,data.run,data.fight_limit);
   const content = $("runMonitorContent"), body = $("runMonitorBody");
   const same = panel.id === run.id;
   const opened = new Set(Array.from(content.querySelectorAll("details[open]"), el => el.dataset.monitorRoom));
@@ -199,6 +273,7 @@ async function refreshRunMonitor() {
     if (request.signal.aborted || scope !== monitorScope() || state.eventsDisconnected || panel.session !== profileSession ||
         data?.identity !== toolsIdentity || !runTime(data.as_of)) throw new Error();
     if (data.run === null) {
+      displayRunLimit(panel,null,null);
       panel.id = "";
       $("runMonitorContent").replaceChildren();
       monitorMessage("当前配置还没有逐轮记录。");
@@ -253,6 +328,7 @@ function wireRunMonitor() {
     refreshRunMonitor();
   });
   $("runMonitorRefresh").addEventListener("click", refreshRunMonitor);
+  $("runLimitApply").addEventListener("click", lowerRunLimit);
   $("runMonitorNext").addEventListener("click", requestMonitorForecast);
   $("runMonitorClose").addEventListener("click", closeRunMonitor);
   dialog.addEventListener("close", () => { if (!dialog.open) closeRunMonitor(); });

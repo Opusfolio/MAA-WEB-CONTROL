@@ -132,6 +132,10 @@ class FightAttempts:
         self._reading = self._before = self._batch = None
         self._phase = ''
 
+    def reduce_limit(self, times: int) -> None:
+        # Do not reset the number of settlements or any earlier uncertainty.
+        self._limit = min(self._limit if self._limit is not None else 2147483647, times)
+
     def observe(self, msg: int, outer: dict, detail: dict) -> str:
         """A retirement only applies to the previous, still open boundary."""
         what = outer.get('what') if msg == 20003 else None

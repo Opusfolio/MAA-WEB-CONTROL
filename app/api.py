@@ -24,6 +24,7 @@ from .diagnostics import SupportPreviews, build_log_archive
 from .events import EventBus
 from .execution_ledger import profile_identity
 from .fight_plan import FightPlanRequest, preview_fight_plan
+from .fight_limits import LimitConflict, ReduceFight
 from .fight_targets import valid_item
 from .host_commands import validate_command
 from .image_codec import encode_peep_frame
@@ -551,7 +552,9 @@ def create_api_router(
             if run and not run['simulated'] and runner.ledger:
                 receipts = runner.ledger.run_summary(identity, run['id'])
             now = datetime.now(timezone.utc)
+            limit = runner.fight_limit_view(identity, run["id"]) if run and run["status"] == "running" else None
             return {'identity': identity, 'as_of': now.isoformat(), 'run': run, 'receipts': receipts,
+                    **({'fight_limit': limit} if limit else {}),
                     'watch': progress.hint(identity, now, run, receipts) if progress else None}
         except ProfileConflict as exc:
             raise HTTPException(412, "配置版本已变化，请重新载入。") from exc
@@ -559,6 +562,20 @@ def create_api_router(
             raise HTTPException(404, "找不到配置。") from exc
         except (OSError, ValueError, TypeError, KeyError, RecursionError) as exc:
             raise HTTPException(400, "无法核对此轮记录。") from exc
+
+    @router.post("/execution/reduce-fight")
+    async def reduce_fight(request: ReduceFight, profile_name: str, if_match: str | None = Header(default=None),
+                           x_maa_tools_identity: str = Header(default="")):
+        if not if_match or not profile_name:
+            raise HTTPException(412, "请先载入当前配置版本。")
+        identity = tools_identity(profile_name, if_match)
+        if not identity or identity != x_maa_tools_identity or runner.status().current_profile != profile_name:
+            raise HTTPException(409, "运行配置已变化，请重新核对。")
+        try:
+            await runner.reduce_fight(identity, request)
+        except LimitConflict as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return {"accepted": True}
 
     @router.get("/execution/state")
     async def get_execution_state(profile_name: str, response: Response, identity: str = "",

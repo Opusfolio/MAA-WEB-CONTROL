@@ -217,6 +217,10 @@ class FightReceipts:
             self._failed = True
         self._pending[core_id] = _FightProgress(FightAttempts(params or {}))
 
+    def reduce_limit(self, core_id: int, times: int) -> None:
+        if progress := self._pending.get(core_id):
+            progress.attempts.reduce_limit(times)
+
     def withdraw_navigation(self, core_id: int) -> None:
         # Only after the controller proved this exact attempt never reached
         # combat. Do not reset any previous uncertainty or infer a settlement.

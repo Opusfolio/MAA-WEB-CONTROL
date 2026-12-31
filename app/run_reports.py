@@ -220,6 +220,16 @@ class RunReports:
     def active_identity(self) -> str | None:
         return self._active['identity'] if self.available and self._active else None
 
+    def running_fight(self, run_id: str, identity: str, key: int) -> bool:
+        return bool(self.available and self._dispatching and self._active and not self._active['simulated']
+                    and self._active['source'] in ('queue', 'manual', 'single')
+                    and self._active['identity'] == identity and self._active['id'] == run_id
+                    and key in self._fights and self._pending.get(key, {}).get('status') == 'running')
+
+    def reduce_fight_limit(self, key: int, times: int) -> None:
+        if key in self._fights:
+            self._fights[key].reduce_limit(times)
+
     def retained(self, identity: str) -> list[dict] | None:
         """Borrow rows for synchronous internal projections only; never return them from an API."""
         if not self.available:

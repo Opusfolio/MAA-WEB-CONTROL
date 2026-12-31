@@ -74,6 +74,10 @@ class CallbackBarrier:
     def task_completed(self, task_id: int) -> bool:
         return not self.reason and type(task_id) is int and task_id in self._succeeded
 
+    def task_open(self, task_id: int) -> bool:
+        return (type(task_id) is int and task_id in self.ids and not self._ready
+                and not self.interrupt_requested and self.status is None and task_id not in self._succeeded)
+
     def invalidate(self, reason: Uncertainty) -> None:
         if not self.reason or reason == "stop_failed":
             self.reason = reason

@@ -1,4 +1,4 @@
-"""Read-only run monitor, mocked browser/network and deterministic timers."""
+"""Run monitor and confirmed limit reductions with mocked network and timers."""
 from pathlib import Path
 import shutil
 import subprocess
@@ -49,6 +49,41 @@ class RunMonitorTest(unittest.TestCase):
                                 input=BODY + code + '\n})();', capture_output=True, encoding='utf-8', timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), 'done')
+
+    def test_live_fight_requires_confirmation_and_one_post_per_offer(self):
+        self.js(r"""
+        const limit={token:'b'.repeat(32),times:8,medicine:2};
+        const live={...run,source:'manual',steps:[{...step,kind:'Fight'}]};
+        const show=async row=>{
+          const reading=refreshRunMonitor();
+          calls.at(-1).resolve({...payload,run:row,fight_limit:limit});
+          await reading;
+        };
+        const form=$('runLimit'), times=$('runLimitTimes'), med=$('runLimitMedicine');
+        await show({...live,source:'scheduled'});assert.equal(form.hidden,true);
+        await show({...live,simulated:true});assert.equal(form.hidden,true);
+        await show(live);assert.equal(form.hidden,false);
+        assert.equal(times.value,'8');assert.equal(med.max,'2');
+        form.open=true;times.value='4';await show(live);
+        assert.equal(times.value,'4');assert.equal(form.open,true);
+        const before=calls.length;
+        window.confirm=()=>false;await lowerRunLimit();assert.equal(calls.length,before);
+        window.confirm=()=>true;med.value='3';await lowerRunLimit();assert.equal(calls.length,before);
+        med.value='0';const reducing=lowerRunLimit();await lowerRunLimit();
+        assert.equal(calls.length,before+1);
+        const post=calls.at(-1);
+        assert.equal(post.url,'/api/execution/reduce-fight?profile_name=test');
+        assert.equal(post.options.method,'POST');
+        assert.equal(post.options.headers['If-Match'],profileSession.tag);
+        assert.equal(post.options.headers['X-MAA-Tools-Identity'],toolsIdentity);
+        assert.deepEqual(JSON.parse(post.options.body),{run_id:id,token:limit.token,times:4,medicine:0});
+        post.resolve({accepted:true});await reducing;
+        assert.match($('runLimitStatus').textContent,/核心已接受/);
+        assert.equal(form.hidden,true);assert.ok(!calls.at(-1).options.method);
+        calls.at(-1).resolve(payload);await Promise.resolve();await Promise.resolve();
+        await lowerRunLimit();assert.equal(calls.length,before+2);
+        disconnectRunMonitor();assert.equal($('runLimitStatus').textContent,'');
+        """)
 
     def test_relogin_retry_and_confirm_are_distinct_monitor_snapshots(self):
         self.js(r"""

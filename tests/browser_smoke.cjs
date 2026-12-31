@@ -672,6 +672,15 @@ async function exercise() {
   await until(()=>!monitor.querySelector('#runMonitorNext').disabled);
   if(!monitor.textContent.includes('03:59') || !monitor.textContent.includes('执行保护')) throw Error('Unverified forecast: '+monitor.querySelector('#runMonitorForecast').textContent);
   await inspect('monitor terminal with protection');
+  const limitSection = monitor.querySelector('#runLimit');
+  if (!limitSection.hidden) throw Error('Unexpected limit offer outside a running fight');
+  displayRunLimit(runMonitor,{id:runMonitor.id,source:'queue',status:'running',simulated:false,
+    steps:[{kind:'Fight',status:'running'}]},{token:'b'.repeat(32),times:2147483647,medicine:999});
+  click('#runLimit summary');
+  if(monitor.querySelector('#runLimitTimes').placeholder!=='不限') throw Error('Raw sentinel shown as a fight limit');
+  if(!limitSection.open || limitSection.hidden) throw Error('Missing live fight controls');
+  await inspect('running fight limit reduction');
+  displayRunLimit(runMonitor,null,null);
   for(const el of [monitor,monitor.querySelector('#runMonitorBody')]) if(el.scrollWidth>el.clientWidth+1 || el.getBoundingClientRect().bottom>innerHeight+1) issues.push('Monitor overflow '+el.id);
   const monitorBody = monitor.querySelector('#runMonitorBody');
   monitorBody.scrollTop = monitorBody.scrollHeight;
