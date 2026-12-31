@@ -127,14 +127,50 @@ run(`
 `);
 ''')
 
+    def test_recent_adb_addresses_commit_only_and_stale_selection_rejected(self):
+        self.node(r'''
+load('profileSync'); load('sections/connection'); load('events');
+run(`
+  const document={querySelector:()=>null}, clearTimeout=()=>{}, showError=()=>assert.fail();
+  let profileEditVersion=0, writes=0, busy=false;
+  const isRunnerBusy=()=>busy, bumpProfileEditVersion=()=>++profileEditVersion;
+  const persistProfile=async()=>{writes++};
+  profileSession.name='A'; profileSession.conflict=false;
+  const p=state.profile={name:'A', adb:{address:'original',adb_path:'/custom',client_type:'YoStarJP'},
+    tasks:[{type:'StartUp',params:{account_name:'unchanged'}}]};
+  assert.equal(settingsSearchResults('历史地址')[0].selector, '[data-settings-field="adbAddress"]');
+  renderAdbHistory();
+  const input={dataset:{settingsField:'adbAddress'},value:' 127.0.0.1 ； 5555 '};
+  updateSettingsField(input,{commit:false});
+  assert.equal(p.adb.address,'original'); assert.equal(writes,0);
+  updateSettingsField(input);
+  assert.equal(input.value,'127.0.0.1:5555');
+  assert.deepEqual(p.adb_address_history,['127.0.0.1:5555','original']);
+  for (const a of ['one','two','three','one','four','five']) commitAdbAddress(a);
+  assert.deepEqual(p.adb_address_history,['five','four','one','three','two']);
+  assert.deepEqual(p.adb,{address:'five',adb_path:'/custom',client_type:'YoStarJP'});
+  assert.deepEqual(p.tasks[0].params,{account_name:'unchanged'});
+  const choice={dataset:{adbChoice:'one',adbRevision:String(adbHistoryRevision)},hasAttribute:()=>false};
+  busy=true; chooseAdbAddress(choice); busy=false;
+  profileSession.conflict=true; commitAdbAddress('other'); profileSession.conflict=false;
+  renderAdbHistory(); chooseAdbAddress(choice);
+  assert.equal(writes,7); assert.equal(p.adb.address,'five');
+  state.profile={name:'B',adb:{address:''}};
+  assert.equal(renderAdbHistory(),'');
+  assert(!commitAdbAddress('other')); assert.equal(writes,7);
+  assert.deepEqual(recentAdbAddresses({adb_address_history:['<bad>', 'a:0', '-d', '[::1]:5555']}),['[::1]:5555']);
+`);
+''')
+
     def test_two_adb_presets_are_offered_even_with_old_profile_and_cache(self):
         self.node(r'''
 load('../../tasks/index'); load('../../tasks/startup'); load('profileSync'); load('sections/connection');
 run(`
-  let cache = {connectConfig:'LDPlayer',ldExtrasPath:'old',mumuBridge:true,adbPath:'adb'};
+  let cache = {connectConfig:'LDPlayer',ldExtrasPath:'old',mumuBridge:true,adbPath:'adb',adbAddress:'private'};
   localStorage.getItem = () => JSON.stringify(cache);
   localStorage.setItem = (_, value) => { cache = JSON.parse(value); };
   assert(!Object.hasOwn(restoreSettingsState(), 'connectConfig'));
+  assert(!Object.hasOwn(cache, 'adbAddress'));
   assert.deepEqual(cache, {adbPath:'adb'});
   assert.equal(settingsSearchResults('General')[0].selector, '[data-settings-field="connectConfig"]');
   for (const term of ['雷电', 'LDPlayer', 'MuMu', 'LD 截图增强']) {

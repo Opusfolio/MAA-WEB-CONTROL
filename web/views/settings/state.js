@@ -1,5 +1,6 @@
 const SETTINGS_STORAGE_KEY = "maa-web.settingsState";
 const SETTINGS_WRITE_SELECTOR = [
+  "[data-adb-choice]", "[data-settings-action='detectAdb']",
   "[data-duration-form] input", "[data-duration-save]",
   "[data-reporting-open]",
   "[data-settings-action='bindReports']",
@@ -29,7 +30,6 @@ const SETTINGS_PERSISTED_FIELDS = [
   "forceStart",
   "showBeforeForce",
   "clientType",
-  "adbAddress",
   "adbPath",
   "touchMode",
   "deploymentWithPause",
@@ -191,7 +191,7 @@ function restoreSettingsState() {
     "achievementPopupDisabled",
     "achievementPopupAutoClose"
   ].forEach((field) => MaaStorage.copyBoolean(parsed, restored, field));
-  ["clientType", "adbAddress", "adbPath", "touchMode", "updateChannel", "updateSource", "proxyType", "maaAdapterType", "maaCoreDir"].forEach((field) => MaaStorage.copyString(parsed, restored, field));
+  ["clientType", "adbPath", "touchMode", "updateChannel", "updateSource", "proxyType", "maaAdapterType", "maaCoreDir"].forEach((field) => MaaStorage.copyString(parsed, restored, field));
   if (parsed?.logThumbnailMax !== undefined) restored.logThumbnailMax = clampNumber(parsed.logThumbnailMax, 1, 9999, SETTINGS_STATE.logThumbnailMax);
   if (Array.isArray(parsed.timers)) restored.timers = restoreTimers(parsed.timers);
   MaaStorage.copyBoolean(parsed, restored, "emulatorLaunchEnabled");

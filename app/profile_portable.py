@@ -355,7 +355,7 @@ def export_template(profile: dict) -> dict:
     """Export a Web profile, including disabled rows, in original order."""
     _check_object(profile)
     _require(profile.keys() <= {"name", "display_name", "description", "tasks", "adb",
-                                "hidden_builtins", "duration_limit"}, _PROFILE)
+                                "hidden_builtins", "duration_limit", "adb_address_history"}, _PROFILE)
     try:
         validate_candidate(profile)
         profile_key(profile["name"])

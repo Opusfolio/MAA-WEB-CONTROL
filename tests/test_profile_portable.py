@@ -24,6 +24,12 @@ def template(kind="Fight", **params):
 
 
 class PortableTemplateTest(unittest.TestCase):
+    def test_portable_queue_never_exports_address_history(self):
+        source = profile(("Fight", {"stage": "1-7"}))
+        expected = export_template(source)
+        source["adb_address_history"] = ["device.internal:5555"]
+        self.assertEqual(export_template(source), expected)
+
     def test_portable_queue_never_exports_deadline_or_post_action(self):
         source = profile(("Fight", {"stage": "1-7"}))
         expected = export_template(source)["document"]

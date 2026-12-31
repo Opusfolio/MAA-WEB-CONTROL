@@ -15,10 +15,37 @@ from app.models import Profile, RemoteControlConfig, SchedulerConfig, TaskDefini
 from app.remote_control import RemoteControlService
 from app.runner import DryRunMaaAdapter, MaaRunnerService
 from app.scheduler import SchedulerService
+from app.schedule_snapshots import make_snapshot
 from app.storage import ProfileStore
 
 
 class ProfileApiTest(unittest.TestCase):
+    def test_address_suggestions_are_scoped_and_not_execution_data(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store, client = self._client(Path(directory))
+            url = "/api/profiles/daily"
+            first = client.put(url, json={"name": "daily"}, headers={"If-None-Match": "*"})
+            before = store.load("daily")
+            self.assertIsNone(before.adb_address_history)
+            rows = ["emulator-5556", "[::1]:5555", "device.local:65535", "abc_123", "127.0.0.1:1"]
+            body = {**first.json(), "adb_address_history": rows}
+            old = {"If-Match": first.headers["etag"]}
+            for bad in [rows + ["device"], ["a", "a"], [""], ["a b"], ["-d"], ["a:0"], ["a:65536"],
+                        ["a" * 256], ["host\n"], ["<script>"], [123], "adb"]:
+                rejected = client.put(url, json={**body, "adb_address_history": bad}, headers=old)
+                self.assertEqual(rejected.status_code, 422, bad)
+            saved = client.put(url, json=body, headers=old)
+            self.assertEqual(saved.status_code, 200)
+            self.assertEqual(client.get(url).json()["adb_address_history"], rows)
+            self.assertEqual(profile_identity(store.load("daily")), profile_identity(before))
+            self.assertEqual(client.put(url, json=body, headers=old).status_code, 412)
+            _, snapshot = make_snapshot(0, store.load("daily").model_dump(exclude_none=True))
+            self.assertNotIn("adb_address_history", snapshot["profile"])
+            self.assertEqual(snapshot["profile"]["adb"]["address"], before.adb.address)
+            body["adb_address_history"] = []
+            client.put(url, json=body, headers={"If-Match": saved.headers["etag"]})
+            self.assertEqual(store.load("daily").adb_address_history, [])
+
     def test_etag_prevents_lost_update_stale_start_and_delete(self):
         with tempfile.TemporaryDirectory() as directory:
             store, client = self._client(Path(directory))

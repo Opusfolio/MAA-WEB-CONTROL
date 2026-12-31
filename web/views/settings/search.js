@@ -29,7 +29,7 @@ const SETTINGS_SEARCH_GROUPS = {
   ],
   connection: [
     ["", "自动检测连接 截图测试 redroid 容器"],
-    ["adbAddress", "ADB 连接地址", "端口 IP port adb地址"],
+    ["adbAddress", "ADB 连接地址", "端口 IP port adb地址 最近连接 历史地址"],
     ["adbPath", "ADB 路径", "adb路径"],
     ["connectConfig", "连接配置", "通用ADB 快速ADB General ModifiedADB 快速截图 原生截图"],
     ["touchMode", "触控模式", "触摸 minitouch maatouch adb input maaframework maafwadb"],

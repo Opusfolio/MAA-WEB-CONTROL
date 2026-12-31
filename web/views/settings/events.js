@@ -1,4 +1,6 @@
 function onSettingsClick(event) {
+  const choice = event.target.closest("[data-adb-choice]");
+  if (choice) return chooseAdbAddress(choice);
   if (event.target.closest("[data-reporting-open]")) return openReporting();
   const webCheck = event.target.closest("[data-web-check]");
   if (webCheck) return checkWebReleases(webCheck);
@@ -296,6 +298,10 @@ function updateSettingsField(target, { commit = true } = {}) {
   const field = target.dataset.settingsField;
   if (!field) return false;
   if (isSettingsEditingLocked()) return true;
+  if (field === "adbAddress") {
+    if (commit) commitAdbAddress(target.value, target);
+    return true;
+  }
   if (field === "touchMode") {
     // A select emits input before change. Do not save the draft before consent.
     if (!commit || !confirmTouchMode(target, touchModeLabel(SETTINGS_STATE.touchMode))) return true;

@@ -87,9 +87,9 @@ function mockApi(url, request) {
     assert.equal(url.searchParams.get('profile_name'),'offline');
     assert.equal(request.method,'PUT');
     const body=JSON.parse(request.postData);
-    assert.deepEqual(body,{version:mockApi.strongholdVersion || '',value:{mode:'score',target:3,runs:60,attempts:0}});
-    mockApi.strongholdVersion='a'.repeat(32);
-    return {identity:'simulation',kind:'stronghold',version:mockApi.strongholdVersion,value:body.value};
+    assert.deepEqual(body,{version:mockApi.stronghold?.version || '',value:{mode:'score',target:3,runs:60,attempts:0}});
+    mockApi.stronghold={version:'a'.repeat(32),value:body.value};
+    return {identity:'simulation',kind:'stronghold',...mockApi.stronghold};
   }
   if (query==='options/inventory-activities') {
     assert.equal(request.method,'GET');
@@ -464,6 +464,7 @@ function mockApi(url, request) {
       const body = JSON.parse(request.postData);
       assert.equal(body.name,'offline');
       fixture.display_name = body.display_name;
+      mockApi.address = body.adb?.address;
       offlineRevision++;
       return body;
     }
@@ -570,6 +571,7 @@ function mockApi(url, request) {
     ], scheduler:schedule,
     'post-action':{type:'none'}, 'runner/config':{task_timeout_minutes:0},
     'tools/state':{identity:'simulation',
+      mini_preferences:(!mockApi.address || mockApi.address===fixture.adb.address) ? {stronghold:mockApi.stronghold} : {},
       operbox:{own:[{id:'tester',own:true,potential:4,name:'模拟干员'}],not_own:[{id:'other',own:false,name:'模拟另一位'}],synced_at:'2026-12-23'},
       recruit:{tags:['治疗'],synced_at:'2026-12-23',result:[{tags:['治疗'],level:3,opers:[
         {id:'tester',level:4,name:'模拟干员'},{id:'other',level:3,name:'模拟另一位'}]}]},
@@ -1597,6 +1599,11 @@ async function exercise() {
         shop:['乙','甲','<img>'],substitutes:['丙'],excluded:['丁'],forms:[]};
       click('[data-tools-action="toggleMiniDropdown"]');
       click('[data-mini-value="StrongholdProtocol@Farm@Begin"]');
+      const initialMode = document.querySelector('[data-stronghold-field="mode"]');
+      if (initialMode.value==='score') {
+        if (!MINI_PREFS.records.stronghold?.version) throw Error('Missing restored stronghold version');
+        initialMode.value='badge'; initialMode.dispatchEvent(new Event('change',{bubbles:true}));
+      }
       const guide = document.querySelector('.strongholdGuide');
       if (guide.querySelector('img') || !guide.textContent.includes('已应用自定义资源') ||
           !guide.textContent.includes('乙 → 甲 → <img>')) throw Error('Stronghold order or markup changed');
@@ -1614,7 +1621,6 @@ async function exercise() {
       await until(()=>!MINI_PREFS.pending && MINI_PREFS.records.stronghold?.version==='a'.repeat(32));
       if (JSON.stringify(state.profile)!==beforePrefs || !document.querySelector('.miniPreferences').textContent.includes('已有设置')) throw Error('Mini game settings affected task profile');
       await inspect('stronghold saved preferences');
-      STRONGHOLD_STATE.mode='badge';
       click('[data-tools-action="toggleMiniDropdown"]');
       click('[data-mini-value="Reclamation"]');
       if (!document.querySelector('[data-ra-choice] option') || document.querySelector('[data-tools-action="startMini"]')) throw Error('Reclamation editor missing');
@@ -3500,6 +3506,29 @@ async function exercise() {
     click(save);
     await until(settled);
     if(state.profile.duration_limit!==null) throw Error('Duration not cleared');
+  }
+  {
+    const original = state.profile.adb.address;
+    const input = () => document.querySelector('[data-settings-field="adbAddress"]');
+    const settled = () => !profileSession.pending && profileSession.savedVersion===profileEditVersion;
+    input().value=' local.invalid ： 5678 ';
+    input().dispatchEvent(new Event('input',{bubbles:true}));
+    if(state.profile.adb.address!==original) throw Error('Address draft applied');
+    input().dispatchEvent(new Event('change',{bubbles:true}));
+    await until(settled);
+    if(input().value!=='local.invalid:5678') throw Error('Address normalization');
+    click('[data-adb-history] summary');
+    await inspect('recent addresses for this profile');
+    click('[data-adb-choice="'+original+'"]:not([data-adb-remove])');
+    await until(settled);
+    if(input().value!==original || state.profile.adb_address_history[0]!==original) throw Error('Address reuse');
+    click('[data-adb-choice="'+original+'"][data-adb-remove]');
+    await until(settled);
+    click('[data-adb-choice="local.invalid:5678"][data-adb-remove]');
+    await until(settled);
+    renderSettingsView();
+    if(input().value!==original || document.querySelector('[data-adb-choice]') ||
+       state.profile.adb_address_history.length) throw Error('Removed current device or restored deleted history');
   }
   const pauseSelector='[data-settings-field="deploymentWithPause"]';
   const pauseControl=()=>document.querySelector(pauseSelector);

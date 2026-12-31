@@ -97,6 +97,7 @@ def make_snapshot(index: int, profile: dict) -> tuple[str, dict]:
         raise ValueError("定时快照序号无效。")
     _tasks(profile)
     snapshot_id = uuid4().hex
+    profile = {key: value for key, value in profile.items() if key != "adb_address_history"}
     record = dict(version=_VERSION, slot_index=index, profile=profile,
                   created_at=datetime.now(timezone.utc).isoformat(timespec="microseconds"))
     record["sha256"] = _checksum(snapshot_id, record)

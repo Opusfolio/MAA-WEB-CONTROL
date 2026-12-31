@@ -228,6 +228,7 @@ async function copyCurrentProfile(name) {
   collectTaskForm();
   const copy = cloneObject(state.profile);
   copy.name = target;
+  delete copy.adb_address_history;
   if (!profileSession?.conflict) await flushProfileSave();
   await createProfileFrom(copy);
 }

@@ -16,7 +16,12 @@ function syncSettingsFromProfile() {
   SETTINGS_STATE.clientType = typeof canonicalClientType === "function"
     ? canonicalClientType(adb.client_type || SETTINGS_STATE.clientType)
     : (adb.client_type || SETTINGS_STATE.clientType);
-  SETTINGS_STATE.adbAddress = adb.address || SETTINGS_STATE.adbAddress;
+  const address = adb.address ?? "127.0.0.1:5555";
+  if (SETTINGS_STATE.adbAddress !== address || SETTINGS_STATE.adbProfileName !== profile.name) {
+    SETTINGS_STATE.adbDetectResult = "";
+  }
+  SETTINGS_STATE.adbProfileName = profile.name;
+  SETTINGS_STATE.adbAddress = address;
   SETTINGS_STATE.adbPath = adb.adb_path || "adb";
   const preset = profileAdbPreset(adb);
   if (SETTINGS_STATE.connectConfig !== preset) SETTINGS_STATE.adbDetectResult = "";
@@ -35,6 +40,11 @@ function firstTaskParams(type) {
 
 function applySettingsToProfile(field) {
   if (typeof state === "undefined" || !state.profile || isSettingsEditingLocked()) return;
+  if (field === "adbAddressHistory") return;
+  if (field === "adbAddress") {
+    (state.profile.adb ||= {}).address = SETTINGS_STATE.adbAddress;
+    return;
+  }
   if (field === "deploymentWithPause") {
     (state.profile.adb ||= {}).deployment_with_pause = Boolean(SETTINGS_STATE.deploymentWithPause);
     return;

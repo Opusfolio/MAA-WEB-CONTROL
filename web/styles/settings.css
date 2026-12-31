@@ -498,6 +498,17 @@
   width: 260px;
 }
 
+[data-adb-history]:empty { display: none; }
+.adbHistory { width: min(300px, 100%); }
+.adbHistory summary { cursor: pointer; text-align: center; }
+.adbHistory > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; margin-top: 5px; }
+.adbHistory button:first-child { overflow-wrap: anywhere; white-space: normal; height: auto; text-align: left; }
+.adbHistory button[data-adb-remove] { min-width: 48px; }
+@media (max-width: 640px) {
+  .adbHistory :is(button, summary) { min-height: 44px; }
+  .adbHistory summary { padding-block: 10px; }
+}
+
 .settingsControlXXL {
   width: 330px;
 }

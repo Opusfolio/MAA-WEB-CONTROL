@@ -1,3 +1,81 @@
+// Restrict suggestions, not the existing free-form ADB address or custom paths.
+function isRecentAdbAddress(value) {
+  if (typeof value !== "string" || value.length > 255) return false;
+  const match = /^(?:[A-Za-z0-9_][A-Za-z0-9._-]*|\[[0-9A-Fa-f:]+\])(?::([0-9]{1,5}))?$/.exec(value);
+  return Boolean(match && (!match[1] || (Number(match[1]) >= 1 && Number(match[1]) <= 65535)));
+}
+
+function recentAdbAddresses(profile) {
+  // An explicit [] means the user removed even the current suggestion.
+  const rows = profile?.adb_address_history ?? [profile?.adb?.address];
+  return Array.isArray(rows) ? [...new Set(rows.filter(isRecentAdbAddress))].slice(0, 5) : [];
+}
+
+let adbHistorySession, adbHistoryRevision = 0;
+
+function renderAdbHistory() {
+  adbHistorySession = typeof profileSession !== "undefined" && profileSession;
+  const revision = ++adbHistoryRevision;
+  const rows = recentAdbAddresses(state.profile);
+  if (!rows.length) return "";
+  return `<details class="adbHistory"><summary>最近连接地址（${rows.length}）</summary>
+    ${rows.map(value => {
+      const address = escapeHtml(value);
+      const data = `type="button" data-adb-choice="${address}" data-adb-revision="${revision}"`;
+      return `<div><button ${data} aria-label="使用 ${address}">${address}</button>
+        <button ${data} data-adb-remove aria-label="移除 ${address}">移除</button></div>`;
+    }).join("")}</details>`;
+}
+
+function canChangeAdbAddress() {
+  return Boolean(state.profile && profileSession && profileSession === adbHistorySession &&
+    profileSession.name === state.profile.name && !profileSession.conflict && !isSettingsEditingLocked());
+}
+
+function refreshAdbHistory() {
+  const root = document.querySelector("[data-adb-history]");
+  if (!root) return;
+  const open = root.querySelector("details")?.open;
+  root.innerHTML = renderAdbHistory();
+  const details = root.querySelector("details");
+  if (open && details) details.open = true;
+}
+
+function commitAdbAddress(raw, input) {
+  if (!canChangeAdbAddress()) return false;
+  const normalized = raw.trim().replaceAll(" ", "").replace(/[：；;]/g, ":");
+  const address = isRecentAdbAddress(normalized) ? normalized : raw;
+  if (input) input.value = address;
+  if (address === state.profile.adb?.address) return true;
+  if (isRecentAdbAddress(address)) {
+    const others = recentAdbAddresses(state.profile).filter(value => value !== address);
+    state.profile.adb_address_history = [address, ...others].slice(0, 5);
+  }
+  SETTINGS_STATE.adbAddress = address;
+  SETTINGS_STATE.adbDetectResult = "";
+  document.querySelector("[data-adb-detection]")?.remove();
+  saveSettingsProfile({ immediate: true, field: "adbAddress" });
+  refreshAdbHistory();
+  return true;
+}
+
+function chooseAdbAddress(button) {
+  const {adbChoice, adbRevision} = button.dataset;
+  const rows = recentAdbAddresses(state.profile);
+  if (!canChangeAdbAddress() || adbRevision !== String(adbHistoryRevision) || !rows.includes(adbChoice)) return;
+  const input = document.querySelector('[data-settings-field="adbAddress"]');
+  if (button.hasAttribute("data-adb-remove")) {
+    state.profile.adb_address_history = rows.filter(value => value !== adbChoice);
+    saveSettingsProfile({ immediate: true, field: "adbAddressHistory" });
+    refreshAdbHistory();
+    const summary = document.querySelector("[data-adb-history] summary");
+    if (summary) return summary.focus();
+  } else {
+    commitAdbAddress(adbChoice, input);
+  }
+  input?.focus();
+}
+
 function renderConnectionSection() {
   const detectResult = SETTINGS_STATE.adbDetectResult || "";
   const modified = SETTINGS_STATE.connectConfig === "ModifiedADB";
@@ -17,11 +95,12 @@ function renderConnectionSection() {
       <button class="settingsButtonSmall" type="button" data-settings-action="detectAdb">自动检测连接</button>
       <button class="settingsButtonSmall" type="button" data-settings-action="redroidStatus">检查 redroid 容器</button>
     </div>
-    ${detectResult ? `<p class="settingsLineText ${SETTINGS_STATE.adbDetectLevel || ""}">${escapeHtml(detectResult)}</p>` : ""}
+    ${detectResult ? `<p data-adb-detection class="settingsLineText ${SETTINGS_STATE.adbDetectLevel || ""}">${escapeHtml(detectResult)}</p>` : ""}
     ${fieldRow("连接配置", selectBox(presets, SETTINGS_STATE.connectConfig, "connectConfig"),
       "通用ADB 使用下方填写的路径。快速ADB 使用宿主机配置的截图入口。切换后重新连接生效。", "settingsControlXL")}
     ${modified ? `<p class="settingsLineText ${unavailable ? "err" : ""}" role="status">${note}</p>` : ""}
-    ${fieldRow("连接地址", textBox(SETTINGS_STATE.adbAddress, "settingsControlXL", "adbAddress"), "写入当前 profile.adb.address")}
+    ${fieldRow("连接地址", textBox(SETTINGS_STATE.adbAddress, "settingsControlXL", "adbAddress", ' autocomplete="off"'), "仅保存到当前配置。选择最近地址后请核对设备和账号。")}
+    <div data-adb-history>${renderAdbHistory()}</div>
     ${fieldRow("ADB 路径", textBox(modified ? "由宿主机管理" : SETTINGS_STATE.adbPath, "settingsControlXL", "adbPath", modified ? " readonly" : ""))}
     ${fieldRow("触控模式", selectBox(choices, touch, "touchMode"), "更改后下次连接生效。ADB Input 滑动较慢，精确操作容易失败。")}
     ${pauseNote ? `<p class="settingsLineText" role="status" data-pause-note>${escapeHtml(pauseNote)}</p>` : ""}
@@ -100,17 +179,18 @@ function formatScreenshotBenchmark(benchmark) {
 
 // 「自动检测连接」以前只是写进 StartUp 参数（MaaCore 根本不认），现在真正扫描设备。
 async function runSettingsAdbDetect() {
-  if (typeof api !== "function") return;
+  if (typeof api !== "function" || !canChangeAdbAddress()) return;
+  const session = profileSession;
   SETTINGS_STATE.adbDetectResult = "正在扫描可用设备……";
   SETTINGS_STATE.adbDetectLevel = "";
   renderSettingsView();
   try {
     const result = await settingsAdbRequest("/api/adb/detect");
+    if (session !== profileSession || !canChangeAdbAddress()) return;
     if (result.ok && result.address) {
-      SETTINGS_STATE.adbAddress = result.address;
+      commitAdbAddress(result.address);
       SETTINGS_STATE.adbDetectResult = `${result.message}：${result.devices.join("、")}，已填入连接地址`;
       SETTINGS_STATE.adbDetectLevel = "ok";
-      saveSettingsProfile({ immediate: true });
       if (typeof showToast === "function") showToast(SETTINGS_STATE.adbDetectResult, "success");
     } else {
       SETTINGS_STATE.adbDetectResult = result.message || "未检测到设备";
@@ -118,6 +198,7 @@ async function runSettingsAdbDetect() {
       if (typeof showToast === "function") showToast(SETTINGS_STATE.adbDetectResult, "warning");
     }
   } catch (error) {
+    if (session !== profileSession) return;
     SETTINGS_STATE.adbDetectResult = `检测失败：${error.message || "请求错误"}`;
     SETTINGS_STATE.adbDetectLevel = "err";
     showError(error);

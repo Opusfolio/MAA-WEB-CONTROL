@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from typing import Annotated, Any, Literal
 from uuid import uuid4
@@ -81,9 +82,24 @@ class Profile(BaseModel):
     description: str = ""
     duration_limit: RunDurationLimit | None = None
     adb: AdbConfig = Field(default_factory=AdbConfig)
+    # UI suggestions only. Never include these in the device/runner identity.
+    adb_address_history: list[str] | None = Field(default=None, max_length=5)
     tasks: list[TaskDefinition] = Field(default_factory=list)
     # 用户主动删除的内置任务 id，避免每次读写又被模板补回来。
     hidden_builtins: list[str] = Field(default_factory=list)
+
+    @field_validator("adb_address_history")
+    @classmethod
+    def validate_address_history(cls, rows: list[str] | None) -> list[str] | None:
+        if not rows:
+            return rows
+        if len(set(rows)) != len(rows):
+            raise ValueError("最近连接地址不能重复。")
+        for address in rows:
+            match = re.fullmatch(r"(?:[A-Za-z0-9_][A-Za-z0-9._-]*|\[[0-9A-Fa-f:]+\])(?::([0-9]{1,5}))?", address)
+            if not match or len(address) > 255 or (match[1] and not 1 <= int(match[1]) <= 65535):
+                raise ValueError("最近连接地址格式无效。")
+        return rows
 
     @field_validator("display_name")
     @classmethod

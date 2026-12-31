@@ -8,6 +8,7 @@
 
 | 能力 | Web 行为 | 兼容与授权 |
 |---|---|---|
+| [连接地址历史](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/ViewModels/UserControl/Settings/ConnectSettingsUserControlModel.cs#L158-L209) | 设置按配置列出最近 5 个常用格式的设备地址，手填或检测切换后去重置顶，可选用或移除。 | 只在更改时整理常见分隔符。旧自定义地址保留，历史不参与账号识别、配置复制、模板或定时快照。 |
 | 多作业历史核对 | 逐轮战报对照本次提交位置展示通关数、已确认和未确认序号，支持按自动战斗筛选及 CSV、JSON 导出 | 只保留提交总数和已确认序号，不保存作业文件名、路径或内容。旧战报继续可读，历史回执不触发勾选或启动 |
 | [按名称切换游戏主题](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Main/AsstProxy.cs#L2387-L2409) | 仅以当前任务候选标注结果。区分已切换、已使用、未找到、未解锁。[核心取消并正常退出](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Task/Interface/SwitchThemeTask.cpp#L110-L136)也不把未解锁计为成功 | 单项失败、混合队列保留已成功步骤，保护停止与断线处理。战报与定时异常只带原因，不带识别内容。保留重复候选的原有权重 |
 | [公招标签刷新确认](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Main/AsstProxy.cs#L2177-L2179) | 区分刷新弹窗点击和[核心尝试次数](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Task/Miscellaneous/AutoRecruitTask.cpp#L639-L664)。同轮合并，缺计数时保留请求，监控只数次数回执 | 兼容仅上报次数的旧核心，不据此推断新标签、招募成功或许可消耗，不自动重试 |
