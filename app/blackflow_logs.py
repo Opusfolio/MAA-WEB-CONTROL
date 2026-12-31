@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from .logs import MaaLogService
+from .roguelike_policy import ANIMAL_NAMES, ANIMALS
 
 _INFO, _WARN, _ERROR, _OK = "InfoLogBrush", "WarningLogBrush", "ErrorLogBrush", "SuccessLogBrush"
 _PROFILES = {
@@ -126,10 +127,33 @@ def public_strategy_result(outer: dict) -> dict:
             result["succeeded"] = raw["succeeded"]
         if raw.get("next_action") in ("stop_run", "restart_current_run"):
             result["next_action"] = raw["next_action"]
-        for key in ("cultivated_animals", "cultivation_target"):
-            if type(raw.get(key)) is int and 0 <= raw[key] <= 3:
-                result[key] = raw[key]
+        count = raw.get("cultivated_animals")
+        if type(count) is int and 0 <= count <= 3:
+            result["cultivated_animals"] = count
+        target = raw.get("cultivation_target")
+        if target in ANIMALS:
+            result["cultivation_target"] = target
+        types = raw.get("cultivated_animal_types")
+        if isinstance(types, list) and 0 < len(types) <= len(ANIMALS) and all(name in ANIMALS for name in types):
+            result["cultivated_animal_types"] = types.copy()
     return {**clean, "details": result}
+
+
+def _cultivation(data: dict) -> str:
+    if data.get("profile") not in ("baby_animal", "baby_animal_floor3"):
+        return ""
+    parts = []
+    target = data.get("cultivation_target")
+    if target in ANIMALS:
+        parts.append(f"培育目标 {ANIMAL_NAMES[target]}")
+    count = data.get("cultivated_animals")
+    if type(count) is int and 0 <= count <= 3:
+        parts.append(f"已培育 {count} 只")
+    # MaaCore reports distinct species for this strategy, not one entry per animal.
+    types = data.get("cultivated_animal_types")
+    if isinstance(types, list) and types and all(name in ANIMALS for name in types):
+        parts.append("种类 " + "、".join(ANIMAL_NAMES[name] for name in types))
+    return "\n" + " · ".join(parts) if parts else ""
 
 
 def _route(data: dict) -> tuple[str, dict]:
@@ -181,6 +205,7 @@ def append_blackflow_log(log: MaaLogService, what: str, data: dict, raw: dict) -
             color = _WARN if succeeded is not True else _INFO
         elif succeeded is not True:
             color = _WARN
+        text += _cultivation(data)
     elif what == "BlackFlowInventoryCleanup":
         name = _label(data, "name")
         states = {"started": ("零件箱超载，正在清理", _WARN), "completed": ("零件箱清理完成", _OK),

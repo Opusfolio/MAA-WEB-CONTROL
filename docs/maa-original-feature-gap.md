@@ -8,6 +8,7 @@
 
 | 能力 | Web 行为 | 兼容与授权 |
 |---|---|---|
+| [黑流培育回执](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Task/Roguelike/BlackFlow/BlackFlowSession.cpp#L444-L478) | 预览保留准备局重复目标，标明三头犬和羽蛇使用第三层策略。日志分别列出目标、实际数量和种类。 | 只接收四种动物标识。数量和种类分别取自核心，不用种类推断数量、任务成功或是否重开。 |
 | [韩服黑流树海资源](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/resource/global/YoStarKR/resource/tasks/Roguelike/BlackFlow.json) | 韩服常规设置可单独启用。检查开始模板、主题与楼层文本、地图节点、移动方式及策略需要的动物和奖励映射。 | 默认关闭。要求 MaaCore v6.24.0 或以上，连接后重查版本和资源。已对照三个版本的官方文件，尚未验证真机识别和走图。 |
 | [黑流树海策略终止](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Task/Roguelike/BlackFlow/BlackFlowLifecycleTaskPlugin.cpp#L332-L397) | 明确失败且要求停止、开局奖励页缺失或识别失败均记入任务、战报和通知。 | 当前任务与主题须匹配。奖励未命中与允许重开不视为整项失败，不采信原始错误路径。 |
 | [韩服切换账号](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/StartUpTaskUserControlModel.cs#L107-L120) | 开始唤醒支持 YoStarKR。派发前检查[韩服资源](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/resource/global/YoStarKR/resource/tasks/tasks.json)的识别区域与登录分支。 | 原有片段须核对启用，区服一致、首项唤醒和失败中止规则不变。仅离线核对，未实测韩服设备。 |

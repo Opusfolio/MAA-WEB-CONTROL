@@ -95,6 +95,18 @@ class RoguePolicyTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, '优先级'):
                 compile_roguelike(dict(base, blackflow_start_reward_priority=priority, blackflow_start_rewards=0))
 
+    def test_blackflow_preview_preserves_repeated_targets_and_profile_requirement(self):
+        for target, label in zip(ANIMALS, ("襁褓猫", "襁褓犬", "襁褓三头犬", "襁褓羽蛇")):
+            p = compile_roguelike(dict(theme="BlackFlow", mode=30001, blackflow_cultivation_target=target))
+            self.assertEqual(p["blackflow_strategy"], "baby_animal")
+            text = describe_roguelike(p, [])
+            self.assertIn("培育目标 " + label, text)
+            self.assertEqual("第三层培育" in text, target in ("swaddled_cerberus", "swaddled_feathered_serpent"))
+        p = compile_roguelike(dict(theme="BlackFlow", mode=30003, blackflow_start_animals=["swaddled_cat"] * 2))
+        self.assertIn("准备局动物 2 只（襁褓猫、襁褓猫）", describe_roguelike(p, []))
+        p = compile_roguelike(dict(theme="BlackFlow", mode=30003))
+        self.assertIn("准备局不指定动物", describe_roguelike(p, []))
+
     def test_only_this_run_can_cap_or_turn_off_not_enable_investment(self):
         params = dict(theme='BlackFlow', mode=0, investment_enabled=True, invest_count='7',
                       blackflow_strategy='burn_with_investment', starts_count=999999)

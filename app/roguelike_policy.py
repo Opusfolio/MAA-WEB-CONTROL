@@ -11,7 +11,11 @@ DIFFICULTY = dict(Phantom=15, Mizuki=18, Sami=15, Sarkaz=18, JieGarden=18, Black
 MODES = {0: "刷等级", 1: "刷源石锭", 4: "刷开局", 5: "刷坍缩范式", 6: "刷月度小队", 7: "刷深入调查",
          10001: "快速通过第一层", 20001: "刷常乐节点", 30001: "刷襁褓动物", 30003: "黑流树海刷开局"}
 SPECIAL = {5: "Sami", 10001: "Sarkaz", 20001: "JieGarden", 30001: "BlackFlow", 30003: "BlackFlow"}
-ANIMALS = ("swaddled_cat", "swaddled_dog", "swaddled_cerberus", "swaddled_feathered_serpent")
+ANIMAL_NAMES = {
+    "swaddled_cat": "襁褓猫", "swaddled_dog": "襁褓犬",
+    "swaddled_cerberus": "襁褓三头犬", "swaddled_feathered_serpent": "襁褓羽蛇",
+}
+ANIMALS = tuple(ANIMAL_NAMES)
 # In native filter bit order. Utopia priority uses the same keys in user order.
 REWARD_LABELS = {
     "unnumbered_item": "未编号物", "survey_advance": "调查预付款", "space_lease": "空间租赁",
@@ -326,7 +330,9 @@ def describe_roguelike(p: dict, warnings: list[str]) -> str:
         if ANIMALS[-1] not in p["blackflow_start_animals"] and mask > 63:
             warnings.append("准备局未要求羽蛇，忽略羽蛇专属奖励的命中条件。")
             mask &= 63
-        parts.append(f"准备局动物 {len(p['blackflow_start_animals'])} 只")
+        animals = p["blackflow_start_animals"]
+        names = "、".join(ANIMAL_NAMES[a] for a in animals)
+        parts.append(f"准备局动物 {len(animals)} 只（{names}）" if animals else "准备局不指定动物")
         matches = [label for i, label in enumerate(REWARD_LABELS.values()) if mask & (1 << i)]
         parts.append(f"目标局奖励 {len(matches)} 项，命中任一项（{'、'.join(matches)}）" if matches else "不限奖励")
         if p.get("blackflow_start_utopia"):
@@ -335,7 +341,10 @@ def describe_roguelike(p: dict, warnings: list[str]) -> str:
         else:
             parts.append("在支援页保留目标局")
     if mode == 30001:
-        parts.append(("襁褓猫", "襁褓犬", "襁褓三头犬", "襁褓羽蛇")[ANIMALS.index(p["blackflow_cultivation_target"])])
+        target = p["blackflow_cultivation_target"]
+        parts.append("培育目标 " + ANIMAL_NAMES[target])
+        if target in ("swaddled_cerberus", "swaddled_feathered_serpent"):
+            parts.append("需通过前两层，使用第三层培育策略")
     if mode == 4:
         if p.get("start_with_elite_two"):
             parts.append("只凹精二直升" if p.get("only_start_with_elite_two") else "同时凹精二直升")

@@ -56,6 +56,39 @@ class RogueLogTest(unittest.IsolatedAsyncioTestCase):
         self.adapter._handle_callback(20003,dict(what="BlackFlowStartRun", details={"status":"completed"}))
         self.assertEqual(self.items[-1]["color_key"],"SuccessLogBrush")
 
+    def test_cultivation_target_result_and_count_are_distinct(self):
+        self.adapter._roguelike_themes[1] = "BlackFlow"
+        self.data("BlackFlowStrategyResult", profile="baby_animal_floor3", succeeded=False,
+                  outcome="baby_cultivation_target_missed", termination_reason="cultivation_target_not_obtained",
+                  next_action="restart_current_run", cultivation_target="swaddled_feathered_serpent",
+                  cultivated_animals=3, cultivated_animal_types=["swaddled_cat", "swaddled_dog"])
+        item = self.items[-1]
+        self.assertIn("培育目标 襁褓羽蛇 · 已培育 3 只 · 种类 襁褓猫、襁褓犬", item["content"])
+        self.assertIn("未取得目标动物", item["content"])
+        self.assertIn("策略要求重开", item["content"])
+        self.assertEqual(item["color_key"], "WarningLogBrush")
+        self.data("BlackFlowStrategyResult", profile="baby_animal_floor3", succeeded=True,
+                  outcome="baby_cultivation_completed", termination_reason="cultivation_target_obtained",
+                  next_action="stop_run", cultivation_target="swaddled_cerberus",
+                  cultivated_animal_types=["swaddled_cerberus"])
+        self.assertIn("培育目标 襁褓三头犬 · 种类 襁褓三头犬", self.items[-1]["content"])
+        self.assertNotIn("已培育", self.items[-1]["content"])
+        self.assertNotIn("重开", self.items[-1]["content"])
+
+    def test_unknown_animal_data_cannot_leak_or_change_strategy(self):
+        from app.blackflow_logs import public_strategy_result
+        for types in (["swaddled_cat", "PRIVATE"], [{}], "PRIVATE", ["swaddled_cat"] * 5):
+            values = dict(profile="baby_animal", cultivation_target={"unknown":"PRIVATE"},
+                          cultivated_animals=True, cultivated_animal_types=types, succeeded=False)
+            self.assertEqual(public_strategy_result({"details":values})["details"],
+                             {"profile":"baby_animal", "succeeded":False})
+            self.data("BlackFlowStrategyResult", **values)
+            self.assertNotIn("培育目标", self.items[-1]["content"])
+        self.assertNotIn("PRIVATE", repr((self.items, self.adapter.callback_events)))
+        self.data("BlackFlowStrategyResult", profile="ending1", cultivated_animals=0,
+                  cultivation_target="swaddled_cat", cultivated_animal_types=["swaddled_cat"])
+        self.assertNotIn("培育", self.items[-1]["content"])
+
     def test_routing_restart_uses_active_chain_without_inferring_a_battle_count(self):
         callback = self.adapter._handle_callback
         batch = self.adapter._receipts = CallbackBarrier([8, 9])
