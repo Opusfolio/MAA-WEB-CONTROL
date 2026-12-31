@@ -31,8 +31,10 @@ class PostActionConcurrencyTest(unittest.TestCase):
           };
           renderPostActionControl();
           assert.match(root.innerHTML,/id="postActionCommandEnabled" type="checkbox" checked/);
+          assert.match(root.innerHTML,/value="legacy" selected/);
           await change("CommandEnabled",null,false);
           assert.equal(requests[0].type,'none');
+          assert.equal(requests[0].command_stop_policy,'skip');
           assert.equal(requests[0].command,'docker stop redroid');
           assert.equal(requests[0].command_timeout_seconds,90);
           assert.equal(currentPostActionPayload().type,'none');
@@ -53,14 +55,21 @@ class PostActionConcurrencyTest(unittest.TestCase):
           assert.equal(requests[3].type,'run_command');
           assert.equal(requests[3].command,'docker start redroid');
           assert.equal(requests[3].command_timeout_seconds,120);
+          assert.equal(requests[3].command_stop_policy,'skip');
+          assert.doesNotMatch(root.innerHTML,/value="legacy"/);
+          await change('StopPolicy','manual');
+          assert.equal(requests[4].command_stop_policy,'manual');
+          assert.equal(currentPostActionPayload().command_stop_policy,'manual');
+          await change('CommandInput','docker stop redroid');
+          assert.equal(requests[5].command_stop_policy,'skip');
           await change('CommandInput','');
           await change('CommandEnabled',null,true);
-          assert.equal(requests.length,5);
-          assert.equal(requests[4].type,'none');
+          assert.equal(requests.length,7);
+          assert.equal(requests[6].type,'none');
           await change('Input','exit_game');
           await change('Input','run_command');
           assert.deepEqual(Array.from(requests.slice(-2),r=>r.type),['exit_game','none']);
-          assert.equal(schedulerRevision,11);
+          assert.equal(schedulerRevision,13);
         })()`,ctx).then(()=>done=true).catch(e=>{done=true;console.error(e);process.exitCode=1});
         """
         subprocess.run(["node", "-e", script], cwd=Path(__file__).resolve().parents[1], check=True, timeout=15)

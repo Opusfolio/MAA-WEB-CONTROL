@@ -104,7 +104,7 @@ class BattleStopTests(unittest.IsolatedAsyncioTestCase):
                                              project_root=self.root))
         command = Mock()
         self.runner._command_runner = command
-        self.runner.set_post_action(PostAction(type="run_command", command="unused"))
+        self.runner.set_post_action(PostAction(type="run_command", command="docker stop redroid", command_stop_policy="legacy"))
         request = (await self.start()).model_dump()
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             url = "/api/stop-after-battle"
@@ -122,6 +122,17 @@ class BattleStopTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(self.core.append_calls), 1)
             command.assert_not_called()
             self.assertEqual((await client.post(url, json=request)).status_code, 409)
+
+    async def test_explicit_manual_command_runs_after_confirmed_battle_stop_only(self):
+        command = Mock()
+        self.runner._command_runner = command
+        self.runner.set_post_action(PostAction(type="run_command", command="docker stop redroid", command_stop_policy="manual"))
+        request = await self.start()
+        self.runner.stop_after_battle(request)
+        command.assert_not_called()
+        self.core.emit(20003, what="RoguelikeCombatEnd")
+        self.assertEqual(await self.done(), "Stopped")
+        command.assert_called_once_with("docker stop redroid", 60)
 
     async def test_offer_expires_between_battles_without_stopping_queue(self):
         self.profile.tasks.insert(0, TaskDefinition(type="Award", id="prefix"))
@@ -172,6 +183,9 @@ class BattleStopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.core.batches, [["Roguelike"]])
 
     async def test_rejected_stop_requires_review(self):
+        command = Mock()
+        self.runner._command_runner = command
+        self.runner.set_post_action(PostAction(type="run_command", command="docker stop redroid", command_stop_policy="manual"))
         request = await self.start()
         self.core.stop = lambda: False
         self.runner.stop_after_battle(request)
@@ -179,6 +193,7 @@ class BattleStopTests(unittest.IsolatedAsyncioTestCase):
         status = await asyncio.wait_for(self.runner.wait_for_completion(), 3)
         self.assertEqual(status.state, "Failed")
         self.assertEqual(status.review["reason"], "stop_failed")
+        command.assert_not_called()
         self.assertIsNone(self.runner.status().battle_stop)
         self.assertEqual(len(self.core.append_calls), 1)
 

@@ -255,6 +255,7 @@ class MaaRunnerService:
         self._battle_ids: set[str] = set()
         self._battle: BattleStop | None = None
         self._battle_wait = False
+        self._shutting_down = False
         self._approvals = RunApprovals()
         self._external_reserved = False
         self._external_task: asyncio.Task[None] | None = None
@@ -620,6 +621,7 @@ class MaaRunnerService:
             run_id = self.guard.begin()
             self._stop_requested = False
             self._stop_wakeup.clear()
+            self._shutting_down = False
             self._timed_out = False
             self._profile = context
             self._host_only = bool(calls) and all(c.type == "Yituliu" for c in calls)
@@ -861,6 +863,7 @@ class MaaRunnerService:
         return self.status()
 
     async def shutdown(self) -> None:
+        self._shutting_down = True
         if self._stop_tasks:
             await asyncio.gather(*self._stop_tasks, return_exceptions=True)
         if self._external_reserved:
@@ -969,16 +972,32 @@ class MaaRunnerService:
             if self._status.appended_tasks:
                 with suppress(ReviewRequired):
                     self.guard.check_adapter(self._adapter)
-            # Custom commands retain their existing terminal/cleanup policy.
-            if (run_post_action and not self._battle_wait and reviewed_action.type in ("none", "run_command")
-                    and self._may_run_post(plan, login, self._status.state)):
-                await self._execute_post_action(reviewed_action)
+            if run_post_action and reviewed_action.type in ("none", "run_command"):
+                await self._finish_non_device_action(plan, login, reviewed_action)
+
+    async def _finish_non_device_action(self, plan: CompiledQueue, login: ScheduledLogin | None, action: PostAction) -> None:
+        stopped = self._stop_requested or self._battle_wait
+        if action.type == "run_command" and (stopped or self._status.state == "Stopped"):
+            policy = action.command_stop_policy
+            if (not stopped or self._status.state != "Stopped" or policy == "skip"
+                    or (self._battle_wait and policy != "manual")):
+                self._events.emit("runner.post_action.skipped", "本轮停止后不执行自定义命令。")
+                return
+            # The run may drain before an HTTP stop has returned. Only an
+            # explicit opt-in can wait for a pending stop to be confirmed.
+            if policy == "manual" and self._stop_tasks:
+                await asyncio.gather(*(asyncio.shield(task) for task in self._stop_tasks), return_exceptions=True)
+                # gather() may return inline for completed tasks. Their _stop_done
+                # callbacks must run before consulting the guard and stop set.
+                await asyncio.sleep(0)
+        if self._may_run_post(plan, login, self._status.state):
+            await self._execute_post_action(action)
 
     def _may_run_post(self, plan: CompiledQueue, login: ScheduledLogin | None, status: str) -> bool:
         calls = plan.calls
         needs_work = (switching(calls) or plan.stock_goals or any(c.type == "DepotMaintain" for c in calls)
                       or (bool(calls) and all(c.type in ("Depot", "OperBox", "Yituliu") for c in calls)))
-        return (not self.guard.blocked and not self._switching and not self._stop_tasks
+        return (not self.guard.blocked and not self._switching and not self._shutting_down and not self._stop_tasks
                 and not (login and login.interrupted) and (self._appended_work or not needs_work)
                 and allow_post_action(calls, status, stopped=self._stop_requested, errors=self._run_had_errors))
 

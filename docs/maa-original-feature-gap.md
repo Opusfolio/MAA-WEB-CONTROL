@@ -91,6 +91,8 @@
 
 Web 已支持按场等待停止。对照 `RoguelikeBattleTaskPlugin.cpp` 和 `TaskQueueViewModel.WaitAndStop`，以同一任务的 `StageInfo` 与 `RoguelikeCombatEnd` 作为战斗边界。开启 `delay_abort` 后单独下发肉鸽，等待操作绑定运行编号和当场凭据，最长 600 秒。立即停止、任务超时和强制切换仍可介入。此开关只由 Web 读取。
 
+对照 `TaskQueueViewModel.StopManuallyAsync`，Web 主队列的自定义后置命令增加手动停止规则。新选命令默认跳过，旧命令保留原有立即停止规则，战斗后停止需另行开启。脚本仍受宿主机命令白名单、执行保护与队列限制约束。自动战斗与工具页不继承主队列的命令。
+
 萨米按核心回报的 prev → cur 展示坍缩范式变化，另有下一层密文板预见。界园的常乐目标、八类节点、通宝识别失败与交换意向分开提示。月度小队与深入调查只按专用回调提示全部完成。均为日志展示，未据此改变任务队列。
 
 黑流树海对照 [dev-v2 的肉鸽回调处理](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/RoguelikeTaskUserControlModel.cs) 和 [策略资源](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/resource/roguelike/BlackFlow/strategy.json)。已核对 11 种策略、39 个节点代码、39 个阶段目标、34 种策略结果与 30 种结束原因。日志优先显示核心提供的节点名，缺失时按节点代码显示中文。策略未成功和状态待核对会单独标明。未知代码使用概括提示。不会据此改动路线、重试交易、判断整队成功或解除区服限制。

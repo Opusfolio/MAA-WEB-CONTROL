@@ -676,6 +676,11 @@ async function exercise() {
     if(!toggle || toggle.checked || currentPostActionPayload().type!=='none' ||
        document.querySelector('#postActionTimeoutInput').value!=='90') throw Error('Opening command editor changed post action');
     await inspect('paused post command');
+    state.postAction={...state.postAction, type:'run_command',command_stop_policy:'manual'};
+    renderPostActionControl();
+    if(document.querySelector('#postActionStopPolicy')?.value!=='manual' ||
+       document.querySelector('#postActionStopPolicy option[value="legacy"]')) throw Error('Manual stop command policy lost');
+    await inspect('explicit command policy on stop');
     state.postAction=savedAction;
     postCommandEditing=false;
     renderPostActionControl();

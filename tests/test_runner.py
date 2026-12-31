@@ -203,6 +203,96 @@ class DevicePostActionTest(unittest.IsolatedAsyncioTestCase):
 
 
 class RunnerStateTest(unittest.IsolatedAsyncioTestCase):
+    async def test_custom_command_manual_stop_policy_and_preview(self):
+        async def notify(kind, payload):
+            if kind == "stopped":
+                await asyncio.sleep(0)  # Simulate delivery after the stop receipt.
+
+        for policy, hint in (("skip", "手动停止时跳过"), ("legacy", "沿用旧设置"), ("manual", "战斗后停止时也可能")):
+            with self.subTest(policy=policy):
+                commands = AsyncMock()
+                adapter = FakeRunnerAdapter(wait_for_stop=True)
+                runner = MaaRunnerService(adapter, EventBus(), command_runner=commands,
+                                          run_event_callback=notify if policy == "legacy" else None)
+                runner.set_post_action(PostAction(type="run_command", command="docker stop redroid",
+                                                  command_stop_policy=policy))
+                preview = runner.preview(profile_with_task())
+                self.assertIn(hint, str(preview["warnings"]))
+                self.assertNotIn("docker stop redroid", str(preview))
+                await runner.run(profile_with_task())
+                await asyncio.wait_for(adapter.started.wait(), 2)
+                await runner.stop()
+                self.assertEqual((await runner.wait_for_completion()).state, "Stopped")
+                self.assertEqual(commands.await_count, int(policy != "skip"))
+
+    async def test_manual_stop_command_requires_successful_stop_acknowledgement(self):
+        for accepted in (True, False):
+            commands, drain, reply = AsyncMock(), asyncio.Event(), asyncio.Event()
+            adapter = FakeRunnerAdapter(wait_for_stop=True)
+
+            async def slow_stop():
+                adapter.stop_called = True
+                drain.set()
+                await reply.wait()
+                return accepted
+
+            adapter.stop = slow_stop
+            runner = MaaRunnerService(adapter, EventBus(), command_runner=commands)
+            runner.set_post_action(PostAction(type="run_command", command="docker stop redroid", command_stop_policy="manual"))
+            await runner.run(profile_with_task())
+            await asyncio.wait_for(adapter.started.wait(), 2)
+            pending = asyncio.create_task(runner.stop())
+            await asyncio.wait_for(drain.wait(), 2)
+            await asyncio.sleep(0)
+            commands.assert_not_awaited()
+            reply.set()
+            if accepted:
+                await pending
+            else:
+                with self.assertRaises(ReviewRequired):
+                    await pending
+            result = await runner.wait_for_completion()
+            self.assertEqual(bool(result.review), not accepted)
+            self.assertEqual(commands.await_count, int(accepted))
+
+    async def test_manual_stop_command_cannot_run_on_shutdown_or_changed_settings(self):
+        for change in (True, False):
+            commands = AsyncMock()
+            adapter = FakeRunnerAdapter(wait_for_stop=True)
+            runner = MaaRunnerService(adapter, EventBus(), command_runner=commands)
+            action = PostAction(type="run_command", command="docker stop redroid", command_stop_policy="manual")
+            runner.set_post_action(action)
+            await runner.run(profile_with_task())
+            await asyncio.wait_for(adapter.started.wait(), 2)
+            if change:
+                runner.set_post_action(action.model_copy(update={"command_stop_policy": "skip"}))
+                await runner.stop()
+            else:
+                await runner.shutdown()
+            self.assertEqual((await runner.wait_for_completion()).state, "Stopped")
+            commands.assert_not_awaited()
+
+    async def test_core_stopping_itself_does_not_authorise_a_manual_stop_command(self):
+        commands = AsyncMock()
+        runner = MaaRunnerService(FakeRunnerAdapter("Stopped"), EventBus(), command_runner=commands)
+        runner.set_post_action(PostAction(type="run_command", command="docker stop redroid", command_stop_policy="manual"))
+        await runner.run(profile_with_task())
+        self.assertEqual((await runner.wait_for_completion()).state, "Stopped")
+        commands.assert_not_awaited()
+
+    def test_existing_disk_command_is_distinct_from_a_new_command(self):
+        from app.models import SchedulerConfig
+        existing = {"post_action": {"type": "run_command", "command": "docker stop redroid"}}
+        saved = SchedulerConfig.model_validate(existing, context={"from_disk": True})
+        self.assertEqual(saved.post_action.command_stop_policy, "legacy")
+        self.assertEqual(SchedulerConfig.model_validate(existing).post_action.command_stop_policy, "skip")
+        for policy in ("skip", "manual", "legacy"):
+            saved.post_action.command_stop_policy = policy
+            restored = SchedulerConfig.model_validate_json(saved.model_dump_json(), context={"from_disk": True})
+            self.assertEqual(restored, saved)
+        with self.assertRaises(ValueError):
+            PostAction(command_stop_policy="yes")
+
     async def test_rogue_zero_skips_and_large_counts_require_direct_approval(self):
         from app.run_safety import ConfirmationRequired, check_scheduled_profile
         adapter, commands = FakeRunnerAdapter(), AsyncMock()

@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from typing import Annotated, Any, Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from .profile_metadata import display_label
 
@@ -201,6 +201,17 @@ class PostAction(BaseModel):
     only_if_no_other_maa: bool = False
     command: str = ""
     command_timeout_seconds: int = 60
+    command_stop_policy: Literal["skip", "legacy", "manual"] = "skip"
+
+    @model_validator(mode="before")
+    @classmethod
+    def existing_command(cls, value: Any, info: ValidationInfo) -> Any:
+        # Retain the previous immediate-stop behaviour only for enabled commands
+        # loaded from disk. It never grants permission for a new battle-stop path.
+        if ((info.context or {}).get("from_disk") and isinstance(value, dict)
+                and value.get("type") == "run_command" and "command_stop_policy" not in value):
+            return {**value, "command_stop_policy": "legacy"}
+        return value
 
     @field_validator("type", mode="before")
     @classmethod

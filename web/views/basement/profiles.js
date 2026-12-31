@@ -368,7 +368,7 @@ function syncProfileEditingControls() {
   if (locked && typeof dismissInfrastSchedule === "function") dismissInfrastSchedule();
   if (typeof syncTaskCopy === "function") syncTaskCopy();
   setDisabledByIds(["addTaskButton", "deleteTaskButton", "moveUpButton", "taskMoreButton", "postActionInput",
-    "postActionCommandInput", "postActionTimeoutInput", "postActionCommandEnabled"], locked);
+    "postActionCommandInput", "postActionTimeoutInput", "postActionCommandEnabled", "postActionStopPolicy"], locked);
   document.querySelectorAll("#taskList [data-task-index]").forEach((item) => {
     item.classList.toggle("locked", locked);
     item.draggable = !locked;

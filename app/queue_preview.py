@@ -390,8 +390,13 @@ def queue_preview(profile: Profile, calls: list[AppendCall], *, state: dict, sou
     elif action != "none" and any(c.type == "Infrast" and c.params.get("mode") == 10000
                                   and c.params.get("enable") is not False for c in calls):
         warnings.append("含自定义排班，只有整轮顺利完成才执行全局后置动作。")
-    elif action != "none":
-        warnings.append("已设置全局后置动作，停止或失败后也可能触发，请在启动前核对。")
+    elif action == "run_command":
+        stop_message = {
+            "skip": "手动停止时跳过命令。",
+            "legacy": "沿用旧设置，立即停止后可能执行命令，战斗后停止时跳过。",
+            "manual": "立即停止或战斗后停止时也可能执行命令。",
+        }[post_action.command_stop_policy]
+        warnings.append("已设置宿主机命令，任务失败后也可能执行。" + stop_message)
     if action == "stop_redroid":
         warnings.append("将停止 Web 主机 Docker 中名为 redroid 的容器，影响共享该容器的所有会话。")
     return dict(client_type=client, game_day=day, rows=rows, warnings=list(dict.fromkeys(warnings)),
