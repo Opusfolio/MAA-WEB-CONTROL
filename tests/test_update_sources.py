@@ -64,8 +64,7 @@ class AutomaticSources(TestCase):
         self.open.assert_called_once()
 
     def part(self, n):
-        sha = hashlib.sha256(b'test').hexdigest()[:12]
-        return f'{sources.GITEE_CORE}/maacore-v6.23.5-{sha}/{NAME}.part{n:03d}'
+        return f'https://gitee.com/opusfolio/MaaAssistantArknights/releases/download/v6.23.5/{NAME}.part{n:03d}'
 
     @patch('app.update_sources.PART_SIZE', 3)
     def test_gitee_reassembled_in_order_with_cumulative_progress(self):

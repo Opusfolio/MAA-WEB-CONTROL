@@ -23,8 +23,8 @@ GH_PROXY = 'https://gh-proxy.com/'
 NETWORK_ERRORS = (urllib.error.URLError, http.client.HTTPException, TimeoutError, ConnectionError, ssl.SSLError)
 
 
-GITEE_CORE = 'https://gitee.com/opusfolio/MaaResource/releases/download'
-PART_SIZE = 80 * 1024**2
+GITEE_CORE = 'https://gitee.com/opusfolio/MaaAssistantArknights/releases/download'
+PART_SIZE = 24 * 1024**2
 
 
 class _PartProgress:
@@ -42,7 +42,7 @@ class _PartProgress:
 
 def _gitee_core(target, asset, tag, digest, proxy, deadline, progress, blocked):
     size, name = asset['size'], asset['name']
-    base = f"{GITEE_CORE}/maacore-{tag}-{digest[:12]}/{name}"
+    base = f"{GITEE_CORE}/{tag}/{name}"
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent, prefix='.maa-core-') as tmp:
         package = Path(tmp) / 'full.tar.gz'
