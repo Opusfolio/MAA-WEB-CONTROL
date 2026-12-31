@@ -60,6 +60,7 @@ const SETTINGS_SEARCH_GROUPS = {
   background: [
     ["", "背景图片 壁纸 上传 wallpaper"],
     ["backgroundEnabled", "显示自定义背景"],
+    ["monetMode", "莫奈取色", "自动取色 背景主色 自选颜色 保持面板中性色 Monet"],
     ["backgroundOpacity", "不透明度", "背景透明度"],
     ["backgroundBlur", "模糊半径", "背景模糊"],
     ["backgroundFit", "填充模式", "裁剪 平铺 拉伸"]

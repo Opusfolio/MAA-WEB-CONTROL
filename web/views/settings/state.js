@@ -56,8 +56,9 @@ const SETTINGS_PERSISTED_FIELDS = [
   "emulatorLaunchEnabled",
   "emulatorLaunchCommand",
   "emulatorLaunchWait",
-  "taskTimeoutMinutes"
-  ,"uiTheme","dateFormat","operatorLanguage","backgroundEnabled","backgroundOpacity","backgroundBlur","backgroundFit","backgroundVersion"
+  "taskTimeoutMinutes",
+  "uiTheme","dateFormat","operatorLanguage","backgroundEnabled","backgroundOpacity","backgroundBlur","backgroundFit","backgroundVersion",
+  "monetMode","monetColor","monetNeutral"
 ];
 const SETTINGS_AUTO_SCROLL_SUPPRESS_MS = 120;
 const SETTINGS_SMOOTH_SCROLL_SUPPRESS_MS = 1200;
@@ -149,7 +150,8 @@ const SETTINGS_STATE = {
   taskTimeoutMinutes: 0,
   taskTimeoutStatus: ""
   ,uiTheme:"system",dateFormat:"HH:mm:ss",operatorLanguage:"zh",
-  backgroundEnabled:false,backgroundOpacity:50,backgroundBlur:12,backgroundFit:"cover",backgroundVersion:0
+  backgroundEnabled:false,backgroundOpacity:50,backgroundBlur:12,backgroundFit:"cover",backgroundVersion:0,
+  monetMode:"off",monetColor:"#326cf3",monetNeutral:false
 };
 
 Object.assign(SETTINGS_STATE, restoreSettingsState());
@@ -207,6 +209,9 @@ function restoreSettingsState() {
   if (["zh","en","jp","kr","tw"].includes(parsed.operatorLanguage)) restored.operatorLanguage = parsed.operatorLanguage;
   if (["cover","contain","stretch","tile"].includes(parsed.backgroundFit)) restored.backgroundFit = parsed.backgroundFit;
   MaaStorage.copyBoolean(parsed,restored,"backgroundEnabled");
+  MaaStorage.copyBoolean(parsed,restored,"monetNeutral");
+  if (["off","auto","custom"].includes(parsed.monetMode)) restored.monetMode=parsed.monetMode;
+  if (typeof parsed.monetColor==="string" && /^#[\da-f]{6}$/i.test(parsed.monetColor)) restored.monetColor=parsed.monetColor;
   restored.backgroundOpacity = clampNumber(parsed.backgroundOpacity,0,100,50);
   restored.backgroundBlur = clampNumber(parsed.backgroundBlur,0,40,12);
   restored.backgroundVersion = Number(parsed.backgroundVersion || 0);

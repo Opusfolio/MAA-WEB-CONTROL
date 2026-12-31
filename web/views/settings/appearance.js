@@ -1,8 +1,9 @@
-const APPEARANCE_FIELDS = new Set(["uiTheme","dateFormat","operatorLanguage","backgroundEnabled","backgroundOpacity","backgroundBlur","backgroundFit","backgroundVersion"]);
+const APPEARANCE_FIELDS = new Set(["uiTheme","dateFormat","operatorLanguage","backgroundEnabled","backgroundOpacity","backgroundBlur","backgroundFit","backgroundVersion","monetMode","monetColor","monetNeutral"]);
 
 let stopThemePointer;
 
 function applyPracticeTheme(shell, theme) {
+  if (theme && theme===shell.dataset?.practiceTheme && stopThemePointer) return;
   stopThemePointer?.();
   stopThemePointer=undefined;
   if (!theme) {
@@ -49,11 +50,13 @@ function applyAppearance() {
   const practice=!SETTINGS_STATE.backgroundEnabled && typeof MaaTutorial!=="undefined" ? MaaTutorial.themeChoices().selected : "";
   shell.classList.toggle("customBackground",Boolean(SETTINGS_STATE.backgroundEnabled || practice));
   applyPracticeTheme(shell,practice);
-  shell.style.setProperty("--custom-background",`url("${appUrl(`/api/ui/background?v=${Number(SETTINGS_STATE.backgroundVersion || 0)}`)}")`);
+  const url=appUrl(`/api/ui/background?v=${Number(SETTINGS_STATE.backgroundVersion || 0)}`);
+  shell.style.setProperty("--custom-background",`url("${url}")`);
   shell.style.setProperty("--background-opacity",String(Number(SETTINGS_STATE.backgroundOpacity ?? 50)/100));
   shell.style.setProperty("--background-blur",`${Number(SETTINGS_STATE.backgroundBlur || 0)}px`);
   shell.style.setProperty("--background-size", {cover:"cover",contain:"contain",stretch:"100% 100%",tile:"auto"}[SETTINGS_STATE.backgroundFit] || "cover");
   shell.style.setProperty("--background-repeat",SETTINGS_STATE.backgroundFit === "tile" ? "repeat" : "no-repeat");
+  if (typeof MaaMonet!=="undefined") MaaMonet.apply(SETTINGS_STATE, light, practice, url);
 }
 
 async function uploadBackground(file) {

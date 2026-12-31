@@ -1360,6 +1360,12 @@ async function exercise() {
          !getComputedStyle(shell,'::before').backgroundImage.includes('gradient') ||
          !renderBackgroundSection().includes('value="ridge" selected')) throw Error('Interactive theme missing');
       await inspect('practice reward themes');
+      SETTINGS_STATE.monetMode="auto";
+      applyAppearance();
+      if(document.documentElement.dataset.monet!=="on" || !MaaMonet.status().includes("#3A9285"))
+        throw Error("Practice color missing");
+      await inspect("practice background palette");
+      SETTINGS_STATE.monetMode="off";
       SETTINGS_STATE.backgroundEnabled=true;
       applyAppearance();
       if(shell.dataset.practiceTheme || !shell.classList.contains('customBackground')) throw Error('Custom background lost');
@@ -2196,6 +2202,48 @@ async function exercise() {
     if (!SETTINGS_STATE.expanded[section.key]) click(selector);
     if (document.querySelector(selector)?.nextElementSibling?.hidden) throw Error('Fold is still hidden: ' + section.key);
     await inspect('settings-' + section.key);
+    if (section.key==='background') {
+      const root=document.documentElement, saved=JSON.stringify(state.profile);
+      const field=key=>document.querySelector(`[data-settings-field="${key}"]`);
+      function edit(key,value) {
+        const el=field(key);
+        el.value=value;
+        for (const type of ["input","change"]) el.dispatchEvent(new Event(type,{bubbles:true}));
+      }
+      const before=SETTINGS_STATE.backgroundOpacity, color=SETTINGS_STATE.monetColor, theme=SETTINGS_STATE.uiTheme;
+      const original=getComputedStyle(root).getPropertyValue("--blue");
+      edit("monetMode","custom");
+      edit("monetColor","#fff233");
+      edit("backgroundOpacity","100");
+      const opacityBox=document.querySelector('input[type="number"][data-settings-field="backgroundOpacity"]');
+      if (root.dataset.monet!=="on" || $("monetManual").hidden || opacityBox.value!=="100" ||
+          restoreSettingsState().monetColor!=="#fff233" || !$("monetStatus").textContent.includes("#FFF233"))
+        throw Error("Custom background settings did not persist");
+      for (const mode of ["light","dark"]) {
+        edit("uiTheme",mode);
+        const style=getComputedStyle(root), blue=style.getPropertyValue("--blue");
+        if(!blue.includes("rgb(")||blue===original||root.dataset.theme!==mode) throw Error("Missing custom palette");
+        await inspect("monet palette "+mode);
+      }
+      click('[data-settings-field="monetNeutral"]');
+      if (root.style.getPropertyValue("--monet-tint")!=="0%") throw Error("Neutral surfaces did not apply");
+      click('[data-settings-field="monetNeutral"]');
+      opacityBox.value=String(before);
+      opacityBox.dispatchEvent(new Event("change",{bubbles:true}));
+      if (field("backgroundOpacity").value!==String(before)) throw Error("Slider did not follow number");
+      edit("uiTheme",theme);
+      edit("monetColor",color);
+      edit("monetMode","auto");
+      if (root.dataset.monet || !$("monetStatus").textContent.includes("请先启用")) throw Error("Missing source was retained");
+      const canvas=document.createElement("canvas"), context=canvas.getContext("2d");
+      context.fillStyle="#3366cc";context.fillRect(0,0,canvas.width,canvas.height);
+      MaaMonet.apply({...SETTINGS_STATE, backgroundEnabled:true},true,"",canvas.toDataURL());
+      await until(()=>MaaMonet.status().includes("#3366CC"));
+      edit("monetMode","off");
+      if (root.dataset.monet || root.style.getPropertyValue("--monet-ink") ||
+          getComputedStyle(root).getPropertyValue("--blue")!==original || !$("monetOptions").hidden ||
+          JSON.stringify(state.profile)!==saved) throw Error("Palette altered the existing profile or theme");
+    }
   }
   const initialInference=SETTINGS_STATE.inference;
   click('[data-settings-action="detectDevices"]');

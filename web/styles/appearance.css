@@ -50,6 +50,60 @@
   background: rgba(23, 35, 51, 0.55);
 }
 .windowShell.customBackground { position: relative; isolation: isolate; background: var(--bg); }
+
+/* Overrides only while a valid color is available. Keep success, warning
+   and error colors independent of the wallpaper. */
+:root[data-monet] {
+  --blue: var(--monet-primary);
+  --blue-fg: var(--monet-ink);
+  --blue-soft: color-mix(in srgb, var(--monet-ink) 12%, transparent);
+  --info-fg: var(--monet-ink);
+  --base-hs: var(--monet-hue) var(--monet-tint);
+  --workspace-bg: hsl(var(--base-hs) 7%);
+  --bg: hsl(var(--base-hs) 9%);
+  --bar: hsl(var(--base-hs) 12%);
+  --panel: hsl(var(--base-hs) 10%);
+  --panel-2: hsl(var(--base-hs) 13%);
+  --card-bg: var(--panel-2);
+  --card-line: hsl(var(--base-hs) 22%);
+  --control-bg: hsl(var(--base-hs) 12%);
+  --hover-bg: hsl(var(--base-hs) 18%);
+  --active-bg: hsl(var(--base-hs) 16%);
+  --line: hsl(var(--base-hs) 28%);
+  --line-soft: hsl(var(--base-hs) 19%);
+  --text: hsl(var(--base-hs) 95%);
+  --muted: hsl(var(--base-hs) 78%);
+}
+:root[data-monet][data-theme="light"] {
+  --workspace-bg: hsl(var(--base-hs) 92%);
+  --bg: hsl(var(--base-hs) 96%);
+  --bar: hsl(var(--base-hs) 93%);
+  --panel: hsl(var(--base-hs) 99%);
+  --panel-2: hsl(var(--base-hs) 96%);
+  --card-bg: var(--panel);
+  --card-line: hsl(var(--base-hs) 83%);
+  --control-bg: hsl(var(--base-hs) 99%);
+  --hover-bg: hsl(var(--base-hs) 92%);
+  --active-bg: hsl(var(--base-hs) 90%);
+  --line: hsl(var(--base-hs) 76%);
+  --line-soft: hsl(var(--base-hs) 85%);
+  --text: hsl(var(--base-hs) 15%);
+  --muted: hsl(var(--base-hs) 29%);
+}
+[data-monet] .settingsPrimaryButton { color: white; }
+[data-monet] :is(.taskItem.active .taskConfigButton,.fightNav button[aria-pressed="true"]) { color: var(--blue-fg); }
+[data-monet] .customBackground :is(.taskBox,.taskEditor,.settingsFold,.toolsPanel,.logList,.eventColumn) {
+  background-color: color-mix(in srgb, var(--panel) 90%, transparent);
+}
+#backgroundSlider { width: 126px; min-width: 50px; flex: 1 1 96px; accent-color: var(--blue); padding: 0; margin: 0; }
+#backgroundSlider + input { flex: 0 0 56px; }
+#monetOptions:not([hidden]), #monetManual:not([hidden]) { display: contents; }
+@media (min-width: 1081px) {
+  #settingsFold-background .settingsFieldRow { grid-template-columns: 120px 190px; }
+  #backgroundUpload { width: 190px; }
+}
+#monetManual input { padding: 2px 4px; cursor: pointer; }
+#monetStatus { font-variant-numeric: tabular-nums; margin: 0; }
 .windowShell.customBackground::before {
   content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
   background-image: var(--custom-background); background-size: var(--background-size);

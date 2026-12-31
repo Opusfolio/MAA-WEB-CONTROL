@@ -8,6 +8,7 @@
 
 | 能力 | Web 行为 | 兼容与授权 |
 |---|---|---|
+| [莫奈取色](https://github.com/MaaAssistantArknights/MaaAssistantArknights/commit/a0ccdfdb) | 支持跟随自定义图片、三种互动背景或自选颜色，可保持面板中性色。按界面明暗与背景不透明度分别调整按钮底色和文字。 | 默认关闭，设置保存在当前浏览器。取色失败还原默认色，切图后忽略上一张图的结果。保留原有成功、警告与失败色。 |
 | [SMTP 邮件](https://github.com/MaaAssistantArknights/MaaAssistantArknights/commit/6d2cdf46) | 同一封邮件包含 HTML 和纯文本，按事件显示标题和色条，适配窄屏与深色主题。 | 仅使用已允许的通知文字和筛选结果。摘要订阅不附日志，模板不请求外部图片，不改原渠道与发送条件。 |
 | [剿灭入口缺失](https://github.com/MaaAssistantArknights/MaaAssistantArknights/commit/f6ac5406) | 已选剿灭收到匹配的入口缺失回执并正常结束，战报记为跳过，提示核对本周进度与识别。 | 只改战报和日志。保留实际作战、消耗、失败、停止和登录中断证据，不改变后置动作。 |
 | [OCR 诊断复制失败](https://github.com/MaaAssistantArknights/MaaAssistantArknights/commit/015cc144) | 剪贴板不可用时显示只读自检报告，支持手动复制或重试。 | 不写入配置或本地存储。迟到的失败结果不会覆盖新报告。 |

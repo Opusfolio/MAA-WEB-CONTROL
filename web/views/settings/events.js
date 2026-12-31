@@ -298,6 +298,30 @@ function settingsFieldValue(field, target) {
   return target.value;
 }
 
+let appearanceFrame = 0;
+function updateAppearanceField(field, target, commit) {
+  if (field==="monetMode") {
+    $("monetOptions").hidden=SETTINGS_STATE.monetMode==="off";
+    $("monetManual").hidden=SETTINGS_STATE.monetMode!=="custom";
+  } else if (field==="backgroundOpacity") {
+    for (const input of document.querySelectorAll('[data-settings-field="backgroundOpacity"]')) {
+      if (input!==target || commit) input.value=String(SETTINGS_STATE.backgroundOpacity);
+    }
+  }
+  if (!commit && (field==="backgroundOpacity" || field==="monetColor")) {
+    if (!appearanceFrame) appearanceFrame=requestAnimationFrame(()=>{
+      appearanceFrame=0;
+      applyAppearance();
+    });
+    return;
+  }
+  if (appearanceFrame) cancelAnimationFrame(appearanceFrame);
+  appearanceFrame=0;
+  persistSettingsState();
+  applyAppearance();
+  if (field==="dateFormat") renderLogs();
+}
+
 function updateSettingsField(target, { commit = true } = {}) {
   const field = target.dataset.settingsField;
   if (!field) return false;
@@ -348,9 +372,7 @@ function updateSettingsField(target, { commit = true } = {}) {
   }
   SETTINGS_STATE[field] = settingsFieldValue(field, target);
   if (typeof APPEARANCE_FIELDS !== "undefined" && APPEARANCE_FIELDS.has(field)) {
-    persistSettingsState();
-    applyAppearance();
-    if (field === "dateFormat") renderLogs();
+    updateAppearanceField(field, target, commit);
     return true;
   }
   if (field === "forceGithubGlobalSource") SETTINGS_STATE.forceGithub = SETTINGS_STATE.forceGithubGlobalSource;
