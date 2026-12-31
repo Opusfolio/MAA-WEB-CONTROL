@@ -1495,8 +1495,23 @@ async function exercise() {
       }
       miniCatalog.shift();renderToolsView();
       if (!document.querySelector('.miniStart').disabled || TOOLS_STATE.miniGame!=='MiniGame@Test') throw Error('Stale game fell back to a permanent task');
+      miniCatalog.push({value:EXHIBITION_GAME,label:'奇象巡展',enabled:true,category:'限时活动',tip:'请选择区域'});
+      click('[data-tools-action="toggleMiniDropdown"]');
+      click('[data-mini-value="MiniGame@InteractiveExhibition@Begin"]');
+      TOOLS_STATE.miniRunning=true;miniGameStartedAt=Date.now();
+      const handoff={type:'maa.tools.exhibition',ts:new Date(miniGameStartedAt).toISOString(),detail:{identity:toolsIdentity}};
+      handleToolEvent({...handoff,ts:new Date(miniGameStartedAt-5).toISOString()});
+      handleToolEvent({...handoff,detail:{identity:'wrong'}});
+      if (exhibitionHandoff) throw Error('Replayed exhibition from a prior run or another identity');
+      handleToolEvent(handoff);handleToolEvent(handoff);
+      if (!TOOLS_STATE.miniRunning) throw Error('Observation ended a running task');
+      onToolsChainEvent('maa.task_chain.completed',miniGameStartedAt+10);
+      if (!document.querySelector('.miniTip[role=alert]')?.textContent.includes('手动完成战斗')) throw Error('Lost handoff');
+      await inspect('exhibition combat handoff');
+      miniCatalog.pop();
       click('[data-tools-action="toggleMiniDropdown"]');
       click('[data-mini-value="MiniGame@SecretFront"]');
+      if (exhibitionHandoff) throw Error('Exhibition carried into another game');
       const secretChoice = document.querySelector('[data-tools-field="secretEnding"]');
       secretChoice.value='D';secretChoice.dispatchEvent(new Event('change',{bubbles:true}));
       const priorityEvent = document.querySelector('[data-tools-field="secretEvent"]');

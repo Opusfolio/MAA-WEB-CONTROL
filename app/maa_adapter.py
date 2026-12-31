@@ -35,7 +35,7 @@ from .game_data_reporting import Report, ReportOptions, deliver, prepare_report
 from .reporting import REPORT_TARGETS, drop_notice, public_drop_error
 from .recruit_recognition import parse_recruit_combinations as _parse_recruit_combinations
 from .resource_paths import normalize_client_type, resource_incremental_roots
-from .roguelike_logs import append_roguelike_log
+from .roguelike_logs import append_roguelike_log, routing_restart
 from .routine_receipts import visit_failed
 from .runner import DryRunMaaAdapter, MaaAdapter
 from .stronghold import stronghold_progress
@@ -65,7 +65,7 @@ SUB_TASK_EVENTS = {
 }
 
 # AsstMsg integer values → logical event name (from AsstMsg C++ enum)
-# TaskChain JSON has no "what" field — must dispatch by message number.
+# TaskChain lifecycle receipts must be dispatched by message number.
 _MSG_EVENT_MAP: dict[int, str] = {
     3: "AllTasksCompleted",
     10000: "TaskChainError",
@@ -132,6 +132,7 @@ class OfficialMaaAdapter:
         self._queued_switches: set[int] = set()
         self._ignore_requirements_ids: set[int] = set()
         self._roguelike_themes: dict[int, str] = {}
+        self._exhibitions: set[int] = set()
         self._report_options: dict[int, ReportOptions] = {}
         self._pending_reports: set[asyncio.Task] = set()
         self._last_task_id = 0
@@ -269,6 +270,7 @@ class OfficialMaaAdapter:
             self._queued_switches.clear()
             self._ignore_requirements_ids.clear()
             self._roguelike_themes.clear()
+            self._exhibitions.clear()
             self._report_options.clear()
             self._last_task_id = 0
             self._capture_results.clear()
@@ -325,7 +327,10 @@ class OfficialMaaAdapter:
         if not self._queued_ids:
             self._ignore_requirements_ids.clear()
             self._roguelike_themes.clear()
+            self._exhibitions.clear()
             self._report_options.clear()
+        if call.type == "Custom" and call.params.get("task_names") == ["MiniGame@InteractiveExhibition@Begin"]:
+            self._exhibitions.add(task_id)
         options = ReportOptions.from_task(call.type, call.params, self._connection_diagnostics.client_type)
         if options:
             self._report_options[task_id] = options
@@ -750,9 +755,29 @@ class OfficialMaaAdapter:
 
     def _semantic_callback_events(self, message: int, details: Any) -> list[EventRecord]:
         # Some SubTaskError receipts also identify a specific setup failure via "what".
-        # TaskChain messages carry NO "what" field in JSON — dispatch MUST use the int.
+        # TaskChainExtraInfo has a "what" field, unlike the lifecycle receipts.
         sub_what = _callback_what(details)
         detail = {"message": message, "details": details, "what": sub_what}
+
+        if message == 10003 and isinstance(details, dict):
+            if text := routing_restart(details, self._receipts.active_task):
+                if self._log_service is not None:
+                    self._log_service.append(text, color_key="WarningLogBrush", raw=detail)
+                return [EventRecord.now("maa.task_chain.extra", text, level="warning", detail=detail)]
+            return []
+
+        if message == 20001 and isinstance(details, dict) and details.get("subtask") == "ProcessTask":
+            active = self._receipts.active_task
+            task = _sub_details(details).get("task")
+            if (active and active[1] == "Custom" and active[0] in self._exhibitions
+                    and details.get("taskchain") == "Custom" and details.get("taskid") == active[0]
+                    and task in ("CheckEncounter-Uncollected", "MiniGame@InteractiveExhibition@CheckEncounter-Uncollected")):
+                self._exhibitions.discard(active[0])
+                text = "奇象巡展发现暂未收录的奇象，请返回游戏手动完成战斗。"
+                if self._log_service is not None:
+                    self._log_service.append(text, color_key="WarningLogBrush", weight="Bold", raw=detail)
+                return [EventRecord.now("maa.sub_task.start", text, level="warning", detail=detail),
+                        EventRecord.now("maa.tools.exhibition", text, level="warning", detail={})]
 
         if self._log_service is not None and isinstance(details, dict):
             if message == 10001:

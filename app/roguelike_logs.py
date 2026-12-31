@@ -32,6 +32,18 @@ def _number(n: object) -> bool:
     return type(n) is int and 0 <= n <= 2_147_483_647
 
 
+def routing_restart(data: dict, active: tuple[int, str] | None) -> str:
+    # The current native callback omits both taskchain and taskid.
+    if (not active or active[1] != "Roguelike" or data.get("taskchain", active[1]) != active[1]
+            or data.get("taskid", active[0]) != active[0]
+            or data.get("what") != "RoutingRestart" or data.get("why") != "TooManyBattlesAhead"):
+        return ""
+    # One planner weighs ordinary battles at 10 and emergencies at 11.
+    cost = data.get("node_cost")
+    label = f"（路线代价 {cost}）" if _number(cost) and 0 < cost < 10000 else ""
+    return f"肉鸽前方战斗过多{label}，核心计划重开路线。"
+
+
 def _text(value: object) -> str:
     return " ".join(value.split())[:120] if isinstance(value, str) else ""
 

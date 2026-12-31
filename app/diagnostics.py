@@ -40,9 +40,9 @@ def redact(value: Any) -> Any:
 _LEVELS = ("debug", "info", "warning", "error", "other")
 _GROUPS = {
     "core": ("maa.callback", "maa.sub_task.start", "maa.sub_task.completed", "maa.sub_task.error",
-             "maa.tools.recognition", "maa.tools.depot"),
+             "maa.tools.recognition", "maa.tools.depot", "maa.tools.exhibition"),
     "queue": ("runner.appending", "task.appended", "maa.task_chain.start", "maa.task_chain.completed",
-              "maa.task_chain.error", "maa.task_chain.stopped"),
+              "maa.task_chain.error", "maa.task_chain.stopped", "maa.task_chain.extra"),
     "connection": ("runner.connecting", "runner.startup_retry.attempt", "runner.startup_retry.exhausted",
                    "runner.startup_retry.recovery", "runner.startup_retry.command_error", "runner.startup_retry.waiting"),
     "runner": ("runner.running", "runner.stopped", "runner.stopping", "runner.stop_failed", "runner.timeout",

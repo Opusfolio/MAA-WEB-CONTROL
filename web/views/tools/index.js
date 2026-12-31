@@ -132,6 +132,8 @@ let peepMeasuredFps = null;
 let peepWindowStart = null;
 let peepFrameCount = 0;
 let miniGameStartedAt = 0;
+const EXHIBITION_GAME = "MiniGame@InteractiveExhibition@Begin";
+let exhibitionHandoff = "";
 let peepSocket = null;
 
 function restoreToolsState() {
@@ -385,6 +387,8 @@ function renderMiniGameTool() {
   const selected = availableMiniGames().find((item) => item.value === TOOLS_STATE.miniGame);
   const snapshot = selected?.calendar ? JSON.stringify([activeClientType(),selected.calendar]) : "";
   const destination=selected?.destination || "";
+  const handoff = selected?.value === EXHIBITION_GAME && selected.enabled === true &&
+    exhibitionHandoff && exhibitionHandoff === toolsIdentity && toolsReady();
   const secret = TOOLS_STATE.miniGame === "MiniGame@SecretFront";
   const yellow = selected?.value === YELLOW_PERMITS && selected.enabled !== false;
   const red = selected?.value === RED_MODULES;
@@ -401,7 +405,8 @@ function renderMiniGameTool() {
         </button>
         ${TOOLS_STATE.miniDropdownOpen ? renderMiniDropdown() : ""}
       </div>
-      ${red ? renderRedTicketTip(selected) : yellow ? renderYellowTicketOptions() : secret ? renderSecretFrontOptions(miniGameTip(selected)) : destination ? miniLinkPanel(selected) : TOOLS_STATE.miniGame === "SS@Store@Begin" ? renderEventShopOptions(selected?.tip) :
+      ${handoff ? '<p class="miniTip" role="alert"><strong>发现暂未收录的奇象</strong><br>请返回游戏手动完成战斗。</p>' :
+        red ? renderRedTicketTip(selected) : yellow ? renderYellowTicketOptions() : secret ? renderSecretFrontOptions(miniGameTip(selected)) : destination ? miniLinkPanel(selected) : TOOLS_STATE.miniGame === "SS@Store@Begin" ? renderEventShopOptions(selected?.tip) :
         TOOLS_STATE.miniGame === STRONGHOLD_GAME ? renderStrongholdOptions() : `<p class="miniTip">${escapeHtml(miniGameTip(selected))}</p>`}
       ${link ? `<button class="miniStart" type="button" data-mini-open="editor" ${selected.enabled===false ? "disabled" : ""}>${label}</button>` :
       `<button class="miniStart" type="button" data-tools-action="startMini"${!TOOLS_STATE.miniRunning && blocked ? " disabled" : unavailableAttr("tools")}>${TOOLS_STATE.miniRunning ? "Stop!" : "Link Start!"}</button>`}
@@ -519,6 +524,7 @@ function onToolsClick(event) {
   }
   const miniValue = event.target.closest("[data-mini-value]")?.dataset.miniValue;
   if (miniValue) {
+    if (miniValue !== TOOLS_STATE.miniGame) exhibitionHandoff = "";
     TOOLS_STATE.miniGame = miniValue;
     TOOLS_STATE.miniDropdownOpen = false;
     persistToolsState();
@@ -671,7 +677,10 @@ function runToolAction(action) {
   if (action === "togglePeep") { TOOLS_STATE.peeping = !TOOLS_STATE.peeping; managePeepConnection(); }
   if (action === "startMini") {
     TOOLS_STATE.miniRunning = !TOOLS_STATE.miniRunning;
-    if (TOOLS_STATE.miniRunning) miniGameStartedAt = Date.now();
+    if (TOOLS_STATE.miniRunning) {
+      miniGameStartedAt = Date.now();
+      exhibitionHandoff = "";
+    }
     manageMiniGameTask();
   }
   if (action === "toggleMiniDropdown") TOOLS_STATE.miniDropdownOpen = !TOOLS_STATE.miniDropdownOpen;
@@ -872,6 +881,7 @@ async function loadToolsStateFromServer() {
   const request = ++toolsReadId;
   const scope = currentToolsScope();
   if (scope !== toolsScope) {
+    exhibitionHandoff = "";
     if (typeof resetMiniPreferences==="function") resetMiniPreferences();
     TOOLS_STATE.operBrowse = null;
     ++toolsActionId;
@@ -959,6 +969,16 @@ function toolSnapshotDate(value) {
 function handleToolEvent(event) {
   if (!event || !event.type) return;
   if (event.detail?.identity && (event.detail.identity !== toolsIdentity || currentToolsScope() !== toolsScope)) return;
+  if (event.type === "maa.tools.exhibition") {
+    const at = Date.parse(event.ts);
+    if (!event.detail?.identity || !toolsReady() || exhibitionHandoff || TOOLS_STATE.miniGame !== EXHIBITION_GAME ||
+        !TOOLS_STATE.miniRunning || !miniGameStartedAt || !Number.isFinite(at) || at < miniGameStartedAt ||
+        !availableMiniGames().some(item => item.value === EXHIBITION_GAME && item.enabled === true)) return;
+    exhibitionHandoff = toolsIdentity;
+    showNotice("奇象巡展发现暂未收录的奇象，请返回游戏手动完成战斗。", "warning");
+    if (state.currentView === "tools") renderToolsView();
+    return;
+  }
   if (event.type === "maa.tools.depot_saved" || (event.type === "maa.tools.yituliu" && event.detail?.identity)) {
     loadToolsStateFromServer();
     return;

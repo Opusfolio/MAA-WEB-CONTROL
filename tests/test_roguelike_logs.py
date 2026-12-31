@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 from app.events import EventBus
+from app.callback_safety import CallbackBarrier
 from app.logs import MaaLogService
 from app.maa_adapter import OfficialMaaAdapter
 from app.models import AppendCall
@@ -48,6 +49,58 @@ class RogueLogTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("购买失败",self.items[-1]["content"])
         self.adapter._handle_callback(20003,dict(what="BlackFlowStartRun", details={"status":"completed"}))
         self.assertEqual(self.items[-1]["color_key"],"SuccessLogBrush")
+
+    def test_routing_restart_uses_active_chain_without_inferring_a_battle_count(self):
+        callback = self.adapter._handle_callback
+        batch = self.adapter._receipts = CallbackBarrier([8, 9])
+        route = dict(what="RoutingRestart", why="TooManyBattlesAhead", node_cost=31)
+        callback(10003, route)
+        callback(10001, dict(taskchain="Fight", taskid=8))
+        callback(10003, route)
+        callback(10002, dict(taskchain="Fight", taskid=8))
+        task = dict(taskchain="Roguelike", taskid=9)
+        callback(10001, task)
+        callback(10003, dict(route, why="unrelated"))
+        callback(10003, dict(route, taskchain="Fight"))
+        callback(10003, dict(route, taskid=2))
+        callback(10003, dict(route, taskid=8))
+        self.assertNotIn("重开路线", repr(self.items))
+        for value in (31, 2, -1, True, None, 2147483647, ["bad"]):
+            callback(10003, dict(route, node_cost=value))
+            row = self.items[-1]
+            self.assertEqual(row["color_key"], "WarningLogBrush")
+            self.assertIn("计划重开路线", row["content"])
+            self.assertEqual("路线代价" in row["content"], value in (31, 2))
+            self.assertNotIn("场", row["content"])
+        self.assertTrue(batch.task_open(9))
+        callback(10002, task)
+        size = len(self.items)
+        callback(10003, route)
+        self.assertEqual(len(self.items), size)
+
+    async def test_exhibition_only_notifies_for_bound_entry_once_and_never_ends_game(self):
+        self.adapter._asst = Mock()
+        self.adapter._asst.append_task.side_effect = [1, 2]
+        self.adapter._asst.start.return_value = True
+        self.adapter._events = EventBus()
+        self.adapter._tools_identity = "profile"
+        for name in ("Other", "MiniGame@InteractiveExhibition@Begin"):
+            await self.adapter.append_task(AppendCall(task_id=name, type="Custom", params=dict(task_names=[name])))
+        await self.adapter.start(wait=False)
+        callback = self.adapter._handle_callback
+        step = dict(taskchain="Custom", subtask="ProcessTask", details=dict(task="CheckEncounter-Uncollected"))
+        for key in (1, 2):
+            callback(10001, dict(taskchain="Custom", taskid=key))
+            callback(20001, dict(step, taskid=key, details=dict(task="CheckEncounter-Collected")))
+            callback(20002, dict(step, taskid=key))
+            self.assertNotIn("请返回游戏", repr(self.items))
+            callback(20001, dict(step, taskid=key))
+            callback(20001, dict(step, taskid=key))
+            self.assertTrue(self.adapter._receipts.task_open(key))
+            callback(10002, dict(taskchain="Custom", taskid=key))
+        events = [e for e in self.adapter._events.recent() if e.type == "maa.tools.exhibition"]
+        self.assertEqual([e.detail for e in events], [{"identity":"profile"}])
+        self.assertEqual(sum("手动完成战斗" in row["content"] for row in self.items), 1)
 
     def test_blackflow_plan_keeps_predictions_separate_from_real_moves(self):
         self.data("BlackFlowRoutingDecision", floor=2, movement="walk", node_type="scrap_shop",
