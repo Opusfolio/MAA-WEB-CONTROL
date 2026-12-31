@@ -62,6 +62,21 @@ class RunReportTests(unittest.TestCase):
             self.assertIn(label, anomaly_text(row,None))
             self.assertNotIn('private', str(row))
 
+    def test_resource_error_reason_survives_cleanup_without_names(self):
+        from app.report_text import anomaly_text
+        self.begin()
+        self.append()
+        self.history.dispatch()
+        self.emit(10001)
+        self.emit(20000, subtask='ProcessTask', what='UnknownTask', details={'tasks':['private-task']})
+        self.history.drained()
+        self.history.finish('Failed', {'reason':'resource_mismatch'})
+        row = read_run_history(self.path.read_bytes())[0]
+        self.assertEqual((row['status'], row['reason']), ('review','resource_mismatch'))
+        self.assertEqual((row['steps'][0]['status'],row['steps'][0]['reason']), ('unconfirmed','resource_mismatch'))
+        self.assertIn('资源缺失',anomaly_text(row,None))
+        self.assertNotIn('private',str(row))
+
     def test_verified_post_action_is_distinct_from_an_unconfirmed_request(self):
         self.begin(post_action=True)
         self.append()

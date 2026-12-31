@@ -4,6 +4,7 @@ const RUN_REVIEW_REASONS = {
   missing_receipt: "未收到完整的任务回执。",
   gpu_device_removed: "GPU 推理设备失效，剩余任务已中止。请核查驱动和本轮消耗。",
   out_of_memory: "核心内存不足，剩余任务已中止。请核查主机内存、容器限制和本轮消耗。",
+  resource_mismatch: "任务节点未定义或仓库模板加载失败。请先核对本轮消耗，暂停相关定时任务。解除保护后检查自定义任务名，或在更新设置中核对核心与资源版本，再手动运行。",
   stop_failed: "未能确认任务已停止。",
   timeout: "任务超时，结果未确认。",
   storage_error: "执行记录读写失败，无法核实结果。",

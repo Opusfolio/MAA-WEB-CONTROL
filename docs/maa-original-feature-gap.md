@@ -8,6 +8,7 @@
 
 | 能力 | Web 行为 | 兼容与授权 |
 |---|---|---|
+| [任务节点与仓库模板错误](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Main/AsstProxy.cs#L1945-L1999) | 当前任务明确报告节点未定义或仓库模板加载失败时，请求停止队列并保留复核原因。日志最多列 8 个受限标识，登录阶段隐藏名称 | 核验启动回执、任务编号与任务链，不用普通识别失败触发。复核后由用户检查自定义任务名及资源，不自动更新或重试 |
 | [访问好友失败](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Main/AsstProxy.cs#L1969-L1983) | 最外层访友流程失败时写入警告，在信用收支回执中独立标明访友异常。并存的完成节点也会保留 | 按本次实际下发选项、任务编号与身份记账。错误不消耗每日次数，不发起重试 |
 | [作业启动错误](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Main/AsstProxy.cs#L2060-L2083) | 日志和事件区分追加干员无效、文件读取或解析失败、关卡不支持和练度读取失败 | 仅按核心明确的子任务错误提示。限制名称和关卡文本，过滤路径与无关字段，保留任务编号校验 |
 | [作业精英阶段冲突](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Config/Miscellaneous/CopilotConfig.cpp#L108-L179) | 逐份检查固定干员和所有备选。声明的精英阶段低于技能、技能等级或模组要求时，标明原因并停用该份试排 | 区分未声明和显式 -1。核心可能兼容旧技能或跳过未知干员，Web 只提示，不改文件、请求或授权 |

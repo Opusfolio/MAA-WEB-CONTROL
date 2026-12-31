@@ -855,6 +855,11 @@ async function exercise() {
   if (!guard.textContent.includes('GPU 推理设备失效') || !document.querySelector('#runReviewWait').textContent.includes('重启 Web 服务') ||
       !document.querySelector('#runReviewAcknowledge').disabled || !start.disabled) throw Error('GPU hold released');
   await inspect('GPU restart required');
+  state.runReview={...originalReview,reason:'resource_mismatch',can_acknowledge:true};
+  renderRunReview();
+  if (!guard.textContent.includes('仓库模板加载失败') || !guard.textContent.includes('核对核心与资源版本') ||
+      !start.disabled) throw Error('Resource review missing or start unlocked');
+  await inspect('resource review');
   state.runReview=originalReview;
   renderRunReview();
   click('#runReviewRefresh');

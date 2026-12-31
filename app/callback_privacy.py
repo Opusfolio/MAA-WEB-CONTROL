@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
+
+from .callback_safety import resource_fault
 
 
 def _normalized(key: str) -> str:
@@ -35,7 +38,7 @@ def offline_stop(message: int, data: dict) -> bool:
     return isinstance(task, str) and task.rsplit('@', 1)[-1] == 'OfflineConfirm' and detail.get('action') == 'Stop'
 
 
-_LOGIN_EVENTS = frozenset({"AccountSwitch", "SwitchAccount", "switch-account", "account_switch", "switch_account",
+_LOGIN_EVENTS = frozenset({"UnknownTask", "AccountSwitch", "SwitchAccount", "switch-account", "account_switch", "switch_account",
                             "SanityBeforeStage", "Disconnect", "ResolutionChanged"})
 _LOGIN_SUBTASKS = frozenset({"ProcessTask", "StartGameTask", "AccountSwitchTask", "StartUpTask",
                               "class asst::AccountSwitchTask", "asst::AccountSwitchTask"})
@@ -80,6 +83,26 @@ def _public(value: Any) -> Any:
     if isinstance(value, list):
         return [_public(item) for item in value]
     return value
+
+
+def public_resource_fault(data: dict) -> dict:
+    """Omit paths, OCR, raw parameters and login task names from public diagnostics."""
+    field = resource_fault(data)
+    if not field:
+        return data
+    labels = []
+    inner = data.get("details")
+    names = inner.get(field) if isinstance(inner, dict) else None
+    if isinstance(names, list) and not login_callback(data):
+        for name in names[:32]:
+            if isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_@#-]{1,80}", name) and name not in labels:
+                labels.append(name)
+                if len(labels) == 8:
+                    break
+    clean = {key: data[key] for key in ("what", "subtask", "taskchain") if isinstance(data.get(key), str)}
+    if "taskid" in data:
+        clean["taskid"] = data["taskid"] if type(data["taskid"]) is int else None
+    return {**clean, "details": {field: labels}}
 
 
 def decode_callback_details(raw: Any) -> dict:

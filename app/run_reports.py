@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Callable
 
 from .batch_receipts import BatchReceipts
-from .callback_safety import NATIVE_FATAL, fatal_reason
+from .callback_safety import NATIVE_FATAL, fatal_reason, resource_fault
 from .fight_attempts import FightAttempts, valid_fight
 from .infrast_receipts import InfrastReceipts, valid_infrast
 from .profile_metadata import task_step_ids
@@ -488,6 +488,12 @@ class RunReports:
             if attempts.data:
                 step['fight'] = attempts.data
         if msg >= 20000:
+            if msg == 20000 and resource_fault(outer):
+                # The barrier rejects any later success for this batch. Retain
+                # the cause on the affected attempt without storing task names.
+                step.update(status='unconfirmed', reason='resource_mismatch', ended_at=self._stamp())
+                self._save()
+                return
             if key in self._infrast:
                 receipts = self._infrast[key]
                 receipts.observe(msg, outer, self._now)

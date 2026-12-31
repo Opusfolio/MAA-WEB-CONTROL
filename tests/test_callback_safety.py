@@ -9,6 +9,30 @@ from app.callback_safety import CallbackBarrier
 
 
 class CallbackSafetyTest(unittest.TestCase):
+    def test_structured_resource_error_requires_live_matching_chain_and_task(self):
+        for chain, subtask, code in (("Depot","DepotRecognitionTask","DepotTemplateLoadError"),
+                                     ("Mall","ProcessTask","UnknownTask")):
+            batch = CallbackBarrier([1,2])
+            event = {"taskid":1, "taskchain":chain, "subtask":subtask, "what":code}
+            self.assertFalse(batch.accept(20000,event))
+            batch.accept(10001, {"taskid":1, "taskchain":chain})
+            for patch in ({"taskid":True}, {"taskid":2}, {"taskid":None}, {"taskchain":"Wrong"},
+                          {"subtask":"Wrong"}, {"what":[]}, {"what":None}):
+                batch.accept(20000, {**event, **patch})
+            batch.accept(20003,event)
+            self.assertIsNone(batch.reason)
+            self.assertTrue(batch.accept(20000,event))
+            self.assertEqual(batch.reason,"resource_mismatch")
+            for msg in (10002,10004,3):
+                self.assertFalse(batch.accept(msg, {"taskid":1,"finished_tasks":[1,2]}))
+            self.assertFalse(batch.task_completed(1))
+            self.assertEqual(batch.status,"Failed")
+            batch = CallbackBarrier([1,2])
+            batch.accept(10001, event)
+            batch.accept(10002, event)
+            self.assertFalse(batch.accept(20000,event))
+            self.assertIsNone(batch.reason)
+
     def test_every_chain_must_report_an_outcome_before_exact_drain(self):
         ids = (4, 7, 8)
         for outcomes in itertools.product((None, 10000, 10002), repeat=3):

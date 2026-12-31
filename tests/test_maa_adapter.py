@@ -185,6 +185,57 @@ class OfficialMaaAdapterTest(unittest.IsolatedAsyncioTestCase):
             boot.acknowledge(boot.review(idle=True)["id"], idle=True)
             self.assertIsNotNone(boot.start_token)
 
+    async def test_native_resource_fault_stops_runner_and_survives_spurious_success(self):
+        from app.run_guard import ReviewRequired, RunGuard
+        from app.runner import MaaRunnerService
+        for chain, subtask, what, field, label in [
+            ("Award","ProcessTask","UnknownTask","tasks","Award@BadNode"),
+            ("Depot","DepotRecognitionTask","DepotTemplateLoadError","item_ids","30011")]:
+            with self.subTest(chain=chain):
+                root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+                bus = EventBus()
+                logs = MaaLogService(bus)
+                path = root / "guard.json"
+                initial = {"taskchain":chain, "taskid":123}
+
+                class BrokenResources(FakeAsst):
+                    def start(self):
+                        self.start_calls += 1
+                        self.callback(10001, json.dumps(initial).encode())
+                        return True
+
+                    def running(self):
+                        if not self.running_calls:
+                            error = dict(initial, subtask=subtask, what=what, first=["PRIVATE"],
+                                         details={field:[label,label,"/PRIVATE/a","<PRIVATE>",None],"path":"PRIVATE"})
+                            self.callback(20000, json.dumps(error).encode())
+                            self.callback(10002, json.dumps(initial).encode())
+                            self.callback(3, b'{"finished_tasks":[123]}')
+                        self.running_calls += 1
+                        return self.stop_calls == 0
+
+                adapter = OfficialMaaAdapter(root, root, asst_cls=BrokenResources, events=bus, log_service=logs,
+                                             poll_interval=.01)
+                runner = MaaRunnerService(adapter,bus,logs,guard=RunGuard(path))
+                profile = Profile(name="test", tasks=[TaskDefinition(id="a",type="Award")])
+                async with asyncio.timeout(3):
+                    if chain == "Award":
+                        await runner.run(profile)
+                    else:
+                        await runner.run_external(profile, AppendCall(task_id="d",type="Depot",params={}))
+                    result = await runner.wait_for_completion()
+                native = FakeAsst.instances[-1]
+                self.assertEqual((native.start_calls,native.stop_calls), (1,1))
+                self.assertEqual(result.state,"Failed")
+                self.assertFalse(adapter.task_completed(123))
+                self.assertEqual(runner.status().review["reason"], "resource_mismatch")
+                self.assertEqual(RunGuard(path).review(idle=True)["reason"], "resource_mismatch")
+                with self.assertRaises(ReviewRequired):
+                    await runner.run(profile)
+                self.assertIn(label, str(logs.cards()))
+                self.assertNotIn("PRIVATE",repr((logs.cards(),bus.recent(),adapter.callback_events)))
+                self.assertNotIn("maa.task_chain.completed", [e.type for e in bus.recent()])
+
     async def test_container_stop_retires_old_handle_and_ignores_only_its_disconnect(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         adapter = OfficialMaaAdapter(core_dir=root, user_dir=root, asst_cls=FakeAsst)

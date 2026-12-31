@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from .adb_connection import MODIFIED_ADB, connection_preset, connection_target, normalize_touch_mode
-from .callback_privacy import decode_callback_details, login_callback, offline_stop
-from .callback_safety import NATIVE_FATAL, CallbackBarrier, require_native_bool
+from .callback_privacy import decode_callback_details, login_callback, offline_stop, public_resource_fault
+from .callback_safety import NATIVE_FATAL, CallbackBarrier, require_native_bool, resource_fault
 from .connection_diagnostics import ConnectionDiagnostics, public_connection
 from .copilot_logs import (
     append_copilot_log, copilot_setup_message, missing_operators, public_copilot_error, public_copilot_file,
@@ -632,7 +632,7 @@ class OfficialMaaAdapter:
         if message == _MSG_CONNECTION_INFO:
             decoded_details = public_connection(decoded_details)
         elif message == 20000 and isinstance(decoded_details, dict):
-            decoded_details = public_copilot_error(decoded_details)
+            decoded_details = public_resource_fault(public_copilot_error(decoded_details))
         elif message == _MSG_SUB_TASK_EXTRA_INFO and _callback_what(decoded_details) in (
                 "CopilotPrecheckFile", "CopilotListLoadTaskFileSuccess"):
             decoded_details = public_copilot_file(decoded_details)
@@ -754,7 +754,16 @@ class OfficialMaaAdapter:
         # ── SubTask Start / Completed / Error (20001 / 20002 / 20000) ─────────
         if msg_name in SUB_TASK_EVENTS:
             event_type, text, level = SUB_TASK_EVENTS[msg_name]
-            setup = copilot_setup_message(details) if message == 20000 and isinstance(details, dict) else ""
+            setup = ""
+            if message == 20000 and isinstance(details, dict):
+                field = resource_fault(details)
+                if field:
+                    public = public_resource_fault(details)
+                    names = "、".join(public["details"][field])
+                    label = "仓库物品模板加载失败" if field == "item_ids" else "匹配流程引用了未定义的任务"
+                    setup = label + (f"（{names}）" if names else "") + "。" + NATIVE_FATAL["resource_mismatch"]
+                else:
+                    setup = copilot_setup_message(details)
             if self._log_service is not None:
                 if setup:
                     self._log_service.append(setup, color_key="ErrorLogBrush", weight="Bold", raw=detail)

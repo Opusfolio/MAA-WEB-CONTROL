@@ -67,6 +67,15 @@ class CallbackPrivacyTest(unittest.TestCase):
             self.assertTrue(barrier.accept(3, self.decode({**CHAIN, "finished_tasks": [17]})))
             self.assertEqual(barrier.status, "Completed")
 
+    def test_login_resource_error_keeps_dispatch_only_and_hides_private_names(self):
+        barrier = CallbackBarrier([17], switch_ids=[17])
+        self.assertTrue(barrier.accept(10001, CHAIN))
+        error = self.decode({**CHAIN,"subtask":"ProcessTask","what":"UnknownTask",
+                             "first":[SECRET],"details":{"tasks":[SECRET],"name":SECRET}})
+        self.assertNotIn(SECRET,repr(error))
+        self.assertTrue(barrier.accept(20000,error))
+        self.assertEqual(barrier.reason,"resource_mismatch")
+
     def test_login_failure_retains_fatal_codes_but_no_ocr_or_diagnostics(self):
         for code in ("OutOfMemory", "GpuDeviceRemoved"):
             barrier = CallbackBarrier([17], switch_ids=[17])

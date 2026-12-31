@@ -7,10 +7,12 @@ from collections.abc import Awaitable, Callable, Iterable
 from typing import Any, Literal
 
 
-Uncertainty = Literal["disconnected", "missing_receipt", "stop_failed", "gpu_device_removed", "out_of_memory"]
+Uncertainty = Literal["disconnected", "missing_receipt", "stop_failed", "gpu_device_removed", "out_of_memory",
+                      "resource_mismatch"]
 NATIVE_FATAL = {
     "gpu_device_removed": "MaaCore 的 GPU 推理设备已失效，剩余任务已中止。请检查驱动并重启 Web 服务后复核。",
     "out_of_memory": "MaaCore 内存不足，剩余任务已中止。请检查主机或容器内存限制，释放内存后复核。",
+    "resource_mismatch": "MaaCore 资源缺失或版本不匹配，请核对任务和资源后再运行。",
 }
 _ERRORS = {
     **NATIVE_FATAL,
@@ -30,6 +32,16 @@ def fatal_reason(details: object) -> Uncertainty | None:
     return None
 
 
+def resource_fault(data: dict) -> str:
+    """Two explicit SubTaskError codes for which the desktop GUI stops the queue."""
+    if data.get("subtask") == "ProcessTask" and data.get("what") == "UnknownTask":
+        return "tasks"
+    if (data.get("taskchain") == "Depot" and data.get("subtask") == "DepotRecognitionTask"
+            and data.get("what") == "DepotTemplateLoadError"):
+        return "item_ids"
+    return ""
+
+
 def require_native_bool(value: Any) -> bool:
     # A missing response is not an idle or successful acknowledgment. Older
     # ctypes wrappers may expose a C boolean as the integer 0 or 1.
@@ -43,6 +55,7 @@ class CallbackBarrier:
         self.ids = frozenset(ids)
         self._switch_ids = frozenset(switch_ids)
         self._switch_started: set[int] = set()
+        self._active_chain: tuple[int, str] | None = None
         self.reason: Uncertainty | None = None
         self._succeeded: set[int] = set()
         self._failed: set[int] = set()
@@ -132,6 +145,18 @@ class CallbackBarrier:
                 return False
             if message == 10001:
                 self._switch_started.add(task_id)
+        # A subtask diagnostic alone cannot stop a different chain, a later
+        # attempt, or a batch for which the native start was never observed.
+        chain = data.get("taskchain")
+        if (message == 10001 and type(task_id) is int
+                and task_id not in self._succeeded and task_id not in self._failed):
+            self._active_chain = (task_id, chain) if isinstance(chain, str) and chain else None
+        elif message == 20000 and resource_fault(data):
+            if self._active_chain != (task_id, chain):
+                return False
+            self.invalidate("resource_mismatch")
+        elif message in (10000, 10002, 10004) and self._active_chain and self._active_chain[0] == task_id:
+            self._active_chain = None
         if message == 3:
             # Assistant::working_proc reports *failed* IDs in finished_tasks too.
             # Its FIFO message thread posts each outcome before this drain marker.
