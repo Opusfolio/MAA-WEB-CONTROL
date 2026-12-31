@@ -264,9 +264,24 @@
   font-family: monospace;
 }
 
+.afterRunCommandOptions {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.afterRunCommandOptions label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.afterRun small { color: var(--muted); }
+@media (max-width: 640px) {
+  .afterRunCommandOptions, .afterRun small { grid-column: 1 / -1; }
+}
 .afterRunTimeout {
-  margin-top: 4px;
-  width: 80px;
+  width: 70px;
   height: 28px;
   border: 1px solid var(--line);
   border-radius: 4px;

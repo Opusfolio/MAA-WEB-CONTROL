@@ -666,6 +666,20 @@ async function exercise() {
   click('[data-setting-mode="general"]');
   if (!document.querySelector('#auto_update_game') || document.querySelector('#auto_update_game').checked) throw Error('Game update must be opt-in');
   await inspect('startup');
+  {
+    const savedAction=state.postAction;
+    state.postAction={type:'none',command:'docker stop redroid',command_timeout_seconds:90};
+    const selector=document.querySelector('#postActionInput');
+    selector.value='run_command';
+    selector.dispatchEvent(new Event('change',{bubbles:true}));
+    const toggle=document.querySelector('#postActionCommandEnabled');
+    if(!toggle || toggle.checked || currentPostActionPayload().type!=='none' ||
+       document.querySelector('#postActionTimeoutInput').value!=='90') throw Error('Opening command editor changed post action');
+    await inspect('paused post command');
+    state.postAction=savedAction;
+    postCommandEditing=false;
+    renderPostActionControl();
+  }
   await refreshRunnerStatus();
   const guard = document.querySelector('#runReviewPanel');
   const start = document.querySelector('#runButton');

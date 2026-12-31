@@ -367,7 +367,8 @@ function syncProfileEditingControls() {
   if (locked && $("inventoryForm")?.inventoryRead) clearInventoryReadings($("inventoryForm"));
   if (locked && typeof dismissInfrastSchedule === "function") dismissInfrastSchedule();
   if (typeof syncTaskCopy === "function") syncTaskCopy();
-  setDisabledByIds(["addTaskButton", "deleteTaskButton", "moveUpButton", "taskMoreButton", "postActionInput"], locked);
+  setDisabledByIds(["addTaskButton", "deleteTaskButton", "moveUpButton", "taskMoreButton", "postActionInput",
+    "postActionCommandInput", "postActionTimeoutInput", "postActionCommandEnabled"], locked);
   document.querySelectorAll("#taskList [data-task-index]").forEach((item) => {
     item.classList.toggle("locked", locked);
     item.draggable = !locked;

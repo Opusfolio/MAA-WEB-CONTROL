@@ -6,6 +6,65 @@ from pathlib import Path
 
 @unittest.skipUnless(shutil.which("node"), "node is not available")
 class PostActionConcurrencyTest(unittest.TestCase):
+    def test_paused_command_preserves_legacy_fields_and_only_explicit_enabling_rearms_it(self):
+        script = r"""
+        const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+        const root={},requests=[],state={postAction:{type:'run_command',command:'docker stop redroid',command_timeout_seconds:90}};
+        const ctx=vm.createContext({state,assert,root,requests,busy:false,document:{querySelector:()=>root},
+          escapeHtml:s=>s,isRunnerBusy:()=>ctx.busy,showError:e=>{throw e},
+          api:async(url,options,onResponse)=>{
+            assert.equal(url,'/api/post-action');
+            const body=JSON.parse(options.body);
+            requests.push(body);
+            onResponse({headers:{get:()=>String(Number(options.headers['X-MAA-Scheduler-Revision'])+1)}});
+            return body;
+          }});
+        for(const name of ['basement/postAction','settings/scheduler'])
+          vm.runInContext(fs.readFileSync(`web/views/${name}.js`,'utf8'),ctx);
+        let done=false;
+        process.on('beforeExit',()=>assert.ok(done));
+        vm.runInContext(`(async()=>{
+          schedulerRevision=4;
+          const change=async(id,value,checked=false)=>{
+            onPostActionChange({target:{closest:selector=>selector==='#postAction'+id?{value,checked}:null}});
+            await schedulerSave;
+          };
+          renderPostActionControl();
+          assert.match(root.innerHTML,/id="postActionCommandEnabled" type="checkbox" checked/);
+          await change("CommandEnabled",null,false);
+          assert.equal(requests[0].type,'none');
+          assert.equal(requests[0].command,'docker stop redroid');
+          assert.equal(requests[0].command_timeout_seconds,90);
+          assert.equal(currentPostActionPayload().type,'none');
+          assert.match(root.innerHTML,/未启用/);
+          postCommandEditing=false;renderPostActionControl();
+          await change('Input','run_command');
+          assert.equal(requests.length,1);
+          assert.doesNotMatch(root.innerHTML,/checkbox" checked/);
+          await change('CommandInput','docker start redroid');
+          await change('TimeoutInput','120');
+          assert.equal(requests[1].type,'none');
+          assert.equal(requests[2].type,'none');
+          busy=true;
+          await change('CommandEnabled',null,true);
+          assert.equal(requests.length,3);
+          busy=false;
+          await change('CommandEnabled',null,true);
+          assert.equal(requests[3].type,'run_command');
+          assert.equal(requests[3].command,'docker start redroid');
+          assert.equal(requests[3].command_timeout_seconds,120);
+          await change('CommandInput','');
+          await change('CommandEnabled',null,true);
+          assert.equal(requests.length,5);
+          assert.equal(requests[4].type,'none');
+          await change('Input','exit_game');
+          await change('Input','run_command');
+          assert.deepEqual(Array.from(requests.slice(-2),r=>r.type),['exit_game','none']);
+          assert.equal(schedulerRevision,11);
+        })()`,ctx).then(()=>done=true).catch(e=>{done=true;console.error(e);process.exitCode=1});
+        """
+        subprocess.run(["node", "-e", script], cwd=Path(__file__).resolve().parents[1], check=True, timeout=15)
+
     def test_timers_and_post_actions_share_revision_without_implicit_retries(self):
         script = r"""
         const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');

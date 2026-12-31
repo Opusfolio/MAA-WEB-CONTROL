@@ -5,6 +5,9 @@ const POST_ACTION_OPTIONS = [
   { label: "自定义命令…", value: "run_command" }
 ];
 const POST_ACTION_VALUES = new Set(POST_ACTION_OPTIONS.map((option) => option.value));
+// Opening the editor does not opt a stored command back in. The wire value
+// remains "none" while paused, including for older scheduler versions.
+let postCommandEditing = false;
 
 function normalizePostAction(action = {}) {
   const source = action && typeof action === "object" ? action : {};
@@ -22,9 +25,11 @@ function renderPostActionControl() {
   const root = document.querySelector(".afterRun");
   if (!root) return;
   const action = normalizePostAction(state.postAction);
-  const current = action.type;
-  const disabled = isRunnerBusy() ? " disabled" : "";
-  const showCommand = current === "run_command";
+  const enabled = action.type === "run_command";
+  const showCommand = enabled || (action.type === "none" && postCommandEditing);
+  const current = showCommand ? "run_command" : action.type;
+  const disabled = isRunnerBusy() ? ' disabled data-lock-disabled="0"' : "";
+  const toggleDisabled = !enabled && !action.command.trim() ? " disabled" : disabled;
   root.innerHTML = `<label class="afterRunLabel" for="postActionInput">完成后</label>
     <select id="postActionInput" class="afterRunSelect" title="退出游戏和停止 redroid 容器只在本轮成功后执行。停止容器会影响使用同一容器的所有会话。"${disabled}>
       ${POST_ACTION_OPTIONS.map((option) => {
@@ -32,8 +37,11 @@ function renderPostActionControl() {
         return `<option value="${escapeHtml(option.value)}"${selected}>${escapeHtml(option.label)}</option>`;
       }).join("")}
     </select>
-    ${showCommand ? `<input id="postActionCommandInput" class="afterRunCommand" placeholder="docker stop redroid" value="${escapeHtml(action.command)}"${disabled} />
-    <input id="postActionTimeoutInput" class="afterRunTimeout" type="number" min="1" max="3600" value="${action.command_timeout_seconds}"${disabled} title="超时（秒）" />` : ""}`;
+    ${showCommand ? `<input id="postActionCommandInput" class="afterRunCommand" aria-label="后置命令" placeholder="docker stop redroid" value="${escapeHtml(action.command)}"${disabled} />
+    <div class="afterRunCommandOptions"><label><input id="postActionCommandEnabled" type="checkbox"${enabled ? " checked" : ""}${toggleDisabled}>启用命令</label>
+      <label><input id="postActionTimeoutInput" class="afterRunTimeout" type="number" min="1" max="3600" value="${action.command_timeout_seconds}"${disabled} aria-label="命令超时秒数" /> 秒</label></div>
+    <small>${enabled ? "失败或手动停止后也可能执行" : "未启用，完成后无动作"}</small>` :
+      current === "none" && action.command.trim() ? "<small>已保留未启用的命令</small>" : ""}`;
 }
 
 async function loadPostActionConfig() {
@@ -48,8 +56,6 @@ async function loadPostActionConfig() {
 async function savePostAction(type) {
   if (isRunnerBusy()) return;
   state.postAction = normalizePostAction({ ...state.postAction, type });
-  // Re-render first so the command/timeout inputs become visible when switching
-  // to run_command, then sync with backend.
   renderPostActionControl();
   return savePostActionFull();
 }
@@ -91,14 +97,29 @@ async function savePostActionFull() {
 }
 
 function onPostActionChange(event) {
+  if (event.target.disabled || isRunnerBusy()) return;
   const select = event.target.closest("#postActionInput");
   if (select) {
-    savePostAction(select.value).catch(showError);
+    postCommandEditing = select.value === "run_command";
+    if (postCommandEditing && state.postAction.type === "none") return renderPostActionControl();
+    savePostAction(postCommandEditing ? "none" : select.value).catch(showError);
+    return;
+  }
+  const enabled = event.target.closest("#postActionCommandEnabled");
+  if (enabled) {
+    if (!["none","run_command"].includes(state.postAction.type) ||
+        (enabled.checked && !state.postAction.command?.trim())) return renderPostActionControl();
+    postCommandEditing = true;
+    savePostAction(enabled.checked ? "run_command" : "none").catch(showError);
     return;
   }
   const command = event.target.closest("#postActionCommandInput");
   if (command) {
     state.postAction = normalizePostAction({ ...state.postAction, command: command.value });
+    if (!command.value.trim() && state.postAction.type === "run_command") {
+      postCommandEditing = true;
+      state.postAction.type = "none";
+    }
     savePostActionFull().catch(showError);
     return;
   }
