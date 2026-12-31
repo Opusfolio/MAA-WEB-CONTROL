@@ -114,6 +114,17 @@ class SchedulerService:
     def blocks_web_restart(self, now: datetime) -> bool:
         return self.maintenance_window(now, minutes=3)["blocked"]
 
+    def upcoming_slot(self, at: datetime, profile_name: str) -> tuple[str, int] | None:
+        """Observe only the winning slot. A notification never makes a scheduling claim."""
+        self.check_readable()
+        if not self._config.enabled or self._guard.blocked:
+            return None
+        plan = plan_minute(self._config.slots, at, self._runtime.fired)
+        index = plan.dispatch
+        if index is None or self._config.slots[index].profile_name != profile_name:
+            return None
+        return plan.minute, index
+
     def maintenance_window(self, now: datetime, minutes: int = 10) -> dict:
         """Check the current host minute through +minutes, inclusive, without claiming slots."""
         if minutes < 0:

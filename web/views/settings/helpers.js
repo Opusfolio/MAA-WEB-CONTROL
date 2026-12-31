@@ -153,9 +153,9 @@ function defaultNotificationState() {
     send_on_error: true,
     send_on_stopped: false,
     send_on_timeout: true,
-    send_daily: false, send_dispatch: false, send_anomalies: false, report_profile: "",
+    send_daily: false, send_dispatch: false, send_advance:false, advance_minutes:5, send_anomalies: false, report_profile: "",
     include_details: true,
-    send_on_start: false, log_count: 0, log_pattern: "", history_lines: 0, blacklist: [], channels: [],
+    send_on_start: false, log_count: 0, log_pattern: "", history_lines: 0, history_minutes:0, filter_history:false, blacklist: [], channels: [],
     webhook: { enabled: false, url: "", method: "POST", headers: {}, body_template: "" }
   };
 }
@@ -193,6 +193,8 @@ function mergeNotificationState(data) {
     send_on_timeout: data.send_on_timeout !== false,
     send_daily: data.send_daily === true,
     send_dispatch: data.send_dispatch === true,
+    send_advance: data.send_advance === true,
+    advance_minutes: Number(data.advance_minutes ?? 5),
     send_anomalies: data.send_anomalies === true,
     report_profile: typeof data.report_profile === "string" ? data.report_profile : "",
     include_details: data.include_details !== false,
@@ -200,6 +202,8 @@ function mergeNotificationState(data) {
     log_count: Number(data.log_count || 0),
     log_pattern: String(data.log_pattern || ""),
     history_lines: Number(data.history_lines || 0),
+    history_minutes: Number(data.history_minutes || 0),
+    filter_history: data.filter_history === true,
     blacklist: Array.isArray(data.blacklist) ? data.blacklist : [],
     channels: Array.isArray(data.channels) ? data.channels.map((item)=>({...item, options:{...(item.options || {})}})) : [],
     webhook: {

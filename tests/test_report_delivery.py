@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from app.api import create_api_router
 from app.events import EventBus
 from app.execution_ledger import ExecutionLedger, profile_identity
-from app.models import NotificationConfig, Profile
+from app.models import NotificationConfig, Profile, SchedulerConfig, TimerSlot
 from app.notice_claims import NoticeClaims
 from app.notifications import NotificationService
 from app.progress_service import ProgressService
@@ -57,7 +57,7 @@ class Reports(unittest.IsolatedAsyncioTestCase):
         cfg = dict(report_profile=NAME, report_identity=self.identity, enabled=True, webhook=HOOK,
                    history_lines=20, include_details=True)
         self.service.update_config(NotificationConfig(**{**cfg, **changes}))
-        self.service._history.append('secret-log')
+        self.service._history.append((0., 'secret-log', True))
 
     async def advance(self, seconds=30):
         self.now += timedelta(seconds=seconds)
@@ -75,6 +75,70 @@ class Reports(unittest.IsolatedAsyncioTestCase):
         text = json.dumps(body, ensure_ascii=False)
         self.assertNotRegex(text, r'secret|private-source|[a-f0-9]{32}|127\.0\.0\.1|https?://')
         return body
+
+    def scheduled(self, minutes=5, names=(NAME,)):
+        at = (self.now + timedelta(minutes=minutes)).astimezone()
+        self.scheduler.update_config(SchedulerConfig(enabled=True, slots=[
+            TimerSlot(enabled=True, time=at.strftime('%H:%M'), weekdays=[at.weekday()], profile_name=name)
+            for name in names]))
+        return at.replace(tzinfo=None)
+
+    async def test_advance_only_in_due_minute_and_never_claims_the_task(self):
+        self.configure(send_advance=True, advance_minutes=15)
+        at = self.scheduled(16)
+        await self.delivery.poll()
+        self.post.assert_not_called()
+        await self.advance(60)
+        self.assertIn('15 分钟', self.body()['message'])
+        self.assertIn(at.strftime('%H:%M'), self.body()['message'])
+        await self.advance()
+        self.start()
+        await self.delivery.poll()
+        self.post.assert_called_once()
+        self.assertEqual(self.scheduler.upcoming_slot(at, NAME)[1], 0)
+        self.assertFalse(self.scheduler._runtime.fired)
+
+    async def test_advance_skips_conflict_or_missed_window_and_rechecks_before_send(self):
+        self.configure(send_advance=True)
+        self.scheduled(names=('other', NAME))
+        await self.delivery.poll()
+        self.post.assert_not_called()
+        at = self.scheduled()
+        key, _ = self.scheduler.upcoming_slot(at, NAME)
+        self.scheduler._runtime.fired[key] = {0}
+        await self.delivery.poll()
+        self.scheduler._runtime.fired.clear()
+        self.post.assert_not_called()
+        with patch.object(self.scheduler, 'upcoming_slot', side_effect=[(key, 0), None]):
+            await self.delivery.poll()
+        self.post.assert_not_called()
+        self.scheduled(6)
+        await self.advance(120)
+        self.post.assert_not_called()
+
+    async def test_history_filters_before_tail_preserves_defaults_and_clears_on_edit(self):
+        cfg = dict(enabled=True, webhook=HOOK, history_lines=2, blacklist=['omit'])
+        self.service.update_config(NotificationConfig(**cfg, history_minutes=2, log_pattern='allow', filter_history=True))
+        with patch('app.notifications.monotonic') as clock:
+            with patch.object(self.service, 'dispatch_run_event', new_callable=AsyncMock):
+                for stamp, text in [(10, 'allow expired'), (20, 'allow boundary'), (50, 'allow 2'),
+                                    (51, 'ignored'), (52, 'allow omit')]:
+                    clock.return_value = stamp
+                    self.service._consume_log(text)
+                await self.service.shutdown()
+            clock.return_value = 140
+            await self.service.dispatch_run_event('complete', {})
+            self.assertEqual(self.post.call_args.args[3]['history'], ['allow boundary', 'allow 2'])
+            clock.return_value = 171
+            await self.service.dispatch_run_event('complete', {})
+            self.assertEqual(self.post.call_args.args[3]['history'], [])
+            self.service.update_config(NotificationConfig(**cfg))
+            self.assertFalse(self.service._history)
+            for line in ['a', 'b', 'c']:
+                self.service._consume_log(line)
+            clock.return_value = 1000000
+            await self.service.dispatch_run_event('complete', {})
+            self.assertEqual(self.post.call_args.args[3]['history'], ['b', 'c'])
 
     def test_ambiguous_or_damaged_notification_config_never_reenables_reports(self):
         self.configure(send_daily=True)
@@ -396,7 +460,8 @@ class ReportAPI(unittest.TestCase):
         self.send.assert_not_called()
 
     def test_no_echo_on_strict_flags_or_malformed_identity(self):
-        for key in ['send_daily','send_anomalies','send_dispatch','report_identity']:
+        for key in ['send_daily','send_anomalies','send_dispatch','send_advance','advance_minutes',
+                    'history_minutes','filter_history','report_identity']:
             r = self.client.put(URL,json={**self.config,key:'secret-input'})
             self.assertEqual(r.status_code,422)
             self.assertNotIn('secret',r.text)

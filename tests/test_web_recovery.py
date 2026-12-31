@@ -58,7 +58,7 @@ class WebRecovery(unittest.TestCase):
                          "post_action":{"type":"run_command", "command":"private-command"},
                          "_runtime":{"fired":{"2026-12-27 18:05":[0]}}, "_snapshots":{key:record}}
         self.docs = {"profiles/private-id.json":self.profile, "scheduler.json":self.schedule,
-                     "notifications.json":{"enabled":True, "send_daily":True, "send_dispatch":True,
+                     "notifications.json":{"enabled":True, "send_daily":True, "send_dispatch":True, "send_advance":True,
                                            "send_anomalies":True, "report_profile":"private-id", "report_identity":"a"*64},
                      "adapter.json":{"adapter":"official", "core_dir":"private-core"},
                      "remote_control.json":{"config":{"enabled":True, "poll_url":"private-remote"},
@@ -135,7 +135,7 @@ class WebRecovery(unittest.TestCase):
         with patch("app.remote_control.asyncio.to_thread", side_effect=AssertionError):
             asyncio.run(remote.poll_once())
             asyncio.run(remote._report_pending(remote.config))
-        for key in ["enabled", "send_daily", "send_dispatch", "send_anomalies", "report_profile", "report_identity"]:
+        for key in ["enabled", "send_daily", "send_dispatch", "send_anomalies", "send_advance", "report_profile", "report_identity"]:
             self.assertFalse(doc("notifications")[key])
         update = UpdateService(data / "update_config.json", data / "update_cache", Mock(), Mock())
         for key in ["startup_update_check", "scheduled_update_check", "auto_download_update_package", "auto_install_update_package"]:

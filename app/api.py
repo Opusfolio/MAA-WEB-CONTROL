@@ -1537,7 +1537,7 @@ def create_api_router(
             raise HTTPException(status_code=501, detail="Notifications not initialized")
         # Identity is server-owned. Only an explicit, versioned binding can
         # change it. Ordinary channel edits never silently follow a new account.
-        subscribing = config.send_daily or config.send_anomalies or config.send_dispatch
+        subscribing = config.send_daily or config.send_anomalies or config.send_dispatch or config.send_advance
         if not notifications.accepts_report_revision(x_maa_report_revision, subscribing=subscribing):
             raise HTTPException(409, '通知配置已变化，请刷新页面后核对。')
         if subscribing:

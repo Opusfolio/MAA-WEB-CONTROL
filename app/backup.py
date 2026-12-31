@@ -184,7 +184,8 @@ def _validate(name: str, raw: bytes) -> dict:
             raise BackupError("定时运行记录时间无效") from None
     elif name == "notifications.json":
         _fields(doc, enabled=bool, webhook=dict, channels=list, blacklist=list, log_pattern=str)
-        _fields(doc, send_anomalies=bool, send_dispatch=bool, send_daily=bool, report_profile=str, report_identity=str)
+        _fields(doc, send_anomalies=bool, send_dispatch=bool, send_daily=bool, send_advance=bool,
+                advance_minutes=int, history_minutes=int, filter_history=bool, report_profile=str, report_identity=str)
         _check(not doc.get('report_identity') or re.fullmatch('[0-9a-f]{64}', doc['report_identity']))
         hook = doc.get("webhook", {})
         _fields(hook, enabled=bool, url=str, headers=dict, body_template=str)
@@ -517,7 +518,7 @@ def restore_backup(archive: Path, data_dir: Path, *, include_tools: bool = False
             config = _document(raw)
         except BackupError:
             config = {}  # Unrelated, unreadable local file: leave untouched.
-        flags = ('send_daily', 'send_anomalies', 'send_dispatch')
+        flags = ('send_daily', 'send_anomalies', 'send_dispatch', 'send_advance')
         if any(config.get(flag) for flag in flags):
             config.update(dict.fromkeys(flags, False))
             config.update(report_identity='', report_profile='')

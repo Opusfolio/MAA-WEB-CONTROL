@@ -78,6 +78,22 @@ class ReportDelivery:
         hint = self._progress.hint(identity, now, run, receipts)
         return dict(hint, run_id=run['id']) if hint else None
 
+    def _advance(self, policy, now):
+        if self._scheduler is None:
+            return None
+        # Move on the UTC timeline, then use the scheduler's host-local minute.
+        target = (now.astimezone(timezone.utc) + timedelta(minutes=policy.advance_minutes)).astimezone()
+        try:
+            slot = self._scheduler.upcoming_slot(target.replace(tzinfo=None), policy.name)
+        except SchedulerConflict:
+            return None
+        if not slot:
+            return None
+        at, index = slot
+        key = hashlib.sha256(f'{at}:{index}'.encode('ascii')).hexdigest()[:32]
+        message = f'定时 #{index+1} 计划于主机时间 {at} 开始，约 {policy.advance_minutes} 分钟后执行。实际启动以派发结果为准。'
+        return 'advance', key, message
+
     def _candidates(self, policy, profile, now):
         contiguous = (self._policy == policy and timedelta() <= now - self._last <= _MAX_DELAY)
         previous, old = self._last, self._dispatch
@@ -92,6 +108,8 @@ class ReportDelivery:
         self._finished = {r['id'] for r in rows if r['status'] != 'running'} if rows is not None else None
         if not contiguous:
             self._recent.clear()
+        if 'advance' in policy.kinds and (advance := self._advance(policy, now)):
+            yield advance
         if 'daily' in policy.kinds and digest_due(profile, now):
             summary = daily_overview(profile, self._runner, None, now, previous=True)
             yield 'daily', summary['day'], daily_text(summary)
@@ -130,6 +148,8 @@ class ReportDelivery:
             return False
         if kind == 'daily':
             return digest_due(profile, current)
+        if kind == 'advance':
+            return self._advance(policy, current) == (kind, key, message)
         if kind == 'quiet':
             hint = self._quiet(policy.identity, current)
             return bool(hint and hint['run_id'] == key and quiet_text(hint) == message)

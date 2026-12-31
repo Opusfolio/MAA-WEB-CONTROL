@@ -21,7 +21,9 @@ function renderNotificationSection() {
       ${checkLine("昨日游戏日报", notif.send_daily, "区服 04:05 至 04:10 尝试一次，错过不补发。", "notification.send_daily")}
       ${checkLine("运行异常与长时间无进展提醒", notif.send_anomalies, "异常和静默每轮各最多一次，静默不表示卡死。", "notification.send_anomalies")}
       ${checkLine("定时派发异常提醒", notif.send_dispatch, "按同名配置通知新发现的单次错过、跳过或启动异常，不推算往期漏跑。", "notification.send_dispatch")}
-      <p class="formNote">绑定后勾选并保存，需开启外部通知与目标渠道。以上三项只发摘要，不附配置名、日志或任务详情。下方任务和日志通知对所有配置生效，可能另发带配置名的消息；只需摘要时请关闭它们。</p>
+      ${checkLine("定时任务提前提醒", notif.send_advance, "只提醒同名配置在该分钟排到的首项。错过提醒不补发。", "notification.send_advance")}
+      ${fieldRow("提前分钟数", numberBox(String(notif.advance_minutes ?? 5), "settingsControlS", "notification.advance_minutes"), "1–1440，按主机时间计算")}
+      <p class="formNote">绑定后勾选并保存，需开启外部通知与目标渠道。订阅只发摘要，不附配置名、日志或任务详情。下方任务和日志通知对所有配置生效，可能另发带配置名的消息；只需摘要时请关闭它们。</p>
     </fieldset>
     ${checkLine("任务完成时通知", notif.send_on_complete, "", "notification.send_on_complete")}
     ${checkLine("任务失败时通知", notif.send_on_error, "", "notification.send_on_error")}
@@ -30,7 +32,9 @@ function renderNotificationSection() {
     ${checkLine("任务开始前通知", notif.send_on_start, "", "notification.send_on_start")}
     ${fieldRow("每 N 条日志通知", numberBox(String(notif.log_count || 0), "settingsControlS", "notification.log_count"), "0 为关闭")}
     ${fieldRow("日志触发正则", textBox(notif.log_pattern || "", "settingsControlL", "notification.log_pattern"), "留空关闭；匹配日志后发送。")}
-    ${fieldRow("附带最近日志条数", numberBox(String(notif.history_lines || 0), "settingsControlS", "notification.history_lines"))}
+    ${fieldRow("附带最近日志条数", numberBox(String(notif.history_lines || 0), "settingsControlS", "notification.history_lines"), "0 为关闭，最多 100 条")}
+    ${fieldRow("日志时间范围（分钟）", numberBox(String(notif.history_minutes || 0), "settingsControlS", "notification.history_minutes"), "0 不限时间，最多 10080 分钟")}
+    ${checkLine("附带日志仅保留正则匹配项", notif.filter_history, "正则留空时不附带日志。黑名单始终生效。", "notification.filter_history")}
     ${fieldRow("黑名单关键词", textBox((notif.blacklist || []).join(";"), "settingsControlL", "notification.blacklist"), "分号分隔，命中内容不发送")}
     ${fieldRow("任务超时（分钟）", numberBox(String(SETTINGS_STATE.taskTimeoutMinutes ?? 0), "settingsControlS", "taskTimeoutMinutes"), "0 = 关闭。任务执行超过该分钟数时，runner 会自动调用 stop 并发出 timeout 通知。")}
     ${checkLine("附带任务详情", notif.include_details, "在 JSON 内附 details（profile/state/task counts/last_error）。", "notification.include_details")}
@@ -134,7 +138,7 @@ async function saveNotificationConfig() {
   if (typeof api !== "function") return;
   const config = SETTINGS_STATE.notification || defaultNotificationState();
   const binding = reportBinding;
-  const subscribed = config.send_daily || config.send_dispatch || config.send_anomalies;
+  const subscribed = config.send_daily || config.send_dispatch || config.send_anomalies || config.send_advance;
   if (subscribed && (!config.report_profile || (binding && !sameReportSource(binding)))) {
     showNotice("订阅尚未绑定或配置已变化，请重新绑定当前配置。", "warning");
     return;

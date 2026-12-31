@@ -110,7 +110,7 @@ class BackupTest(unittest.TestCase):
                                            "2026-01-03 08:00": [], "2026-01-05 08:00": []})
 
     def test_report_opt_ins_cannot_travel_with_an_archive_or_a_profile_only_restore(self):
-        flags = dict(send_daily=True, send_anomalies=True, send_dispatch=True)
+        flags = dict(send_daily=True, send_anomalies=True, send_dispatch=True, send_advance=True)
         raw = encoded(dict(enabled=True, report_profile='daily', report_identity='d'*64, **flags))
         for i, bundle in enumerate(({'notifications.json':raw}, {'profiles/daily.json':self.files['profiles/daily.json']})):
             target = self.base / f'restored{i}'

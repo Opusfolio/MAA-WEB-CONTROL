@@ -335,7 +335,7 @@ function updateNotificationField(field, target) {
     node.headers = parseHeadersFromInput(target.value);
   } else if (leaf === "blacklist") {
     node.blacklist = target.value.split(/[;\n]/).map((word)=>word.trim()).filter(Boolean);
-  } else if (["log_count", "history_lines", "port", "topic_id"].includes(leaf)) {
+  } else if (["log_count", "history_lines", "history_minutes", "advance_minutes", "port", "topic_id"].includes(leaf)) {
     node[leaf] = target.value === "" ? "" : Number(target.value);
   } else if (target.type === "checkbox") {
     node[leaf] = target.checked;

@@ -114,7 +114,8 @@ function mockApi(url, request) {
     const body=JSON.parse(request.postData);
     assert.equal(headers['x-maa-report-revision'],'demo-revision');
     assert.equal(body.report_profile,'offline');
-    assert.ok(body.send_dispatch && body.send_anomalies && body.send_daily);
+    assert.ok(body.send_dispatch && body.send_anomalies && body.send_daily && body.send_advance);
+    assert.equal(body.advance_minutes,5);
     assert.ok(!body.enabled && !body.report_identity);
     return {...body,report_revision:'demo-saved'};
   }
@@ -1686,7 +1687,7 @@ async function exercise() {
     await until(()=>!document.querySelector('#reportingDialog').open);
     if (state.profile.tasks.find(t=>t.type==='Recruit').params.penguin_id!=='') throw Error('Reporting ID retained');
   } finally {window.confirm=originalConfirm;}
-  for (const key of ['send_anomalies','send_dispatch','send_daily']) {
+  for (const key of ['send_anomalies','send_dispatch','send_daily','send_advance','filter_history']) {
     const el=document.querySelector(`[data-settings-field="notification.${key}"]`);
     if(!el || el.checked) throw Error('Report delivery must be opt in');
   }
@@ -1700,7 +1701,7 @@ async function exercise() {
   window.confirm=()=>true;
   click('[data-settings-action="bindReports"]');
   window.confirm=originalConfirm;
-  for (const key of ['send_anomalies','send_dispatch','send_daily']) click(`[data-settings-field="notification.${key}"]`);
+  for (const key of ['send_anomalies','send_dispatch','send_daily','send_advance']) click(`[data-settings-field="notification.${key}"]`);
   click('[data-settings-action="saveNotification"]');
   await until(()=>SETTINGS_STATE.notificationStatus==='已保存');
   if(reportBinding || !SETTINGS_STATE.notification.send_daily || SETTINGS_STATE.notification.enabled) throw Error('Report binding not saved');

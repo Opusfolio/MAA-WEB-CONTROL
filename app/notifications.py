@@ -5,6 +5,7 @@ import json
 import regex
 import secrets
 import smtplib
+from time import monotonic
 from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -25,6 +26,7 @@ REGEX_TIMEOUT_SECONDS = 0.05
 MAX_PENDING_NOTIFICATIONS = 4
 ReportCheck = Callable[[], Awaitable[bool]]
 _REPORTS = {'daily': ('send_daily', '昨日游戏日报'), 'anomaly': ('send_anomalies', '运行异常'),
+            'advance': ('send_advance', '定时任务即将开始'),
             'quiet': ('send_anomalies', '长时间未见新进展'), 'dispatch': ('send_dispatch', '定时派发异常')}
 
 
@@ -34,6 +36,7 @@ class ReportPolicy:
     name: str
     identity: str
     kinds: frozenset[str]
+    advance_minutes: int = 5
 
 
 class NotificationService:
@@ -49,7 +52,7 @@ class NotificationService:
         self._lock = Lock()
         self._config = self._load_config()
         self._generation = secrets.token_hex(16)
-        self._history: deque[str] = deque(maxlen=100)
+        self._history: deque[tuple[float, str, bool]] = deque(maxlen=100)
         self._log_count = 0
         self._pending: set[asyncio.Task[Any]] = set()
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -117,6 +120,9 @@ class NotificationService:
             self._generation = secrets.token_hex(16)
             self._regex_disabled = False
             self._log_count = 0
+            # Do not send old messages to a new destination or carry a regex
+            # verdict into a different filtering policy.
+            self._history.clear()
         return self.config
 
     def accepts_report_revision(self, revision: str | None, *, subscribing: bool) -> bool:
@@ -130,7 +136,7 @@ class NotificationService:
                 ((cfg.webhook.enabled and cfg.webhook.url.strip()) or any(c.enabled for c in cfg.channels))):
             return None
         kinds = frozenset(key for key, (flag, _) in _REPORTS.items() if getattr(cfg, flag))
-        return ReportPolicy(self._generation, cfg.report_profile, cfg.report_identity, kinds) if kinds else None
+        return ReportPolicy(self._generation, cfg.report_profile, cfg.report_identity, kinds, cfg.advance_minutes) if kinds else None
 
     async def dispatch_report(self, policy: ReportPolicy, kind: str, message: str, *, check: ReportCheck) -> bool:
         # Never route summaries through the run/log builder. Even with full
@@ -158,7 +164,9 @@ class NotificationService:
         self._log_count = 0
         body = self._build_body(event_type, payload, include_details=config.include_details)
         if config.history_lines:
-            body["history"] = list(self._history)[-config.history_lines:]
+            cutoff = monotonic() - config.history_minutes * 60 if config.history_minutes else 0
+            body["history"] = [line for stamp, line, matched in self._history
+                               if stamp >= cutoff and (not config.filter_history or matched)][-config.history_lines:]
         return await self._send(config, body)
 
     def _on_event(self, event: EventRecord) -> None:
@@ -177,20 +185,21 @@ class NotificationService:
     def _consume_log(self, content: str) -> None:
         if any(word and word in content for word in self._config.blacklist):
             return
-        self._history.append(content)
         config = self._config
         if not config.enabled or not (config.webhook.enabled and config.webhook.url or any(channel.enabled for channel in config.channels)):
             self._log_count = 0
             return
         self._log_count += 1
-        if len(self._pending) >= MAX_PENDING_NOTIFICATIONS:
-            return
         try:
             matched = bool(config.log_pattern and not self._regex_disabled and regex.search(config.log_pattern, content, timeout=REGEX_TIMEOUT_SECONDS))
         except TimeoutError:
             self._regex_disabled = True
             matched = False
             self._publish("notification.pattern_timeout", "日志正则匹配超时，已停用该正则触发；重新保存配置可恢复。", level="warning")
+        if config.history_lines:
+            self._history.append((monotonic(), content, matched))
+        if len(self._pending) >= MAX_PENDING_NOTIFICATIONS:
+            return
         counted = config.log_count > 0 and self._log_count >= config.log_count
         if config.enabled and (matched or counted):
             try:

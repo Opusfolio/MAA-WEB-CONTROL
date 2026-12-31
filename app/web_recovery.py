@@ -129,6 +129,7 @@ def _validate_data(files: dict[str, bytes], *, protected=False) -> None:
                                     for key in ("enabled", "force_start", "start_emulator")), "副本的定时或启动动作未关闭。")
             elif protected and name == "notifications.json":
                 require(all(doc.get(key) is False for key in ("enabled", "send_anomalies", "send_dispatch", "send_daily"))
+                        and doc.get("send_advance", False) is False
                         and not doc.get("report_profile") and not doc.get("report_identity"), "副本仍保留通知订阅。")
     require(not evidence or "data/run_guard.json" in files, "已有运行记录却缺少执行标记，请先核查。")
 
@@ -150,7 +151,7 @@ def _protect(files: dict[str, bytes]) -> dict[str, bytes]:
     scheduler.update(enabled=False, revision=backup._restore_revision(scheduler, scheduler), _require_revision=True,
                      post_action={"type": "none"}, emulator_launch={"enabled": False})
     result["data/scheduler.json"] = _json(scheduler)
-    replace("notifications", enabled=False, send_daily=False, send_anomalies=False, send_dispatch=False,
+    replace("notifications", enabled=False, send_daily=False, send_anomalies=False, send_dispatch=False, send_advance=False,
             report_profile="", report_identity="")
     remote = backup._document(files.get("data/remote_control.json", b'{"config":{},"records":{}}'))
     remote["config"]["enabled"] = False

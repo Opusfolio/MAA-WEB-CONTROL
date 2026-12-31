@@ -29,17 +29,18 @@ class ReportSettingsTest(unittest.TestCase):
     def test_decline_bind_stale_scope_and_explicit_save(self):
         self.js(r"""
         const c=SETTINGS_STATE.notification;
-        for(const key of ['send_daily','send_dispatch','send_anomalies']) {
+        for(const key of ['send_daily','send_dispatch','send_anomalies','send_advance','filter_history']) {
           assert.equal(c[key],false);assert.equal(mergeNotificationState({[key]:'false'})[key],false);
         }
-        c.send_daily=true;window.confirm=()=>false;bindReports();await testNotificationConfig();await saveNotificationConfig();
+        assert.equal(c.advance_minutes,5);assert.equal(c.history_minutes,0);
+        c.send_advance=true;window.confirm=()=>false;bindReports();await testNotificationConfig();await saveNotificationConfig();
         assert.equal(c.report_profile,'');assert.equal(calls.length,0);assert.ok(warnings.length);
         window.confirm=()=>true;bindReports();assert.equal(c.report_profile,'test');assert.equal(calls.length,0);
         profileSession={...profileSession};await saveNotificationConfig();assert.equal(calls.length,0);
         bindReports();const pending=saveNotificationConfig();
         const {url,options,resolve}=calls[0];assert.equal(url,'/api/notifications');assert.equal(options.method,'PUT');
         assert.deepEqual(options.headers,{'If-Match':'"saved"','X-MAA-Tools-Identity':toolsIdentity});
-        const data=JSON.parse(options.body);assert.ok(data.send_daily && !data.enabled && !data.report_identity);
+        const data=JSON.parse(options.body);assert.ok(data.send_advance && !data.enabled && !data.report_identity);
         resolve({...data,report_identity:'private'});await pending;
         assert.ok(!reportBinding && !SETTINGS_STATE.notification.report_identity);
         const edit=saveNotificationConfig();assert.deepEqual(calls[1].options.headers,{});

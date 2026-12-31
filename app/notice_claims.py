@@ -32,7 +32,7 @@ def _digest(kind: str, identity: str, key: str) -> str:
     if kind == "daily":
         if len(key) != 10 or date.fromisoformat(key).isoformat() != key:
             raise ValueError
-    elif kind not in ("anomaly", "quiet", "dispatch") or not re.fullmatch(r"[0-9a-f]{32}", key):
+    elif kind not in ("anomaly", "quiet", "dispatch", "advance") or not re.fullmatch(r"[0-9a-f]{32}", key):
         raise ValueError
     return hashlib.sha256(f"{kind}:{identity.lower()}:{key}".encode("ascii")).hexdigest()
 
