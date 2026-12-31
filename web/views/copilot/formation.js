@@ -104,8 +104,9 @@ function copilotOperLabel(op) {
 
 // One operator can fill at most one position. Prefer the input order, but
 // allow earlier groups to move to another candidate to cover a later group.
-function copilotMatch(slots, allowed) {
-  const owner = new Map(), selected = Array(slots.length).fill(null);
+function copilotMatch(slots, allowed, prior = null) {
+  const owner = new Map(), selected = prior ? prior.slice() : Array(slots.length).fill(null);
+  selected.forEach((op,i) => { if (op) owner.set(op.name,i); });
   function fill(index, seen) {
     for (const op of slots[index].operators) {
       if (seen.has(op.name) || !allowed(op.name, op)) continue;
@@ -118,7 +119,7 @@ function copilotMatch(slots, allowed) {
     }
     return false;
   }
-  slots.forEach((_, index) => fill(index, new Set()));
+  slots.forEach((_, index) => { if (!selected[index]) fill(index, new Set()); });
   return selected;
 }
 
@@ -147,12 +148,40 @@ function copilotSupportChoices(slots, roster, known) {
   return [...plans.values()];
 }
 
-function copilotSupportPreview(slots, roster, known, short, uncertain, job) {
+// A stronger support replaces the owned copy. Reuse the original matching
+// and look for one augmenting path per name, starting with the open slot.
+function copilotTrainingChoices(slots, known, assessment) {
+  const missing = known.findIndex(op => !op);
+  if (missing < 0 || known.filter(op => !op).length !== 1) return [];
+  const candidates = new Set();
+  for (const slot of [slots[missing], ...slots]) {
+    for (const op of slot.operators) if (assessment.get(op).borrow) candidates.add(op.name);
+  }
+  const plans = [];
+  for (const name of candidates) {
+    const selected = copilotMatch(slots, (_,op) => {
+      const {text,borrow} = assessment.get(op);
+      return !text || (borrow && op.name === name);
+    }, known);
+    if (!selected[missing]) continue;
+    const path = [];
+    selected.forEach((op,slot) => {
+      if (op === known[slot]) return;
+      if (op.name === name) path.unshift({slot,op});
+      else path.push({slot,op});
+    });
+    plans.push(path);
+  }
+  return plans;
+}
+
+function copilotSupportPreview(slots, roster, known, short, uncertain, job, assessment = null) {
   if (short > 1) return '<p class="cpWarn">一名助战仍无法补齐全部位置。</p>';
   if (known.every(Boolean)) return "";
   if (uncertain) return "<p>有未确认的候选，暂不推测助战人选。</p>";
-  const choices = copilotSupportChoices(slots,roster,known);
-  if (!choices.length) return "<p>同名位置冲突，借一人也无法按名称补齐。</p>";
+  const choices = assessment ? copilotTrainingChoices(slots,known,assessment) : copilotSupportChoices(slots,roster,known);
+  if (!choices.length) return assessment ? "<p>按当前练度记录，暂未找到可确认的单人补缺方案。</p>" :
+    "<p>同名位置冲突，借一人也无法按名称补齐。</p>";
   const enabled = job.formation && [1,2,3].includes(job.support_unit_usage);
   const options = choices.slice(0,3).map(path => {
     const steps = path.map(({slot,op},index) =>
@@ -162,15 +191,22 @@ function copilotSupportPreview(slots, roster, known, short, uncertain, job) {
   return `<div class="cpSupportPreview"><strong>助战补缺试排 · ${choices.length} 名人选</strong>
     ${choices.length > 3 ? "（仅列前三名）" : ""}
     <ul>${options}</ul>
+    ${assessment ? "假设能借到满足该位置要求的干员。助战替代自有同名干员，未核实游戏内助战列表。" : ""}
     ${enabled ? "已启用补缺，实际借到的干员以游戏为准。" : "本次未启用自动借助战。"}
     </div>`;
 }
 
-function checkTraining(op, roster) {
+function copilotTrainingStatus(op, roster) {
   const level = copilotRecord(roster, op);
-  if (!level && (op.role || roster.forms?.get(op.name)?.size > 1)) return "职业形态待核对";
-  if (!level) return "未收录";
   const req = op.requirements || {};
+  if (!level) {
+    const forms = roster.forms?.get(op.name);
+    const id = op.role ? forms?.get(op.role) : forms?.size === 1 && forms.values().next().value;
+    // A known catalogue id missing from the import is only a hypothetical
+    // loan, never proof of non-ownership. Exclude ambiguous/duplicate ids.
+    return {text:op.role || forms?.size > 1 ? "职业形态待核对" : "未收录",
+      borrow:Boolean(id && !roster.records.has(id) && !req.invalid)};
+  }
   const low = [], unknown = [];
   const check = (label, actual, target) => {
     if (!(target > 0)) return;
@@ -186,25 +222,38 @@ function checkTraining(op, roster) {
   const mastery = level.mastery?.[op.skill - 1];
   const skill = level.skill !== 7 || req.skill_level <= 7 ? level.skill :
     Number.isInteger(mastery) ? 7 + mastery : null;
-  check("技能", skill, req.skill_level);
+  if (op.skill > 0 && (!Array.isArray(level.mastery) || level.mastery.length < op.skill)) unknown.push("技能");
+  else check("技能", skill, req.skill_level);
   if (req.module > 0) {
     const kind = ["","X","Y","A","D","B"][req.module];
     check("模组",level.modules?.[kind],Math.max(1,req.module_level || 0));
   } else if (req.module_level > 0) unknown.push("模组");
   if (req.invalid) unknown.push("作业要求");
-  if (low.length) return low.join("、") + "不足";
-  return unknown.length ? unknown.join("、") + "待核对" : "";
+  const text = [low.length ? low.join("、") + "不足" : "", unknown.length ? unknown.join("、") + "待核对" : ""]
+    .filter(Boolean).join("，");
+  return {text,borrow:low.length > 0 && !unknown.length};
+}
+
+function checkTraining(op, roster) {
+  return copilotTrainingStatus(op,roster).text;
 }
 
 function copilotLineup(row, roster, job = {}) {
   if (!roster?.size || (!row.choices.length && !row.operators.length)) return "";
   const slots = [...row.operators.map(op => ({name:op.name, operators:[op]})), ...row.choices];
   if (roster.training) {
-    const selected = copilotMatch(slots, (_,op) => !checkTraining(op,roster));
+    const assessment = new Map();
+    for (const slot of slots) {
+      for (const op of slot.operators) assessment.set(op,copilotTrainingStatus(op,roster));
+    }
+    const selected = copilotMatch(slots, (_,op) => !assessment.get(op).text);
+    const unconfirmed = selected.filter(op => !op).length;
     return `<details class="cpMatch"><summary>一图流练度试排 · 可确认 ${selected.filter(Boolean).length} / ${slots.length} 个位置</summary>
       ${slots.map((slot,i) => `<div${selected[i] ? "" : ' class="cpWarn"'}><bdi>${escapeHtml(slot.name)}</bdi> →
         ${selected[i] ? copilotOperLabel(selected[i]) : "有属性待核对、练度不足或人选冲突"}</div>`).join("")}
-      <p>按作业声明试排，同名干员只占一个位置。未收录不代表未拥有，不计助战及追加干员。${job.operbox_version ? "实际选人由核心决定，可能与试排不同。" : "试排不会改写编队。"}</p></details>`;
+      ${unconfirmed > 1 ? "<p>多个位置尚未确认，暂不推荐单人助战。</p>" :
+        copilotSupportPreview(slots,roster,selected,unconfirmed,false,job,assessment)}
+      <p>按作业声明试排，同名干员只占一个位置。未收录不代表未拥有，确认数不含助战和追加干员。${job.ignore_requirements ? "已选择忽略属性要求，试排仍按原要求核对。" : ""}${job.operbox_version ? "实际选人由核心决定，可能与试排不同。" : "试排不会改写编队。"}</p></details>`;
   }
   const known = copilotMatch(slots, (_,op) => copilotRecord(roster,op) === true);
   if (!row.choices.length && known.every(Boolean)) return "";

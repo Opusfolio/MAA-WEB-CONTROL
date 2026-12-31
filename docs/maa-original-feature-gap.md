@@ -96,9 +96,9 @@
 
 日志按 v6.23.5 的 BattleHelper 与 BattleProcessTask 把可重置计时器显示为毫秒，补齐十五种动作提示。编队回调按组保留候选失败原因。可解析核心预匹配、预检文件和助战建议。使用 v6.24.0 及以上核心时可另行勾选一图流辅助编队。
 
-已补单位置缺员时的助战预演，覆盖固定干员、跨组互换和同名冲突。只在快照归属明确时按名称列出方案，不将提示写入作业。与核心的区别在于无法判断借用同名高练度干员能否解除属性限制，未验证实际助战可用性。
+识别快照支持按持有情况试排。一图流练度试排还会尝试用高练度助战替换自有同名干员，并重新分配其他组。仅在还有一个位置未确认时列出可行方案。缺少指定技能槽、属性未知或职业形态有歧义时不会据此判定达标。试排保留同名限占一位的约束，不验证实际助战可用性。
 
-对照 [dev-v2 的干员编队匹配](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaCore/Config/Miscellaneous/OperBoxDataConfig.cpp) 和 [作业协议](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/docs/zh-cn/protocol/copilot-schema.md)。Web 在本配置已有的识别快照上按名称做不重复匹配，核对页可查看每组分配和作业声明的要求。尚未向核心传递 `operbox_data_path`，缺少可信的技能与模组记录时不推断练度达标，也不自动申请助战。
+对照 [dev-v2 的干员编队匹配](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Config/Miscellaneous/OperBoxDataConfig.cpp) 和 [作业协议](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/docs/zh-cn/protocol/copilot-schema.md)。试排按作业原要求核对，包含潜能和模组等级。核心的预检条件、候选顺序和实际选人可能不同。仅在单独启用一图流辅助编队且核对通过后，Web 才会在追加任务时向核心传入临时 `operbox_data_path`。试排不会改变借助战设置。
 
 ### 追加干员与作业版本
 

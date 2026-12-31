@@ -187,9 +187,9 @@ function mockApi(url, request) {
       rows:copilot_list.map(({filename,...opts},i)=>({...opts,stage:'1-7',fingerprint:'a'.repeat(12),actions:3,groups:1,
         stage_names:[],difficulty:3,minimum:'v6.23.5',duplicate:i>0,direct_inputs:1,set_locations:0,
         action_review:{resets:1,waits:1,notes:[{code:'timer_before_reset',stage:1,step:2,count:1}]},
-        operators:[{name:'模拟干员',skill:0,requirements:{elite:2,level:90,skill_level:10,module:1}}],
+        operators:[{name:'模拟干员',skill:job.operbox_version?1:0,requirements:{elite:2,level:90,skill_level:10,module:1}}],
         choices:[{name:'<img src="unexpected">',operators:[{name:'模拟另一位',skill:2,role:job.operbox_version?'Caster':undefined},
-          {name:'y'.repeat(62),skill:1}]}]}))};
+          {name:'y'.repeat(62),skill:1,requirements:job.operbox_version?{elite:2}:undefined}]}]}))};
   }
   if (query==='logs/support' && request.method==='GET') {
     const groups={core:0,queue:0,connection:0,runner:0,scheduler:0,ledger:0,notification:0,update:0,remote:0,other:0};
@@ -1017,7 +1017,8 @@ async function exercise() {
     click('#cpClose');
     const previousSnapshot=TOOLS_STATE.yituliu;
     TOOLS_STATE.yituliu={version:'b'.repeat(32),synced_at:'2026-12-15T00:00:00Z',skipped:0,
-      operators:[{name:'模拟干员',elite:2,level:90,skill:7,mastery:[3],modules:{X:1}}]};
+      operators:[{name:'模拟干员',elite:2,level:90,skill:7,mastery:[3],modules:{X:1}},
+        {name:'y'.repeat(62),elite:1,level:50,skill:7,mastery:[0]}]};
     refreshCopilotTraining();
     click('[data-cp-training]');
     await until(()=>document.querySelector('dialog.operFile[open]'));
@@ -1032,6 +1033,10 @@ async function exercise() {
     if(!preview.textContent.includes('核心将按一图流练度预检') || !preview.querySelector('.cpMatch') ||
         !preview.textContent.includes('模拟另一位（术师）') || !preview.textContent.includes('职业形态待核对') ||
         !document.querySelector('#cpStart').disabled) throw Error('Training review missing');
+    click('#copilotReviewDialog .cpMatch summary');
+    const trainingAid=preview.querySelector('.cpSupportPreview');
+    if(!trainingAid?.textContent.includes('助战替代自有同名干员') || !trainingAid.textContent.includes('y'.repeat(62)) ||
+        trainingAid.querySelector('img') || !document.querySelector('#cpStart').disabled) throw Error('Training support preview');
     await inspect('copilot training');
     click('#cpConfirm');click('#cpStart');
     await until(()=>!copilotReview && document.querySelector('[data-copilot-action="stop"]:enabled'));

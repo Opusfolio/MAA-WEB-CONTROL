@@ -267,8 +267,8 @@ class CopilotReviewTest(unittest.TestCase):
           globalThis.progressionRole=r=>({Caster:'术师',Warrior:'近卫'})[r];
           const entries=new Map([['char_a',{role:'Caster',name:'甲'}],['char_b',{role:'Warrior',name:'甲'}]]);
           globalThis.operCatalogue=()=>entries;
-          const first={name:'甲',id:'char_a',elite:2,level:70,own:true};
-          const second={name:'甲',id:'char_b',elite:1,level:10,own:true};
+          const first={name:'甲',id:'char_a',elite:2,level:70,mastery:[0],own:true};
+          const second={name:'甲',id:'char_b',elite:1,level:10,mastery:[0],own:true};
           const caster={name:'甲',skill:1,role:'Caster',requirements:{elite:2}};
           const guard={...caster,role:'Warrior'};
           const one={version:'one',operators:[first]};
@@ -335,13 +335,16 @@ class CopilotReviewTest(unittest.TestCase):
           globalThis.toolsReady=()=>true;
           globalThis.toolSnapshotDate=()=> 'today';
           const first={name:'甲',level:75,elite:2,skill:7,mastery:[3,1],potential:4};
-          const second={name:'乙',level:50,elite:1,skill:6,mastery:[],potential:5};
+          const second={name:'乙',level:50,elite:1,skill:6,mastery:[0],potential:5};
           globalThis.TOOLS_STATE={yituliu:{version:'one',operators:[first,second]}};
           assert.equal(copilotRoster(),null);
           TOOLS_STATE.yituliuReview='one';
           const roster=copilotRoster(), op=(name,requirements,skill=1)=>({name,skill,requirements});
           assert.match(checkTraining(op('甲',{skill_level:10},2),roster),/技能不足/);
           assert.match(checkTraining(op('甲',{skill_level:10},3),roster),/待核对/);
+          assert.match(checkTraining(op('甲',{skill_level:7},3),roster),/技能待核对/);
+          assert.match(checkTraining(op('甲',{},3),roster),/技能待核对/);
+          assert.equal(checkTraining(op('乙',{skill_level:6}),roster),"");
           assert.match(checkTraining(op('甲',{module:1}),roster),/模组待核对/);
           first.modules={X:2};
           assert.match(checkTraining(op('甲',{module:1,module_level:3}),roster),/模组不足/);
@@ -363,6 +366,79 @@ class CopilotReviewTest(unittest.TestCase):
           assert.match(checkTraining(op('甲',{}),copilotRoster()),/未收录/);
           TOOLS_STATE.yituliuReview='stale';
           assert.equal(copilotRoster(),null);
+        """)
+
+    def test_training_support_replaces_an_owned_copy_and_respects_unknown_records(self):
+        self.js(r"""
+          globalThis.toolsReady=()=>true;
+          globalThis.toolSnapshotDate=()=> 'today';
+          const entries=new Map(['甲','乙','丙','<img>'].map(name=>['id'+name,{role:'Caster',name}]));
+          globalThis.operCatalogue=()=>entries;
+          const operators=['甲','乙'].map(name=>({id:'id'+name,name,elite:1,level:50,skill:7,mastery:[0,0]}));
+          globalThis.TOOLS_STATE={yituliu:{version:'one',operators},yituliuReview:'one'};
+          const roster=copilotRoster();
+          const op=(name,elite=1)=>({name,role:'Caster',skill:2,requirements:{elite}});
+          const high=op('甲',2);
+          const team={operators:[],choices:[{name:'普通',operators:[op('甲'),op('乙')]},
+            {name:'高要求',operators:[high,op('<img>'),op('未核实')]}]};
+          const cfg={formation:true,support_unit_usage:1,operbox_version:'one',ignore_requirements:true};
+          const original=JSON.stringify([team,cfg,operators]);
+          const html=copilotLineup(team,roster,cfg);
+          assert.match(html,/可确认 1 \/ 2/);
+          assert.match(html,/助战补缺试排 · 2 名人选/);
+          assert.match(html,/借 <bdi>甲（Caster）.*2 技.*高要求.*改用.*乙.*普通.*借 <bdi>&lt;img&gt;/);
+          assert.doesNotMatch(html,/<img>|借 <bdi>未核实/);
+          assert.match(html,/已启用补缺/);
+          assert.match(html,/仍按原要求核对/);
+          assert.match(copilotLineup(team,roster),/本次未启用自动借助战/);
+          assert.equal(JSON.stringify([team,cfg,operators]),original);
+          assert.match(copilotLineup({...row,operators:[high]},roster),/借 <bdi>甲/);
+          assert.doesNotMatch(copilotLineup({...row,operators:[op('甲'),high]},roster),/助战补缺试排/);
+          assert.match(copilotLineup({...row,operators:[op('丙'),high]},roster),/多个位置尚未确认/);
+          for(const item of [{...high,role:'Unknown'},{...high,skill:3},
+              {...high,requirements:{elite:2,invalid:true}},{...high,requirements:{module:1}}]) {
+            assert.doesNotMatch(copilotLineup({...row,operators:[item]},roster),/助战补缺试排/);
+          }
+          entries.set('alt',{name:'丙',role:'Caster'});
+          assert.doesNotMatch(copilotLineup({...row,operators:[op('丙')]},copilotRoster()),/助战补缺试排/);
+        """)
+
+    def test_training_support_matches_all_small_slot_specific_requirements(self):
+        self.js(r"""
+          const names=['A','B','C'];
+          function covers(slots,loan,used=new Set()) {
+            if(used.size===slots.length) return true;
+            return slots[used.size].operators.some(op=>!used.has(op.name)&&(op.ok||op.name===loan)&&
+              covers(slots,loan,new Set([...used,op.name])));
+          }
+          let checked=0;
+          // Each slot/name pair is absent, qualified or requires a stronger copy.
+          for(let pattern=0;pattern<3**9;pattern++){
+            const assessment=new Map();
+            const slots=names.map((_,i)=>({operators:names.flatMap((name,j)=>{
+              const value=Math.floor(pattern/3**(3*i+j))%3;
+              if(!value) return [];
+              const op={name,ok:value===1};
+              assessment.set(op,{text:op.ok?'':'不足',borrow:!op.ok});
+              return [op];
+            })}));
+            const known=copilotMatch(slots,(_,op)=>op.ok);
+            if(known.filter(Boolean).length!==2) continue;
+            const expected=names.filter(name=>covers(slots,name));
+            const paths=copilotTrainingChoices(slots,known,assessment);
+            assert.deepEqual(paths.map(path=>path[0].op.name).sort(),expected);
+            for(const path of paths){
+              const lineup=known.slice();
+              for(const [i,{slot,op}] of path.entries()){
+                assert.ok(slots[slot].operators.includes(op));
+                assert.equal(op.ok,i!==0);
+                lineup[slot]=op;
+              }
+              assert.equal(new Set(lineup.map(op=>op.name)).size,3);
+            }
+            checked++;
+          }
+          assert.ok(checked>3000);
         """)
 
     def test_review_checks_summary_and_only_uses_matched_roster(self):
