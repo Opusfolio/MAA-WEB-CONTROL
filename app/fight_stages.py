@@ -8,6 +8,15 @@ from collections.abc import Callable
 UNLIMITED_TASK_TIMES = 99999
 FOLLOW_REGULAR = "@regular"  # A whole weekday value, never a stage inside a list.
 
+# Profiles already use bare CE/LS/etc. as aliases for the numbered stages.
+# Only an explicit -AUTO choice compiles to the native unnumbered stage.
+SUPPLIES = {"CE-6": "CE", "LS-6": "LS", "CA-5": "CA", "AP-5": "AP", "SK-5": "SK"}
+AUTO_SUPPLIES = {f"{prefix}-AUTO": prefix for prefix in SUPPLIES.values()}
+
+
+def supply_label(stage: str) -> str:
+    return f"{stage}（最高可代理关）" if stage in SUPPLIES.values() else stage
+
 
 def fight_for_day(params: dict, weekday: int) -> dict | None:
     """Resolve the same weekday for real fights and out-of-scope credit guards."""

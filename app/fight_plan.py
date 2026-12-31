@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .fight_stages import FOLLOW_REGULAR
+from .fight_stages import FOLLOW_REGULAR, supply_label
 from .mapper import profile_to_append_calls
 from .models import AdbConfig, Profile, TaskDefinition
 from .options import CLIENT_TIMEZONE_OFFSETS, _stage_client_data, activity_expiry_window
@@ -55,7 +55,7 @@ def preview_fight_plan(request: FightPlanRequest, source: Path, *, now: datetime
         calls = profile_to_append_calls(draft, source_dir=source, now_utc=when, report_stage=notes.append)
         if calls:
             effective = calls[0].params
-            stage = effective["stage"] or "当前/上次"
+            stage = supply_label(effective["stage"]) or "当前/上次"
             expire_days = effective["medicine_expire_days"]
             plan = effective.get("stage_plan", [])
             detail = f"第 {plan.index(effective['stage']) + 1} 项" if len(plan) > 1 else ""

@@ -11,6 +11,7 @@ from typing import Any, Awaitable, Callable, Protocol
 from .adb_connection import connection_target
 from .events import EventBus
 from .execution_ledger import ExecutionLedger, profile_identity
+from .fight_stages import SUPPLIES
 from .fight_targets import StockGoal, bind_stock_goals
 from .host_commands import spawn_command, stop_redroid, validate_command
 from .inventory import (
@@ -24,6 +25,7 @@ from .mall_policy import bind_mall_reviews, has_daily_limit, mall_params
 from .manual_review import ManualReview
 from .mapper import TaskMappingError, profile_to_append_calls
 from .models import AppendCall, EventRecord, PostAction, Profile, RunnerStatus, TaskDefinition
+from .options import auto_supply_entries, supports_auto_supplies
 from .queue_preview import queue_preview
 from .queue_rules import bind_shift_reviews, empty_scan_reason, game_day, validate_compiled_calls, validate_queue_source
 from .recruit_calc import recruit_tags
@@ -63,6 +65,32 @@ class CompiledQueue:
 def _userdata_sources(profile: Profile) -> dict[str, TaskDefinition]:
     return {f"{task.id}:{step}": task for task in profile.tasks if task.enabled and task.type == "UserDataUpdate"
             for step in ("depot", "operbox")}
+
+
+def _check_auto_supplies(calls: list[AppendCall], source: Path, adapter: Any, *, connected: bool) -> str:
+    """Only validate selected fights and potentially dispatched inventory targets."""
+    stages = set()
+    for call in calls:
+        if call.type == "Fight":
+            stages.add(call.params.get("stage"))
+            if call.params.get("use_remaining_sanity_stage"):
+                stages.add(call.params.get("remaining_sanity_stage"))
+        elif call.type == "DepotMaintain":
+            stages.update(row["stage"] for row in call.params["targets"])
+    required = stages.intersection(SUPPLIES.values())
+    if not required:
+        return ""
+    if not required <= auto_supply_entries(source):
+        raise TaskMappingError("资源关自动选关缺少对应的导航资源，请先更新资源，或改选带编号的关卡。")
+    # A cold scheduler may not have loaded MaaCore yet. Never load it for a
+    # preview. Recheck the connected core before appending even the first task.
+    from .maa_versions import MISSING_VERSION, read_core_version
+    version = read_core_version(adapter, load_if_missing=False)
+    if version == MISSING_VERSION and not connected:
+        return "资源关自动选关需要 MaaCore v6.24.0 或以上，连接后将再次检查版本。"
+    if not supports_auto_supplies(version):
+        raise TaskMappingError("资源关自动选关需要 MaaCore v6.24.0 或以上，请更新核心或改选带编号的关卡。")
+    return ""
 
 
 class MaaAdapter(Protocol):
@@ -322,6 +350,8 @@ class MaaRunnerService:
                 if not goal.gap:
                     messages.append(goal.describe())
         validate_compiled_calls(profile, calls, has_ledger=self.ledger is not None)
+        if note := _check_auto_supplies(calls, source_dir, self._adapter, connected=False):
+            messages.append(note)
         if any(c.type == "Mall" for c in calls):
             bind_mall_reviews(calls, self.ledger.planning_state(profile) if self.ledger else {},
                               game_day(profile.adb.client_type, now).isoformat(),
@@ -680,6 +710,11 @@ class MaaRunnerService:
             await self._fire_run_event("start", "任务即将开始。")
             update_game = bool(calls and calls[0].type == "StartUp" and calls[0].params.get("auto_update_game") is True)
             await self._connect(profile, update_game=update_game)
+            try:
+                _check_auto_supplies(calls, plan.source_dir, self._adapter, connected=True)
+            except TaskMappingError:
+                run_post_action = False
+                raise
             if self._task_timeout_minutes > 0:
                 try:
                     await asyncio.wait_for(

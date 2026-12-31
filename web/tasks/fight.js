@@ -203,6 +203,7 @@ function syncFightWeek(p) {
 function renderFightWeek(p, escapeHtml) {
   return `${checkRow("weekly_schedule", "启用本任务周计划", p.weekly_schedule)}
     <p class="formNote">区服每日 04:00 换日。未勾选或留空则跳过。用分号分隔固定候选，按顺序取首个开放关卡。填「当前/上次」使用当前关卡。</p>
+    <p class="formNote">资源关可填 CE-AUTO、LS-AUTO、AP-AUTO、CA-AUTO 或 SK-AUTO 选择最高可代理关，需要 MaaCore v6.24.0 及对应资源。单填 CE 等旧简称仍按固定编号选关。</p>
     <p class="formNote">「跟随常规」会随常规候选和备选开关变化，常规列表为空则跳过。「转为固定」和「全周套用」只复制当前内容。</p>
     <button type="button" data-fight-week="apply">全周套用常规关卡</button>
     ${FIGHT_WEEKDAYS.map((day, i) => {

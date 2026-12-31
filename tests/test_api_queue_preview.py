@@ -347,9 +347,11 @@ class PreviewEndpointTest(unittest.TestCase):
         self.open_app()
         profile, tag = self.store.load_versioned("daily")
         stock = {"30011":0, "30012":89, "30013":34567, "30014":98765,
+                 "4001":1234567, "2001":0, "2002":5, "2003":999, "2004":-8,
                  "3301":1,"3302":2,"3303":3, "3261":6,"3231":7,"3262":8,"3232":9,"3263":0}
         ledger = self.runner.ledger
-        record = dict(trusted=True,updated_at="2020-01-02T03:04:05+00:00",items=stock,unscanned_items=["30012"])
+        record = dict(trusted=True,updated_at="2020-01-02T03:04:05+00:00",items=stock,
+                      unscanned_items=["30012", "2003"])
         ledger._data["profiles"][profile_identity(profile)] = dict(inventory=record)
         before = self.files(), repr(ledger._data), self.runner.guard.start_token
         def query():
@@ -366,6 +368,8 @@ class PreviewEndpointTest(unittest.TestCase):
         self.assertIn("EA-1: 30011（库存 0）", body["lines"])
         self.assertIn("EA-2: 30012（库存 未知）", body["lines"])
         self.assertIn("EA-3: 1.25 合成玉/理智", body["lines"])
+        self.assertIn("CE-6: 龙门币（库存 1,234,567）", body["lines"])
+        self.assertIn("LS-6: 经验（已知 2/4 种，折算 2,000）", body["lines"])
         self.assertIn("库存 · 卷 1/2/3：1 / 2 / 3",body["lines"])
         self.assertIn("库存 · 芯片 6/7 · 芯片组 8/9 · 双芯片 0/未知",body["lines"])
         for text in ("34567","98765","private-name","30014"):
@@ -376,6 +380,7 @@ class PreviewEndpointTest(unittest.TestCase):
             data = query().json()
             self.assertIsNone(data["scanned_at"])
             self.assertNotIn("库存",str(data["lines"]))
+            self.assertNotIn("折算",str(data["lines"]))
 
     def test_today_tips_refuse_stale_profile_and_intervening_run(self):
         self.open_app()

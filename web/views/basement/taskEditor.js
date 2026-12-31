@@ -12,7 +12,21 @@ function taskFormValues() {
   const controls = $("taskEditor")?.querySelectorAll?.("input,select,textarea");
   return controls ? JSON.stringify(Array.from(controls).filter(c => c.id !== "fightStageDraft" && !c.hasAttribute?.("data-stock-total")
     && !c.hasAttribute?.("data-theme-name") && !c.closest?.("[data-progress-draft], [data-inventory-draft]"))
-    .map(c => c.dataset?.fightStages !== undefined ? [c.id, c.value, c.checked, c.readOnly] : [c.id, c.value, c.checked])) : null;
+    .map(c => c.dataset?.fightStages !== undefined ? [c.id, c.value, c.checked, c.readOnly] : [c.id || c.name, c.value, c.checked])) : null;
+}
+
+function collectStageChange(task, values) {
+  if (task.type !== "Fight" || !lastTaskForm || !values) return false;
+  const rows = JSON.parse(values);
+  const stages = rows.filter(([field]) => field === "paramStagePlan");
+  if (!stages.length) return false;
+  // Preserve absent legacy fields (times, medicine, drops) when only changing
+  // the stage. Any other pending edit must still pass the full form validator.
+  const rest = fields => JSON.stringify(fields.filter(([field]) => field !== "paramStagePlan"));
+  if (rest(rows) !== rest(JSON.parse(lastTaskForm))) return false;
+  const plan = collectFightStageValues(task.params, stages.map(([, value]) => value));
+  task.params = {...task.params, stage_plan:plan, stage:plan[0]};
+  return true;
 }
 
 function renderEditor() {
@@ -46,7 +60,7 @@ function collectTaskForm() {
   if (isProfileEditingLocked() || !task || !$("taskIdInput")) return;
   const values = taskFormValues();
   if (values !== null && values === lastTaskForm) return;
-  collectTaskEditor(task);
+  if (!collectStageChange(task, values)) collectTaskEditor(task);
   lastTaskForm = values;
   return true;
 }

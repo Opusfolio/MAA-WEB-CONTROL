@@ -71,6 +71,42 @@ class FightStagesUITest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
 
+    def test_stage_only_save_does_not_collect_unrelated_defaults_or_ignore_other_changes(self):
+        self.check_js(r"""
+          const task = mount({stage:'1-7',medicine:3,drop:'30011'});
+          const stage = {name:'paramStagePlan',value:'1-7'};
+          const times = {id:'paramTimes',value:'6'};
+          elements.taskEditor.querySelectorAll = () => [stage,times];
+          lastTaskForm = taskFormValues();
+          stage.value = 'LS-AUTO';
+          collectTaskForm();
+          assert.deepEqual(task.params,{stage:'LS-AUTO',stage_plan:['LS-AUTO'],medicine:3,drop:'30011'});
+          stage.value = 'LS-6';
+          times.value = '7';
+          assert.equal(collectStageChange(task,taskFormValues()),false);
+          times.value = '6';
+          stage.value = 'CE-AUTO;1-7';
+          assert.throws(() => collectTaskForm(),/一个关卡/);
+          assert.equal(task.params.stage,'LS-AUTO');
+        """)
+
+    def test_auto_supply_is_explicit_and_survives_core_downgrade(self):
+        self.check_js(r"""
+          const stages = [{value:'LS-AUTO',label:'经验 · 最高可代理关'}, {value:'LS-6',label:'经验 · LS-6'}];
+          setTaskFormOptions({by_client:{Official:{stages,closed_stages:[]}}});
+          const task = mount({stage_plan:['LS-AUTO','LS']});
+          assert.match(html, /value="LS-AUTO" selected>经验 · 最高可代理关/);
+          assert.match(html, /value="LS-6" selected>经验 · LS-6/);
+          assert.match(html, /从高到低/);
+          assert.deepEqual(collectFightStageValues(task.params, ['LS-AUTO','LS-6']), ['LS-AUTO','LS']);
+          setTaskFormOptions({by_client:{Official:{stages:stages.slice(1),closed_stages:[]}}});
+          renderEditor();
+          assert.match(html, /value="LS-AUTO" selected/);
+          assert.match(html, /v6\.24\.0/);
+          assert.deepEqual(task.params.stage_plan, ['LS-AUTO','LS']);
+          assert.equal(saves, 0);
+        """)
+
     def test_closed_stages_respect_task_filter_and_never_change_stored_candidates(self):
         self.check_js(r"""
           const opened = [{value:'1-7',label:'1-7'}];

@@ -111,7 +111,7 @@ def _array(check, limit: int, *, unique=False):
 # acceptance of future, possibly privileged, mapper options.
 _ANNIHILATION = {"Annihilation", "Chernobog@Annihilation", "LungmenOutskirts@Annihilation",
                  "LungmenDowntown@Annihilation"}
-_STAGE = re.compile(r"(?:[A-Z]{0,2}[0-9]{1,2}|[A-Z]{2,3})-[0-9]{1,2}|PR-[ABCD]-[12]|OF-F3")
+_STAGE = re.compile(r"(?:[A-Z]{0,2}[0-9]{1,2}|[A-Z]{2,3})-[0-9]{1,2}|PR-[ABCD]-[12]|OF-F3|(?:CE|LS|CA|AP|SK)-AUTO")
 _ALIASES = {
     "当前/上次": "", "当前": "", "上次": "", "CurrentStage": "", "CE": "CE-6", "龙门币": "CE-6",
     "龙门币-6/5": "CE-6", "LS": "LS-6", "经验": "LS-6", "经验-6/5": "LS-6", "狗粮": "LS-6",

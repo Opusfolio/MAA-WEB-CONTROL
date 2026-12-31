@@ -53,6 +53,7 @@ function inventoryStageNote(stage, stages) {
   if (!stage) return "";
   const code = normalizeStageValue(stage);
   if (inventoryAnnihilation.test(code)) return "剿灭关卡不在库存保持候选中，请核对";
+  if (autoSupplyStage(code) && !stages.has(code)) return "自动选关需要 MaaCore v6.24.0 或以上及对应导航资源";
   return stages.get(code)?.note ?? (expiredFightStage(code) ? "活动已结束" : "");
 }
 

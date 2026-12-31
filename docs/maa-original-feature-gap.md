@@ -188,6 +188,8 @@
 
 ### 今日关卡小提示
 
+对照 [v6.24.0 资源关导航](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/4504d730df223725be888a4b1e87ae63161a2409/src/MaaCore/Task/Fight/StageNavigationTask.cpp) 和 [库存折算](https://github.com/MaaAssistantArknights/MaaAssistantArknights/commit/778dc3e3c63c56cdcff6477085557cea742df22d)，Web 支持五类资源关的最高可代理关、龙门币余额和作战记录经验小计。旧配置的无编号简称保留固定关卡语义，新选项用 `-AUTO` 区分，提交给核心时转换为无编号代码。库存只用同一身份的可信值。缺少部分作战记录时标明覆盖种数。真实解锁等级和代理许可仍以游戏内识别为准。
+
 按照 [桌面端的 DropGroups 和活动库存展示](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Services/StageManager.cs)，提供只读 `GET /api/profiles/{name}/stage-tips`。读取前后核对配置版本和运行状态，只从当前身份的可信库存中展示今日关卡对应的材料、三卷技巧概要、芯片及成品。不会把库存写入全局选项。核对不会发起设备识别，也不会为查询版本而加载未加载的核心。
 
 参照 [StageManager 的关卡开放与掉落提示](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Services/StageManager.cs) 和 [SideStoryActivity 的合成玉效率](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Models/MaaApi/SideStoryActivity.cs)。提示按单关时间覆盖活动时间，兼容旧的大小写字段。资源全开时列出全部常驻资源关，剿灭提醒仍按星期。合成玉效率支持小数或科学计数法，异常值不会产生普通材料推荐。最低版本仅作提示，未改动用户手填关卡。

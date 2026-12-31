@@ -11,7 +11,7 @@ from typing import Any
 
 from .award_policy import award_params
 from .custom_policy import custom_params
-from .fight_stages import fight_for_day, fight_limit, select_stage
+from .fight_stages import AUTO_SUPPLIES, fight_for_day, fight_limit, select_stage
 from .fight_targets import valid_item
 from .infrast_policy import infrast_params, infrast_weekdays
 from .inventory import inventory_medicine_days, normalize_inventory_params
@@ -59,6 +59,7 @@ STARTUP_CLIENT_TYPES = {
 }
 
 STAGE_VALUE_ALIASES = {
+    **AUTO_SUPPLIES,
     "当前/上次": "",
     "当前": "",
     "上次": "",

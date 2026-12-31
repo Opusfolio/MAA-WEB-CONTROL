@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from .award_policy import AWARD_LABELS
 from .reporting import reporting_summary
-from .fight_stages import fight_limit
+from .fight_stages import SUPPLIES, fight_limit, supply_label
 from .fight_targets import StockGoal
 from .infrast_policy import INFRAST_FACILITY_VALUES
 from .inventory import CORE_UNLIMITED_TIMES, inventory_medicine_days
@@ -46,7 +46,7 @@ def _fight(p: dict, budget: dict, warnings: list[str]) -> str:
     for key, label in (("medicine", "药剂数量"), ("stone", "源石数量")):
         budget[key] += checked_count(p.get(key, 0), label)
     budget["expiring"] |= p.get("medicine_expire_days", 0) > 0
-    stage = p.get("stage") or "当前/上次"
+    stage = supply_label(p.get("stage") or "当前/上次")
     times = checked_count(p.get("times", CORE_UNLIMITED_TIMES), "作战次数")
     if stage.startswith("SSReopen-"):
         limit = "复刻连续代理，不受普通次数限制"
@@ -74,11 +74,11 @@ def _fight(p: dict, budget: dict, warnings: list[str]) -> str:
                             + ("可能提前停止。" if full else "可能无法开始作战。"))
     plan = p.get("stage_plan")
     if isinstance(plan, list) and len(plan) > 1:
-        parts.append("候选顺序：" + " → ".join(s or "当前/上次" for s in plan))
+        parts.append("候选顺序：" + " → ".join(supply_label(s) or "当前/上次" for s in plan))
         if p.get("stage") in plan:
             parts.append(f"选中第 {plan.index(p['stage']) + 1} 项；进图失败不自动换关")
     if p.get("use_remaining_sanity_stage"):
-        parts.append("剩余理智：" + (p.get("remaining_sanity_stage") or "当前/上次"))
+        parts.append("剩余理智：" + supply_label(p.get("remaining_sanity_stage") or "当前/上次"))
         budget["unknown"] = True
     return " · ".join(parts)
 
@@ -93,6 +93,9 @@ def _inventory(p: dict, budget: dict) -> str:
     budget["unknown"] = True
     parts = [f"{len(p['targets'])} 个目标", "先识别仓库" if p["update_depot"] else "需要可信库存",
              "各项不限次" if unlimited else f"每项至多 {p['max_times']} 次"]
+    automatic = sorted({row["stage"] for row in p["targets"] if row.get("stage") in SUPPLIES.values()})
+    if automatic:
+        parts.append("最高可代理关 " + "、".join(automatic))
     if days:
         parts.append(f"临期药期限最多 {days} 天")
     if p.get("use_activity_expire"):

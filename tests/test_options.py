@@ -13,13 +13,24 @@ from app.events import EventBus
 from app.inventory import activity_inventory_presets
 from app.mapper import TaskMappingError, profile_to_append_calls
 from app.models import Profile, TaskDefinition
-from app.options import build_ui_options, operator_options
+from app.options import _permanent_stage_tip_lines, build_ui_options, operator_options
 from app.resource_paths import resolve_maa_root
 from app.runner import DryRunMaaAdapter, MaaRunnerService
 from app.storage import ProfileStore
 
 
 class ResourceOptionsTest(unittest.TestCase):
+    def test_open_supplies_show_confirmed_lmd_and_weighted_record_exp(self):
+        stock = {"4001": 0, "2001": 1, "2002": 2, "2003": 3, "2004": 4}
+        monday = _permanent_stage_tip_lines(1, stock=stock)
+        self.assertFalse(any("CE-6" in line for line in monday))
+        self.assertIn("LS-6: 经验（折算 12,000）", monday)
+        self.assertIn("CE-6: 龙门币（库存 0）", _permanent_stage_tip_lines(1, True, stock))
+        self.assertIn("LS-6: 经验（已知 1/4 种，折算 0）", _permanent_stage_tip_lines(2, stock={"2002": 0}))
+        self.assertIn("LS-6: 经验（已知 1/4 种，折算 4,294,967,294,000）",
+                      _permanent_stage_tip_lines(2, stock={"2004": 2_147_483_647}))
+        self.assertEqual(_permanent_stage_tip_lines(2, stock={"4002": 12}), _permanent_stage_tip_lines(2))
+
     def test_virtual_forms_stay_in_resources_but_not_in_growth_plans(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

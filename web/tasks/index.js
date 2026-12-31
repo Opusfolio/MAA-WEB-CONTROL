@@ -594,9 +594,20 @@ function collectFightStageValues(previous, values) {
 
 const FOLLOW_REGULAR = "@regular";
 
+function autoSupplyStage(value) {
+  return /^(?:CE|LS|CA|AP|SK)-AUTO$/.test(value);
+}
+
 function fightStageAdvice(p) {
   const plan = stagePlanOf(p);
   const tips = [];
+  const auto = plan.filter(autoSupplyStage);
+  if (auto.length) {
+    const options = fightStageOptions({...p, hide_unavailable_stage:false});
+    tips.push(auto.some(value => !options.some(option => option.value === value))
+      ? "自动选关需要 MaaCore v6.24.0 或以上及对应导航资源。请更新后刷新，或改选带编号的关卡。"
+      : "自动选关由核心从高到低查找可代理的关卡。要固定难度，请选带编号的关卡。");
+  }
   if (p.weekly_schedule) {
     const linked = Object.entries(p.weekly_plan || {}).filter(([, row]) => row === FOLLOW_REGULAR)
       .map(([i]) => FIGHT_WEEKDAYS[i]).filter(Boolean);
@@ -609,7 +620,7 @@ function fightStageAdvice(p) {
     tips.push("备选已停用，常规计划只用首项。新增备选仅保存，可在高级设置中启用。移动或移除首项会更换执行关卡。");
   } else if (plan.length > 1) {
     tips.push("常规计划从上到下只选首个开放的关卡，并非逐个执行。全部未开放则跳过。");
-    const always = ["CurrentStage", "1-7", "R8-11", "12-17-HARD", "LS-6", "OF-1", "OF-F3"];
+    const always = ["CurrentStage", "1-7", "R8-11", "12-17-HARD", "LS-6", "LS-AUTO", "OF-1", "OF-F3"];
     const index = plan.findIndex(stage => always.includes(stage));
     if (index >= 0 && index < plan.length - 1) {
       const stage = plan[index] === "CurrentStage" ? "当前/上次" : `常驻关卡 ${plan[index]}`;

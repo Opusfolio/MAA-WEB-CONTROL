@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .event_shop import event_shop_options
+from .fight_stages import SUPPLIES
 from .infrast_plans import list_resources
 from .inventory_presets import inventory_presets
 from .mall_policy import MALL_OPERATORS
@@ -78,10 +79,10 @@ TODAY_STAGE_TITLE = "今日关卡小提示:"
 PERMANENT_STAGE_TIPS = [
     {"days": [1], "tip": "周一了，可以打剿灭了~"},
     {"days": [0], "tip": "周日了，记得打剿灭哦~"},
-    {"resource": True, "days": [2, 4, 6, 0], "tip": "CE-6: 龙门币"},
+    {"resource": True, "days": [2, 4, 6, 0], "tip": "CE-6: 龙门币", "stock": "CE-6"},
     {"resource": True, "days": [1, 4, 6, 0], "tip": "AP-5: 红票"},
     {"resource": True, "days": [2, 3, 5, 0], "tip": "CA-5: 技能", "stock": "CA-5"},
-    {"resource": True, "days": [], "tip": "LS-6: 经验"},
+    {"resource": True, "days": [], "tip": "LS-6: 经验", "stock": "LS-6"},
     {"resource": True, "days": [1, 3, 5, 6], "tip": "SK-5: 碳"},
     {"resource": True, "days": [1, 4, 5, 0], "tip": "PR-A-1/2: 奶&盾芯片", "stock": "PR-A-1/2"},
     {"resource": True, "days": [1, 2, 5, 6], "tip": "PR-B-1/2: 术&狙芯片", "stock": "PR-B-1/2"},
@@ -128,7 +129,7 @@ def _build_client_options(source: Path, client_type: str, *, now_utc: datetime |
     resource_client = resource_client_type(client_type)
     drops, report_material_ids, report_item_order = _drop_catalog(source, resource_client)
     return {
-        **_load_stage_options(source, resource_client, now_utc=now_utc),
+        **_load_stage_options(source, resource_client, now_utc=now_utc, core_version=core_version),
         "stage_tips": _load_stage_tips(source, resource_client, now_utc=now_utc, core_version=core_version),
         "drops": drops,
         "report_material_ids": report_material_ids,
@@ -383,8 +384,23 @@ def _collect_start_operators(value: Any) -> list[str]:
     return []
 
 
+def supports_auto_supplies(version: str) -> bool:
+    current = _game_version(version)
+    return bool(current and current >= (6, 24, 0, True, ()))
+
+
+def auto_supply_entries(source: Path) -> set[str]:
+    """v6.24 navigation starts at Resource-XX in the base supplies task file."""
+    data = _read_json(source / "resource/tasks/Stages/Supplies.json")
+    if not isinstance(data, dict):
+        return set()
+    return {code for code in SUPPLIES.values() if code not in data
+            and isinstance(data.get(f"Resource-{code}"), dict)
+            and data[f"Resource-{code}"].get("baseTask") == "ResourceStages"}
+
+
 def _load_stage_options(
-    source: Path, client_type: str, *, now_utc: datetime | None = None,
+    source: Path, client_type: str, *, now_utc: datetime | None = None, core_version: str = "",
 ) -> dict[str, Any]:
     now = _aware_utc(now_utc)
     client_data = _stage_client_data(source, client_type)
@@ -392,13 +408,18 @@ def _load_stage_options(
     resource_collection_open = _activity_is_open(client_data.get("resourceCollection"), now)
     opened = [dict(DEFAULT_STAGE_OPTION), *_load_activity_stages(client_data, now)]
     closed = []
+    automatic = auto_supply_entries(source) if supports_auto_supplies(core_version) else set()
     for stage in PERMANENT_STAGES:
         if stage.get("hidden"):
             continue
-        if _permanent_stage_is_open(stage, day_of_week, resource_collection_open):
-            opened.append(_stage_option(stage))
+        target = opened if _permanent_stage_is_open(stage, day_of_week, resource_collection_open) else closed
+        prefix = SUPPLIES.get(stage["value"])
+        if prefix in automatic:
+            name = stage["label"].split("-", 1)[0]
+            target.append({"label": f"{name} · 最高可代理关", "value": f"{prefix}-AUTO"})
+            target.append({"label": f"{name} · {stage['value']}", "value": stage["value"]})
         else:
-            closed.append(_stage_option(stage))
+            target.append(_stage_option(stage))
     # 只补充按周轮换的常驻关。活动可能临时开放同名关卡，开放状态优先。
     open_values = {option["value"] for option in opened}
     return {
@@ -478,6 +499,8 @@ def stage_availability(source: Path, client_type: str, now: datetime) -> dict[st
     resource_open = _activity_is_open(client_data.get("resourceCollection"), now)
     day = _maa_day_of_week(client_type, now)
     result = {s["value"]: _permanent_stage_is_open(s, day, resource_open) for s in PERMANENT_STAGES}
+    # Use the same weekday and all-open event rules for the native auto codes.
+    result.update({prefix: result[numbered] for numbered, prefix in SUPPLIES.items()})
     for option, is_open in _activity_stage_entries(client_data, now):
         value = option["value"]
         result[value] = result.get(value, False) or is_open
@@ -647,6 +670,24 @@ _CHIP_GROUPS = {
     "PR-C-1/2": ("321", "327"), "PR-D-1/2": ("322", "328"),
 }
 
+_RECORD_EXP = {"2001": 200, "2002": 400, "2003": 1_000, "2004": 2_000}
+
+
+def _supply_stock_tip(code: str | None, stock: dict[str, int] | None) -> str:
+    if not stock:
+        return ""
+    if code == "CE-6" and "4001" in stock:
+        return f"（库存 {stock['4001']:,}）"
+    if code == "LS-6":
+        # The ledger omits unscanned items. Keep a confirmed zero distinct
+        # from a missing grade, and never label a subtotal as the full EXP.
+        known = _RECORD_EXP.keys() & stock.keys()
+        if known:
+            exp = sum(stock[key] * _RECORD_EXP[key] for key in known)
+            coverage = "" if len(known) == len(_RECORD_EXP) else f"已知 {len(known)}/4 种，"
+            return f"（{coverage}折算 {exp:,}）"
+    return ""
+
 
 def _permanent_stage_tip_lines(day_of_week: int, all_resources: bool = False,
                               stock: dict[str, int] | None = None) -> list[str]:
@@ -654,11 +695,10 @@ def _permanent_stage_tip_lines(day_of_week: int, all_resources: bool = False,
     for item in PERMANENT_STAGE_TIPS:
         if item["days"] and day_of_week not in item["days"] and not (all_resources and item.get("resource")):
             continue
-        tip = item["tip"]
-        lines.append(tip)
+        code = item.get("stock")
+        lines.append(item["tip"] + _supply_stock_tip(code, stock))
         if not stock:
             continue
-        code = item.get("stock")
         if code == "CA-5":
             books = ("3301", "3302", "3303")
             if any(key in stock for key in books):

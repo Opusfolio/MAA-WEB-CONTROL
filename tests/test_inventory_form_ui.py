@@ -80,15 +80,19 @@ class InventoryFormTests(unittest.TestCase):
     def test_stage_calendar_keeps_closed_and_saved_expired_codes_without_cross_server_fallback(self):
         self.run_js(r'''
         const calendar = {
-          stages:['1-7','CurrentStage','SSReopen-1','Annihilation','Chernobog@Annihilation'],
+          stages:['1-7','CurrentStage','SSReopen-1','Annihilation','Chernobog@Annihilation',
+            {value:'LS-AUTO',label:'经验 · 最高可代理关'}],
           closed_stages:[{value:'CE-6',label:'<龙门币>'}, '1-7'],
           expired_stages:['XX-8','XX-9','1-7']
         };
         UI_OPTIONS.by_client = {Official:calendar, YoStarEN:{stages:['CE-6'], closed_stages:[]}};
+        assert.equal(inventoryStage('LS-AUTO'),'LS-AUTO');
+        assert.equal(inventoryStage('LS'),'LS-6');
+        assert.equal(inventoryStageNote('LS-AUTO',inventoryStageChoices()),'');
         const source = {targets:['XX-8','CE-6','1-7','AN','ZZ-1'].map((stage,i)=>({stage,item_id:String(30011+i),quantity:10}))};
         const saved = JSON.stringify([source,calendar]);
         const choices = inventoryStageChoices(source.targets);
-        assert.deepEqual([...choices.keys()],['1-7','CE-6','XX-8']);
+        assert.deepEqual([...choices.keys()],['1-7','LS-AUTO','CE-6','XX-8']);
         assert.equal(inventoryStageNote('龙门币',choices),'今日未开放');
         assert.equal(inventoryStageNote('XX-9',choices),'活动已结束');
         assert.equal(inventoryStageNote('ZZ-1',choices),'');
@@ -102,6 +106,7 @@ class InventoryFormTests(unittest.TestCase):
         assert.doesNotMatch(html,/<龙门币>|value="Annihilation"/);
         state.profile.adb = {client_type:'YoStarEN'};
         assert.equal(inventoryStageNote('CE-6',inventoryStageChoices()),'');
+        assert.match(inventoryStageNote('LS-AUTO',inventoryStageChoices()),/v6\.24\.0/);
         state.profile.adb.client_type='YoStarJP';
         assert.doesNotMatch(renderDepotMaintainGeneral(source,escapeHtmlFallback),/今日未开放|活动已结束/);
         assert.equal(JSON.stringify([source,calendar]),saved);

@@ -218,7 +218,8 @@ function mockApi(url, request) {
     assert.equal(request.method,'GET');assert.equal(headers['if-match'],profileTag());
     assert.ok(!headers['x-maa-start-token'] && !headers['x-maa-confirmation']);
     return {client_type:'Official',as_of:'2026-12-24T00:16:10Z',scanned_at:'2026-12-23T01:01:01+00:00',
-      lines:['EX-1: <img>（库存 0）','PR-D-1/2: 近&特芯片','库存 · 芯片 8/未知 · 芯片组 1/7 · 双芯片 0/0']};
+      lines:['EX-1: <img>（库存 0）','CE-6: 龙门币（库存 1,234,567）','LS-6: 经验（已知 2/4 种，折算 2,000）',
+        'PR-D-1/2: 近&特芯片','库存 · 芯片 8/未知 · 芯片组 1/7 · 双芯片 0/0']};
   }
   if (request.method !== 'GET') {
     if (query === 'fight/stage-preview') {
@@ -1953,10 +1954,11 @@ async function exercise() {
   click('[data-stage-stock]');
   await until(()=>tipPanel.textContent.includes('隐藏库存'));
   if (tipPanel.querySelector('img') || !tipPanel.textContent.includes('库存 0') ||
+      !tipPanel.textContent.includes('库存 1,234,567') || !tipPanel.textContent.includes('已知 2/4 种，折算 2,000') ||
       !tipPanel.textContent.includes('8/未知') || profileEditVersion!==stockVersionBefore) throw Error('Invalid stage stock preview');
   await inspect('today inventory tips');
   click('[data-stage-stock]');
-  if (tipPanel.textContent.includes('8/未知') || profileEditVersion!==stockVersionBefore) throw Error('Stage stock not dismissed');
+  if (/8\/未知|折算|1,234,567/.test(tipPanel.textContent) || profileEditVersion!==stockVersionBefore) throw Error('Stage stock not dismissed');
   click('[data-task-select="0"]');
   click('[data-setting-mode="general"]');
   const beforeSwitch = JSON.stringify(state.profile);
@@ -2008,6 +2010,22 @@ async function exercise() {
   click('[data-task-select="3"]');
   const selectedFight = () => state.profile.tasks[3].params;
   if (document.querySelector('[name="paramStagePlan"] option[value="CE-6"]')) throw Error('Legacy stage filter');
+  const primaryStage = () => document.querySelector('[name="paramStagePlan"]');
+  const originalStage = primaryStage().value;
+  const nonStageFields = () => JSON.stringify(Object.entries(selectedFight()).filter(([k]) => !['stage','stage_plan'].includes(k)));
+  const beforeStage = nonStageFields();
+  const calendar = activeClientOptions() || UI_OPTIONS;
+  calendar.stages.push({value:'LS-AUTO',label:'经验 · 最高可代理关'});
+  renderEditor();
+  setValue(primaryStage(), 'LS-AUTO');
+  if (nonStageFields() !== beforeStage || selectedFight().stage_plan[0] !== 'LS-AUTO' ||
+      !document.querySelector('.fightStageAdvice')?.textContent.includes('从高到低')) throw Error('Auto stage selection');
+  await inspect('automatic supply navigation');
+  setValue(primaryStage(), originalStage);
+  calendar.stages.pop();
+  renderEditor();
+  if (selectedFight().stage_plan[0] !== (originalStage === 'CurrentStage' ? '' : originalStage) ||
+      primaryStage().value !== originalStage || nonStageFields() !== beforeStage) throw Error('Auto stage did not revert');
   click('[data-setting-mode="advanced"]');
   click('#hide_series');
   click('#hide_unavailable_stage');
