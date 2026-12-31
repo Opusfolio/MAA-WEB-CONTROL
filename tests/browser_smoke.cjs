@@ -1008,6 +1008,59 @@ async function exercise() {
     resetCopilotResolve();Object.assign(cp,JSON.parse(saved));persistCopilotState();renderCopilotView();
   }
   click('[data-view="tools"]');
+  {
+    const saved=JSON.stringify(state.profile),tag=profileSession.tag;
+    const practiceKey='maa-web.tutorial.v1';
+    click('[data-tools-tab="10"]');
+    const alreadyCompleted=document.querySelectorAll('[data-practice-go][data-passed]').length;
+    if(alreadyCompleted!==0 && alreadyCompleted!==12) throw Error('Partial tutorial state');
+    if(alreadyCompleted) click('[data-practice-go="0"]');
+    const answer=(key,value)=>{
+      const node=document.querySelector(`[data-practice-key="${key}"]`);
+      if(!node||node.closest('label').hidden) throw Error('Missing practice field '+key);
+      if(node.type==='checkbox') node.checked=value;
+      else node.value=value;
+      node.dispatchEvent(new Event('input',{bubbles:true}));
+      node.dispatchEvent(new Event('change',{bubbles:true}));
+    };
+    const action=key=>click(`[data-practice-action="${key}"]`);
+    const rows=[
+      {task:'理智作战'}, {enabled:true,s0:'AP',s1:'CE-6',s2:'1-7'},
+      {item:'固源岩',count:10}, {type:'库存保持',item:'固源岩',count:100},
+      {chip:true,pack:true}, {enabled:true,slot:true,time:'17:00'},
+      {queueType:'开始唤醒 → 自动肉鸽',slot:true,force:true,time:'04:10'},
+      {repeat:'仅一次',time:'16:00'}, {keep:true,robot:true}, {section:'问题反馈'},
+      {query:'提前',notice:true}, {web:'Web 更新',core:'核心更新',res:'资源更新'}
+    ];
+    const status=()=>document.querySelector('[data-tutorial] [role=status]').textContent;
+    for(let i=0;i<rows.length;i++) {
+      if(!document.querySelector(`[data-practice-go="${i}"][aria-current="step"]`)) throw Error('Wrong lesson '+i);
+      action('check');
+      if(!status().includes('还未达成')) throw Error('Passed empty exercise '+i);
+      if(i===0) {
+        answer('task','自动肉鸽');action('apply');action('reset');
+        if(document.querySelector('[data-practice-order]').textContent.includes('肉鸽')) throw Error('Stale queue');
+      }
+      for(const [key,v] of Object.entries(rows[i])) answer(key,v);
+      if(i===10) {
+        answer('query','<img src="unwanted">');
+        if(document.querySelector('[data-tutorial] img')) throw Error('Unsafe search');
+        answer('query','日志');answer('history',true);
+      }
+      if([0,4,9].includes(i)) action('apply');
+      action('check');
+      const persisted=JSON.parse(localStorage.getItem(practiceKey));
+      if(!/回答正确|全部练习已完成/.test(status()) || Object.keys(persisted).length!==(alreadyCompleted||i+1) ||
+          !Object.values(persisted).every(v=>v===true)) throw Error('Missing completion '+i+' '+status());
+      await inspect('tutorial-'+i);
+      if(i<rows.length-1) {
+        if(alreadyCompleted) click(`[data-practice-go="${i+1}"]`);
+        else action('next');
+      }
+    }
+    if(!document.querySelector('[data-tutorial]').textContent.includes('作战规划　定时安排　工具应用') ||
+       JSON.stringify(state.profile)!==saved || profileSession.tag!==tag) throw Error('Unexpected tutorial state');
+  }
   for (let i=0;i<10;i++) {
     click(`[data-tools-tab="${i}"]`);
     await inspect('tools-' + i);

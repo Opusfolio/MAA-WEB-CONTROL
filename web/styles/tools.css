@@ -14,7 +14,7 @@
 
 .toolsTabs {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   justify-self: center;
   width: min(100%, 660px);
   overflow: hidden;
@@ -37,9 +37,63 @@
   color: var(--blue-fg);
 }
 
-.toolsTab:not(:nth-child(5n+1)) {
+.toolsTab:not(:nth-child(6n+1)) {
   border-left: 0;
 }
+
+@media (min-width: 901px) {
+  .toolsTab:nth-child(7) { grid-column: span 2; }
+}
+
+.tutorial {
+  width: min(100%, 660px);
+  margin: auto;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.tutorial header, .tutorial footer, .tutorial label, .tutorial .practiceActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tutorial header { justify-content: space-between; }
+.tutorial progress { width: 105px; max-width: 100%; accent-color: var(--blue); }
+.tutorial p, .tutorial h3 { margin: 6px 0; }
+.tutorial small { color: var(--muted); font-size: 12px; }
+.tutorial button, .tutorial select, .tutorial input:not([type=checkbox]) {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 30px;
+  padding: 4px 8px;
+  font-size: inherit;
+}
+.tutorial input[type=number] { width: 82px; }
+.tutorial nav {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(142px,100%), 1fr));
+  gap: 5px;
+  margin: 10px 0;
+}
+.tutorial nav button { text-align: left; }
+.tutorial button[aria-current=step] { color: var(--blue-fg); border-color: var(--blue); background: var(--blue-soft); }
+.tutorial button[data-passed]::after { content: " ✓"; color: var(--success-fg); }
+.tutorial section {
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--card-bg);
+}
+.tutorial .practiceFields { display: grid; gap: 8px; padding-block: 10px; }
+.tutorial footer { margin: 8px 0; }
+.tutorial footer button:first-child { color: var(--blue-fg); border-color: var(--blue); }
+.tutorial [role=status] { color: var(--blue-fg); font-weight: 600; }
+.tutorial [hidden] { display: none; }
+.tutorial [data-practice-order] { font-variant-numeric: tabular-nums; }
 
 .toolsContent {
   min-height: 0;

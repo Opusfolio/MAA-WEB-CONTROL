@@ -1,4 +1,4 @@
-const TOOL_TABS = ["公招识别", "干员识别", "仓库识别", "牛牛抽卡", "牛牛监控", "小游戏", "作战与公招记录", "合成与升潜", "像素画", "公招计算"];
+const TOOL_TABS = ["公招识别", "干员识别", "仓库识别", "牛牛抽卡", "牛牛监控", "小游戏", "作战与公招记录", "合成与升潜", "像素画", "公招计算", "交互教程"];
 
 const TOOL_TEXT = {
   recruitTip: "小提示: 和主界面的自动公招是两个独立的功能，请手动打开游戏公招 Tags 界面后使用~",
@@ -227,6 +227,7 @@ function renderToolTab() {
   if (TOOLS_STATE.tab === 7) return renderModernTools();
   if (TOOLS_STATE.tab === 8) return renderPixelPaint();
   if (TOOLS_STATE.tab === 9) return renderRecruitCalc();
+  if (TOOLS_STATE.tab === 10) return MaaTutorial.render();
   if (TOOLS_STATE.tab === 0) return renderRecruitTool();
   if (TOOLS_STATE.tab === 1) return renderOperBoxTool();
   if (TOOLS_STATE.tab === 2) return renderDepotTool();
@@ -460,6 +461,7 @@ function renderSecretFrontOptions(tip) {
 }
 
 function onToolsClick(event) {
+  if (event.target.closest("[data-tutorial]")) return MaaTutorial.click(event);
   const yituliu = event.target.closest("[data-yituliu-open]");
   if (yituliu) return openYituliu(yituliu);
   const miniLink=event.target.closest("[data-mini-open]");
@@ -532,6 +534,7 @@ function onToolsClick(event) {
 }
 
 function onToolsChange(event) {
+  if (event.target.closest?.("[data-tutorial]")) return MaaTutorial.edit(event);
   if (["depotKind","depotOrder","depotGains"].some(k=>event.target.dataset[k]!==undefined)) return updateDepotBrowse(event.target);
   if (event.target.dataset.eventShop !== undefined) return updateEventShop(event.target);
   if (event.target.dataset.yellowTicket !== undefined) return updateYellowTicket(event.target);
@@ -572,6 +575,7 @@ function onToolsChange(event) {
 }
 
 function onToolsInput(event) {
+  if (event.target.closest?.("[data-tutorial]")) return MaaTutorial.edit(event);
   if (event.target.dataset.depotQuery!==undefined) return updateDepotBrowse(event.target);
   if (event.target.dataset.secretStat !== undefined) {
     const index = Number(event.target.dataset.secretStat);
