@@ -18,6 +18,7 @@ from .copilot_logs import (
     append_copilot_log, copilot_setup_message, missing_operators, public_copilot_error, public_copilot_file,
 )
 from .depot_receipts import depot_log_counts
+from .routine_receipts import visit_failed
 from .events import EventBus
 from .execution_ledger import profile_identity
 from .fight_logs import FightLog
@@ -804,11 +805,12 @@ class OfficialMaaAdapter:
             if details.get("taskchain") == "Infrast":
                 self._log_service.append("基建任务链结束，换班结果以房间和助理回执为准。", color_key="MessageLogBrush", raw=raw_detail)
                 return
-            message = f"完成任务: {task_name}"
+            mall = details.get("taskchain") == "Mall"
+            message = ("信用收支任务链结束，访友和信用作战结果请查看分项回执。" if mall else f"完成任务: {task_name}")
             sanity = _sanity_suffix(details)
             if sanity:
                 message = f"{message}\n{sanity}"
-            self._log_service.append(message, color_key="SuccessLogBrush", raw=raw_detail)
+            self._log_service.append(message, color_key="MessageLogBrush" if mall else "SuccessLogBrush", raw=raw_detail)
             return
         if what == "TaskChainError":
             # A failed login can leave the list of accounts visible on the device.
@@ -836,6 +838,10 @@ class OfficialMaaAdapter:
                 self._log_service.append(text, color_key=color, raw=raw_detail)
             return
         if what == "SubTaskError":
+            if isinstance(details, dict) and visit_failed(20000, details):
+                self._log_service.append("访问好友失败，核心可能继续执行信用收支的其他步骤。请核对访友回执。",
+                                         color_key="WarningLogBrush", raw=raw_detail)
+                return
             if isinstance(details, dict) and missing_operators(self._log_service, details, raw_detail):
                 return
             if _sub_task_name(details) == "ProcessTask":

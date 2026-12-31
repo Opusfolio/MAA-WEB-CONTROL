@@ -66,6 +66,41 @@ class RoutineReceiptTest(unittest.TestCase):
         self.event(10001,key,kind)
         return call
 
+    def test_ignored_visit_failure_survives_chain_completion_and_does_not_charge_daily(self):
+        self.start(visit_once=True)
+        for _ in range(2):
+            self.node(SECRET, first=['VisitBegin'], code=20000)
+        self.event(10002)
+        self.restart()
+        row, = self.history()
+        self.assertTrue(row['visit_failed'])
+        self.assertEqual((row['status'],row['confirmed_days'],row['seen']), ('completed',{},[]))
+        self.assertFalse(self.state().get('daily'))
+        self.assertNotIn(SECRET, self.path.read_text(encoding='utf-8'))
+        self.assertTrue(self.start(key=2,visit_once=True).params['visit_friends'])
+        self.node('VisitLimited',2)
+        self.node(SECRET,2,first=['VisitBegin'],code=20000)
+        self.event(10002,2)
+        self.restart()
+        self.assertTrue(self.history()[-1]['visit_failed'])
+        self.assertEqual(self.history()[-1]['seen'],['visit_friends'])
+        self.assertFalse(self.start(key=3,visit_once=True).params['visit_friends'])
+        self.node(SECRET,3,first=['VisitBegin'],code=20000)
+        self.event(10002,3)
+        self.assertNotIn('visit_failed',self.history()[-1])
+
+    def test_visit_error_rejects_wrong_context_and_untrusted_history_flags(self):
+        self.start()
+        for attrs in [dict(key=2),dict(kind='Award'),dict(first=['MallBegin']),dict(first='VisitBegin'),
+                      dict(what='UnknownTask'),dict(subtask='Other'),dict(first=['Mall@VisitBegin'])]:
+            self.event(20000,**{'first':['VisitBegin'],'subtask':'ProcessTask',**attrs})
+        self.event(10002)
+        self.node(SECRET,first=['VisitBegin'],code=20000)
+        row, = self.history()
+        self.assertNotIn('visit_failed',row)
+        self.assertEqual(read_routines([{**row,'visit_failed':1}]),[row])
+        self.assertNotIn('visit_failed',read_routines([{**row,'steps':['mall'],'visit_failed':True}])[0])
+
     def test_visit_and_fight_once_per_action_survive_midnight_repeats_and_failure(self):
         p = dict(credit_fight=True,visit_once=True,mall_fight_once=True,shopping=True)
         self.start(**p)

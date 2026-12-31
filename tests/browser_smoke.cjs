@@ -540,7 +540,9 @@ function mockApi(url, request) {
       reports:[{id:'s',run_id,day:'2026-12-24',stage:'1-7',battles:2,rounds:2,drop_rounds:2,sanity:6,sanity_known:false,
         chain_started_at:'2026-12-23T20:12:00Z',chain_ended_at:'2026-12-23T20:17:00Z',status:'completed',
         started_at:'2026-12-23T20:15:00Z',medicine:1,expiring_medicine:0,stone:0,drops:{30011:{quantity:2,name:'源岩'}}}],routine_receipts:[
-      {kind:'Mall',run_id,day:'2026-12-24',steps:['visit_friends','credit_fight','mall','shopping','only_buy_discount'],
+      {kind:'Mall',day:'2026-12-23',steps:['visit_friends','mall'],seen:['visit_friends'],
+        confirmed_days:{visit_friends:'2026-12-23'},visit_failed:true,status:'completed'},
+      {kind:'Mall',run_id,day:'2026-12-24',steps:['visit_friends','credit_fight','mall','shopping','only_buy_discount'],visit_failed:true,
         seen:['credit_fight','mall'],confirmed_days:{credit_fight:'2026-12-25'},credit_full:true,status:'failed'},
       {kind:'Award',day:'2026-12-24',steps:['mail','mining','<img src="unexpected">'],seen:['mail','signinevent'],status:'completed'}
     ],progress:{sample:{name:'模拟干员',role:'Caster',result:'Success',result_detail:'Completed',
@@ -2002,7 +2004,9 @@ async function exercise() {
       const stores = document.querySelector('.monthlyReceipts');
       if (!stores?.textContent.includes('绿票二层招聘许可') || /黄票|unexpected/.test(stores.textContent) ||
           stores.querySelector('img')) throw Error('Monthly receipt scope');
-      for (const label of ['邮件：已进入流程','限时开采：未确认进入','已收到三星结算 · 2026-12-25','信用仍溢出','链失败']) {
+      for (const label of ['邮件：已进入流程','限时开采：未确认进入','已收到三星结算 · 2026-12-25','信用仍溢出',
+                           '链失败 · 访友异常','访问好友失败，未收到完成节点','链已完成 · 访友异常',
+                           '已收到访问完成节点 · 2026-12-23，同时收到访友错误，请核对']) {
         if (!receipts.textContent.includes(label)) throw Error('Missing receipt '+label);
       }
       if (receipts.querySelector('img') || receipts.textContent.includes('限时签到')) throw Error('Unexpected receipt');

@@ -31,6 +31,7 @@ function renderRoutineHistory(records) {
     if (!row || !Array.isArray(row.steps) || !Array.isArray(row.seen) || !status.has(row.status) ||
         !["Mall", "Award"].includes(row.kind) || !day(row.day)) continue;
     const mall = row.kind === "Mall", choices = mall ? shop : awards;
+    const visitFailed = mall && row.visit_failed === true && row.steps.includes("visit_friends");
     const items = [];
     let missing = false;
     for (const [key, label] of choices) {
@@ -46,6 +47,9 @@ function renderRoutineHistory(records) {
         const date = day(row.confirmed_days?.[key]);
         const result = key === "credit_fight" ? "已收到三星结算" : "已收到访问完成节点";
         text = row.seen.includes(key) && date ? `${result} · ${date}` : "未收到完成节点";
+        if (key === "visit_friends" && visitFailed) {
+          text = row.seen.includes(key) && date ? `${text}，同时收到访友错误，请核对` : "访问好友失败，未收到完成节点";
+        }
       }
       items.push(`<li>${label}：${text}</li>`);
     }
@@ -67,7 +71,8 @@ function renderRoutineHistory(records) {
     }
     const time = typeof row.started_at === "string" && Number.isFinite(Date.parse(row.started_at)) ?
       new Date(row.started_at).toLocaleString("zh-CN", {hour12:false}) : "时间未知";
-    const result = missing && row.status === "completed" ? "月度兑换待核实" : status.get(row.status);
+    let result = missing && row.status === "completed" ? "月度兑换待核实" : status.get(row.status);
+    if (visitFailed) result += " · 访友异常";
     rows.push(`<details data-routine="${row.kind}"><summary>${mall ? "信用收支" : "领取奖励"} · ${escapeHtml(time)} · ${result}</summary>
       <p>开始时游戏日 ${day(row.day)}</p><ul>${items.join("")}</ul></details>`);
   }

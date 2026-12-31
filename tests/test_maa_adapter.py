@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from app.adb_connection import adb_executable, bridge_status
+from app.callback_safety import CallbackBarrier
 from app.events import EventBus
 from app.logs import MaaLogService, PLACEHOLDER_PNG
 from app.maa_adapter import LOG_THUMBNAIL_CAPTURE_DELAY, OfficialMaaAdapter, SCREENSHOT_BUFFER_SIZE, create_maa_adapter
@@ -706,6 +707,25 @@ class OfficialMaaAdapterTest(unittest.IsolatedAsyncioTestCase):
                 ("已更换主题", "SuccessLogBrush"),
             ],
         )
+
+    async def test_mall_visit_failure_warns_even_if_the_chain_completes(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        bus = EventBus()
+        logs = MaaLogService(bus)
+        adapter = OfficialMaaAdapter(root, root, python_dir=None, events=bus, log_service=logs)
+        process = dict(taskchain="Mall", subtask="ProcessTask", first=["VisitBegin"], taskid=5)
+        adapter._receipts = CallbackBarrier([5])
+        for ignored in (dict(first=["VisitNext"]), dict(first="VisitBegin"), dict(taskchain="Award"),
+                        dict(first=["MallBegin"], details={"task":"VisitBegin"})):
+            adapter._handle_callback(20000, {**process, **ignored})
+        self.assertFalse(logs.cards())
+        adapter._handle_callback(10001, {"taskchain":"Mall", "taskid":5})
+        adapter._handle_callback(20000, process)
+        adapter._handle_callback(10002, {"taskchain":"Mall", "taskid":5})
+        items = [i for card in logs.cards() for i in card["items"]][1:]  # Skip the chain start.
+        self.assertEqual([i["color_key"] for i in items], ["WarningLogBrush", "MessageLogBrush"])
+        self.assertIn("访问好友失败", items[0]["content"])
+        self.assertIn("分项回执", items[1]["content"])
 
     async def test_process_task_subtask_error_stays_out_of_execution_log(self):
         with tempfile.TemporaryDirectory() as directory:

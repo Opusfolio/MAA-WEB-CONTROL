@@ -18,6 +18,14 @@ _MALL_STEPS = ("visit_friends", "credit_fight", "mall", "shopping", "priority", 
                "reserve_max_credit", "force_shopping_if_credit_full")
 
 
+def visit_failed(message: int, outer: dict) -> bool:
+    """Mall can ignore this optional failure and still complete the chain."""
+    first = outer.get("first")
+    return (message == 20000 and outer.get("taskchain") == "Mall"
+            and outer.get("subtask") == "ProcessTask" and outer.get("what") in (None, "")
+            and isinstance(first, list) and "VisitBegin" in first)
+
+
 def _selected(kind: str, p: dict) -> list[str]:
     if kind == "Award":
         return [key for key in _AWARD_STEPS if p.get(key, key == "award") is True]
@@ -72,6 +80,8 @@ def _canonical(row: dict) -> dict | None:
                 or not all(_day(day) for day in dates.values())):
             return None
         clean["confirmed_days"] = dates.copy()
+        if "visit_friends" in steps and row.get("visit_failed") is True:
+            clean["visit_failed"] = True
         full = row.get("credit_full")
         if type(full) is not bool or full and ("only_buy_discount" not in steps or "force_shopping_if_credit_full" in steps):
             return None
@@ -124,6 +134,11 @@ class RoutineReceipts:
         if message in _TERMINAL:
             row["status"] = _TERMINAL[message]
             self._row = None
+        elif (kind == "Mall" and "visit_friends" in steps and not row.get("visit_failed")
+              and visit_failed(message, outer)):
+            # Keep both pieces of evidence if a visit node was also confirmed.
+            # Only the normal completion branch can advance the daily limit.
+            row["visit_failed"] = True
         elif (kind == "Mall" and message == 20003 and outer.get("what") == "CreditFullOnlyBuyDiscount"
               and "only_buy_discount" in steps and "force_shopping_if_credit_full" not in steps
               and not row["credit_full"] and type(detail.get("credit")) is int and 300 < detail["credit"] <= 2_147_483_647):
