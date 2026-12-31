@@ -67,6 +67,37 @@ class DiagnosticsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.adapter.connection_metrics["cost"]["avg"], 12)
         self.assertEqual(self.items, [])
 
+    def test_screenshot_thresholds_and_unknown_cost_never_uses_alternative(self):
+        for cost, color in [(0, "Trace"), ("400", "Trace"), (401, "Warning"), ("800", "Warning"),
+                            (1000, "Warning"), ("???", "Error"), (True, "Error"), (-1, "Error"),
+                            ("3600001", "Error"), (None, "Error")]:
+            self.emit("FastestWayToScreencap", method="Encode", cost=cost,
+                      alternatives=[{"method": "RawBySocket", "cost": 5}])
+            self.assertEqual(self.items[-1]["color_key"], color + "LogBrush")
+            if cost == 1000:
+                self.assertIn("1,000ms", self.items[-1]["content"])
+            if color == "Error":
+                self.assertIn("测速不可用", self.items[-1]["content"])
+                self.assertEqual(self.adapter.screenshot_benchmark["cost"], "???")
+        self.emit("FastestWayToScreencap", time=15, alternatives=[{"method": "Encode", "cost": 10}])
+        benchmark = self.adapter.screenshot_benchmark
+        self.assertEqual((benchmark["method"], benchmark["cost"]), ("Unknown", "???"))
+        self.assertEqual(benchmark["alternatives"], [{"method": "Encode", "cost": 10}])
+        self.assertIsNone(self.adapter.uncertain_reason)
+        self.assertTrue(self.adapter.is_connected)
+
+    def test_legacy_screenshot_callback_uses_the_same_public_fields(self):
+        payload = {"event": "FastestWayToScreencap", "taskchain": "HIDDEN", "details": {
+            "way": "RawBySocket", "ms": "501", "cmd": "HIDDEN",
+            "alternatives": [{"name": "HIDDEN", "time": "HIDDEN"}] * 25,
+        }}
+        self.adapter._handle_callback(20003, json.dumps(payload).encode())
+        benchmark = self.adapter.screenshot_benchmark
+        self.assertEqual((benchmark["method"], benchmark["cost"]), ("RawBySocket", "501"))
+        self.assertEqual(benchmark["alternatives"], [{"method": "Unknown"}] * 16)
+        self.assertEqual(self.items[-1]["color_key"], "WarningLogBrush")
+        self.assertNotIn("HIDDEN", repr((self.adapter.callback_events, self.bus.recent(), self.logs.cards())))
+
     def test_zero_ms_success_replaces_old_window_and_linux_method_is_allowlisted(self):
         self.emit("FastestWayToScreencap", method="MaaLinuxControlUnit", cost=0)
         self.assertEqual(self.adapter.screenshot_benchmark, {
@@ -137,6 +168,13 @@ const api = async () => (++calls === 1 ? {ok:true, metrics:{resolution:{width:19
   cost:{min:2,avg:4,max:6,fault_times:1}},benchmark:{method:"Encode",cost:3}} : {ok:false,message:"断开"});
 (async () => {
   assert.deepEqual(formatConnectionMetrics(), []);
+  assert.equal(formatScreenshotBenchmark(null),"");
+  assert.equal(formatScreenshotBenchmark({method:"Encode",cost:0}),"核心最快方式 Encode 0 ms");
+  assert(!formatScreenshotBenchmark({method:"Encode",cost:"400"}).includes("偏慢"));
+  assert(formatScreenshotBenchmark({method:"Encode",cost:401}).includes("偏慢"));
+  assert(formatScreenshotBenchmark({method:"Encode",cost:"1050"}).includes("1,050 ms"));
+  for(const cost of [undefined, "", "???", false, -1, 2.3, "3600001", "2ms"])
+    assert.equal(formatScreenshotBenchmark({method:"Encode",cost}),"核心截图测速不可用");
   assert.deepEqual(formatConnectionMetrics({fps:-1,cost:{min:12,avg:8,max:9}}), []);
   assert.deepEqual(formatConnectionMetrics({fps:0,cost:{min:0,avg:0,max:0}}), ["近期截图平均 0 ms（0–0 ms）"]);
   assert.deepEqual(formatConnectionMetrics({cost:{min:0,avg:1,max:3,fault_times:2}}),

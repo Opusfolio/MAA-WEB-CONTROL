@@ -73,6 +73,13 @@ const timerView = {client_type:'Official',game_day:'2026-12-24',post_action:'无
   budget:{medicine:2,stone:0,recruit:3,expiring:false,expedited:false,shopping:true,unlimited:true,unknown:true}};
 function mockApi(url, request) {
   const query = url.pathname.slice(5);
+  if (query==='adb/test-screenshot') {
+    const headers=Object.fromEntries(Object.entries(request.headers).map(([k,v])=>[k.toLowerCase(),v]));
+    assert.equal(headers['if-match'],profileTag());
+    assert.equal(url.searchParams.get('profile_name'),'offline');
+    assert.equal(request.method,'POST');
+    return {ok:true,benchmark:{method:'RawBySocket',cost:'401'},metrics:{fps:33,cost:{min:0,avg:45,max:81}}};
+  }
   if (query==='adb/detect') {
     const headers=Object.fromEntries(Object.entries(request.headers).map(([k,v])=>[k.toLowerCase(),v]));
     assert.equal(headers['if-match'],profileTag());
@@ -3548,6 +3555,12 @@ async function exercise() {
     const settled = () => !profileSession.pending && profileSession.savedVersion===profileEditVersion;
     const detect='[data-settings-action="detectAdb"]', options='[data-adb-device]';
     const version=profileEditVersion;
+    click('[data-settings-action="screenshotTest"]');
+    const result=document.querySelector('#screenshotTestResult');
+    await until(()=>!result.hasAttribute('aria-busy'));
+    if(!result.classList.contains('slow') || !result.textContent.includes('RawBySocket 401 ms（截图偏慢）') ||
+       !result.textContent.includes('平均 45 ms') || !result.textContent.includes('请求往返')) throw Error('Mixed screenshot clocks');
+    await inspect('slow capture distinguished from round trip');
     click(detect);
     await until(()=>document.querySelector(options));
     if(document.querySelectorAll(options).length!==3 || input().value!==original ||

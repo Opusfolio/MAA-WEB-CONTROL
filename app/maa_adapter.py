@@ -686,6 +686,9 @@ class OfficialMaaAdapter:
             return
         if message == _MSG_CONNECTION_INFO:
             decoded_details = public_connection(decoded_details)
+        elif message == _MSG_SUB_TASK_EXTRA_INFO and _callback_what(decoded_details) == "FastestWayToScreencap":
+            decoded_details = public_connection({**decoded_details, "what": "FastestWayToScreencap"},
+                                                legacy_screenshot=True)
         elif message in (20001, 20002) and reclamation_conflict(decoded_details):
             node = decoded_details["details"]["task"]
             decoded_details = {k: decoded_details.get(k) for k in ("taskid", "taskchain", "subtask")}
@@ -906,11 +909,13 @@ class OfficialMaaAdapter:
                 theme = self._roguelike_themes.get(task_id, "") if type(task_id) is int else ""
                 append_roguelike_log(self._log_service, message, details, detail, theme)
 
-        # ── ConnectionInfo (msg=2): screencap method, connection state, etc. ──
+        if message in (_MSG_CONNECTION_INFO, _MSG_SUB_TASK_EXTRA_INFO) and sub_what == "FastestWayToScreencap":
+            self._record_screenshot_benchmark(details, detail)
+            return []
+
+        # ── ConnectionInfo (msg=2): connection state and diagnostics ──
         if message == _MSG_CONNECTION_INFO:
-            if sub_what == "FastestWayToScreencap":
-                self._record_screenshot_benchmark(details, detail)
-            elif isinstance(details, dict):
+            if isinstance(details, dict):
                 if sub_what in ("ConnectFailed", "Disconnect", "ResolutionChanged", "Reconnecting"):
                     self._screenshot_benchmark = None
                 notice = self._connection_diagnostics.observe(details)
@@ -983,26 +988,25 @@ class OfficialMaaAdapter:
 
         return []
 
-    def _record_screenshot_benchmark(self, details: Any, raw_detail: dict[str, Any]) -> None:
-        benchmark = _screenshot_benchmark(details)
-        if benchmark is None:
-            return
+    def _record_screenshot_benchmark(self, details: dict, raw_detail: dict[str, Any]) -> None:
+        # Both callback types pass through public_connection. A candidate's
+        # cost cannot stand in for a missing measurement of the chosen method.
+        payload = details["details"]
+        cost = payload.get("cost", "???")
+        method = payload["method"]
+        benchmark = {"kind": "screenshot", "method": method, "cost": cost}
+        if payload.get("alternatives"):
+            benchmark["alternatives"] = payload["alternatives"]
         self._screenshot_benchmark = benchmark
-        if self._log_service is not None:
-            self._append_connection_log(benchmark, raw_detail)
-
-    def _append_connection_log(self, benchmark: dict[str, Any], raw_detail: dict[str, Any]) -> None:
-        cost = benchmark.get("cost")
-        if cost is None:
+        if self._log_service is None:
             return
-        method = benchmark.get("method") or "Unknown"
-        text = f"最快截图耗时: {cost}ms ({method})"
-        self._log_service.append(
-            text,
-            color_key="InfoLogBrush",
-            tooltip=benchmark,
-            raw=raw_detail,
-        )
+        if cost == "???":
+            text, color = f"截图测速不可用 ({method})", "ErrorLogBrush"
+        else:
+            ms = int(cost)
+            text = f"最快截图耗时: {ms:,}ms ({method})"
+            color = "WarningLogBrush" if ms > 400 else "TraceLogBrush"
+        self._log_service.append(text, color_key=color, tooltip=benchmark, raw=raw_detail)
 
     def _append_task_chain_log(self, what: str, details: Any, raw_detail: dict[str, Any]) -> None:
         task_name = _task_name(details)
@@ -1405,11 +1409,6 @@ class OfficialMaaAdapter:
             ls.append(f"黄金提炼 {int(d.get('times') or 0)} 次", color_key="MessageLogBrush", raw=raw_detail)
             return
 
-        # ── 截图时序 ──────────────────────────────────────────────────────────
-        if extra_what == "FastestWayToScreencap":
-            self._record_screenshot_benchmark(details, raw_detail)
-            return
-
     def _schedule_thumbnail_capture(self, card_id: str) -> None:
         """Pin the generation so a delayed thumbnail never uses a new connection."""
         loop = self._loop
@@ -1743,46 +1742,6 @@ def _index_one_based(value: Any) -> int:
         return int(value) + 1
     except (TypeError, ValueError):
         return 0
-
-
-def _screenshot_benchmark(details: Any) -> dict[str, Any] | None:
-    payload = _screenshot_details(details)
-    if not payload:
-        return None
-    cost = _nested_value(payload, "cost", "ms", "time")
-    if cost is None:
-        return None
-    method = _nested_value(payload, "method", "way", "screencap", "name") or "Unknown"
-    benchmark: dict[str, Any] = {"kind": "screenshot", "method": method, "cost": cost}
-    alternatives = _screenshot_alternatives(payload.get("alternatives"))
-    if alternatives:
-        benchmark["alternatives"] = alternatives
-    return benchmark
-
-
-def _screenshot_details(details: Any) -> dict[str, Any]:
-    if not isinstance(details, dict):
-        return {}
-    inner = details.get("details")
-    if isinstance(inner, dict):
-        return inner
-    return details
-
-
-def _screenshot_alternatives(value: Any) -> list[dict[str, Any]]:
-    if not isinstance(value, list):
-        return []
-    alternatives: list[dict[str, Any]] = []
-    for item in value:
-        if not isinstance(item, dict):
-            continue
-        method = _nested_value(item, "method", "way", "screencap", "name") or "Unknown"
-        entry = {"method": method}
-        cost = _nested_value(item, "cost", "ms", "time")
-        if cost is not None:
-            entry["cost"] = cost
-        alternatives.append(entry)
-    return alternatives
 
 
 def _nested_value(details: Any, *keys: str) -> Any:

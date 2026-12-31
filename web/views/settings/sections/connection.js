@@ -64,6 +64,11 @@ function commitAdbAddress(raw, input, view = "settings") {
   SETTINGS_STATE.adbAddress = address;
   SETTINGS_STATE.adbDetectResult = "";
   document.querySelector("[data-adb-detection]")?.remove();
+  const screenshot = document.querySelector("#screenshotTestResult");
+  if (screenshot) {
+    screenshot.textContent = "连接地址已更改，请重新进行截图测试。";
+    screenshot.classList.remove("err", "slow");
+  }
   saveSettingsProfile({ immediate: true, field: "adbAddress" });
   refreshAdbHistory(view);
   return true;
@@ -185,18 +190,23 @@ async function runSettingsScreenshotTest() {
   const resultEl = document.getElementById("screenshotTestResult");
   if (resultEl?.getAttribute("aria-busy") === "true") return;
   resultEl?.setAttribute("aria-busy", "true");
+  resultEl?.classList?.remove("err", "slow");
   if (resultEl) resultEl.textContent = "截图测试中……";
   try {
     const t0 = Date.now();
     const result = await settingsAdbRequest("/api/adb/test-screenshot");
     const elapsed = Date.now() - t0;
     if (resultEl) {
+      const ms = screenshotBenchmarkMs(result.benchmark?.cost);
+      if (!result.ok || (result.benchmark && ms === null)) resultEl.classList?.add("err");
+      else if (ms > 400) resultEl.classList?.add("slow");
       resultEl.textContent = result.ok
         ? [`截图成功（请求往返 ${elapsed} ms）`, formatScreenshotBenchmark(result.benchmark),
            ...formatConnectionMetrics(result.metrics)].filter(Boolean).join(" · ")
         : `截图失败: ${result.message || "未知错误"}`;
     }
   } catch (error) {
+    resultEl?.classList?.add("err");
     if (resultEl) resultEl.textContent = `截图失败: ${error.message || "请求错误"}`;
   } finally {
     resultEl?.removeAttribute("aria-busy");
@@ -220,14 +230,17 @@ function formatConnectionMetrics(metrics) {
   return lines;
 }
 
+function screenshotBenchmarkMs(value) {
+  if (typeof value === "string" && /^[0-9]{1,7}$/.test(value)) value = Number(value);
+  return Number.isSafeInteger(value) && value >= 0 && value <= 3600000 ? value : null;
+}
+
 function formatScreenshotBenchmark(benchmark) {
   if (!benchmark || typeof benchmark !== "object") return "";
-  const method = benchmark.method ? String(benchmark.method) : "";
-  const cost = benchmark.cost !== undefined && benchmark.cost !== null && benchmark.cost !== "" ? `${benchmark.cost} ms` : "";
-  if (method && cost) return `最快方式: ${method} ${cost}`;
-  if (method) return `最快方式: ${method}`;
-  if (cost) return `最快方式: ${cost}`;
-  return "";
+  const ms = screenshotBenchmarkMs(benchmark.cost);
+  if (ms === null) return "核心截图测速不可用";
+  const method = benchmark.method || "Unknown";
+  return `核心最快方式 ${method} ${ms.toLocaleString("zh-CN")} ms${ms > 400 ? "（截图偏慢）" : ""}`;
 }
 
 async function runSettingsAdbDetect() {

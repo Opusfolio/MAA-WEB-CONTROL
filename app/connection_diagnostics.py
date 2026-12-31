@@ -25,17 +25,20 @@ _METHODS = frozenset({"RawByNc", "RawBySocket", "RawWithGzip", "Encode", "ARPS",
 _EVENTS = set(_FAILURES) | set(_FIELDS) | {"Connected", "Reconnected", "UuidGot", "FastestWayToScreencap"}
 
 
-def _measurement(data: dict) -> dict:
+def _measurement(data: dict, legacy: bool = False) -> dict:
     method = data.get("method")
-    item = {"method": method if isinstance(method, str) and method in _METHODS else "Unknown"}
     cost = data.get("cost")
+    if legacy:
+        method = data.get("method", data.get("way", data.get("screencap", data.get("name"))))
+        cost = data.get("cost", data.get("ms", data.get("time")))
+    item = {"method": method if isinstance(method, str) and method in _METHODS else "Unknown"}
     if (type(cost) is int and 0 <= cost <= 3_600_000 or isinstance(cost, str) and
-            (cost == "???" or len(cost) <= 7 and cost.isascii() and cost.isdecimal())):
+            (cost == "???" or len(cost) <= 7 and cost.isascii() and cost.isdecimal() and int(cost) <= 3_600_000)):
         item["cost"] = cost
     return item
 
 
-def public_connection(data: dict) -> dict:
+def public_connection(data: dict, *, legacy_screenshot: bool = False) -> dict:
     """Both the original callback history and the rendered log use this receipt."""
     what = data.get("what")
     if not isinstance(what, str) or what not in _EVENTS:
@@ -50,10 +53,10 @@ def public_connection(data: dict) -> dict:
     if what == "ScreencapCost" and "fault_times" in inner and "fault_times" not in detail:
         detail = {}
     if what == "FastestWayToScreencap":
-        detail = _measurement(inner)
+        detail = _measurement(inner, legacy_screenshot)
         options = inner.get("alternatives")
         if isinstance(options, list):
-            detail["alternatives"] = [_measurement(x) for x in options[:16] if isinstance(x, dict)]
+            detail["alternatives"] = [_measurement(x, legacy_screenshot) for x in options[:16] if isinstance(x, dict)]
     return {"what": what, "details": detail}
 
 

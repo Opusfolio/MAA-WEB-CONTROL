@@ -291,7 +291,8 @@ function renderScreenshotTooltip(data, title) {
   const rows = alternatives.map((item) => {
     const method = item && typeof item === "object" ? (item.method || data.method || "Unknown") : "Unknown";
     const cost = item && typeof item === "object" ? (item.cost != null ? item.cost : "???") : "???";
-    return `<div class="tooltipRow tooltipScreencapRow"><span class="tooltipKey">${escapeHtml(method)}</span><span class="tooltipVal">${escapeHtml(`${cost} ms`)}</span></div>`;
+    const label = cost === "???" ? "测速不可用" : `${cost} ms`;
+    return `<div class="tooltipRow tooltipScreencapRow"><span class="tooltipKey">${escapeHtml(method)}</span><span class="tooltipVal">${escapeHtml(label)}</span></div>`;
   }).join("");
   return `<div class="tooltipTitle">${escapeHtml(title)}</div>${rows || "<div class=\"tooltipRow\">—</div>"}`;
 }

@@ -853,6 +853,7 @@
 .reportSubscription p { margin: 0; line-height: 1.55; }
 #reportPreviewText { white-space: pre-wrap; background: var(--card-bg); padding: 8px; border-radius: var(--radius); }
 .settingsLineText.err { color: var(--danger-fg); }
+.settingsLineText.slow { color: var(--warning-fg); }
 
 /* 小屏：侧边导航改为顶部横向条 */
 @media (max-width: 900px) {
