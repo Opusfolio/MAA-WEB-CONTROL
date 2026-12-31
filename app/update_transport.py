@@ -32,6 +32,8 @@ class _TLSRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         _validate(newurl)
         src, dst = urlsplit(req.full_url), urlsplit(newurl)
+        if src.hostname in {'gitee.com', 'foruda.gitee.com'} and dst.hostname not in {'gitee.com', 'foruda.gitee.com'}:
+            raise InvalidPackage
         if src.hostname == 'gh-proxy.com' and dst.hostname != src.hostname:
             raise InvalidPackage
         if src.query or (src.hostname in {'github.com', 'codeload.github.com', 'raw.githubusercontent.com', 'api.github.com'} and
@@ -113,6 +115,20 @@ def _file_size(path: Path) -> int:
     return info.st_size
 
 
+def verified_cache(target: Path, size: int, sha256: str, progress, limit=1024**3) -> bool:
+    if not re.fullmatch('[a-f0-9]{64}', sha256) or type(size) is not int or not 0 < size <= limit:
+        raise InvalidPackage
+    # The freshly checked GitHub asset digest, never a filename or previous
+    # version, authorizes reuse. Unsigned resource archives never resume.
+    if _file_size(target) == size:
+        if progress:
+            progress.stage("verify")
+        with target.open('rb') as cached:
+            if hashlib.file_digest(cached, 'sha256').hexdigest() == sha256:
+                return True
+    return False
+
+
 def download(url: str, target: Path, proxy: str, *, size=None, sha256=None, blocked=None, progress=None,
              deadline=None, attempts=2, previous=0, timeout=None, limit=None) -> int:
     """Do not truncate the last good file, retry a signed URL or replay an installation."""
@@ -126,16 +142,8 @@ def download(url: str, target: Path, proxy: str, *, size=None, sha256=None, bloc
         deadline = monotonic() + (40 if small else 1200)
     resume = None
     if sha256:
-        if not re.fullmatch('[a-f0-9]{64}', sha256) or type(size) is not int or not 0 < size <= limit:
-            raise InvalidPackage
-        # The freshly checked GitHub asset digest, never a filename or previous
-        # version, authorizes reuse. Unsigned resource archives never resume.
-        if _file_size(target) == size:
-            if progress:
-                progress.stage("verify")
-            with target.open('rb') as cached:
-                if hashlib.file_digest(cached, 'sha256').hexdigest() == sha256:
-                    return 0
+        if verified_cache(target, size, sha256, progress, limit):
+            return 0
         resume = target.parent / f'.core-{sha256}.partial'
     for attempt in range(previous + 1, previous + attempts + 1):
         if monotonic() >= deadline:

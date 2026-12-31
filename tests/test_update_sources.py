@@ -57,11 +57,63 @@ class AutomaticSources(TestCase):
         self.asset['mirrors'] = ['https://example.invalid/?secret']
         self.open.return_value = Response()
         self.assertEqual(self.core(), 1)
-        self.assertEqual(self.urls(), [sources.GH_PROXY + URL])
-        self.assertEqual(self.progress.snapshot()['source'], 'GHProxy')
+        self.assertEqual(self.urls(), [self.part(1)])
+        self.assertEqual(self.progress.snapshot()['source'], 'Gitee')
         self.assertEqual(self.target.read_bytes(), b'test')
         self.assertEqual(self.core(), 0)
         self.open.assert_called_once()
+
+    def part(self, n):
+        sha = hashlib.sha256(b'test').hexdigest()[:12]
+        return f'{sources.GITEE_CORE}/maacore-v6.23.5-{sha}/{NAME}.part{n:03d}'
+
+    @patch('app.update_sources.PART_SIZE', 3)
+    def test_gitee_reassembled_in_order_with_cumulative_progress(self):
+        self.open.side_effect = [Response(b'tes', 3), Response(b't', 1)]
+        meter = self.options['progress'] = Mock(wraps=self.progress)
+        self.assertEqual(self.core(), 1)
+        self.assertEqual(self.urls(), [self.part(1), self.part(2)])
+        self.assertEqual([c.args[0] for c in meter.received.call_args_list], [3, 4])
+        self.assertEqual(self.target.read_bytes(), b'test')
+        self.assertEqual(list(self.root.iterdir()), [self.target])
+
+    @patch('app.update_sources.PART_SIZE', 2)
+    def test_gitee_missing_or_corrupt_part_uses_whole_proxy_package(self):
+        for last in (TimeoutError(), Response(b'xx', 2), Response(b't', 1)):
+            self.open.reset_mock()
+            self.target.write_bytes(b'keep')
+            self.open.side_effect = [Response(b'te', 2), last, Response()]
+            self.assertEqual(self.core(), 2)
+            self.assertEqual(self.urls(), [self.part(1), self.part(2), sources.GH_PROXY + URL])
+            self.assertEqual(self.progress.snapshot()['source'], 'GHProxy')
+            self.assertEqual(self.target.read_bytes(), b'test')
+            self.assertEqual(list(self.root.iterdir()), [self.target])
+
+    def test_unverified_package_does_not_replace_last_good_file(self):
+        self.open.side_effect = [Response(b'evil'), Response(b'evil'), Response(b'evil')]
+        with self.assertRaises(InvalidPackage):
+            self.core()
+        self.assertEqual(self.target.read_bytes(), b'keep')
+        self.assertEqual(list(self.root.iterdir()), [self.target])
+        with self.assertRaises(InvalidPackage):
+            _TLSRedirect().redirect_request(Request(self.part(1)), None, 302, '', {},
+                                             'https://other.invalid/file')
+
+    def test_gitee_skip_other_platforms_and_honor_maintenance_before_replace(self):
+        with patch.dict(self.asset, name=NAME.replace('x86_64', 'aarch64'),
+                        browser_download_url=URL.replace('x86_64', 'aarch64')):
+            self.release['assets'][0].update(self.asset)
+            self.open.return_value = Response()
+            self.assertEqual(self.core(), 1)
+            self.assertEqual(self.urls(), [sources.GH_PROXY + self.asset['browser_download_url']])
+        self.release['assets'][0].update(self.asset)
+        self.target.write_bytes(b'keep')
+        self.open.return_value = Response()
+        self.options['blocked'] = lambda: self.progress.snapshot()['stage'] == 'verify'
+        with self.assertRaises(MaintenanceConflict):
+            self.core()
+        self.assertEqual(self.target.read_bytes(), b'keep')
+        self.assertEqual(list(self.root.iterdir()), [self.target])
 
     def test_unknown_digest_or_noncanonical_origin_aborts_before_transfer(self):
         self.release['assets'][0]['digest'] = None
@@ -80,9 +132,9 @@ class AutomaticSources(TestCase):
             with self.subTest(error=error):
                 self.open.reset_mock()
                 self.target.write_bytes(b'keep')
-                self.open.side_effect = [error, Response()]
-                self.assertEqual(self.core(), 2)
-                self.assertEqual(self.urls(), [sources.GH_PROXY + URL, API])
+                self.open.side_effect = [TimeoutError(), error, Response()]
+                self.assertEqual(self.core(), 3)
+                self.assertEqual(self.urls(), [self.part(1), sources.GH_PROXY + URL, API])
                 self.assertEqual(self.progress.snapshot()['source'], 'Github')
                 self.assertEqual(self.target.read_bytes(), b'test')
 
@@ -90,11 +142,11 @@ class AutomaticSources(TestCase):
         rest = Response(b'st', 2)
         rest.status = 206
         rest.headers['Content-Range'] = 'bytes 2-3/4'
-        self.open.side_effect = [Response(b'xx'), rest, Response()]
-        self.assertEqual(self.core(), 3)
-        self.assertEqual(self.urls(), [sources.GH_PROXY + URL, API, API])
-        self.assertEqual(self.open.call_args_list[1].args[0].get_header('Range'), 'bytes=2-')
-        self.assertFalse(self.open.call_args_list[2].args[0].has_header('Range'))
+        self.open.side_effect = [TimeoutError(), Response(b'xx'), rest, Response()]
+        self.assertEqual(self.core(), 4)
+        self.assertEqual(self.urls(), [self.part(1), sources.GH_PROXY + URL, API, API])
+        self.assertEqual(self.open.call_args_list[2].args[0].get_header('Range'), 'bytes=2-')
+        self.assertFalse(self.open.call_args_list[3].args[0].has_header('Range'))
         self.assertEqual(self.target.read_bytes(), b'test')
 
     def test_direct_core_never_contacts_mirror(self):
@@ -164,5 +216,5 @@ class AutomaticSources(TestCase):
         self.open.side_effect = PermissionError()
         with self.assertRaises(PermissionError):
             self.core()
-        self.assertEqual(self.urls(), [sources.GH_PROXY + URL])
+        self.assertEqual(self.urls(), [self.part(1)])
         self.assertEqual(self.target.read_bytes(), b'keep')

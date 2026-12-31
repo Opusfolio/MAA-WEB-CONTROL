@@ -17,10 +17,56 @@ import zlib
 from .update_checking import github_package
 from .update_git import MirrorUnavailable, public_ref
 from .update_helpers import GITHUB_RESOURCE_ZIP
-from .update_transport import InvalidPackage, MaintenanceConflict, download
+from .update_transport import InvalidPackage, MaintenanceConflict, download, verified_cache
 
 GH_PROXY = 'https://gh-proxy.com/'
 NETWORK_ERRORS = (urllib.error.URLError, http.client.HTTPException, TimeoutError, ConnectionError, ssl.SSLError)
+
+
+GITEE_CORE = 'https://gitee.com/opusfolio/MaaResource/releases/download'
+PART_SIZE = 80 * 1024**2
+
+
+class _PartProgress:
+    """Report progress against the whole package, including finished parts."""
+    def __init__(self, progress, offset):
+        self.progress = progress
+        self.offset = offset
+
+    def stage(self, *args, **kwargs):
+        pass  # Only the outer download controls stage and source.
+
+    def received(self, n):
+        self.progress.received(self.offset + n)
+
+
+def _gitee_core(target, asset, tag, digest, proxy, deadline, progress, blocked):
+    size, name = asset['size'], asset['name']
+    base = f"{GITEE_CORE}/maacore-{tag}-{digest[:12]}/{name}"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent, prefix='.maa-core-') as tmp:
+        package = Path(tmp) / 'full.tar.gz'
+        piece = Path(tmp) / 'part'
+        checksum = hashlib.sha256()
+        progress.stage('download', source='Gitee', total=size, attempt=1)
+        with package.open('xb') as output:
+            for index, offset in enumerate(range(0, size, PART_SIZE), 1):
+                length = min(PART_SIZE, size - offset)
+                download(f'{base}.part{index:03d}', piece, proxy, size=length, limit=length,
+                         progress=_PartProgress(progress, offset), blocked=blocked, timeout=20,
+                         deadline=deadline, attempts=1)
+                with piece.open('rb') as stream:
+                    while block := stream.read(128 * 1024):
+                        checksum.update(block)
+                        output.write(block)
+                piece.unlink()
+        progress.stage('verify')
+        if checksum.hexdigest() != digest or package.stat().st_size != size:
+            raise InvalidPackage
+        if blocked():
+            raise MaintenanceConflict
+        package.replace(target)
+    return 1
 
 
 def fetch_core(core: dict, target: Path, *, fetch, proxy, direct, blocked, progress) -> int:
@@ -31,14 +77,24 @@ def fetch_core(core: dict, target: Path, *, fetch, proxy, direct, blocked, progr
     deadline = monotonic() + 1200
     sources = []
     if not direct:
+        if (re.fullmatch(r'v[0-9]{1,6}(?:\.[0-9]{1,6}){2,3}', core['latest'])
+                and asset['name'] == f"MAA-{core['latest']}-linux-x86_64.tar.gz"):
+            sources.append(('Gitee', None))
         sources.append(('GHProxy', GH_PROXY + origin))
     sources.append(('Github', endpoint))
+    if blocked():
+        raise MaintenanceConflict
+    if verified_cache(target, asset['size'], digest, progress):
+        return 0
     for previous, (source, url) in enumerate(sources):
         if blocked():
             raise MaintenanceConflict
         progress.stage('connect', source=source, attempt=previous + 1)
         mirror = source != 'Github'
         try:
+            if source == 'Gitee':
+                return _gitee_core(target, asset, core['latest'], digest, proxy,
+                                   deadline - 750, progress, blocked)
             return download(url, target, proxy, size=asset['size'], sha256=digest,
                             blocked=blocked, progress=progress, previous=previous,
                             attempts=1 if mirror else 2, timeout=20 if mirror else 60,

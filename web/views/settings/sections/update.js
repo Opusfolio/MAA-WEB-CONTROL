@@ -244,7 +244,7 @@ function renderUpdateSection() {
           { label: "Mirror酱", value: "MirrorChyan" }
         ], SETTINGS_STATE.updateSource, "updateSource", "settingsControlL"))}
         ${isGithub ? `<p class="webSourceHint">${SETTINGS_STATE.forceGithubGlobalSource ? "核心与资源仅使用 GitHub" :
-          "核心先用 GH-Proxy。资源依次尝试 Gitee 和 GH-Proxy。失败后回退 GitHub。"}</p>` : ""}
+          "Linux x86_64 核心和资源优先用 Gitee，其次用 GH-Proxy，最后回退 GitHub。"}</p>` : ""}
         ${isMirror ? fieldRow("Mirror酱 CDK", textBox(SETTINGS_STATE.mirrorChyanCdk, "settingsControlL", "mirrorChyanCdk", ' type="password" autocomplete="off"'), "CDK 保存在服务端，不写入浏览器本地存储。") : ""}
         <h3 class="settingsUpdateTitle">Web 更新设置</h3>
         <div data-web-options>${web ? webUpdateOptions() : ""}</div>

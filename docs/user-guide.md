@@ -677,10 +677,10 @@ Windows 外部核心更新器若已启动，会等待当前进程退出。此时
 
 自动加速按固定顺序选择可验证的下载源，进度条显示实际来源和尝试次数。勾选「强制使用 GitHub」可跳过核心与资源镜像，Web 更新仍按自己的规则选源。
 
-- **核心**先用 GH-Proxy，再回退 GitHub 官方附件。下载前从 GitHub Releases 核对标签、附件名、原始地址、长度和 SHA-256。镜像内容不符时丢弃并回退。官方摘要缺失或所有下载都未通过校验时保留旧缓存。
+- **核心**的 Linux x86_64 稳定版整包优先从 Gitee 逐卷下载，合并后校验整个安装包。没有对应分卷、下载失败或内容不符时，依次尝试 GH-Proxy 和 GitHub 官方附件。其他未镜像的平台或格式直接尝试后两者。下载前从 GitHub Releases 核对标签、附件名、原始地址、长度和 SHA-256。镜像内容不符时丢弃并回退。官方摘要缺失或所有下载都未通过校验时保留旧缓存。
 - **资源**先用 Git 浅拉 [Gitee 镜像](https://gitee.com/opusfolio/MaaResource) 的 `main`，再尝试 GH-Proxy，最后从 GitHub 下载。两个镜像都须通过 GitHub API 给出的 `resource` 目录树校验。镜像过期、连接失败或内容不符会自动换源。查不到目录树时只用官方原包。安装前仍核对资源时间，禁止降级。
-- GH-Proxy 是第三方下载服务。出站代理需要按需允许 `gh-proxy.com:443` 和 `gitee.com:443`，还须保留原有 GitHub 和 MAA 版本接口。镜像不可访问时仍遵守代理策略。使用 Mirror酱独立下载地址时不把 CDK 或签名地址交给这些镜像。
-- 公开下载不需要 Gitee 令牌。镜像管理员可配置 [MaaResource 定时同步](maa-resource-mirror.md)。
+- GH-Proxy 是第三方下载服务。出站代理需要按需允许 `gh-proxy.com:443` 、`gitee.com:443` 和 Gitee 附件域名 `foruda.gitee.com:443`，还须保留原有 GitHub 和 MAA 版本接口。镜像不可访问时仍遵守代理策略。使用 Mirror酱独立下载地址时不把 CDK 或签名地址交给这些镜像。
+- 公开下载不需要 Gitee 令牌。镜像管理员可配置 [MaaResource 与 MaaCore 定时同步](maa-resource-mirror.md)。
 
 本服务下载核心和资源时优先使用更新设置中的代理。留空时可通过服务环境变量 `MAA_UPDATE_PROXY` 指定代理（建议使用完整 HTTP 代理 URL）。环境值不写回配置，地址无效时终止该次下载；不会改变外部更新器或 Web 查版的连接方式。
 
