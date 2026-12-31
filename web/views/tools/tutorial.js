@@ -77,6 +77,42 @@ const MaaTutorial = (() => {
   ];
   const formatCoins=value=>String(value/100);
   const reward=lesson=>weights[lesson.id] || 1;
+  const difficulty=["全部难度","低","中","高"];
+  const progress=["全部进度","未完成","已完成"];
+  let difficultyFilter=0, progressFilter=0;
+
+  function matches(lesson) {
+    return (!difficultyFilter || reward(lesson)===difficultyFilter) &&
+      (!progressFilter || completed.has(lesson.id)===(progressFilter===2));
+  }
+
+  function nextLesson() {
+    return lessons.findIndex(l=>matches(l) && !completed.has(l.id));
+  }
+
+  function filters() {
+    const options=(list,value)=>list.map((label,i)=>
+      `<option value="${i}"${i===value?" selected":""}>${label}</option>`).join("");
+    return `<div class="practiceFilters">
+      <label>难度<select data-practice-filter="difficulty">${options(difficulty,difficultyFilter)}</select></label>
+      <label>进度<select data-practice-filter="progress">${options(progress,progressFilter)}</select></label>
+      <button type="button" data-practice-action="clearFilters">清除筛选</button>
+    </div>`;
+  }
+
+  function lessonList() {
+    const buttons=lessons.flatMap((lesson,i)=>matches(lesson)?[
+      `<button type="button" data-practice-go="${i}" ${completed.has(lesson.id)?"data-passed":""} ${i===index?'aria-current="step"':""}>
+        ${i+1}. ${lesson.name} <small>${difficulty[reward(lesson)]}</small></button>`]:[]);
+    const count=buttons.length?`共 ${buttons.length} 题`:"没有符合条件的练习";
+    return `<small aria-live="polite">${count}${matches(lessons[index])?"":" · 当前题目不在筛选结果中，已保留作答"}</small>
+      <nav aria-label="练习列表">${buttons.join("")}</nav>`;
+  }
+
+  function refreshList(root) {
+    root.querySelector("[data-practice-list]").innerHTML=lessonList();
+    root.querySelector('[data-practice-action="next"]').hidden=!passed || nextLesson()<0;
+  }
   let shopNote="";
 
   function rewards() {
@@ -186,8 +222,8 @@ const MaaTutorial = (() => {
         <progress aria-label="练习进度" value="${completed.size}" max="${lessons.length}"></progress></span></header>
       <small>仅使用示例数据。不会启动任务、连接设备或修改任务配置。完成记录保存在当前浏览器。</small>
       ${renderShop()}
-      <nav aria-label="练习列表">${lessons.map((l,i)=>
-        `<button type="button" data-practice-go="${i}" ${completed.has(l.id)?"data-passed":""} ${i===index?'aria-current="step"':""}>${i+1}. ${l.name}</button>`).join("")}</nav>
+      ${filters()}
+      <div data-practice-list>${lessonList()}</div>
       <section>
         <h3 tabindex="-1">${index+1}. ${lesson.name} <small>${completed.has(lesson.id)?"已完成":"首次通过 +"+reward(lesson)+" 币"}</small></h3><p>${lesson.goal}</p>
         <div class="practiceFields">${lesson.fields.map(field).join("")}
@@ -197,7 +233,7 @@ const MaaTutorial = (() => {
         <details><summary>查看提示</summary><p>${lesson.hint}</p></details>
         <footer><button type="button" data-practice-action="check">检查答案</button>
           <button type="button" data-practice-action="reset">重置本题</button>
-          <button type="button" data-practice-action="next"${passed&&completed.size<lessons.length?"":" hidden"}>下一道未完成</button></footer>
+          <button type="button" data-practice-action="next"${passed&&nextLesson()>=0?"":" hidden"}>下一道未完成</button></footer>
         <div role="status">${esc(result)}</div>
       </section>
       <p>${badges.length?"已获得徽章 · "+badges.join("　"):"完成第 1 至 5 题可获得作战规划徽章。"}</p>
@@ -206,6 +242,15 @@ const MaaTutorial = (() => {
 
   function edit(event) {
     const input=event.target, id=input.dataset.practiceKey;
+    if (draft && input.dataset.practiceFilter) {
+      const value=Number(input.value);
+      if (!Number.isInteger(value)) return;
+      if (input.dataset.practiceFilter==="difficulty" && difficulty[value]) difficultyFilter=value;
+      else if (input.dataset.practiceFilter==="progress" && progress[value]) progressFilter=value;
+      else return;
+      refreshList(input.closest("[data-tutorial]"));
+      return;
+    }
     if (!draft || !lessons[index].fields.some(f=>f.id===id)) return;
     const root=input.closest("[data-tutorial]");
     draft[id]=input.type==="checkbox"?input.checked:input.value;
@@ -237,9 +282,15 @@ const MaaTutorial = (() => {
       return;
     }
     const action=btn.dataset.practiceAction;
+    if (action==="clearFilters") {
+      difficultyFilter=progressFilter=0;
+      for(const field of root.querySelectorAll("[data-practice-filter]")) field.value="0";
+      refreshList(root);
+      return;
+    }
     if (btn.dataset.practiceGo!==undefined) reset(Number(btn.dataset.practiceGo));
     else if (action==="reset") reset(index);
-    else if (action==="next" && passed) reset(lessons.findIndex(l=>!completed.has(l.id)));
+    else if (action==="next" && passed && nextLesson()>=0) reset(nextLesson());
     else if (action==="apply" && lesson.act) {
       lesson.act(draft);
       passed=false;

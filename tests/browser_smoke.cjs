@@ -1095,6 +1095,22 @@ async function exercise() {
       node.dispatchEvent(new Event('change',{bubbles:true}));
     };
     const action=key=>click(`[data-practice-action="${key}"]`);
+    const filterLessons=(key,value)=>{
+      const field=document.querySelector(`[data-practice-filter="${key}"]`);
+      field.value=String(value);
+      field.dispatchEvent(new Event("change",{bubbles:true}));
+    };
+    answer("task","自动肉鸽");
+    filterLessons("difficulty",2);
+    if(document.querySelectorAll("[data-practice-go]").length!==4) throw Error("Tutorial difficulty filter");
+    filterLessons("progress",alreadyCompleted?1:2);
+    if(document.querySelector("[data-practice-go]") ||
+       !document.querySelector("[data-practice-list]").textContent.includes("没有符合条件")) throw Error("Tutorial empty filter");
+    await inspect("tutorial-filter-empty");
+    action("clearFilters");
+    if(document.querySelectorAll("[data-practice-go]").length!==12 ||
+       document.querySelector('[data-practice-key="task"]').value!=="自动肉鸽") throw Error("Tutorial draft lost");
+    action("reset");
     const rows=[
       {task:'理智作战'}, {enabled:true,s0:'AP',s1:'CE-6',s2:'1-7'},
       {item:'固源岩',count:10}, {type:'库存保持',item:'固源岩',count:100},
@@ -1131,6 +1147,12 @@ async function exercise() {
     }
     if(!document.querySelector('[data-tutorial]').textContent.includes('作战规划　定时安排　工具应用') ||
        JSON.stringify(state.profile)!==saved || profileSession.tag!==tag) throw Error('Unexpected tutorial state');
+    filterLessons("difficulty",3);filterLessons("progress",2);
+    if(document.querySelectorAll('[data-practice-go]').length!==1 ||
+       !document.querySelector('[data-practice-go="11"][data-passed]') ||
+       !document.querySelector('[data-practice-action="next"]').hidden) throw Error('Tutorial completed filter');
+    await inspect("tutorial-filter-completed");
+    action("clearFilters");
     const shop='.practiceShop', item=id=>`[data-practice-shop="${id}"]`;
     const balance=value=>document.querySelector(shop+' summary').textContent.includes('· '+value+' 牛牛币');
     const shell=document.querySelector('.windowShell');

@@ -7,6 +7,53 @@ from pathlib import Path
 
 @unittest.skipUnless(shutil.which('node'), 'node is not available')
 class TutorialIsolation(unittest.TestCase):
+    def test_progress_and_difficulty_filters_preserve_draft_and_find_visible_lessons(self):
+        script = r"""
+        const vm=require("node:vm"),fs=require("node:fs"),assert=require("node:assert/strict");
+        const code=["core/storage","views/tools/tutorial"].map(f=>fs.readFileSync("web/"+f+".js","utf8")).join("\n");
+        const saved={AddFight:true,ChipStock:true};
+        const context=vm.createContext({escapeHtml:String,localStorage:{
+          getItem(k){return k==="maa-web.tutorial.v1"?JSON.stringify(saved):null;},
+          setItem(){throw Error("storage disabled");}
+        }});
+        const api=vm.runInContext(code+"\nMaaTutorial",context);
+        const list={}, next={}, control={focus(){},scrollIntoView(){}};
+        const host={querySelector(){return {querySelector(){return control;}}}};
+        const root={parentElement:host,querySelector:s=>s==="[data-practice-list]"?list:next,querySelectorAll:()=>[]};
+        const edit=(dataset,value)=>api.edit({target:{dataset,value,closest:()=>root}});
+        const filter=(practiceFilter,value)=>edit({practiceFilter},String(value));
+        const input=(practiceKey,value)=>edit({practiceKey},value);
+        const click=dataset=>api.click({target:{closest:()=>({dataset,closest:()=>root})}});
+        const ids=()=>[...list.innerHTML.matchAll(/data-practice-go="(\d+)"/g)].map(m=>Number(m[1]));
+        assert.match(api.render(),/data-practice-go="1"[^>]*aria-current/);
+        filter("difficulty",2);
+        assert.deepEqual(ids(),[1,4,6,7]);
+        filter("progress",2);
+        assert.deepEqual(ids(),[4]);
+        filter("difficulty",3);
+        assert.deepEqual(ids(),[]);
+        assert.match(list.innerHTML,/没有符合条件/);
+        filter("difficulty",2);
+        filter("progress",1);
+        assert.deepEqual(ids(),[1,6,7]);
+        input("enabled",true);input("s0","AP");input("s1","CE");input("s2","1-7");
+        filter("difficulty",1);
+        filter("difficulty",2);
+        click({practiceAction:"check"});
+        assert.match(host.innerHTML,/回答正确/);
+        assert.doesNotMatch(host.innerHTML,/data-practice-go="1"/);
+        click({practiceAction:"next"});
+        assert.match(host.innerHTML,/data-practice-go="6"[^>]*aria-current/);
+        filter("difficulty",3);
+        assert.deepEqual(ids(),[11]);
+        click({practiceAction:"clearFilters"});
+        assert.equal(ids().length,12);
+        assert.deepEqual(saved,{AddFight:true,ChipStock:true});
+        """
+        result = subprocess.run(['node','-e',script], cwd=Path(__file__).resolve().parents[1],
+                                capture_output=True, encoding='utf-8', timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_coin_totals_are_derived_from_valid_exercises_and_unique_purchases(self):
         script = r"""
         const vm=require("node:vm"),fs=require("node:fs"),assert=require("node:assert/strict");

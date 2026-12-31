@@ -62,6 +62,9 @@
 }
 
 .tutorial header { justify-content: space-between; }
+.tutorial .practiceFilters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 10px 0 4px; }
+.tutorial .practiceFilters select { width: auto; min-width: 94px; }
+.tutorial nav small { margin-inline-start: 3px; }
 .tutorial progress { width: 105px; max-width: 100%; accent-color: var(--blue); }
 .tutorial p, .tutorial h3 { margin: 6px 0; }
 .tutorial small { color: var(--muted); font-size: 12px; }
