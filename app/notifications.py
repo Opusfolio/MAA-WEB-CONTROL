@@ -294,7 +294,9 @@ class NotificationService:
             if check and (not await check() or config is not self._config):
                 return False  # Consent or source changed during a prior send.
             try:
-                await asyncio.to_thread(send_channel, channel, title, content)
+                mail = (dict(event=body["event"], timestamp=body["timestamp"], history=tuple(body.get("history", ())))
+                        if channel.type == "smtp" else {})
+                await asyncio.to_thread(send_channel, channel, title, content, **mail)
                 results.append(True)
                 self._publish("notification.sent", f"{channel.type} 已发送。")
             except (URLError, OSError, ValueError, TypeError, smtplib.SMTPException) as exc:

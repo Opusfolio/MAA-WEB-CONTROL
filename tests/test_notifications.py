@@ -222,7 +222,8 @@ class CompletionWithErrorsTest(unittest.IsolatedAsyncioTestCase):
         email = smtp.return_value.__enter__.return_value.send_message.call_args.args[0]
         telegram, bark, gotify, qmsg, serverchan, _, discord, dingtalk = [call.args[1] for call in http.call_args_list]
         for title, content in (
-            (email["Subject"], email.get_content()), (bark["title"], bark["body"]),
+            (email["Subject"], email.get_body(("plain",)).get_content()),
+            (email["Subject"], email.get_body(("html",)).get_content()), (bark["title"], bark["body"]),
             (gotify["title"], gotify["message"]), (serverchan["text"], serverchan["desp"]),
             telegram["text"].split("\n", 1), qmsg["msg"].split("\n", 1),
             discord["content"].split("\n", 1), dingtalk["text"]["content"].split("\n", 1),

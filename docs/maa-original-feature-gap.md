@@ -8,6 +8,7 @@
 
 | 能力 | Web 行为 | 兼容与授权 |
 |---|---|---|
+| [SMTP 邮件](https://github.com/MaaAssistantArknights/MaaAssistantArknights/commit/6d2cdf46) | 同一封邮件包含 HTML 和纯文本，按事件显示标题和色条，适配窄屏与深色主题。 | 仅使用已允许的通知文字和筛选结果。摘要订阅不附日志，模板不请求外部图片，不改原渠道与发送条件。 |
 | [剿灭入口缺失](https://github.com/MaaAssistantArknights/MaaAssistantArknights/commit/f6ac5406) | 已选剿灭收到匹配的入口缺失回执并正常结束，战报记为跳过，提示核对本周进度与识别。 | 只改战报和日志。保留实际作战、消耗、失败、停止和登录中断证据，不改变后置动作。 |
 | [OCR 诊断复制失败](https://github.com/MaaAssistantArknights/MaaAssistantArknights/commit/015cc144) | 剪贴板不可用时显示只读自检报告，支持手动复制或重试。 | 不写入配置或本地存储。迟到的失败结果不会覆盖新报告。 |
 | [更新下载失败诊断](https://github.com/MaaAssistantArknights/MaaAssistantArknights/commit/0b4f025a) | Web、核心、资源分别显示本次换源原因。区分镜像不可用、下载超时、校验不符和缺少 GitHub 目录树校验信息。 | 只在内存保留来源、原因代码和 HTTP 状态。更新历史不存下载链接或原始异常。原有校验、来源顺序、授权与回退规则不变。 |

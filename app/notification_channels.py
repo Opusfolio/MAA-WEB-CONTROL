@@ -15,6 +15,7 @@ from typing import Any
 from urllib import parse, request
 
 from .models import NotificationChannel
+from .notification_mail import mail_html
 
 
 HTTP_TIMEOUT_SECONDS = 10
@@ -61,7 +62,8 @@ def post_json(url: str, body: dict[str, Any], headers: dict[str, str] | None = N
     return result
 
 
-def send_channel(channel: NotificationChannel, title: str, content: str) -> None:
+def send_channel(channel: NotificationChannel, title: str, content: str, *, event: str = "",
+                 timestamp: str = "", history: tuple[str, ...] = ()) -> None:
     options = channel.options
 
     def required(key: str) -> str:
@@ -81,6 +83,7 @@ def send_channel(channel: NotificationChannel, title: str, content: str) -> None
         recipients = [item.strip() for item in re.split(r"[,;]", required("to")) if item.strip()]
         message["To"] = ", ".join(recipients)
         message.set_content(content)
+        message.add_alternative(mail_html(title, content, event=event, timestamp=timestamp, history=history), subtype="html")
         use_ssl = bool(options.get("use_ssl", True))
         smtp_class = smtplib.SMTP_SSL if use_ssl else smtplib.SMTP
         kwargs = {"timeout": HTTP_TIMEOUT_SECONDS}
