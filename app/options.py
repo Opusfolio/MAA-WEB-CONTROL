@@ -171,17 +171,25 @@ _VIRTUAL_OPERATORS = frozenset({
 
 def operator_options(source: Path, client_type: str, *, strict: bool = False,
                      include_ids: bool = False) -> list[dict[str, Any]]:
+    return operator_records(battle_characters(source, strict=strict), client_type, include_ids=include_ids)
+
+
+def battle_characters(source: Path, *, strict: bool = False) -> dict:
     path = source / "resource" / "battle_data.json"
     data = _read_json(path)
     if not isinstance(data, dict) or not isinstance(data.get("chars"), dict):
         if strict and path.exists():
             raise ValueError("无法读取干员职业数据，请检查当前核心的资源目录。")
-        return []
+        return {}
+    return data["chars"]
+
+
+def operator_records(chars: dict, client_type: str, *, include_ids: bool) -> list[dict[str, Any]]:
     suffix = {"YoStarEN": "en", "YoStarJP": "jp", "YoStarKR": "kr", "txwy": "tw"}.get(client_type)
     roles = {"CASTER": "Caster", "MEDIC": "Medic", "PIONEER": "Pioneer", "SNIPER": "Sniper",
              "SPECIAL": "Special", "SUPPORT": "Support", "TANK": "Tank", "WARRIOR": "Warrior"}
     result = []
-    for char_id, item in data["chars"].items():
+    for char_id, item in chars.items():
         if (not isinstance(item, dict) or not isinstance(item.get("name"), str) or not item["name"]
                 or not isinstance(item.get("profession"), str) or (suffix and item.get(f"name_{suffix}_unavailable"))):
             continue

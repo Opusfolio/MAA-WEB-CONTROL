@@ -10,6 +10,7 @@
 |---|---|---|
 | [资源关、周计划和活动](user-guide.md#理智作战与剩余理智) | 27 个明确编号与同系列日历共用开放判断。七天预览和库存保持也遵守轮休。当期 SideStory 支持有导航依据的一期普通关 | 编辑器新填简称选最高可代理关，旧档和 API 保留固定编号。不会因同前缀放行已过期活动 |
 | [练度与编队](user-guide.md#浏览干员识别结果) | 一图流令牌只用于当次读取。按配置保存练度，支持只读试排及核心辅助编队。指定职业时按本区服干员 ID 匹配 | 辅助默认关，普通作业确认时绑定配置、练度与作业内容。旧核心、练度变更或预检失败时不启动 |
+| [悖论模拟](#悖论模拟) | 核对目标干员、职业和预计技能。旧资源按完整代号推测 | 目标核对结果变化时旧确认失效。无法确认时明确提示，不修改作业 |
 | [红票商店](user-guide.md#红票商店) | 可独立兑换模组数据块 | 沿用手动授权，独立操作不代替月度兑换回执 |
 | [提前通知与附带日志](user-guide.md#订阅日报与异常提醒) | 定时前按分钟提醒。可按时间和正则筛选附带日志，预览只返回条数 | 不补发错过的提醒，预览不触发外部推送 |
 | [运行中调整](user-guide.md#本轮摘要) | 可下调符合条件的本次普通作战上限 | 手动确认后仅降低上限，不能追加授权或改动原配置 |
@@ -99,6 +100,10 @@
 识别快照支持按持有情况试排。一图流练度试排还会尝试用高练度助战替换自有同名干员，并重新分配其他组。仅在还有一个位置未确认时列出可行方案。缺少指定技能槽、属性未知或职业形态有歧义时不会据此判定达标。试排保留同名限占一位的约束，不验证实际助战可用性。
 
 对照 [dev-v2 的干员编队匹配](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Config/Miscellaneous/OperBoxDataConfig.cpp) 和 [作业协议](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/docs/zh-cn/protocol/copilot-schema.md)。试排按作业原要求核对，包含潜能和模组等级。核心的预检条件、候选顺序和实际选人可能不同。仅在单独启用一图流辅助编队且核对通过后，Web 才会在追加任务时向核心传入临时 `operbox_data_path`。试排不会改变借助战设置。
+
+### 悖论模拟
+
+按 [BattleDataConfig 的关卡映射](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Config/Miscellaneous/BattleDataConfig.cpp#L154-L185) 与 [ParadoxRecognitionTask 的选人和技能逻辑](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Task/Miscellaneous/ParadoxRecognitionTask.cpp) 核对。按本地资源和区服判定，优先使用 `handbookStageId`，没有映射再按完整代号推测。映射歧义、干员未在本区服开放或技能声明冲突时不猜测对应字段。Web 不验证实际关卡解锁及游戏内识别。
 
 ### 追加干员与作业版本
 

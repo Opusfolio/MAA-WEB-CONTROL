@@ -166,6 +166,15 @@ function mockApi(url, request) {
         upstream_id:1010,difficulty:3,minimum_required:'v6.23.5',details:'x'.repeat(120),opers:[{name:'模拟干员',skill:0}],action_count:3}};
     }
     assert.equal(headers['if-match'],profileTag());
+    if(job.task_type==='ParadoxCopilot'){
+      assert.equal(query,'copilot/preview');assert.ok(!plan_id);
+      assert.deepEqual(job.list,[cpPath]);
+      copilotPreviews++;
+      return {plan_id:'e'.repeat(64),profile_name:'offline',task_type:job.task_type,settings:{},client_type:'Official',
+        rows:[{stage:'mem_demo_1',fingerprint:'b'.repeat(12),actions:1,groups:0,stage_names:[],difficulty:0,minimum:'',
+          duplicate:false,direct_inputs:0,set_locations:0,operators:[],choices:[],
+          paradox:{method:'handbook',name:'模拟目标',id:'char_001_demo',role:'Caster',skill:2}}]};
+    }
     assert.equal(job.profile_name,'offline');assert.equal(job.task_type,'Copilot');
     assert.deepEqual(job.copilot_list,[{filename:cpPath,is_raid:true,nav_name_override:'1-7'}, {filename:cpPath,is_raid:false}]);
     assert.deepEqual(job.user_additional,[{name:'模拟干员',skill:3}]);
@@ -1054,9 +1063,17 @@ async function exercise() {
     click('.cpSet summary');await inspect('copilot-set');
     click('[data-copilot-action="importSet"]');await until(()=>!copilotBatch);
     if(cp.tasks.length!==4 || cp.resolvedSet || !cp.batchNotice.includes('成功 2 / 2')) throw Error('Unexpected collection import');
+    const paradoxPath=cp.tasks[0].path;
     click('[data-copilot-tab="2"]');
     if(cp.tasks.length || document.querySelector('[data-list-action="raid"], [data-list-difficulty]')) throw Error('Paradox inherited regular jobs');
     await inspect('copilot-paradox');
+    cp.tasks=[{path:paradoxPath,checked:true}];cp.useCopilotList=true;renderCopilotView();
+    click('.copilotStartButton');
+    await until(()=>document.querySelector('#cpConfirm:enabled'));
+    if(!document.querySelector('#copilotReviewDialog').textContent.includes('预计 2 技 · 关卡映射') ||
+        !document.querySelector('#cpStart').disabled) throw Error('Paradox preflight');
+    await inspect('copilot-paradox-target');
+    click('#cpClose');
     click('[data-copilot-tab="1"]');await inspect('copilot-sss');
     click('[data-copilot-tab="3"]');await inspect('copilot-other');
     resetCopilotResolve();Object.assign(cp,JSON.parse(saved));persistCopilotState();renderCopilotView();
@@ -3081,7 +3098,7 @@ async function run() {
   assert.equal(snapshotWrites,screens.length);
   assert.equal(manualPreviews,screens.length);
   assert.equal(manualStarts,screens.length);
-  assert.equal(copilotPreviews,3*screens.length);
+  assert.equal(copilotPreviews,4*screens.length);
   assert.equal(copilotStarts,screens.length);
   assert.equal(copilotStops,screens.length);
   assert.equal(exportsRead,screens.length);

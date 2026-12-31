@@ -483,6 +483,59 @@ class ReviewedCopilotTest(unittest.TestCase):
         self.assertEqual(set(params), {'loop_times', 'filename'})
         self.assertEqual(params['loop_times'], 3)
 
+    def test_paradox_previews_handbook_before_codename_and_invalidates_changed_target(self):
+        self.adapter._core_dir = self.root
+        resource = self.root / 'resource'
+        resource.mkdir()
+        path = resource / 'battle_data.json'
+        stage = 'mem_demo_1'
+        battle = {
+            'char_001_other': dict(name='乙', name_en='Example', profession='MEDIC', rarity=5, handbookStageId=stage),
+            'char_002_demo': dict(name='甲', profession='CASTER', rarity=6),
+            'token_100_demo': dict(name='装置', profession='MEDIC', rarity=3),
+            'char_003_xdemo': dict(name='后缀相同', profession='MEDIC', rarity=5)
+        }
+        path.write_text(json.dumps({'chars':battle}), encoding='utf8')
+        self.doc.update(stage_name=stage, groups=[dict(name='A',opers=[dict(name='Example',skill=2)])])
+        self.path.write_text(json.dumps(self.doc), encoding='utf8')
+        job = dict(self.job, task_type='ParadoxCopilot')
+        plan = self.preview(job)
+        self.assertEqual(plan['rows'][0]['paradox'],
+                         dict(method='handbook', id='char_001_other', name='乙', role='Medic', skill=2))
+        del battle['char_001_other']['handbookStageId']
+        path.write_text(json.dumps({'chars':battle}), encoding='utf8')
+        changed = self.preview(job)
+        self.assertEqual(changed['rows'][0]['paradox'],
+                         dict(method='codename', id='char_002_demo', name='甲', role='Caster', skill=1))
+        response = self.client.post('/api/copilot/start', json=dict(job,plan_id=plan['plan_id']), headers=self.start)
+        self.assertEqual(response.status_code,409,response.text)
+        self.assertEqual(self.adapter.connect_calls + self.adapter.start_calls,0)
+        self.assertFalse((self.root/'data'/'copilot_runs').exists())
+        params = self.run_plan(job)
+        self.assertEqual(set(params), {'filename'})
+        self.assertEqual(Path(params['filename']).read_bytes(), self.path.read_bytes())
+
+    def test_paradox_ambiguous_and_unavailable_targets_do_not_fall_through(self):
+        from app.copilot_paradox import ParadoxCatalogue
+        resource = self.root / 'resource'
+        resource.mkdir()
+        row = dict(stage='mem_a_1', operators=[], choices=[])
+        def lookup(chars, client='Official'):
+            (resource/'battle_data.json').write_text(json.dumps({'chars':chars}), encoding='utf8')
+            return ParadoxCatalogue(self.root, client).target(row)
+        op = dict(name='甲', profession='WARRIOR', rarity=6)
+        exact = dict(op, handbookStageId=row['stage'], name_kr_unavailable=True)
+        self.assertEqual(lookup({'char_01_aa':op,'token_03_a':op}), {'method':'unknown'})
+        self.assertEqual(lookup({'char_01_a':op,'char_02_a':op}), {'method':'ambiguous'})
+        self.assertEqual(lookup({'char_01_a':op,'char_02_b':exact}, 'YoStarKR'), {'method':'unavailable'})
+        self.assertEqual(lookup({'char_01_a':exact,'char_02_b':exact}), {'method':'ambiguous'})
+        self.assertEqual(lookup({'char_01_a':dict(op,rarity=2)})['skill'],0)
+        row['operators'] = [dict(name='甲',skill=2)]
+        row['choices'] = [dict(operators=[dict(name='甲',skill=3)])]
+        self.assertIsNone(lookup({'char_01_a':op})['skill'])
+        row['stage'] = 'mem_a_b_1'
+        self.assertEqual(lookup({'char_01_a_b':op})['id'],'char_01_a_b')
+
     def test_paradox_keeps_path_list(self):
         params = self.run_plan({'profile_name': 'daily', 'task_type': 'ParadoxCopilot', 'list': [str(self.path)]})
         self.assertEqual(set(params), {'list'})

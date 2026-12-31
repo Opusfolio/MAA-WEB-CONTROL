@@ -86,6 +86,28 @@ function copilotActionReview(row) {
   }).join("");
 }
 
+function copilotParadoxNotice(target) {
+  if (target === undefined) return '<p class="cpWarn">未提供悖论目标，请手动核对干员。</p>';
+  const warnings = {
+    unknown:"本地资源未找到悖论目标，请检查作业关卡编号和资源版本。",
+    unavailable:"当前区服目录无法确认目标干员，请核对区服和资源。",
+    ambiguous:"同一关卡匹配到多个干员，请手动核对。"
+  };
+  if (typeof target?.method === "string" && Object.hasOwn(warnings,target.method)) {
+    return `<p class="cpWarn">${warnings[target.method]}</p>`;
+  }
+  if (!["handbook","codename"].includes(target?.method) ||
+      typeof target.name !== "string" || !target.name.trim() || [...target.name].length > 64 ||
+      typeof target.id !== "string" || !/^char_[0-9]+_[A-Za-z0-9_]{1,96}$/.test(target.id) ||
+      !["Pioneer","Warrior","Tank","Sniper","Caster","Medic","Support","Special"].includes(target.role) ||
+      ![null,0,1,2,3].includes(target.skill)) {
+    throw Error("悖论目标信息不完整，请重新核对。");
+  }
+  const method = target.method === "handbook" ? "关卡映射" : "按完整代号推测，请核对";
+  const skill = target.skill === null ? "技能待核对" : target.skill ? `预计 ${target.skill} 技` : "无需选技能";
+  return `<p>悖论目标 · <bdi>${copilotOperLabel(target)}</bdi> · ${skill} · ${method}</p>`;
+}
+
 function validCopilotRow(row, sss) {
   const named = item => typeof item?.name === "string" && Boolean(item.name.trim());
   const operators = list => Array.isArray(list) && list.length <= 128 &&
@@ -139,6 +161,7 @@ function copilotReviewMarkup(plan, job) {
       <p>声明 ${row.actions} 个动作 · ${row.groups} 个干员组 · 文件标记 ${row.fingerprint}</p>
       ${row.minimum ? `<p>${copilotVersionNotice(row.minimum)}</p>` : ""}
       ${job.task_type === "Copilot" ? copilotDifficultyNotice(row.difficulty, row.is_raid) : ""}
+      ${job.task_type === "ParadoxCopilot" ? copilotParadoxNotice(row.paradox) : ""}
       ${row.stage_names.length ? `<p>保全关卡：${row.stage_names.map(escapeHtml).join(" → ")}</p>` : ""}
       ${row.direct_inputs ? `<strong class="cpDanger">包含 ${row.direct_inputs} 个点击或滑动动作，请检查来源</strong>` : ""}
       ${row.set_locations ? `<p>设置单位坐标 ${row.set_locations} 次</p>` : ""}

@@ -441,6 +441,22 @@ class CopilotReviewTest(unittest.TestCase):
           assert.ok(checked>3000);
         """)
 
+    def test_paradox_preview_explains_target_provenance_and_skill_without_trusting_html(self):
+        self.js(r"""
+          const task_type='ParadoxCopilot';
+          const target={name:'<img>',id:'char_001_test',role:'Caster',method:'handbook',skill:2};
+          const show=paradox=>copilotReviewMarkup({...plan,task_type,rows:[{...row,paradox}]},{...job,task_type});
+          assert.match(show(target),/悖论目标.*&lt;img&gt;.*预计 2 技.*关卡映射/);
+          assert.doesNotMatch(show(target),/<img>/);
+          assert.match(show({...target,method:'codename',skill:null}),/技能待核对.*完整代号/);
+          assert.match(show({...target,skill:0}),/无需选技能/);
+          for(const method of ['unknown','unavailable','ambiguous']) assert.match(show({method}),/cpWarn/);
+          assert.match(show(undefined),/手动核对/);
+          for(const field of [{id:'../file'},{name:5},{method:'fake'},{skill:4},{role:'invalid'}])
+            assert.throws(()=>show({...target,...field}),/悖论目标/);
+          assert.doesNotMatch(copilotReviewMarkup({...plan,rows:[{...row,paradox:target}]},job),/悖论目标/);
+        """)
+
     def test_review_checks_summary_and_only_uses_matched_roster(self):
         self.js(r"""
           globalThis.toolsReady=()=>true;

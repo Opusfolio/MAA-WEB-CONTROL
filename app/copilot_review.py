@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .copilot_files import MAX_BATCH, MAX_JOBS, CopilotFileError, read_document, store_document
+from .copilot_paradox import ParadoxCatalogue
 
 
 class CopilotChanged(ValueError):
@@ -279,7 +280,8 @@ class CopilotPlan:
         return params
 
 
-def review_copilot(job: dict[str, Any], revision: str, *, operbox: bytes | None = None) -> CopilotPlan:
+def review_copilot(job: dict[str, Any], revision: str, *, operbox: bytes | None = None,
+                   paradox_resources: tuple[Path, str] | None = None) -> CopilotPlan:
     """Expects a validated, fully defaulted CopilotStartRequest dump using its wire aliases."""
     kind = job['task_type']
     if bool(job.get("operbox_version")) != bool(operbox) or (operbox and (kind != "Copilot" or not job["formation"])):
@@ -293,6 +295,7 @@ def review_copilot(job: dict[str, Any], revision: str, *, operbox: bytes | None 
     if len(values) > MAX_JOBS:
         raise CopilotFileError('一次最多核对 64 份作业。')
     settings = _settings(job)
+    catalogue = ParadoxCatalogue(*paradox_resources) if kind == 'ParadoxCopilot' and paradox_resources else None
     rows, hashes, sources = [], [], []
     total = 0
     for index, entry in enumerate(values, 1):
@@ -310,6 +313,8 @@ def review_copilot(job: dict[str, Any], revision: str, *, operbox: bytes | None 
             if total > MAX_BATCH:
                 raise CopilotFileError('作业合计超过 16 MiB。')
             item = inspect_job(doc, kind)
+            if catalogue:
+                item['paradox'] = catalogue.target(item)
             digest = hashlib.sha256(raw).hexdigest()
             rows.append(dict(item, **opts, duplicate=digest in hashes, fingerprint=digest[:12]))
             hashes.append(digest)
@@ -320,6 +325,8 @@ def review_copilot(job: dict[str, Any], revision: str, *, operbox: bytes | None 
     binding = [revision, job, hashes]
     if operbox:
         binding.append(hashlib.sha256(operbox).hexdigest())
+    if catalogue:
+        binding.append([row['paradox'] for row in rows])
     payload = json.dumps(binding, sort_keys=True, separators=(',', ':')).encode('utf-8')
     plan_id = hashlib.sha256(payload).hexdigest()
     return CopilotPlan(plan_id, summary, sources, mode)

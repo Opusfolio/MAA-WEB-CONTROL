@@ -1235,12 +1235,17 @@ def create_api_router(
                         pass
                     raise CopilotChanged("配置、干员资源或一图流练度已变化，请重新核对。")
 
-            plan = await asyncio.to_thread(review_copilot, body, if_match, operbox=operbox)
+            paradox_resources = None
+            if request.task_type == "ParadoxCopilot":
+                paradox_resources = (resolve_maa_root(adapter=runner.adapter, project_root=project_root),
+                                     profile.adb.client_type)
+            plan = await asyncio.to_thread(review_copilot, body, if_match, operbox=operbox,
+                                           paradox_resources=paradox_resources)
             if not execute:
                 profile = store.load(request.profile_name, expected=if_match)
                 return {**plan.summary, 'client_type': profile.adb.client_type, 'plan_id': plan.plan_id}
             if request.plan_id != plan.plan_id:
-                raise CopilotChanged('配置、参数或作业文件已变化，请重新核对。')
+                raise CopilotChanged('配置、参数、作业文件或编队与关卡资料已变化，请重新核对。')
             runner.guard.check_start(token)
             params = await asyncio.to_thread(plan.freeze, (project_root or Path()) / 'data' / 'copilot_runs')
             # The file work yielded to other requests. Recheck both revisions before claiming the runner.

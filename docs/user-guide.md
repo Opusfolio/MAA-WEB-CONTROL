@@ -612,7 +612,9 @@ Web 按配置名、连接地址、区服和配置中的唤醒账号区分回执�
 
 上传、作业站缓存和启动副本分别在 `data/copilot_upload/`、`data/copilot_cache/` 和 `data/copilot_runs/`，可能包含作者信息与操作细节，不进入常规配置备份。需迁移时单独保管，先停服核对引用再清理。结构核对不证明作业可信、满足最低版本或一定能通关；请先核实关卡、队伍、游戏界面、理智和用药。
 
-普通与悖论作业须含关卡和非空动作；部署可省略动作类型，但需填名称、坐标。保全派驻用多层关卡及策略，允许各层 `actions: []`，不可省略数组。网页会检查常见坐标、点击、滑动和单位定位格式；仍需在核心支持的资源及版本下执行，不会自动补写或升级作业。参考 [MAA 稳定版作业解析](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Config/Miscellaneous/CopilotConfig.cpp) 与 [保全派驻解析](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Config/Miscellaneous/SSSCopilotConfig.cpp)。
+悖论模拟核对页会逐份显示目标干员、职业和预计技能。优先使用本地关卡映射，缺少映射时按完整代号推测。看到待核对提示时，请检查区服、关卡编号和本地资源。预览后目标发生变化需重新确认。实际选人和关卡解锁以核心和游戏为准。
+
+普通与悖论作业须含关卡和非空动作。部署可省略动作类型，但需填名称、坐标。保全派驻用多层关卡及策略，允许各层 `actions: []`，不可省略数组。网页会检查常见坐标、点击、滑动和单位定位格式，仍需在核心支持的资源及版本下执行，不会自动补写或升级作业。参考 [MAA 稳定版作业解析](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Config/Miscellaneous/CopilotConfig.cpp) 与 [保全派驻解析](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Config/Miscellaneous/SSSCopilotConfig.cpp)。
 
 ## 每日总览
 
