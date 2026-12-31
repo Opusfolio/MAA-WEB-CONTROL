@@ -1,4 +1,5 @@
-"""Isolated v6.23.5 battle callback fixtures, with no native handle."""
+"""Isolated battle callback fixtures through v6.24.0, with no native handle."""
+import asyncio
 import json
 import shutil
 import subprocess
@@ -7,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock
 
+from app.callback_safety import CallbackBarrier
 from app.events import EventBus
 from app.logs import MaaLogService
 from app.maa_adapter import OfficialMaaAdapter
@@ -48,6 +50,54 @@ class CopilotLogTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.items), 1)
         self.assertIn("重新同步", self.items[0]["content"])
         self.assertEqual(self.items[0]["color_key"], "ErrorLogBrush")
+
+    async def test_setup_failure_from_native_thread_reaches_log_and_event_once_before_start(self):
+        self.adapter._loop = asyncio.get_running_loop()
+        for kind, values, expected in [
+            ("UserAdditionalOperInvalid", {"name": "阿米娅（近卫）"}, "追加干员「阿米娅（近卫）」"),
+            ("CopilotStageNotSupported", {"stage_name": "level_main_01-07"}, "关卡「level_main_01-07」"),
+            ("CopilotFileReadError", {}, "读取或解析作业"),
+            ("OperboxDataParseFailed", {}, "重新同步"),
+        ]:
+            event = {"taskchain": "Copilot", "subtask": "CopilotTask", "taskid": 0, "what": kind, "details": values}
+            await asyncio.to_thread(self.adapter._handle_callback, 20000, json.dumps(event).encode())
+            await asyncio.sleep(0)
+            self.assertEqual(self.adapter.callback_events[-1].detail["details"], event)
+            self.assertIn(expected, self.items[-1]["content"])
+            self.assertEqual(self.items[-1]["color_key"], "ErrorLogBrush")
+            self.assertEqual(self.bus.recent()[-1].message, self.items[-1]["content"])
+        self.assertEqual(len(self.items), 4)
+        self.assertEqual([e.type for e in self.bus.recent() if e.type.startswith("maa.sub_task.")],
+                         ["maa.sub_task.error"] * 4)
+        self.assertFalse(self.adapter._queued_ids)
+
+    def test_bad_stage_or_name_never_exposes_a_path_or_unrelated_fields(self):
+        heard = []
+        self.bus.add_listener(heard.append)
+        for bad in ["/PRIVATE/filename.json", "https://PRIVATE", "PRIVATE\n1", "PRIVATE\u202e", "<PRIVATE>",
+                    {"name": "PRIVATE"}, "PRIVATE"*10, None]:
+            for kind in ("CopilotStageNotSupported", "UserAdditionalOperInvalid", "CopilotFileReadError",
+                         "OperboxDataParseFailed"):
+                self.adapter._handle_callback(20000, {"taskchain": "Copilot", "what": kind, "why": "PRIVATE",
+                    "details": {"name": bad, "stage_name": bad, "filename": "PRIVATE", "error": "PRIVATE"}})
+                self.assertEqual(self.adapter.callback_events[-1].detail["details"]["details"], {})
+                self.assertNotIn("「」", self.items[-1]["content"])
+        self.assertNotIn("PRIVATE", repr((heard, self.bus.recent(), self.adapter.callback_events, self.logs.cards())))
+
+    def test_setup_error_respects_chain_subtask_event_type_and_callback_barrier(self):
+        data = {"taskchain": "Copilot", "taskid": 42, "subtask": "asst::CopilotTask",
+                "what": "UserAdditionalOperInvalid", "details": {"name": "甲"}}
+        self.adapter._receipts = CallbackBarrier([42])
+        for taskid in (41, False, "42", None):
+            self.adapter._handle_callback(20000, {**data, "taskid": taskid})
+        self.assertFalse(self.bus.recent())
+        for override in ({"taskchain": "Fight"}, {"subtask": "AnotherTask"}, {"what": []}):
+            self.adapter._handle_callback(20000, {**data, **override})
+        self.adapter._handle_callback(20003, data)
+        self.assertNotIn("追加干员", repr(self.items))
+        self.adapter._handle_callback(20000, data)
+        self.assertIn("追加干员「甲」", self.items[-1]["content"])
+        self.assertFalse(self.adapter.task_completed(42))
 
     def test_precheck_labels_hide_parent_directories_and_distinguish_proposals(self):
         self.emit("CopilotPrecheckFile", nav_name="1-7", filename=r"C:\PRIVATE\第一份.json")

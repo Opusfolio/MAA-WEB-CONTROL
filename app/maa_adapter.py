@@ -14,7 +14,9 @@ from .adb_connection import MODIFIED_ADB, connection_preset, connection_target, 
 from .callback_privacy import decode_callback_details, login_callback, offline_stop
 from .callback_safety import NATIVE_FATAL, CallbackBarrier, require_native_bool
 from .connection_diagnostics import ConnectionDiagnostics, public_connection
-from .copilot_logs import append_copilot_log, missing_operators, public_copilot_file
+from .copilot_logs import (
+    append_copilot_log, copilot_setup_message, missing_operators, public_copilot_error, public_copilot_file,
+)
 from .depot_receipts import depot_log_counts
 from .events import EventBus
 from .execution_ledger import profile_identity
@@ -628,6 +630,8 @@ class OfficialMaaAdapter:
         decoded_details = decode_callback_details(details)
         if message == _MSG_CONNECTION_INFO:
             decoded_details = public_connection(decoded_details)
+        elif message == 20000 and isinstance(decoded_details, dict):
+            decoded_details = public_copilot_error(decoded_details)
         elif message == _MSG_SUB_TASK_EXTRA_INFO and _callback_what(decoded_details) in (
                 "CopilotPrecheckFile", "CopilotListLoadTaskFileSuccess"):
             decoded_details = public_copilot_file(decoded_details)
@@ -692,7 +696,7 @@ class OfficialMaaAdapter:
             self._capture_result_changed.set()
 
     def _semantic_callback_events(self, message: int, details: Any) -> list[EventRecord]:
-        # "what" is meaningful only for ConnectionInfo (msg=2) and SubTaskExtraInfo (msg=20003).
+        # Some SubTaskError receipts also identify a specific setup failure via "what".
         # TaskChain messages carry NO "what" field in JSON — dispatch MUST use the int.
         sub_what = _callback_what(details)
         detail = {"message": message, "details": details, "what": sub_what}
@@ -748,10 +752,14 @@ class OfficialMaaAdapter:
 
         # ── SubTask Start / Completed / Error (20001 / 20002 / 20000) ─────────
         if msg_name in SUB_TASK_EVENTS:
-            if self._log_service is not None:
-                self._append_sub_task_log(msg_name, details, detail)
             event_type, text, level = SUB_TASK_EVENTS[msg_name]
-            return [EventRecord.now(event_type, text, level=level, detail=detail)]
+            setup = copilot_setup_message(details) if message == 20000 and isinstance(details, dict) else ""
+            if self._log_service is not None:
+                if setup:
+                    self._log_service.append(setup, color_key="ErrorLogBrush", weight="Bold", raw=detail)
+                else:
+                    self._append_sub_task_log(msg_name, details, detail)
+            return [EventRecord.now(event_type, setup or text, level=level, detail=detail)]
 
         # ── SubTaskExtraInfo (20003): "what" in JSON is the actual sub-type ───
         if message == _MSG_SUB_TASK_EXTRA_INFO:
@@ -828,9 +836,6 @@ class OfficialMaaAdapter:
                 self._log_service.append(text, color_key=color, raw=raw_detail)
             return
         if what == "SubTaskError":
-            if isinstance(details, dict) and details.get("what") == "OperboxDataParseFailed":
-                self._log_service.append("核心无法读取一图流练度，请核对资源并重新同步后再试。", color_key="ErrorLogBrush")
-                return
             if isinstance(details, dict) and missing_operators(self._log_service, details, raw_detail):
                 return
             if _sub_task_name(details) == "ProcessTask":

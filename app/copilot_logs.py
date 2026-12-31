@@ -41,6 +41,57 @@ def public_copilot_file(receipt: dict) -> dict:
                                     for key, value in values.items()}}
 
 
+_SETUP_ERRORS = {
+    "UserAdditionalOperInvalid": ("name", "核心无法识别追加干员{}，请核对干员名、区服和资源版本。"),
+    "CopilotFileReadError": ("", "核心无法读取或解析作业，请检查文件格式和干员要求。"),
+    "CopilotStageNotSupported": ("stage_name", "当前核心不支持作业关卡{}，请核对关卡编号和地图资源。"),
+    "OperboxDataParseFailed": ("", "核心无法读取一图流练度，请核对资源并重新同步后再试。"),
+}
+
+
+def _setup_kind(data: dict) -> str:
+    what = data.get("what")
+    if not isinstance(what, str) or what not in _SETUP_ERRORS:
+        return ""
+    chain, subtask = data.get("taskchain"), data.get("subtask")
+    if chain not in (None, "", "Copilot"):
+        return ""
+    if subtask not in (None, "", "CopilotTask", "asst::CopilotTask", "class asst::CopilotTask"):
+        return ""
+    # Legacy OperboxDataParseFailed may omit both chain and subtask.
+    return what if chain or subtask or what == "OperboxDataParseFailed" else ""
+
+
+def _setup_value(data: dict, key: str) -> str:
+    values = data.get("details")
+    value = values.get(key) if key and isinstance(values, dict) else None
+    if isinstance(value, str) and re.fullmatch(r"[\w·・'’()（） -]{1,64}", value):
+        return value.strip()
+    return ""
+
+
+def public_copilot_error(data: dict) -> dict:
+    """Keep only a display name or stage, before publishing even the raw event."""
+    kind = _setup_kind(data)
+    if not kind:
+        return data
+    key, _ = _SETUP_ERRORS[kind]
+    value = _setup_value(data, key)
+    clean = {k: data[k] for k in ("taskchain", "subtask", "what") if k in data}
+    if "taskid" in data:
+        clean["taskid"] = data["taskid"] if type(data["taskid"]) is int else None
+    return {**clean, "details": {key: value} if value else {}}
+
+
+def copilot_setup_message(data: dict) -> str:
+    kind = _setup_kind(data)
+    if not kind:
+        return ""
+    key, template = _SETUP_ERRORS[kind]
+    value = _setup_value(data, key)
+    return template.format(f"「{value}」" if value else "")
+
+
 def missing_operators(log: MaaLogService, data: dict, raw: dict) -> bool:
     if data.get("why") != "OperatorMissing":
         return False

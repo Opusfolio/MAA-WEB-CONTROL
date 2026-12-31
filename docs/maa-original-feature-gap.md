@@ -8,6 +8,7 @@
 
 | 能力 | Web 行为 | 兼容与授权 |
 |---|---|---|
+| [作业启动错误](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Main/AsstProxy.cs#L2060-L2083) | 日志和事件区分追加干员无效、文件读取或解析失败、关卡不支持和练度读取失败 | 仅按核心明确的子任务错误提示。限制名称和关卡文本，过滤路径与无关字段，保留任务编号校验 |
 | [作业精英阶段冲突](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Config/Miscellaneous/CopilotConfig.cpp#L108-L179) | 逐份检查固定干员和所有备选。声明的精英阶段低于技能、技能等级或模组要求时，标明原因并停用该份试排 | 区分未声明和显式 -1。核心可能兼容旧技能或跳过未知干员，Web 只提示，不改文件、请求或授权 |
 | [自动编队追加名额](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Task/Miscellaneous/BattleFormationTask.cpp#L155-L209) | 逐份估算 12 个自有位，区分助战补缺与额外借人。按输入顺序跳过同名干员，候选组不确定时给出人数范围 | 按作业声明估算，不判断实际持有和关卡限制。原名单、技能、执行确认与授权保持不变 |
 | [监控帧率](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/ViewModels/UI/ToolboxViewModel.cs#L2724-L2792) | 连续三帧超时后临时降帧，负载缓解后逐步恢复。页面显示实收帧率、目标和临时上限 | 保留 Web 每连接串行截图和 1 至 30 FPS 限制。原版可并行抓图，Web 不增加并发，不改游戏帧率或保存的目标 |
