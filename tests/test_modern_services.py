@@ -299,6 +299,70 @@ class RemoteContractTest(unittest.IsolatedAsyncioTestCase):
                 self.service.update_config(self.config)
         self.assertFalse(self.service.config.enabled)
 
+    async def test_remote_address_normalizes_and_updates_only_selected_history(self):
+        await self.poll([{"id": "addr", "type": "Settings-ConnectAddress", "params": " local host ； 5566 "}])
+        saved = self.store.load("daily")
+        self.assertEqual(saved.adb.address, "localhost:5566")
+        self.assertEqual(saved.adb_address_history, ["localhost:5566", "127.0.0.1:5555"])
+        self.assertIsNone(self.store.load("other").adb_address_history)
+        saved.adb_address_history = []
+        self.store.save(saved)
+        change = "Settings-ConnectAddress"
+        await self.service._command(change, "localhost：5566")
+        self.assertEqual(self.store.load("daily").adb_address_history, [])
+        for value in ("a", "b", "c", "d", "e", "b", "[::1];5555"):
+            await self.service._command(change, value)
+        saved, tag = self.store.load_versioned("daily")
+        self.assertEqual(saved.adb_address_history, ["[::1]:5555", "b", "e", "d", "c"])
+        for bad in ("--help", "host:0", "host:65536", "a\nb", "host;1;2"):
+            with self.assertRaises(ValueError):
+                await self.service._command(change, bad)
+        self.assertEqual(self.store.load_versioned("daily")[1], tag)
+
+    async def test_remote_stage_keeps_week_and_rejects_invalid_supply_numbers(self):
+        week = {"0": "@regular", "1": ["1-7"], "2": [], "3": [""]}
+        params = dict(weekly_schedule=True, weekly_plan=week, stage="1-7", stage_plan=["1-7", "AP-5"], stone=0)
+        self.store.save(Profile(name="daily", tasks=[dict(id="fight", type="Fight", params=params)]))
+        command = "Settings-Stage1"
+        for value in ("CE", "CE-AUTO", "SSReopen-AB", "ls-6"):
+            self.assertEqual(await self.service._command(command, value), "")
+            saved, tag = self.store.load_versioned("daily")
+            expected = "LS-6" if value == "ls-6" else value
+            self.assertEqual(saved.tasks[0].params, dict(params, stage=expected, stage_plan=[expected]))
+        for bad in ("@regular", "CE-7", "LS-0", "sk-6", "AP-05"):
+            with self.assertRaises(ValueError):
+                await self.service._command(command, bad)
+        self.assertEqual(self.store.load_versioned("daily")[1], tag)
+
+    async def test_remote_stage_preview_reads_selected_profile_without_side_effects(self):
+        app = FastAPI()
+        app.include_router(create_api_router(self.store, self.runner, self.events, remote=self.service))
+        path = "/api/remote/stage-preview?profile_name="
+        fight = dict(id="fight", type="Fight", params={"stage": "private-stage"})
+        self.store.save(Profile(name="other", tasks=[fight]))
+        with TestClient(app) as client, patch("app.remote_control.post_json") as post:
+            self.assertEqual(client.get(path + "other").json(), {"mode": "regular"})
+            for bad in ("daily", "missing"):
+                self.assertEqual(client.get(path + bad).status_code, 400)
+            week = {"0": "@regular", "1": ["1-7"], "2": [], "3": [""], "6": "@regular"}
+            fight["params"].update(weekly_schedule=True, weekly_plan=week)
+            self.store.save(Profile(name="other", tasks=[fight]))
+            before = self.store.load_versioned("other")[1]
+            result = client.get(path + "other")
+            self.assertEqual(result.headers["cache-control"], "no-store")
+            self.assertEqual(result.json(), {"mode": "weekly", "days": [
+                "follow", "fixed", "skip", "fixed", "skip", "skip", "follow"]})
+            self.assertEqual(self.store.load_versioned("other")[1], before)
+            self.store.save(Profile(name="other", tasks=[fight, dict(fight, id="another")]))
+            self.assertEqual(client.get(path + "other").status_code, 400)
+            fight["params"]["weekly_plan"] = {"1": "private-text"}
+            self.store.save(Profile(name="other", tasks=[fight]))
+            result = client.get(path + "other")
+            self.assertEqual(result.status_code, 400)
+            self.assertNotIn("private", result.text)
+            post.assert_not_called()
+            self.runner.run.assert_not_awaited()
+
     async def test_null_setting_fails_without_killing_worker(self):
         await self.poll([{"id": "null", "type": "Settings-Stage1", "params": None},
                          {"id": "ok", "type": "CaptureImage"}])

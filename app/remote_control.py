@@ -16,7 +16,8 @@ from urllib.error import URLError
 from uuid import uuid4
 
 from .events import EventBus
-from .models import AppendCall, EventRecord, RemoteControlConfig
+from .fight_stages import FOLLOW_REGULAR, SUPPLY_LEVELS, fight_for_day
+from .models import AppendCall, EventRecord, Profile, RemoteControlConfig, TaskDefinition, is_recent_adb_address
 from .notification_channels import STORED_SECRET, open_without_redirect, post_json, validate_http_url
 from .profile_metadata import remote_selectable
 from .runner import MaaRunnerService
@@ -29,6 +30,43 @@ MAX_REMOTE_QUEUE = 100
 MAX_ACKNOWLEDGED_READ_ONLY_RECORDS = 1000
 MAX_REPORT_BATCH = 8
 READ_ONLY_COMMANDS = {"HeartBeat", "CaptureImage", "CaptureImageNow"}
+
+
+def _remote_task(profile: Profile, task_type: str) -> TaskDefinition:
+    selected = [t for t in profile.tasks if t.type == task_type and remote_selectable(t.id, t.enabled)]
+    if len(selected) != 1:
+        raise ValueError("无法唯一定位理智作战任务" if task_type == "Fight" else "无法唯一定位对应任务")
+    return selected[0]
+
+
+def remote_stage_preview(profile: Profile) -> dict:
+    params = _remote_task(profile, "Fight").params
+    if not params.get("weekly_schedule"):
+        return {"mode": "regular"}
+    days = []
+    for day in range(7):
+        resolved = fight_for_day(params, day)
+        if resolved is None:
+            days.append("skip")
+        elif params["weekly_plan"][str(day)] == FOLLOW_REGULAR:
+            days.append("follow")
+        else:
+            days.append("fixed")
+    return {"mode": "weekly", "days": days}
+
+
+def _set_remote_address(profile: Profile, value: str) -> None:
+    address = value.translate(str.maketrans({" ": None, ";": ":", "；": ":", "：": ":"}))
+    if not is_recent_adb_address(address):
+        raise ValueError("连接地址格式无效")
+    previous = profile.adb.address
+    if address == previous:
+        return
+    history = profile.adb_address_history
+    if history is None:
+        history = [previous] if is_recent_adb_address(previous) else []
+    profile.adb_address_history = [address, *(item for item in history if item != address)][:5]
+    profile.adb.address = address
 
 
 class RemoteControlService:
@@ -252,16 +290,15 @@ class RemoteControlService:
             if self.runner.is_running():
                 raise RuntimeError("任务运行中，不能修改配置")
             if kind == "Settings-ConnectAddress":
-                if not re.fullmatch(r"[A-Za-z0-9_.:\[\]-]{1,255}", value):
-                    raise ValueError("连接地址格式无效")
-                profile.adb.address = value
+                _set_remote_address(profile, value)
             elif kind == "Settings-Stage1":
-                if not re.fullmatch(r"[A-Za-z0-9@_-]{1,100}", value):
+                if not re.fullmatch(r"[A-Za-z0-9@_-]{1,100}", value) or value == FOLLOW_REGULAR:
                     raise ValueError("关卡代码格式无效")
-                fights = [t for t in profile.tasks if t.type == "Fight" and remote_selectable(t.id, t.enabled)]
-                if len(fights) != 1:
-                    raise ValueError("无法唯一定位理智作战任务")
-                fights[0].params.update(stage=value, stage_plan=[value])
+                if re.fullmatch(r"[A-Za-z]{2}-[0-9]+", value):
+                    value = value.upper()
+                    if value[:2] in SUPPLY_LEVELS and value not in SUPPLY_LEVELS[value[:2]]:
+                        raise ValueError("资源关卡编号无效")
+                _remote_task(profile, "Fight").params.update(stage=value, stage_plan=[value])
             else:
                 raise ValueError("不支持的远控设置")
             self.store.save_versioned(profile, expected=version)
@@ -277,11 +314,9 @@ class RemoteControlService:
                 task_type = LINK_TASK_TYPES.get(key)
                 if not task_type:
                     raise ValueError("不支持的远控任务")
-                selected = [t for t in profile.tasks if t.type == task_type and remote_selectable(t.id, t.enabled)]
-                if len(selected) != 1:
-                    raise ValueError("无法唯一定位对应任务")
-                selected[0].enabled = True
-                profile.tasks = selected
+                selected = _remote_task(profile, task_type)
+                selected.enabled = True
+                profile.tasks = [selected]
             else:
                 raise ValueError("不支持的远控命令")
             # 不从远端接收配置/系统命令，只选择本机已经保存的任务配置。

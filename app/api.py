@@ -92,7 +92,7 @@ from .resource_paths import normalize_client_type, resolve_maa_root
 from .runner import MaaRunnerService
 from .run_guard import ReviewRequired
 from .run_safety import ConfirmationRequired, check_scheduled_profile
-from .remote_control import RemoteControlService
+from .remote_control import RemoteControlService, remote_stage_preview
 from .scheduler import SchedulerConflict, SchedulerService, profile_source
 from .startup_policy import validate_switch_context
 from .storage import CopyTargetChanged, ProfileConflict, ProfileStore, _replace_with_retry
@@ -341,6 +341,20 @@ def create_api_router(
         if remote is None:
             raise HTTPException(status_code=501, detail="远控服务未启用")
         return {"config": remote.public_config(), "state": remote.state}
+
+    @router.get("/remote/stage-preview")
+    async def preview_remote_stage(profile_name: str, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        if remote is None:
+            raise HTTPException(status_code=501, detail="远控服务未启用")
+        try:
+            profile = store.load(profile_name)
+        except (ValueError, OSError, RecursionError) as exc:
+            raise HTTPException(status_code=400, detail="无法读取所选配置。") from exc
+        try:
+            return remote_stage_preview(profile)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @router.put("/remote")
     async def put_remote(config: RemoteControlConfig):

@@ -76,6 +76,11 @@ class TaskDefinition(BaseModel):
         return params
 
 
+def is_recent_adb_address(address: str) -> bool:
+    match = re.fullmatch(r"(?:[A-Za-z0-9_][A-Za-z0-9._-]*|\[[0-9A-Fa-f:]+\])(?::([0-9]{1,5}))?", address)
+    return bool(match and len(address) <= 255 and (not match[1] or 1 <= int(match[1]) <= 65535))
+
+
 class Profile(BaseModel):
     name: str
     display_name: str = ""
@@ -96,8 +101,7 @@ class Profile(BaseModel):
         if len(set(rows)) != len(rows):
             raise ValueError("最近连接地址不能重复。")
         for address in rows:
-            match = re.fullmatch(r"(?:[A-Za-z0-9_][A-Za-z0-9._-]*|\[[0-9A-Fa-f:]+\])(?::([0-9]{1,5}))?", address)
-            if not match or len(address) > 255 or (match[1] and not 1 <= int(match[1]) <= 65535):
+            if not is_recent_adb_address(address):
                 raise ValueError("最近连接地址格式无效。")
         return rows
 

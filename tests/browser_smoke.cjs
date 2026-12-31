@@ -73,6 +73,11 @@ const timerView = {client_type:'Official',game_day:'2026-12-24',post_action:'无
   budget:{medicine:2,stone:0,recruit:3,expiring:false,expedited:false,shopping:true,unlimited:true,unknown:true}};
 function mockApi(url, request) {
   const query = url.pathname.slice(5);
+  if (query==='remote/stage-preview') {
+    assert.equal(request.method,'GET');
+    assert.equal(url.searchParams.get('profile_name'),'offline');
+    return {mode:'weekly',days:['follow','fixed','follow','skip','fixed','skip','skip']};
+  }
   if (query==='adb/test-screenshot') {
     const headers=Object.fromEntries(Object.entries(request.headers).map(([k,v])=>[k.toLowerCase(),v]));
     assert.equal(headers['if-match'],profileTag());
@@ -3501,6 +3506,22 @@ async function exercise() {
   renderEditor();
   await flushProfileSave();
   click('[data-view="settings"]');
+  {
+    const wasOpen = SETTINGS_STATE.expanded.remote;
+    if (!wasOpen) click('[data-settings-toggle="remote"]');
+    const scope = () => document.querySelector('[data-remote-stage-preview]').textContent;
+    const selected = () => document.querySelector('[data-settings-field="remote.profile_name"]');
+    const original = selected().value;
+    setValue(selected(), 'offline');
+    click('[data-settings-action="previewRemoteStage"]');
+    await until(() => scope().includes('跟随常规 · 周一、周三'));
+    if (!scope().includes('固定不变 · 周二、周五') || !scope().includes('跳过 · 周四、周六、周日')) throw Error('Remote plan scope');
+    await inspect('remote fight scope');
+    setValue(selected(), '');
+    if (scope()) throw Error('Stale remote preview');
+    setValue(selected(), original);
+    if (!wasOpen) click('[data-settings-toggle="remote"]');
+  }
   if (!SETTINGS_STATE.expanded.connection) click('[data-settings-toggle="connection"]');
   const adbPreset = () => document.querySelector('[data-settings-field="connectConfig"]');
   const settingsTouch=()=>document.querySelector('[data-settings-field="touchMode"]');

@@ -39,6 +39,7 @@ function onSettingsClick(event) {
     return;
   }
   const probe = event.target.closest("[data-settings-action]")?.dataset.settingsAction;
+  if (probe === "previewRemoteStage") return previewRemoteStage();
   if (["detectDevices","checkOcr","copyOcr"].includes(probe)) return runInferenceProbe(probe);
   if (event.target.closest("[data-settings-action='saveInference']")) {
     return saveInferenceConfig();
@@ -331,6 +332,7 @@ function updateSettingsField(target, { commit = true } = {}) {
     return updateNotificationField(field, target);
   }
   if (field.startsWith("remote.") || field.startsWith("inference.")) {
+    if (field === "remote.profile_name") clearRemoteStagePreview();
     const [group,key] = field.split(".");
     SETTINGS_STATE[group] ||= {};
     SETTINGS_STATE[group][key] = target.type === "checkbox" ? target.checked : target.type === "number" ? Number(target.value) : target.value;
