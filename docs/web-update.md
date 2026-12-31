@@ -38,7 +38,7 @@
 ## 发行来源和无人值守授权
 
 - 查版、发行说明、安装包大小和 SHA-256 均取自 `Opusfolio/MAA-WEB-CONTROL` 的公开 GitHub Releases。从 GitHub 下载时只接受指定资产 API 的响应或一次受限 HTTPS 跳转到 GitHub 的资产域 `release-assets.githubusercontent.com`、`objects.githubusercontent.com`。外站可见出口地址和所请求的公开资产。
-- 托管实例自动优先尝试 CNB 镜像。主机使用 Git 从 [CNB 同名仓库](https://cnb.cool/opusfolio/MAA-WEB-CONTROL) 浅取指定发行标签，在临时裸仓库中按标准打包规则重建 ZIP。无需同步 Release 附件，也不会检出或运行镜像中的脚本。镜像需同步对应的 Git 标签，单独同步分支无法提供安装包。
+- 托管实例自动优先尝试 CNB 镜像。主机使用 Git 从 [CNB 同名仓库](https://cnb.cool/opusfolio-maa/MAA-WEB-CONTROL) 浅取指定发行标签，在临时裸仓库中按标准打包规则重建 ZIP。无需同步 Release 附件，也不会检出或运行镜像中的脚本。镜像需同步对应的 Git 标签，单独同步分支无法提供安装包。
 - 镜像获取限时 90 秒。主机缺少 Git、标签尚未同步、连接失败或校验失败时，丢弃无效数据，依次尝试 GH-Proxy 和 GitHub 原始附件。GH-Proxy 只接收公开发行包地址。所有来源都必须通过 GitHub 公布的大小、SHA-256 和版本校验。GitHub 查版不可用时无法通过镜像独立更新。旧版维护目录的 `download-source.json` 保留但不再读取。手动和自动安装使用相同策略，核心与资源更新不受影响。
 - 不继承系统代理、核心代理或 CDK。如需代理，管理员可在服务环境中设置 `MAA_WEB_UPDATE_PROXY`，仅接受 `http://127.0.0.1:<端口>`（1–65535，不带认证、路径或尾斜杠）。代理须支持 CONNECT，隧道内仍验证目标 TLS 证书。使用加速源时，代理还需允许连接 `cnb.cool:443` 和 `gh-proxy.com:443`。配置无效时请求失败，不回退直连。网页不能提交代理或自定义来源。
 - 镜像获取、附件下载、跳转、重试和校验共用 **20 分钟**预算。部分超时、传输中断和暂时性 HTTP 错误允许从 GitHub 资产接口重新下载一次，不拼接分段。GitHub 限流、证书验证失败或摘要不符时不自动重试。

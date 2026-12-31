@@ -677,8 +677,8 @@ Windows 外部核心更新器若已启动，会等待当前进程退出。此时
 
 自动加速按 CNB → GH-Proxy → GitHub 选择可验证的下载源，进度条显示实际来源和尝试次数。勾选「强制使用 GitHub」可跳过核心与资源镜像，Web 更新仍自动选源。
 
-- **核心**从 GitHub Releases 核对标签、附件名、原始地址、长度和 SHA-256。稳定版优先从 [CNB 核心仓库](https://cnb.cool/opusfolio/MaaAssistantArknights/-/releases) 获取同名原包。镜像仅保留最新正式版附件。其他版本或镜像下载失败时，依次尝试 GH-Proxy 和 GitHub。校验失败的文件不会替换旧缓存，官方摘要缺失时停止。
-- **资源**先用 Git 浅拉 [CNB 镜像](https://cnb.cool/opusfolio/MaaResource) 的 `main`，再尝试 GH-Proxy，最后从 GitHub 下载。两个镜像都须通过 GitHub API 给出的 `resource` 目录树校验。镜像过期、连接失败或内容不符会自动换源。查不到目录树时只用官方原包。安装前仍核对资源时间，禁止降级。
+- **核心**从 GitHub Releases 核对标签、附件名、原始地址、长度和 SHA-256。稳定版优先从 [CNB 核心仓库](https://cnb.cool/opusfolio-maa/MaaAssistantArknights/-/releases) 获取同名原包。镜像仅保留最新正式版附件。其他版本或镜像下载失败时，依次尝试 GH-Proxy 和 GitHub。校验失败的文件不会替换旧缓存，官方摘要缺失时停止。
+- **资源**先用 Git 浅拉 [CNB 镜像](https://cnb.cool/opusfolio-maa/MaaResource) 的 `main`，再尝试 GH-Proxy，最后从 GitHub 下载。两个镜像都须通过 GitHub API 给出的 `resource` 目录树校验。镜像过期、连接失败或内容不符会自动换源。查不到目录树时只用官方原包。安装前仍核对资源时间，禁止降级。
 - GH-Proxy 是第三方下载服务。出站代理需要按需允许 `gh-proxy.com:443` 、`cnb.cool:443` 和 CNB 附件域名 `asset.cnb.cool:443`，还须保留原有 GitHub 和 MAA 版本接口。镜像不可访问时仍遵守代理策略。使用 Mirror酱独立下载地址时不把 CDK 或签名地址交给这些镜像。
 - 公开下载不需要 CNB 令牌。详见 [三个 CNB 镜像](maa-resource-mirror.md)。
 

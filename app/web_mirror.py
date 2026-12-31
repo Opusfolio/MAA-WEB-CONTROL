@@ -12,7 +12,7 @@ from .version import release_key
 from .web_releases import _proxy_port, _valid_asset
 
 
-REPOSITORY = 'https://cnb.cool/opusfolio/MAA-WEB-CONTROL.git'
+REPOSITORY = 'https://cnb.cool/opusfolio-maa/MAA-WEB-CONTROL.git'
 MIRROR_TIMEOUT = 90
 
 

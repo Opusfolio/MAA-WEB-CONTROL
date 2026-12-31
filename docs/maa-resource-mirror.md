@@ -4,9 +4,9 @@ GitHub 提供版本信息与校验依据，CNB 提供公开镜像。更新程序
 
 | 项目 | GitHub 上游 | CNB 镜像 | 校验方式 |
 | --- | --- | --- | --- |
-| Web | [MAA-WEB-CONTROL](https://github.com/Opusfolio/MAA-WEB-CONTROL) | [同名仓库](https://cnb.cool/opusfolio/MAA-WEB-CONTROL) | 从标签重建 ZIP，对照 GitHub 发行包大小、SHA-256 和版本 |
-| 核心 | [MaaAssistantArknights](https://github.com/MaaAssistantArknights/MaaAssistantArknights) | [同名仓库](https://cnb.cool/opusfolio/MaaAssistantArknights) | 获取最新正式版原始附件，核验 GitHub 提供的大小及 SHA-256 |
-| 资源 | [MaaResource](https://github.com/MaaAssistantArknights/MaaResource) | [同名仓库](https://cnb.cool/opusfolio/MaaResource) | 将 main 分支的 resource 目录树与 GitHub 比对，安装前比较版本时间 |
+| Web | [MAA-WEB-CONTROL](https://github.com/Opusfolio/MAA-WEB-CONTROL) | [同名仓库](https://cnb.cool/opusfolio-maa/MAA-WEB-CONTROL) | 从标签重建 ZIP，对照 GitHub 发行包大小、SHA-256 和版本 |
+| 核心 | [MaaAssistantArknights](https://github.com/MaaAssistantArknights/MaaAssistantArknights) | [同名仓库](https://cnb.cool/opusfolio-maa/MaaAssistantArknights) | 获取最新正式版原始附件，核验 GitHub 提供的大小及 SHA-256 |
+| 资源 | [MaaResource](https://github.com/MaaAssistantArknights/MaaResource) | [同名仓库](https://cnb.cool/opusfolio-maa/MaaResource) | 将 main 分支的 resource 目录树与 GitHub 比对，安装前比较版本时间 |
 
 自动选源按 CNB、GH-Proxy、GitHub 的顺序尝试。镜像不可用、超时或校验失败时跳过该来源，不重试安装动作。无法取得可信核心或 Web 摘要时停止。无法核对资源目录树时直接使用官方资源包。强制 GitHub 和 Mirror 酱只影响核心、资源。
 

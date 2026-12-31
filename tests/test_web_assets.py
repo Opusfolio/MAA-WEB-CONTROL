@@ -52,7 +52,7 @@ class CNBMirror(unittest.TestCase):
         self.assertEqual(export.call_args.args, ('ab' * 20, TAG))
         self.assertEqual(len(calls), 3)
         args, env, folder = calls[1]
-        self.assertEqual(args[-2:], ['https://cnb.cool/opusfolio/MAA-WEB-CONTROL.git',
+        self.assertEqual(args[-2:], ['https://cnb.cool/opusfolio-maa/MAA-WEB-CONTROL.git',
                                      f'refs/tags/{TAG}:refs/tags/{TAG}'])
         for arg in ('--depth=1', '--no-tags', '--no-recurse-submodules', 'http.followRedirects=false',
                     'credential.helper='):

@@ -22,7 +22,7 @@ from .update_transport import InvalidPackage, MaintenanceConflict, download, ver
 GH_PROXY = 'https://gh-proxy.com/'
 NETWORK_ERRORS = (urllib.error.URLError, http.client.HTTPException, TimeoutError, ConnectionError, ssl.SSLError)
 
-CNB_CORE = 'https://cnb.cool/opusfolio/MaaAssistantArknights/-/releases/download'
+CNB_CORE = 'https://cnb.cool/opusfolio-maa/MaaAssistantArknights/-/releases/download'
 
 
 def fetch_core(core: dict, target: Path, *, fetch, proxy, direct, blocked, progress) -> int:
@@ -60,7 +60,7 @@ def fetch_core(core: dict, target: Path, *, fetch, proxy, direct, blocked, progr
 
 
 RESOURCE_TREE = 'https://api.github.com/repos/MaaAssistantArknights/MaaResource/git/trees/main'
-CNB_RESOURCE = 'https://cnb.cool/opusfolio/MaaResource.git'
+CNB_RESOURCE = 'https://cnb.cool/opusfolio-maa/MaaResource.git'
 PROXY_RESOURCE = GH_PROXY + 'https://github.com/MaaAssistantArknights/MaaResource/archive/refs/heads/main.zip'
 PREFIX = 'MaaResource-main/resource/'
 

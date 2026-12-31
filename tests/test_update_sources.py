@@ -64,7 +64,7 @@ class AutomaticSources(TestCase):
         self.open.assert_called_once()
 
     def cnb_url(self):
-        return f'https://cnb.cool/opusfolio/MaaAssistantArknights/-/releases/download/v6.23.5/{NAME}'
+        return f'https://cnb.cool/opusfolio-maa/MaaAssistantArknights/-/releases/download/v6.23.5/{NAME}'
 
     def test_cnb_missing_or_corrupt_uses_verified_proxy(self):
         for first in (TimeoutError(), Response(b'xxxx'), Response(b't', 1)):
