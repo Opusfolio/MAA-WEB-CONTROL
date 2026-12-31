@@ -73,6 +73,17 @@ const timerView = {client_type:'Official',game_day:'2026-12-24',post_action:'无
   budget:{medicine:2,stone:0,recruit:3,expiring:false,expedited:false,shopping:true,unlimited:true,unknown:true}};
 function mockApi(url, request) {
   const query = url.pathname.slice(5);
+  if (query==='adb/detect') {
+    const headers=Object.fromEntries(Object.entries(request.headers).map(([k,v])=>[k.toLowerCase(),v]));
+    assert.equal(headers['if-match'],profileTag());
+    assert.equal(url.searchParams.get('profile_name'),'offline');
+    assert.equal(request.method,'POST');
+    mockApi.scans=(mockApi.scans||0)+1;
+    const current=fixture.adb.address;
+    if (mockApi.scans%3===0) return {ok:true,devices:[current],address:current};
+    // An older server may suggest the first device. The user must still choose.
+    return {ok:true,devices:['local.invalid:5678',current,'1234567890ABCDEF'],address:'local.invalid:5678'};
+  }
   if (query==='tools/oper-avatars') {
     assert.equal(request.method,'POST');
     assert.equal(url.search,'');
@@ -3535,6 +3546,23 @@ async function exercise() {
     const original = state.profile.adb.address;
     const input = () => document.querySelector('[data-settings-field="adbAddress"]');
     const settled = () => !profileSession.pending && profileSession.savedVersion===profileEditVersion;
+    const detect='[data-settings-action="detectAdb"]', options='[data-adb-device]';
+    const version=profileEditVersion;
+    click(detect);
+    await until(()=>document.querySelector(options));
+    if(document.querySelectorAll(options).length!==3 || input().value!==original ||
+       !document.querySelector('[data-adb-device="'+original+'"]').textContent.includes('当前')) throw Error('Ambiguous scan');
+    await inspect('choose online device without changing target');
+    click('[data-adb-device=""]');
+    if(document.querySelector(options) || profileEditVersion!==version || input().value!==original) throw Error('Scan cancel changed target');
+    click(detect);
+    await until(()=>document.querySelector(options));
+    click('[data-adb-device="local.invalid:5678"]');
+    await until(settled);
+    if(input().value!=='local.invalid:5678' || state.profile.adb_address_history[0]!==input().value) throw Error('Scan selection lost');
+    click(detect);
+    await until(()=>settled() && input().value===original && document.querySelector('[data-adb-detection]'));
+    if(state.profile.adb.address!==original || state.profile.adb_address_history[0]!==original) throw Error('Single scan address not shared');
     input().value=' local.invalid ： 5678 ';
     input().dispatchEvent(new Event('input',{bubbles:true}));
     if(state.profile.adb.address!==original) throw Error('Address draft applied');
@@ -3639,6 +3667,7 @@ async function run() {
     if (result.issues.length) process.exitCode=1;
   }
   assert.equal(previewPosts,2*screens.length);
+  assert.equal(mockApi.scans,3*screens.length);
   assert.equal(acknowledged,screens.length);
   assert.equal(monitorReads,2*screens.length);
   assert.equal(forecastReads,3*screens.length);

@@ -2001,41 +2001,50 @@ ADB_PROBE_PORTS = [5555, 5556, 5558, 21503, 21513, 59865, 62001, 62025]
 
 
 def _detect_adb_devices(profile: Profile | None) -> dict[str, Any]:
-    """「自动检测连接」：先看 adb devices，再对常见模拟器端口探测一次。"""
-    found: list[str] = []
+    """Probe local ports, but only offer online serials reported by adb devices."""
     try:
         adb_path = adb_executable(profile.adb) if profile else "adb"
     except ValueError as exc:
         return {"ok": False, "devices": [], "message": str(exc)}
-    try:
+
+    def online_devices() -> list[str]:
         listed = subprocess.run(
             [adb_path, "devices"],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5, check=False,
         )
+        if listed.returncode != 0:
+            raise OSError
+        return list(dict.fromkeys(serial for serial, status in _parse_adb_devices(listed.stdout or "")
+                                  if status == "device" and serial != "1234567890ABCDEF"))
+
+    try:
+        found = online_devices()
+        probed = False
+        for port in ADB_PROBE_PORTS:
+            address = f"127.0.0.1:{port}"
+            if address in found:
+                continue
+            probed = True
+            try:
+                subprocess.run(
+                    [adb_path, "connect", address],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3, check=False,
+                )
+            except subprocess.TimeoutExpired:
+                break
+        if probed:
+            found = online_devices()
     except FileNotFoundError:
         return {"ok": False, "devices": [], "message": f"找不到 ADB：{adb_path}"}
     except subprocess.TimeoutExpired:
         return {"ok": False, "devices": [], "message": "adb devices 超时"}
-    found.extend(serial for serial, state in _parse_adb_devices(listed.stdout or "") if state == "device")
-
-    for port in ADB_PROBE_PORTS:
-        address = f"127.0.0.1:{port}"
-        if address in found:
-            continue
-        try:
-            probe = subprocess.run(
-                [adb_path, "connect", address],
-                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3, check=False,
-            )
-        except (FileNotFoundError, subprocess.TimeoutExpired):
-            break
-        text = (probe.stdout or "") + (probe.stderr or "")
-        if "connected to" in text.lower():
-            found.append(address)
+    except OSError:
+        return {"ok": False, "devices": [], "message": "读取 ADB 设备失败，请检查路径和执行权限。"}
 
     if not found:
         return {"ok": False, "devices": [], "message": "未检测到可用的 ADB 设备"}
-    return {"ok": True, "devices": found, "address": found[0], "message": f"检测到 {len(found)} 个设备"}
+    return {"ok": True, "devices": found, "address": found[0] if len(found) == 1 else "",
+            "requires_selection": len(found) > 1, "message": f"检测到 {len(found)} 个设备"}
 
 
 async def events_socket(websocket: WebSocket, events: EventBus) -> None:

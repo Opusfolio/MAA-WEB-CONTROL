@@ -55,6 +55,7 @@ function commitAdbAddress(raw, input, view = "settings") {
   const normalized = raw.trim().replaceAll(" ", "").replace(/[：；;]/g, ":");
   const address = isRecentAdbAddress(normalized) ? normalized : raw;
   if (input) input.value = address;
+  clearAdbScan();
   if (address === state.profile.adb?.address) return true;
   if (isRecentAdbAddress(address)) {
     const others = recentAdbAddresses(state.profile).filter(value => value !== address);
@@ -86,6 +87,47 @@ function chooseAdbAddress(button, view = "settings") {
   input?.focus();
 }
 
+let adbScan = null, adbScanId = 0;
+
+function clearAdbScan() {
+  if (!adbScan) return;
+  adbScan = null;
+  document.querySelector("[data-adb-scan]")?.remove();
+}
+
+function currentAdbScan(scan) {
+  return scan && scan === adbScan && scan.session === profileSession && scan.version === profileEditVersion &&
+    canChangeAdbAddress();
+}
+
+function renderAdbScan() {
+  if (!currentAdbScan(adbScan)) {
+    adbScan = null;
+    return "";
+  }
+  const {id, devices} = adbScan;
+  if (!devices) return '<p data-adb-scan role="status">正在扫描可用设备……</p>';
+  const button = (value, label) => `<button type="button" data-adb-scan-id="${id}" data-adb-device="${value}">${label}</button>`;
+  return `<div data-adb-scan class="adbDeviceList" role="group" aria-label="选择在线设备">
+    <p role="status">检测到多个在线设备，请选择连接地址。当前配置尚未更改。</p>
+    ${devices.map(address => button(escapeHtml(address), escapeHtml(address) +
+       (address === state.profile.adb?.address ? "（当前）" : ""))).join("")}
+    ${button("", "取消")}</div>`;
+}
+
+function chooseDetectedDevice(button) {
+  const {adbDevice, adbScanId: id} = button.dataset;
+  if (!currentAdbScan(adbScan) || id !== String(adbScan.id) || !adbScan.devices) return;
+  if (!adbDevice) {
+    clearAdbScan();
+    document.querySelector('[data-settings-action="detectAdb"]')?.focus();
+    return;
+  }
+  if (!adbScan.devices.includes(adbDevice)) return;
+  const input = document.querySelector(adbHistoryViews.settings.input);
+  if (commitAdbAddress(adbDevice, input)) input?.focus();
+}
+
 function renderConnectionSection() {
   const detectResult = SETTINGS_STATE.adbDetectResult || "";
   const modified = SETTINGS_STATE.connectConfig === "ModifiedADB";
@@ -105,6 +147,7 @@ function renderConnectionSection() {
       <button class="settingsButtonSmall" type="button" data-settings-action="detectAdb">自动检测连接</button>
       <button class="settingsButtonSmall" type="button" data-settings-action="redroidStatus">检查 redroid 容器</button>
     </div>
+    ${renderAdbScan()}
     ${detectResult ? `<p data-adb-detection class="settingsLineText ${SETTINGS_STATE.adbDetectLevel || ""}">${escapeHtml(detectResult)}</p>` : ""}
     ${fieldRow("连接配置", selectBox(presets, SETTINGS_STATE.connectConfig, "connectConfig"),
       "通用ADB 使用下方填写的路径。快速ADB 使用宿主机配置的截图入口。切换后重新连接生效。", "settingsControlXL")}
@@ -187,37 +230,52 @@ function formatScreenshotBenchmark(benchmark) {
   return "";
 }
 
-// 「自动检测连接」以前只是写进 StartUp 参数（MaaCore 根本不认），现在真正扫描设备。
 async function runSettingsAdbDetect() {
   if (typeof api !== "function" || !canChangeAdbAddress()) return;
-  const session = profileSession;
-  SETTINGS_STATE.adbDetectResult = "正在扫描可用设备……";
+  const scan = { session: profileSession, version: profileEditVersion, id: ++adbScanId };
+  adbScan = scan;
+  SETTINGS_STATE.adbDetectResult = "";
   SETTINGS_STATE.adbDetectLevel = "";
   renderSettingsView();
   try {
     const result = await settingsAdbRequest("/api/adb/detect");
-    if (session !== profileSession || !canChangeAdbAddress()) return;
-    if (result.ok && result.address) {
-      commitAdbAddress(result.address);
-      SETTINGS_STATE.adbDetectResult = `${result.message}：${result.devices.join("、")}，已填入连接地址`;
+    if (!currentAdbScan(scan)) return;
+    // Older services may still nominate the first serial when several are online.
+    const rows = Array.isArray(result.devices) ? result.devices : [];
+    const devices = [...new Set(rows)].filter(value => value !== "1234567890ABCDEF");
+    if (result.ok && devices.length && !devices.every(isRecentAdbAddress)) {
+      throw Error("检测到非常规设备地址，请核对后手动填写。");
+    }
+    if (result.ok && devices.length > 1) {
+      scan.devices = devices;
+      renderSettingsView();
+      document.querySelector("[data-adb-device]")?.focus();
+      return;
+    }
+    if (result.ok && devices.length === 1 && !result.requires_selection) {
+      commitAdbAddress(devices[0]);
+      SETTINGS_STATE.adbDetectResult = `检测到 ${devices[0]}，已填入连接地址`;
       SETTINGS_STATE.adbDetectLevel = "ok";
       if (typeof showToast === "function") showToast(SETTINGS_STATE.adbDetectResult, "success");
     } else {
-      SETTINGS_STATE.adbDetectResult = result.message || "未检测到设备";
+      SETTINGS_STATE.adbDetectResult = (!result.ok && result.message) || "未检测到可用设备";
       SETTINGS_STATE.adbDetectLevel = "err";
       if (typeof showToast === "function") showToast(SETTINGS_STATE.adbDetectResult, "warning");
     }
   } catch (error) {
-    if (session !== profileSession) return;
+    if (!currentAdbScan(scan)) return;
     SETTINGS_STATE.adbDetectResult = `检测失败：${error.message || "请求错误"}`;
     SETTINGS_STATE.adbDetectLevel = "err";
     showError(error);
+  } finally {
+    if (adbScan === scan && (!scan.devices || !currentAdbScan(scan))) clearAdbScan();
   }
   renderSettingsView();
 }
 
 async function runSettingsRedroidStatus() {
   if (typeof api !== "function") return;
+  clearAdbScan();
   try {
     const result = await api("/api/redroid/status");
     SETTINGS_STATE.adbDetectResult = result.message || "";

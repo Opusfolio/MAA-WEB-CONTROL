@@ -504,8 +504,10 @@
 .adbHistory > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; margin-top: 5px; }
 .adbHistory button:first-child { overflow-wrap: anywhere; white-space: normal; height: auto; text-align: left; }
 .adbHistory button[data-adb-remove] { min-width: 48px; }
+.adbDeviceList { display: grid; width: min(320px, 100%); gap: 6px; text-align: center; }
+.adbDeviceList button { min-height: 32px; height: auto; white-space: normal; overflow-wrap: anywhere; }
 @media (max-width: 640px) {
-  .adbHistory :is(button, summary) { min-height: 44px; }
+  .adbDeviceList button, .adbHistory :is(button, summary) { min-height: 44px; }
   .adbHistory summary { padding-block: 10px; }
 }
 

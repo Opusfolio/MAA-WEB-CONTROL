@@ -1,4 +1,6 @@
 function onSettingsClick(event) {
+  const detected = event.target.closest("[data-adb-device]");
+  if (detected) return chooseDetectedDevice(detected);
   const choice = event.target.closest("[data-adb-choice]");
   if (choice) return chooseAdbAddress(choice);
   if (event.target.closest("[data-reporting-open]")) return openReporting();
@@ -299,6 +301,7 @@ function updateSettingsField(target, { commit = true } = {}) {
   if (!field) return false;
   if (isSettingsEditingLocked()) return true;
   if (field === "adbAddress") {
+    clearAdbScan();
     if (commit) commitAdbAddress(target.value, target);
     return true;
   }

@@ -1,12 +1,13 @@
 import tempfile
 import unittest
 from pathlib import Path
+from subprocess import CompletedProcess, TimeoutExpired
 from unittest.mock import AsyncMock, patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.api import create_api_router
+from app.api import _detect_adb_devices, create_api_router
 from app.events import EventBus
 from app.logs import MaaLogService
 from app.models import AdbConfig, Profile
@@ -73,6 +74,33 @@ class RedroidApiTest(unittest.TestCase):
 
 
 class AdbApiTest(unittest.TestCase):
+    def test_detect_filters_placeholder_and_duplicate_serials_without_guessing_a_target(self):
+        profile = Profile(name="daily", adb=AdbConfig(address="second"))
+        listing = ("List of devices attached\n1234567890ABCDEF\tdevice\nfirst\tdevice\n"
+                   "second\tdevice\nfirst\tdevice\nother\toffline\nprivate\tunauthorized\n")
+        with patch("app.api.ADB_PROBE_PORTS", []), patch("app.api.subprocess.run") as run:
+            run.return_value = CompletedProcess([], 0, listing)
+            result = _detect_adb_devices(profile)
+            self.assertEqual(result["devices"], ["first", "second"])
+            self.assertTrue(result["requires_selection"])
+            self.assertEqual(result["address"], "")
+            self.assertEqual(profile.adb.address, "second")
+            run.return_value = CompletedProcess([], 0, "1234567890ABCDEF\tdevice\n")
+            self.assertFalse(_detect_adb_devices(profile)["ok"])
+
+    def test_probe_rechecks_online_state_even_on_ambiguous_output_or_timeout(self):
+        with patch("app.api.ADB_PROBE_PORTS", [5555]), patch("app.api.subprocess.run") as run:
+            for probe in [CompletedProcess([], 0, "connected to 127.0.0.1:5555"),
+                          CompletedProcess([], 1, "not connected to 127.0.0.1:5555"), TimeoutExpired("adb", 3)]:
+                run.side_effect = [CompletedProcess([], 0, "gone\tdevice\n"), probe,
+                                   CompletedProcess([], 0, "127.0.0.1:5555\toffline\nonly\tdevice\n")]
+                result = _detect_adb_devices(None)
+                self.assertEqual(result["devices"], ["only"])
+                self.assertEqual(result["address"], "only")
+                self.assertFalse(result["requires_selection"])
+            run.side_effect = [CompletedProcess([], 1, "ignored\tdevice\n")]
+            self.assertFalse(_detect_adb_devices(None)["ok"])
+
     def test_detect_and_screenshot_use_selected_saved_transport(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         wrapper, fast = directory / "bridge", directory / "fast"
@@ -106,6 +134,7 @@ class AdbApiTest(unittest.TestCase):
             self.assertEqual(client.post(url, headers=old).status_code, 412)
             run.assert_not_called()
             run.return_value.stdout = "List of devices attached\ndevice\tdevice\n"
+            run.return_value.returncode = 0
             self.assertTrue(client.post(url, headers=headers).json()["ok"])
             self.assertEqual(run.call_args.args[0], [str(wrapper), "devices"])
         class Connected:

@@ -162,6 +162,41 @@ run(`
 `);
 ''')
 
+    def test_late_adb_scan_cannot_replace_newer_results_or_manual_address(self):
+        self.node(r'''
+load('sections/connection'); load('events');
+run(`
+  const document={querySelector:()=>null}, renderSettingsView=()=>{}, api=()=>{}, showError=e=>{throw e};
+  const pending=[], profileRequest=()=>new Promise(resolve=>pending.push(resolve));
+  const profileEditVersion=1;
+  Object.assign(profileSession,{name:'A',conflict:false,savedVersion:1});
+  const p=state.profile={name:'A',adb:{address:'original'}};
+  renderAdbHistory();
+  (async () => {
+  const old=runSettingsAdbDetect(), latest=runSettingsAdbDetect();
+  pending[1]({ok:true,devices:['second','third'],address:'second'});
+  await latest;
+  const id=String(adbScan.id);
+  pending[0]({ok:true,devices:['old'],address:'old'});
+  await old;
+  assert.equal(String(adbScan.id),id);
+  assert.match(renderAdbScan(),/second/);
+  chooseDetectedDevice({dataset:{adbDevice:'second',adbScanId:'stale'}});
+  chooseDetectedDevice({dataset:{adbDevice:'forged',adbScanId:id}});
+  assert.equal(p.adb.address,'original');
+  const scan=runSettingsAdbDetect();
+  updateSettingsField({dataset:{settingsField:'adbAddress'},value:'draft'},{commit:false});
+  pending[2]({ok:true,devices:['late'],address:'late'});
+  await scan;
+  assert.equal(adbScan,null); assert.equal(p.adb.address,'original');
+  const switched=runSettingsAdbDetect();
+  state.profile={name:'B',adb:{address:'B'}};
+  pending[3]({ok:true,devices:['unrelated'],address:'unrelated'});
+  await switched;
+  assert.equal(adbScan,null); assert.equal(state.profile.adb.address,'B');
+})()`).catch(e=>{ console.error(e); process.exitCode=1; });
+''')
+
     def test_two_adb_presets_are_offered_even_with_old_profile_and_cache(self):
         self.node(r'''
 load('../../tasks/index'); load('../../tasks/startup'); load('profileSync'); load('sections/connection');

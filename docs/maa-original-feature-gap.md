@@ -8,6 +8,7 @@
 
 | 能力 | Web 行为 | 兼容与授权 |
 |---|---|---|
+| [多设备选址](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/ViewModels/UserControl/Settings/ConnectSettingsUserControlModel.cs#L568-L610) | 端口探测后重新列出在线序列号，过滤占位地址并去重。仅有一台时自动填入，多台时显式选择或取消。 | 切换配置、重新扫描或开始手输后不接收旧结果。兼容旧服务返回的多设备列表，忽略其中的默认第一项。 |
 | [唤醒页连接地址](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Views/UserControl/TaskQueue/StartUpTaskUserControl.xaml#L144-L178) | 开始唤醒与连接设置共用当前配置的设备地址和历史。输入框失焦后才保存。 | 连接目标写入配置，不添加任务参数，不改换号、触控或启动选项。 |
 | [连接地址历史](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/ViewModels/UserControl/Settings/ConnectSettingsUserControlModel.cs#L158-L209) | 设置按配置列出最近 5 个常用格式的设备地址，手填或检测切换后去重置顶，可选用或移除。 | 只在更改时整理常见分隔符。旧自定义地址保留，历史不参与账号识别、配置复制、模板或定时快照。 |
 | 多作业历史核对 | 逐轮战报对照本次提交位置展示通关数、已确认和未确认序号，支持按自动战斗筛选及 CSV、JSON 导出 | 只保留提交总数和已确认序号，不保存作业文件名、路径或内容。旧战报继续可读，历史回执不触发勾选或启动 |
