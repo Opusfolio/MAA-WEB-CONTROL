@@ -125,6 +125,11 @@ class FightAttempts:
         self._limit = params.get('times')
         self._settled = 0
         self._stage = params.get('stage')
+        # stage_plan contains alternatives. Only the selected stage goes to
+        # StageNavigationTask. Never infer a skip from a missing drop alone.
+        self._annihilation = (isinstance(self._stage, str) and self._stage.split('@')[-1] == 'Annihilation'
+                              and not params.get('use_remaining_sanity_stage'))
+        self.annihilation_skipped = False
         self._selector = 0
         self._single = None
         self._action_seen = self._inferred = self._limit_seen = False
@@ -142,6 +147,16 @@ class FightAttempts:
         sub = outer.get('subtask')
         task = detail.get('task')
         task = task.removeprefix('Fight@') if isinstance(task, str) else ''
+        if self._annihilation:
+            if (what in ('FightTimes', 'SanityBeforeStage', 'StageDrops', 'UseMedicine')
+                    or msg in (20001, 20002) and task.split('@')[-1] in (
+                        'StartButton1', 'StartButton2', 'AnnihilationConfirm', 'EndOfAction',
+                        'MedicineConfirm', 'ExpiringMedicineConfirm', 'StoneConfirm')):
+                # A battle or charge on either side of the notice takes precedence.
+                self._annihilation = self.annihilation_skipped = False
+            elif (what == 'AnnihilationEntryNotFound' and outer.get('taskchain') == 'Fight'
+                  and sub == 'StageNavigationTask'):
+                self.annihilation_skipped = True
         if msg in (20001, 20002) and task in ('StartButton2', 'EndOfAction'):
             self._action_seen = True
         if (self._reading and self._auto and self._natural and not self._single and self._selector < len(_SELECTOR)

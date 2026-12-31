@@ -47,6 +47,71 @@ class RunReportTests(unittest.TestCase):
     def latest(self):
         return self.history.snapshot(self.identity)['runs'][0]
 
+    def test_annihilation_skip_is_local_to_selected_stage_and_survives_reload(self):
+        for stage, mixed in (('Annihilation', False), ('LungmenDowntown@Annihilation', True)):
+            fight = call(stage=stage, stage_plan=['CE-6', stage])
+            other = call('Recruit', 'other')
+            self.begin(*([fight, other] if mixed else [fight]))
+            self.append(task=fight)
+            if mixed:
+                self.append(2, other)
+            self.history.dispatch()
+            self.emit(10001)
+            self.emit(20003, subtask='StageNavigationTask', what='AnnihilationEntryNotFound')
+            self.emit(10002)
+            if mixed:
+                self.emit(10001, 2, chain='Recruit')
+                self.emit(10002, 2, chain='Recruit')
+            self.history.drained()
+            self.history.finish('Completed', None)
+            row = read_run_history(self.path.read_bytes())[0]
+            self.assertEqual(row['status'], 'completed' if mixed else 'skipped')
+            self.assertEqual([(s['status'], s['reason']) for s in row['steps']],
+                             [('skipped', 'annihilation_missing')] + ([('completed', '')] if mixed else []))
+            self.assertNotIn('private', str(row))
+
+    def test_annihilation_notice_cannot_mask_failure_stop_or_expired_login(self):
+        for msg, expired, status, reason in ((10000, False, 'failed', 'out_of_memory'),
+                                             (10004, False, 'stopped', 'stopped'),
+                                             (10002, True, 'unconfirmed', 'login_expired')):
+            task = call(stage='Annihilation')
+            self.begin(task)
+            self.append(task=task)
+            self.history.dispatch(monitored=True)
+            self.emit(10001)
+            self.emit(20003, subtask='StageNavigationTask', what='AnnihilationEntryNotFound')
+            self.emit(msg, details={'error':'OutOfMemory'} if msg == 10000 else {})
+            self.history.drained(login_expired=expired)
+            self.history.finish({10000:'Failed', 10004:'Stopped', 10002:'Completed'}[msg], None)
+            step = self.latest()['steps'][0]
+            self.assertEqual((step['status'], step['reason']), (status, reason))
+
+    def test_annihilation_notice_requires_current_chain_and_no_action_or_charge(self):
+        for case in ('stale', 'other_stage', 'remaining', 'drops', 'started', 'charged'):
+            task = call(stage='1-7' if case == 'other_stage' else 'Annihilation',
+                        use_remaining_sanity_stage=case == 'remaining')
+            self.begin(task)
+            self.append(task=task)
+            self.history.dispatch()
+            notice = dict(what='AnnihilationEntryNotFound', subtask='StageNavigationTask')
+            self.emit(20003, **notice)
+            self.emit(10001)
+            if case == 'drops':
+                self.emit(20003, what='StageDrops', details={'cur_times':1})
+            if case == 'stale':
+                self.emit(20003, 2, **notice)
+                self.emit(20003, chain='Recruit', **notice)
+                self.emit(20003, what=notice['what'], subtask='ProcessTask')
+            else:
+                self.emit(20003, **notice)
+            if case in ('started', 'charged'):
+                self.emit(20001, subtask='ProcessTask', details={
+                    'task':'Fight@AnnihilationConfirm' if case == 'started' else 'StoneConfirm'})
+            self.emit(10002)
+            self.history.drained()
+            self.history.finish('Completed', None)
+            self.assertEqual(self.latest()['steps'][0]['status'], 'completed', case)
+
     def test_client_error_needs_matching_failed_chain_and_survives_reload(self):
         from app.daily_schedule import run_cause
         from app.report_text import anomaly_text

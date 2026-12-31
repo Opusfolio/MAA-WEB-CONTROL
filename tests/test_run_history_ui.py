@@ -58,6 +58,19 @@ class RunHistoryUiTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
 
+    def test_annihilation_skip_explains_uncertainty_and_exports_only_the_code(self):
+        self.check_js(r"""
+sample.status = 'skipped'; sample.reason = 'conditions';
+sample.steps = [{...step, status:'skipped', reason:'annihilation_missing'}];
+const html = renderRunHistory(snapshot);
+assert.ok(html.includes('未找到剿灭入口，请核对本周进度或入口识别'));
+assert.ok(html.includes('已跳过'));
+const report = exported()[0];
+assert.equal(report.steps[0].status, 'skipped');
+assert.equal(report.steps[0].reason, 'annihilation_missing');
+assert.ok(!JSON.stringify(report).includes('secret'));
+""")
+
     def test_client_save_and_theme_failure_labels_and_export(self):
         self.check_js(r"""
 for (const [kind, reason, title] of [['StartUp','start_game','启动游戏客户端失败'],['CloseDown','stop_game','退出游戏失败'],

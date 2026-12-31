@@ -1031,12 +1031,18 @@ class OfficialMaaAdapter:
             if details.get("taskchain") == "Infrast":
                 self._log_service.append("基建任务链结束，换班结果以房间和助理回执为准。", color_key="MessageLogBrush", raw=raw_detail)
                 return
-            mall = details.get("taskchain") == "Mall"
-            message = ("信用收支任务链结束，访友和信用作战结果请查看分项回执。" if mall else f"完成任务: {task_name}")
+            chain = details.get("taskchain")
+            color = "MessageLogBrush"
+            if chain == "Mall":
+                message = "信用收支任务链结束，访友和信用作战结果请查看分项回执。"
+            elif chain == "Fight":
+                message = "理智作战任务链结束，实际次数请以结算回执为准。"
+            else:
+                message, color = f"完成任务: {task_name}", "SuccessLogBrush"
             sanity = _sanity_suffix(details)
             if sanity:
                 message = f"{message}\n{sanity}"
-            self._log_service.append(message, color_key="MessageLogBrush" if mall else "SuccessLogBrush", raw=raw_detail)
+            self._log_service.append(message, color_key=color, raw=raw_detail)
             return
         if what == "TaskChainError":
             # A failed login can leave the list of accounts visible on the device.
@@ -1108,6 +1114,11 @@ class OfficialMaaAdapter:
                     raw_detail = {**raw_detail, "pixel_color": "#%02x%02x%02x" % PIXEL_PALETTE[color]}
                     text += f" · 色号 {color}"
                 ls.append(text, color_key="InfoLogBrush", raw=raw_detail)
+            return
+        if extra_what == "AnnihilationEntryNotFound":
+            if (details.get("taskchain") == "Fight" and details.get("subtask") == "StageNavigationTask"
+                    and type(details.get("taskid")) is int and details["taskid"] == self._fight_log.task_id):
+                ls.append("未找到剿灭入口，本次跳过，请核对本周进度或入口识别。", color_key="WarningLogBrush", raw=raw_detail)
             return
         if extra_what in EXTRA_INFO_MESSAGES:
             keys = ("name", "facility", "itemName", "quantity", "count", "reason", "stage", "status", "phase", "tags", "tag", "message", "done", "total", "color")
@@ -1592,7 +1603,6 @@ EXTRA_INFO_MESSAGES = {
     "RecruitPermitReserved": "公招：招聘许可达到保留阈值",
     "RecruitPermitCountRecognitionFailed": "招聘许可数量识别失败，本次跳过三星招募",
     "BlackFlowScrapTradeAborted": "黑流树海交易终止",
-    "AnnihilationEntryNotFound": "未找到剿灭入口，本次跳过",
     "VisitFriendsFailed": "拜访好友未完成",
     "MaterialSynthesis": "材料合成进度",
 }

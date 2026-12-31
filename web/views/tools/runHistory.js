@@ -9,6 +9,7 @@ const runStepStatuses = {
   failed: "失败", skipped: "已跳过", stopped: "已停止", unconfirmed: "未确认", recovered: "重试已成功"
 };
 const runReasons = {
+  annihilation_missing: "未找到剿灭入口，请核对本周进度或入口识别",
   interrupted: "执行中断", disconnected: "连接断开", missing_receipt: "缺少核心回执", stop_failed: "停止失败",
   gpu_device_removed: "GPU 推理设备失效", out_of_memory: "核心内存不足",
   resource_mismatch: "资源缺失或与核心不匹配",

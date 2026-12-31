@@ -86,10 +86,14 @@ def _validate(row: dict) -> None:
     for step in row['steps']:
         _require(type(step) is dict and step.keys() - {'target', 'infrast', 'fight', 'copilot'} == _STEP_KEYS and _number(step['order'])
                  and step['kind'] in _KINDS and _number(step['attempt']) and step['status'] in _STEPS
-                 and step['reason'] in _REASONS and (step['started_at'] is None or _time(step['started_at']))
+                 and (step['reason'] in _REASONS or step['reason'] == 'annihilation_missing')
+                 and (step['started_at'] is None or _time(step['started_at']))
                  and (step['ended_at'] is None or _time(step['ended_at'])))
         if 'target' in step:
             _require(step['kind'] == 'Fight' and _number(step['target']))
+        if step['reason'] == 'annihilation_missing':
+            _require(step['kind'] == 'Fight' and step['status'] == 'skipped' and not row['simulated']
+                     and step['started_at'] and step['ended_at'])
         if 'copilot' in step:
             data = step['copilot']
             _require(row['source'] == 'copilot' and step['kind'] == 'Copilot' and not row['simulated']
@@ -547,6 +551,8 @@ class RunReports:
                 if reason:
                     step['infrast'] = receipts.data
                     status = 'failed' if reason == 'task_error' else 'unconfirmed'
+            if status == 'completed' and key in self._fights and self._fights[key].annihilation_skipped:
+                status, reason = 'skipped', 'annihilation_missing'
             if expired and reason not in NATIVE_FATAL:
                 status, reason = ('failed' if msg == 10000 else 'unconfirmed'), 'login_expired'
                 if self._active['source'] == 'scheduled':

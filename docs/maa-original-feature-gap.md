@@ -8,6 +8,7 @@
 
 | 能力 | Web 行为 | 兼容与授权 |
 |---|---|---|
+| [剿灭入口缺失](https://github.com/MaaAssistantArknights/MaaAssistantArknights/commit/f6ac5406) | 已选剿灭收到匹配的入口缺失回执并正常结束，战报记为跳过，提示核对本周进度与识别。 | 只改战报和日志。保留实际作战、消耗、失败、停止和登录中断证据，不改变后置动作。 |
 | [OCR 诊断复制失败](https://github.com/MaaAssistantArknights/MaaAssistantArknights/commit/015cc144) | 剪贴板不可用时显示只读自检报告，支持手动复制或重试。 | 不写入配置或本地存储。迟到的失败结果不会覆盖新报告。 |
 | [更新下载失败诊断](https://github.com/MaaAssistantArknights/MaaAssistantArknights/commit/0b4f025a) | Web、核心、资源分别显示本次换源原因。区分镜像不可用、下载超时、校验不符和缺少 GitHub 目录树校验信息。 | 只在内存保留来源、原因代码和 HTTP 状态。更新历史不存下载链接或原始异常。原有校验、来源顺序、授权与回退规则不变。 |
 | [黑流培育回执](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Task/Roguelike/BlackFlow/BlackFlowSession.cpp#L444-L478) | 预览保留准备局重复目标，标明三头犬和羽蛇使用第三层策略。日志分别列出目标、实际数量和种类。 | 只接收四种动物标识。数量和种类分别取自核心，不用种类推断数量、任务成功或是否重开。 |

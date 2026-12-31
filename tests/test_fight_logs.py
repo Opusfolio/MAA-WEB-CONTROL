@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from app.callback_safety import CallbackBarrier
 from app.events import EventBus
 from app.logs import MaaLogService
 from app.maa_adapter import OfficialMaaAdapter
@@ -28,6 +29,22 @@ class FightLogsTest(unittest.TestCase):
     @property
     def items(self):
         return [i for c in self.logs.cards() for i in c["items"]]
+
+    def test_entrance_skip_does_not_end_with_a_green_battle_success(self):
+        self.logs.clear()
+        self.adapter._receipts = CallbackBarrier([1])
+        self.push(10001)
+        notice = dict(what="AnnihilationEntryNotFound", subtask="StageNavigationTask", details={"name":"private"})
+        self.push(20003, task_id=2, **notice)
+        self.push(20003, chain="Recruit", **notice)
+        self.push(20003, **notice)
+        self.push(10002, details={"current_sanity":0, "max_sanity":135})
+        self.push(20003, **notice)
+        entries = [(item["content"], item["color_key"]) for item in self.items]
+        self.assertEqual(entries[1:], [
+            ("未找到剿灭入口，本次跳过，请核对本周进度或入口识别。", "WarningLogBrush"),
+            ("理智作战任务链结束，实际次数请以结算回执为准。\n理智: 0/135", "MessageLogBrush"),
+        ])
 
     def test_start_consumes_current_estimate_once_without_multiplying_series_cost(self):
         self.data("SanityBeforeStage", current_sanity=175, max_sanity=135)
