@@ -4,6 +4,8 @@ import ctypes
 import json
 import os
 import platform
+import re
+import subprocess
 from pathlib import Path
 from threading import Lock
 from typing import Any
@@ -17,6 +19,32 @@ _CONFIG_ERRORS: dict[str, str] = {}
 _LOCK = Lock()
 CPU_OPTION = 1
 GPU_OPTION = 2
+
+
+def inference_devices() -> dict:
+    """The order of system Vulkan adapters need not match Dawn's high-performance order."""
+    devices = []
+    if platform.system() != "Linux":
+        return {"devices": [], "source": "unsupported"}
+    try:
+        result = subprocess.run(["/usr/bin/vulkaninfo", "--summary"], timeout=6, check=False,
+                                env={**os.environ, "LC_ALL": "C"}, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        if result.returncode == 0:
+            for block in re.split(r"(?m)^\s*GPU\d+:\s*$", result.stdout.decode("utf-8", "replace"))[1:33]:
+                name = re.search(r"(?m)^[ \t]*deviceName[ \t]*=[ \t]*([^\r\n]{1,160})", block)
+                if name:
+                    software = bool(re.search(r"deviceType\s*=\s*(?:VK_)?PHYSICAL_DEVICE_TYPE_CPU\b", block))
+                    devices.append({"name": name[1].strip(), "software": software})
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    if devices:
+        return {"devices": devices, "source": "vulkan"}
+    # Without vulkan-tools only list render nodes. Absence is not proof of no GPU.
+    for node in sorted(Path("/dev/dri").glob("renderD*"))[:32]:
+        if re.fullmatch(r"renderD\d+", node.name):
+            devices.append({"name": node.name, "accessible": os.access(node, os.R_OK | os.W_OK)})
+    return {"devices": devices, "source": "drm" if devices else "unknown"}
 
 
 def read_inference_config(root: Path) -> InferenceConfig:

@@ -22,7 +22,7 @@ const SETTINGS_SEARCH_GROUPS = {
     ["deploymentWithPause", "划火柴模式", "自动战斗 暂停"]
   ],
   performance: [
-    ["", "性能"],
+    ["", "性能", "OCR 自检 兼容性 检测设备 Vulkan 识别 置信度"],
     ["inference.backend", "推理后端", "显卡 CPU GPU WebGPU"],
     ["inference.device", "设备序号", "GPU 显卡"]
   ],

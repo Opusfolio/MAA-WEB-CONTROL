@@ -101,6 +101,18 @@ function mockApi(url, request) {
       {component:'resource',action:'check',trigger:'scheduled',status:'ok',started_at:'2026-12-23T12:00:00Z'}
     ]};
   }
+  if (query==='inference/devices') {
+    assert.equal(request.method,'POST');assert.ok(!request.postData);
+    return {source:'vulkan',devices:[{name:'GPU <img src="unwanted">'},{name:'llvmpipe',software:true}]};
+  }
+  if (query==='inference/ocr') {
+    assert.equal(request.method,'POST');
+    const config=JSON.parse(request.postData);
+    assert.equal(config.device,1);assert.equal(config.backend,'webgpu');
+    assert.deepEqual(Object.keys(config).sort(),['backend','client','device']);
+    return {config,ok:false,accurate:true,passed:1,fallback:true,results:[{id:'word_multiline',passed:true,
+      backend:'CPU',fallback:true,minimum:.93,threshold:.8,ms:12,expected:['A'.repeat(76)],actual:['<img src="unwanted">']}]};
+  }
   if (query==='notifications/preview' || query==='notifications' && request.method==='PUT') {
     const headers=Object.fromEntries(Object.entries(request.headers).map(([k,v])=>[k.toLowerCase(),v]));
     assert.equal(headers['if-match'],profileTag());
@@ -1655,6 +1667,22 @@ async function exercise() {
     if (document.querySelector(selector)?.nextElementSibling?.hidden) throw Error('Fold is still hidden: ' + section.key);
     await inspect('settings-' + section.key);
   }
+  const initialInference=SETTINGS_STATE.inference;
+  click('[data-settings-action="detectDevices"]');
+  await until(()=>document.querySelector('[data-ocr-index="1"]'));
+  click('[data-ocr-index="1"]');
+  click('[data-settings-action="checkOcr"]');
+  await until(()=>document.querySelector('[data-ocr-report]'));
+  const report=document.querySelector('[data-ocr-report]');
+  if(!report.textContent.includes('已回退 CPU') || report.textContent.includes('自检通过') ||
+     document.querySelector('.ocrDiagnostics img')) throw Error('Unsafe or false positive OCR report');
+  report.querySelector('details').open=true;
+  await inspect('OCR check with CPU fallback');
+  const indexField=document.querySelector('[data-settings-field="inference.device"]');
+  indexField.value='2';indexField.dispatchEvent(new Event('change',{bubbles:true}));
+  if(document.querySelector('[data-ocr-report]')) throw Error('Stale OCR result');
+  SETTINGS_STATE.inference=initialInference;
+  renderSettingsView();
   const changeReporting = (selector, value) => {
     const field=document.querySelector('#reportingDialog '+selector);
     field.value=value;field.dispatchEvent(new Event('change',{bubbles:true}));

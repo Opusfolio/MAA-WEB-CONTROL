@@ -38,7 +38,8 @@ from .manual_queue import ManualQueueError, ManualSourceChanged, prepare_manual
 from .manual_review import ManualPlanChanged, ManualReview
 from .material_plan import inventory_scan_time, material_items, material_stock
 from .stage_advice import stage_advice, stage_data
-from .inference import inference_config_error, read_inference_config, save_inference_config
+from .inference import inference_config_error, inference_devices, read_inference_config, save_inference_config
+from .ocr_check import OcrRequest, OcrUnavailable, check_ocr
 from .image_tools import pixel_paint, background_image
 from .tool_tasks import tool_append_call
 from .models import (
@@ -150,6 +151,7 @@ def create_api_router(
     router = APIRouter(prefix="/api", route_class=PrivateValidationRoute)
     logs = log_service or runner.log_service
     support = SupportPreviews()
+    device_scan: asyncio.Task | None = None
     web_checks = WebReleaseChecks() if web_update is None else None
     if scheduler is not None:
         runner.set_post_action(scheduler.config.post_action)
@@ -289,6 +291,34 @@ def create_api_router(
                 "resources_loaded": getattr(runner.adapter, "resources_loaded", False),
                 "actual_backend": "unknown", "restart_required": config != configured,
                 "error": inference_config_error(project_root)}
+
+    @router.post("/inference/devices")
+    async def list_inference_devices():
+        nonlocal device_scan
+        if device_scan is None or device_scan.done():
+            device_scan = asyncio.create_task(asyncio.to_thread(inference_devices))
+        return await asyncio.shield(device_scan)
+
+    @router.post("/inference/ocr")
+    async def run_ocr_check(config: OcrRequest):
+        core = getattr(runner.adapter, "_core_dir", None)
+        if not core:
+            raise HTTPException(status_code=409, detail="请先启用 Linux 官方核心，再运行 OCR 自检。")
+        if scheduler and scheduler.maintenance_window(datetime.now(), minutes=2)["blocked"]:
+            raise HTTPException(status_code=409, detail="定时任务即将开始或定时状态待核，请稍后再试。")
+        if not runner.begin_maintenance():
+            raise HTTPException(status_code=409, detail="当前有任务、维护或待核记录，请稍后再试。")
+
+        async def probe():
+            try:
+                return await asyncio.to_thread(check_ocr, Path(core), config)
+            except OcrUnavailable as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            finally:
+                runner.end_maintenance()
+
+        # A disconnected browser must not release the core while the child is reading it.
+        return await asyncio.shield(probe())
 
     @router.put("/inference")
     async def put_inference(config: InferenceConfig):
