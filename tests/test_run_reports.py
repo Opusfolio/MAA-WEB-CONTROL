@@ -47,6 +47,47 @@ class RunReportTests(unittest.TestCase):
     def latest(self):
         return self.history.snapshot(self.identity)['runs'][0]
 
+    def test_client_error_needs_matching_failed_chain_and_survives_reload(self):
+        from app.daily_schedule import run_cause
+        from app.report_text import anomaly_text
+        for chain, plugin, reason, label in (('StartUp','StartGameTask','start_game','启动游戏客户端失败'),
+                                             ('CloseDown','StopGameTask','stop_game','退出游戏失败')):
+            task = call(chain)
+            self.begin(task, source='scheduled',
+                       schedule={'slot':3,'mode':'snapshot','time':'23:59','once':True,'force':False})
+            self.append(task=task)
+            self.history.dispatch(monitored=True)
+            self.emit(10001, chain=chain)
+            self.emit(20000, chain=chain, subtask=plugin, details={'command':'private-adb'})
+            self.emit(10000, chain=chain)
+            self.history.drained()
+            self.history.finish('Failed', None)
+            row = read_run_history(self.path.read_bytes())[0]
+            self.assertEqual(row['steps'][0]['reason'], reason)
+            self.assertEqual(run_cause(row), reason)
+            self.assertIn(label, anomaly_text(row,None))
+            self.assertNotIn('private', str(row))
+
+    def test_client_diagnostic_does_not_override_success_stop_fatal_or_other_task(self):
+        for terminal, valid, error, expected in ((10002,True,'',''), (10004,True,'','stopped'),
+                                                 (10000,True,'OutOfMemory','out_of_memory'),
+                                                 (10000,False,'','task_error')):
+            task = call('StartUp')
+            self.begin(task)
+            self.append(task=task)
+            self.history.dispatch()
+            self.emit(20000, chain='StartUp', subtask='StartGameTask')
+            self.emit(10001, chain='StartUp')
+            self.emit(20000, key=0, chain='StartUp', subtask='StartGameTask')
+            self.emit(20000, chain='CloseDown', subtask='StopGameTask')
+            self.emit(20000, chain='StartUp', subtask='StopGameTask')
+            if valid:
+                self.emit(20000, chain='StartUp', subtask='StartGameTask')
+            self.emit(terminal, chain='StartUp', details={'error':error})
+            self.history.drained()
+            self.history.finish({10002:'Completed',10004:'Stopped',10000:'Failed'}[terminal], None)
+            self.assertEqual(self.latest()['steps'][0]['reason'], expected)
+
     def test_native_failure_is_preserved_in_closed_history_and_anomaly_text(self):
         from app.report_text import anomaly_text
         for code, reason, label in (('GpuDeviceRemoved','gpu_device_removed','GPU'), ('OutOfMemory','out_of_memory','内存不足')):

@@ -13,7 +13,8 @@ from typing import Any, Mapping
 
 from .adb_connection import MODIFIED_ADB, connection_preset, connection_target, normalize_touch_mode
 from .callback_privacy import decode_callback_details, login_callback, public_resource_fault
-from .callback_safety import NATIVE_FATAL, CallbackBarrier, offline_stop, require_native_bool, resource_fault
+from .callback_safety import (CLIENT_FAILURES, NATIVE_FATAL, CallbackBarrier, client_failure, offline_stop,
+                              require_native_bool, resource_fault)
 from .connection_diagnostics import ConnectionDiagnostics, public_connection
 from .copilot_logs import (
     append_copilot_log, copilot_setup_message, missing_operators, public_copilot_error, public_copilot_file,
@@ -670,6 +671,8 @@ class OfficialMaaAdapter:
         if message == _MSG_CONNECTION_INFO:
             decoded_details = public_connection(decoded_details)
         elif message == 20000 and isinstance(decoded_details, dict):
+            if client_failure(decoded_details):
+                decoded_details = {k: decoded_details.get(k) for k in ("taskid", "taskchain", "subtask")}
             decoded_details = public_recruit_error(decoded_details)
             decoded_details = public_resource_fault(public_copilot_error(public_drop_error(decoded_details)))
             if (attempts := layout_failure(message, decoded_details)) is not None:
@@ -699,6 +702,18 @@ class OfficialMaaAdapter:
         if message == 30000:
             self._queue_report(batch, decoded_details)
             return
+        if message == 20000 and (failure := client_failure(decoded_details)):
+            active, key = batch.active_task, decoded_details.get("taskid")
+            if not self._has_started or not active or active[1] != decoded_details["taskchain"] or type(key) is not int:
+                return
+            if key == 0 and failure == "start_game":
+                # StartUpTask runs its plugin directly. Its ID may still be 0.
+                # Show the diagnostic without inventing a receipt for the active ID.
+                for diagnostic in self._semantic_callback_events(message, decoded_details):
+                    self._publish_callback_event(diagnostic)
+                return
+            if key != active[0]:
+                return
         accepted = self._receipts.accept(message, decoded_details)
         if self.uncertain_reason:
             self._connected = False
@@ -878,6 +893,8 @@ class OfficialMaaAdapter:
                 field = resource_fault(details)
                 if (attempts := layout_failure(message, details)) is not None:
                     setup = layout_warning(attempts) + "。请检查基建总览是否被遮挡、缩放是否正常，以及截图是否完整。"
+                elif failure := client_failure(details):
+                    setup = CLIENT_FAILURES[failure] + "。请检查区服、redroid 中的游戏安装情况和 ADB 连接。"
                 elif field:
                     public = public_resource_fault(details)
                     names = "、".join(public["details"][field])

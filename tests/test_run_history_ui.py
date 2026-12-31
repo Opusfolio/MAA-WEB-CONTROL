@@ -58,6 +58,15 @@ class RunHistoryUiTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
 
+    def test_client_failure_labels_and_export(self):
+        self.check_js(r"""
+for (const [kind, reason, title] of [['StartUp','start_game','启动游戏客户端失败'],['CloseDown','stop_game','退出游戏失败']]) {
+  sample.status = 'failed'; sample.steps = [{...step, kind, status:'failed', reason}];
+  assert.ok(renderRunHistory(snapshot).includes(title));
+  assert.equal(exported()[0].steps[0].reason,reason);
+}
+""")
+
     def test_old_snapshot_empty_unavailable_and_unrelated_events(self):
         self.check_js(r"""
 assert.match(renderRunHistory(null),/尚未读取/);

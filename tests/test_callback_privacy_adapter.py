@@ -13,6 +13,65 @@ from app.maa_adapter import OfficialMaaAdapter
 
 
 class AdapterCallbackPrivacyTest(unittest.IsolatedAsyncioTestCase):
+    async def test_unbound_start_plugin_is_diagnostic_only_during_live_startup(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        bus = EventBus()
+        logs = MaaLogService(bus)
+        captures = []
+        logs.set_thumbnail_callback(captures.append)
+        adapter = OfficialMaaAdapter(root, root, python_dir=None, events=bus, log_service=logs)
+        adapter._receipts = CallbackBarrier([17, 18])
+        startup = {'taskchain':'StartUp', 'taskid':17}
+        fault = {**startup, 'taskid':0, 'subtask':'StartGameTask', 'details':{'ocr':'private-ocr'}}
+        adapter._handle_callback(20000, fault)
+        adapter._handle_callback(10001, startup)
+        adapter._handle_callback(20000, fault)
+        adapter._has_started = True
+        for key in (False, 0.0, None, 18, -1, '0'):
+            adapter._handle_callback(20000, {**fault, 'taskid':key})
+        adapter._consume_callback(adapter._generation, CallbackBarrier([17]), 20000, fault)
+        adapter._handle_callback(20000, fault)
+        self.assertIsNone(adapter.task_chain_status)
+        adapter._handle_callback(10002, startup)
+        adapter._handle_callback(20000, fault)
+        adapter._handle_callback(10001, {'taskchain':'Award', 'taskid':18})
+        adapter._handle_callback(20000, fault)
+        adapter._handle_callback(10002, {'taskchain':'Award', 'taskid':18})
+        adapter._handle_callback(3, {'finished_tasks':[17,18]})
+        self.assertEqual(adapter.task_chain_status, "Completed")
+        self.assertNotIn(20000, [e.detail["message"] for e in adapter.callback_events])
+        errors = [e for e in bus.recent() if e.type == 'maa.sub_task.error']
+        self.assertEqual(len(errors), 1)
+        self.assertIn('启动游戏客户端失败', errors[0].message)
+        self.assertIn('启动游戏客户端失败', str(logs.cards()))
+        self.assertNotIn('private-ocr', str(bus.recent()))
+        self.assertEqual(captures, [])
+
+    async def test_bound_game_plugin_failures_do_not_publish_raw_client_details(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for chain, plugin, label in [('StartUp','StartGameTask','启动游戏客户端失败'),
+                                     ('CloseDown','StopGameTask','退出游戏失败')]:
+            bus = EventBus()
+            logs = MaaLogService(bus)
+            adapter = OfficialMaaAdapter(root, root, python_dir=None, events=bus, log_service=logs)
+            adapter._receipts = CallbackBarrier([17,18])
+            adapter._has_started = True
+            data = {'taskid':17, 'taskchain':chain}
+            adapter._handle_callback(10001, data)
+            fault = {**data, 'subtask':plugin, 'what':'private-client', 'details':{'command':'private-adb'}}
+            adapter._handle_callback(20000, {**fault, 'taskid':18})
+            if chain == 'CloseDown':
+                adapter._handle_callback(20000, {**fault, 'taskid':0})
+            adapter._handle_callback(20000, json.dumps(fault).encode())
+            self.assertIsNone(adapter.task_chain_status)
+            adapter._handle_callback(10000, data)
+            adapter._handle_callback(20000, fault)
+            self.assertEqual(adapter.task_chain_status, 'Failed')
+            self.assertEqual([e.detail['message'] for e in adapter.callback_events], [10001,20000,10000])
+            self.assertEqual(adapter.callback_events[1].detail['details'], {**data, 'subtask':plugin})
+            self.assertIn(label, str(logs.cards()))
+            self.assertNotIn('private-', str(bus.recent()) + str(logs.cards()))
+
     async def test_delayed_error_thumbnail_cannot_cross_a_login_boundary(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         bus = EventBus()

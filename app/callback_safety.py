@@ -16,6 +16,7 @@ NATIVE_FATAL = {
     "battle_offline": "战斗后检测到掉线，结算未确认。请核对游戏内掉落、理智和药石消耗，避免重复作战。",
     "game_offline": "游戏掉线，当前任务未确认完成。请核对登录状态、任务进度和消耗。",
 }
+CLIENT_FAILURES = {"start_game": "启动游戏客户端失败", "stop_game": "退出游戏失败"}
 _ERRORS = {
     **NATIVE_FATAL,
     "disconnected": "MaaCore 连接已失效，无法确认任务结果。",
@@ -32,6 +33,15 @@ def fatal_reason(details: object) -> Uncertainty | None:
     if code == "OutOfMemory":
         return "out_of_memory"
     return None
+
+
+def client_failure(data: dict) -> str:
+    """Advisory SubTaskError only. The enclosing chain decides the outcome."""
+    if data.get("taskchain") == "StartUp" and data.get("subtask") == "StartGameTask":
+        return "start_game"
+    if data.get("taskchain") == "CloseDown" and data.get("subtask") == "StopGameTask":
+        return "stop_game"
+    return ""
 
 
 def resource_fault(data: dict) -> str:
