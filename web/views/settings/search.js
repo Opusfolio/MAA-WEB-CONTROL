@@ -19,7 +19,7 @@ const SETTINGS_SEARCH_GROUPS = {
   game: [
     ["", "游戏 运行 上报 企鹅物流 一图流 PenguinStats Yituliu"],
     ["clientType", "客户端类型", "区服 官服 渠道服 海外服 server"],
-    ["deploymentWithPause", "划火柴模式", "自动战斗 暂停"]
+    ["deploymentWithPause", "划火柴模式", "自动战斗 暂停部署 pressEsc"]
   ],
   performance: [
     ["", "性能", "OCR 自检 兼容性 检测设备 Vulkan 识别 置信度"],

@@ -188,6 +188,37 @@ run(`
 `);
 ''')
 
+    def test_pause_toggle_isolated_and_legacy_incompatible_selection_can_be_cleared(self):
+        self.node(r'''
+load('../../tasks/index'); load('../../tasks/startup'); load('profileSync');
+load('sections/connection'); load('sections/game');
+run(`
+  assert.equal(settingsSearchResults('暂停部署')[0].selector, '[data-settings-field="deploymentWithPause"]');
+  for (const [touch, expected] of [['adb', '不支持暂停部署'], ['ADB Input（不推荐使用）', '不支持暂停部署'],
+      ['Minitouch', 'pressEsc'], ['MaaFwAdb', 'pressEsc'], ['maatouch', '按键通道'], ['custom', '未知']]) {
+    state.profile = {adb:{touch_mode:touch,connect_config:{name:'custom-template'},adb_path:'/custom/adb',
+      address:'test',deployment_with_pause:true},tasks:[{type:'StartUp',params:{account:'keep',touch_mode:'adb'}}]};
+    const initial = JSON.stringify(state.profile);
+    syncSettingsFromProfile();
+    const game = renderGameSection();
+    for (const html of [game,renderConnectionSection(),renderStartUpGeneral(state.profile.tasks[0].params,escapeHtml)]) {
+      assert(html.includes(expected), touch);
+    }
+    assert(game.includes('data-settings-field="deploymentWithPause" checked />'));
+    assert.equal(JSON.stringify(state.profile), initial);
+    SETTINGS_STATE.deploymentWithPause = false;
+    applySettingsToProfile('deploymentWithPause');
+    const saved = JSON.parse(initial);
+    saved.adb.deployment_with_pause = false;
+    assert.deepEqual(state.profile, saved);
+    assert.equal(renderGameSection().includes('data-settings-field="deploymentWithPause" disabled'),
+                 touchModeLabel(touch) === TOUCH_MODES[2]);
+    assert(!renderConnectionSection().includes('data-pause-note'));
+    assert(!renderStartUpGeneral(state.profile.tasks[0].params,escapeHtml).includes('data-pause-note'));
+  }
+`);
+''')
+
     def test_modified_adb_round_trip_and_legacy_direct_entry(self):
         self.node(r'''
 load('../../tasks/index'); load('../../tasks/startup'); load('profileSync'); load('sections/connection');

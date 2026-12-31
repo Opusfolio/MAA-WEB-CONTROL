@@ -65,6 +65,7 @@
    - 「快速ADB」使用[宿主机配置的截图入口](infrast-capture.md)。日常使用快速截图，宿舍和更换助理使用原生 PNG。旧版快速入口仍可用，页面会注明它尚未支持分场景切换。
    - 这两项与「开始唤醒」同步，按当前配置保存，下次连接生效。切到「快速ADB」会关闭 ADB Lite。切回「通用ADB」后可手动开启。固定的定时快照沿用快照里的配置。
    - 触控模式可选 Minitouch、MaaTouch 和 ADB Input。通用ADB 和快速ADB 的旧 MaaFramework / MaaFwAdb 实验触控按 Minitouch 连接，原来明确选择 MaaTouch 或 ADB Input 的配置不变。ADB Input 滑动慢且距离可能偏离，从「连接设置」或「开始唤醒」切换时会先提醒，取消后保留原选择。
+   - 「运行设置 → 划火柴模式」让核心在自动战斗部署干员时尝试暂停，效果取决于实际连接和游戏画面。Minitouch 依赖核心连接配置的 `pressEsc` 命令，MaaTouch 使用自身的按键通道。ADB Input 不支持暂停部署，此时无法新开启。此前已开启的选项会保留，仍可手动关闭。单独切换此开关只保存 `adb.deployment_with_pause`。
    - ADB 地址：`127.0.0.1:5555`
    - 「通用ADB」的路径默认是 `adb`，「快速ADB」入口由宿主机管理。
    - redroid 可使用 `MaaTouch`

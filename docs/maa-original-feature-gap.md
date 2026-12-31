@@ -14,6 +14,7 @@
 | [任务排查](user-guide.md#本轮摘要) | 本轮摘要可显示当前配置里匹配的自定义名称。截图测速接受 ADB 和 Linux 控制器的 0 ms 成功样本 | 任务名称不写入战报。重启后或任务不再匹配时只显示原类型 |
 | [触控兼容](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Configuration/Converter/Specific/TouchModeMigrationConverter.cs) | 两种 Web ADB 预设都按原版普通连接处理，旧 MaaFwAdb 实验模式映射为 Minitouch。开始唤醒与连接设置切换 ADB Input 前均会提示 | 读取旧配置不会批量改写文件，保留显式 MaaTouch 和 ADB Input。仅改变截图入口时不改变触控选择 |
 | [悖论模拟](#悖论模拟) | 核对目标干员、职业和预计技能。旧资源按完整代号推测 | 目标核对结果变化时旧确认失效。无法确认时明确提示，不修改作业 |
+| [暂停部署](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Controller/MinitouchController.cpp#L170-L179) | 运行设置、连接设置和开始唤醒按当前触控方式提示暂停部署能力。单改划火柴模式时保留其他连接和唤醒字段 | ADB Input 下保留旧值，允许关闭。Minitouch 依赖按键命令，MaaTouch 使用内置通道，未验证设备响应 |
 | [红票商店](user-guide.md#红票商店) | 可独立兑换模组数据块 | 沿用手动授权，独立操作不代替月度兑换回执 |
 | [提前通知与附带日志](user-guide.md#订阅日报与异常提醒) | 定时前按分钟提醒。可按时间和正则筛选附带日志，预览只返回条数 | 不补发错过的提醒，预览不触发外部推送 |
 | [无进展提醒](user-guide.md#订阅日报与异常提醒) | 参考原版 `RunningState.StallTimer_Elapsed`，可单独关闭或设置首次提醒和重复间隔。Web 依据步骤、房间和结算等进度观察计时 | 旧配置仍按任务和历史耗时自动判断，每轮最多一次。重复需手动开启。保留异常通知、摘要和任务超时规则 |

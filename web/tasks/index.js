@@ -46,9 +46,20 @@ function touchModeLabel(value) {
   return TOUCH_MODE_LABELS.get(key) || TOUCH_MODES.find(label => label.toLowerCase() === key) || text;
 }
 
+function deploymentPauseNote(mode, enabled) {
+  const touch = touchModeLabel(mode);
+  if (touch === TOUCH_MODES[2]) return enabled
+    ? "已保留划火柴模式，但 ADB Input 不支持暂停部署。可切换到 Minitouch 或 MaaTouch，也可在运行设置中关闭此项。"
+    : "ADB Input 不支持暂停部署。请先在连接设置中选择 Minitouch 或 MaaTouch。";
+  if (!enabled) return "";
+  if (touch === TOUCH_MODES[0]) return "Minitouch 暂停部署依赖核心连接配置中的 pressEsc 命令。";
+  if (touch === TOUCH_MODES[1]) return "MaaTouch 使用自身的按键通道请求暂停部署。";
+  return "当前触控模式的暂停部署支持情况未知。";
+}
+
 function confirmTouchMode(target, previous) {
   if (target.value !== TOUCH_MODES[2] || previous === target.value) return true;
-  if (window.confirm("ADB Input 仅建议在其他触控模式均无法使用时启用。滑动速度较慢，距离可能偏离，精确操作容易失败。仍要切换吗？")) return true;
+  if (window.confirm("ADB Input 仅建议在其他触控模式均无法使用时启用。滑动速度较慢，距离可能偏离，精确操作容易失败，且不支持划火柴模式的暂停部署。仍要切换吗？")) return true;
   target.value = previous;
   return false;
 }

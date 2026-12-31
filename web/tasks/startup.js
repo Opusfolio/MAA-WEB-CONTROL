@@ -79,6 +79,8 @@ function renderStartUpGeneral(p, escapeHtml) {
   const profileClient = typeof state !== "undefined" && state.profile?.adb?.client_type;
   const rawTouch = (typeof state !== "undefined" && state.profile?.adb?.touch_mode) || p.touch_mode;
   const touch = touchModeLabel(rawTouch);
+  const pauseNote = typeof state !== "undefined" && state.profile?.adb?.deployment_with_pause &&
+    deploymentPauseNote(touch, true);
   const client = canonicalClientType(p.client_type || profileClient || activeClientType());
   const account = startUpAccount(p);
   const supported = supportsGameUpdate(client);
@@ -107,6 +109,7 @@ function renderStartUpGeneral(p, escapeHtml) {
         value === "通用模式" ? {value, label:"通用ADB"} : value === "ModifiedADB" ? {value, label:"快速ADB"} : value
       ), selectedStartUpConnection(p.connection), escapeHtml)}</select>
       <label for="paramTouchMode">触控模式</label><select id="paramTouchMode" data-original-touch="${escapeHtml(touch)}">${selectOptions(TOUCH_MODES, touch, escapeHtml)}</select>
+      ${pauseNote ? `<p class="formNote" role="status" data-pause-note>${escapeHtml(pauseNote)}</p>` : ""}
       ${legacyTouchMode(rawTouch) ? '<p class="formNote" role="status">旧实验触控模式已停用，此配置按 Minitouch 连接。</p>' : ""}
     </div>
   `;

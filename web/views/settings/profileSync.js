@@ -35,6 +35,10 @@ function firstTaskParams(type) {
 
 function applySettingsToProfile(field) {
   if (typeof state === "undefined" || !state.profile || isSettingsEditingLocked()) return;
+  if (field === "deploymentWithPause") {
+    (state.profile.adb ||= {}).deployment_with_pause = Boolean(SETTINGS_STATE.deploymentWithPause);
+    return;
+  }
   if (field === "touchMode") {
     (state.profile.adb ||= {}).touch_mode = SETTINGS_STATE.touchMode;
     const startup = firstTaskParams("StartUp");

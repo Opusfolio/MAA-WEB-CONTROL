@@ -2,6 +2,7 @@ function renderConnectionSection() {
   const detectResult = SETTINGS_STATE.adbDetectResult || "";
   const modified = SETTINGS_STATE.connectConfig === "ModifiedADB";
   const touch = touchModeLabel(SETTINGS_STATE.touchMode);
+  const pauseNote = SETTINGS_STATE.deploymentWithPause && deploymentPauseNote(touch, true);
   const choices = TOUCH_MODES.includes(touch) ? TOUCH_MODES : [touch, ...TOUCH_MODES];
   const presets = [{label: "通用ADB", value: "General"}, {label: "快速ADB", value: "ModifiedADB"}];
   if (SETTINGS_STATE.connectConfig === "Custom") presets.push({label: "自定义（保留）", value: "Custom"});
@@ -23,6 +24,7 @@ function renderConnectionSection() {
     ${fieldRow("连接地址", textBox(SETTINGS_STATE.adbAddress, "settingsControlXL", "adbAddress"), "写入当前 profile.adb.address")}
     ${fieldRow("ADB 路径", textBox(modified ? "由宿主机管理" : SETTINGS_STATE.adbPath, "settingsControlXL", "adbPath", modified ? " readonly" : ""))}
     ${fieldRow("触控模式", selectBox(choices, touch, "touchMode"), "更改后下次连接生效。ADB Input 滑动较慢，精确操作容易失败。")}
+    ${pauseNote ? `<p class="settingsLineText" role="status" data-pause-note>${escapeHtml(pauseNote)}</p>` : ""}
     ${legacyTouchMode(state.profile?.adb?.touch_mode || firstTaskParams("StartUp")?.touch_mode) ?
       '<p class="settingsLineText" role="status">旧实验触控模式已停用，此配置按 Minitouch 连接。</p>' : ""}
     <div class="settingsInlinePair">${checkLine("退出时释放 ADB", false, "", "killAdbOnExit")}${checkLine("使用 ADB Lite（实验性功能）", false, "", "adbLiteEnabled", modified)}</div>

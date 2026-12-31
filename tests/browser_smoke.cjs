@@ -2437,7 +2437,7 @@ async function exercise() {
   try {
     const savedProfile=JSON.stringify(state.profile), version=profileEditVersion;
     let warnings=0;
-    window.confirm=msg=>{if(!msg.includes('ADB Input') || !msg.includes('滑动')) throw Error('Missing touch warning');warnings++;return false;};
+    window.confirm=msg=>{if(!msg.includes('ADB Input') || !msg.includes('滑动') || !msg.includes('暂停部署')) throw Error('Missing touch warning');warnings++;return false;};
     if (wakeTouch().options.length!==3 || wakeTouch().value!==TOUCH_MODES[0]) throw Error('Unexpected wakeup touch choices');
     setValue(wakeTouch(),TOUCH_MODES[2]);
     if(warnings!==1 || version!==profileEditVersion || wakeTouch().value!==TOUCH_MODES[0] ||
@@ -3279,6 +3279,17 @@ async function exercise() {
   if (!SETTINGS_STATE.expanded.connection) click('[data-settings-toggle="connection"]');
   const adbPreset = () => document.querySelector('[data-settings-field="connectConfig"]');
   const settingsTouch=()=>document.querySelector('[data-settings-field="touchMode"]');
+  if (!SETTINGS_STATE.expanded.game) click('[data-settings-toggle="game"]');
+  const pauseSelector='[data-settings-field="deploymentWithPause"]';
+  const pauseControl=()=>document.querySelector(pauseSelector);
+  const originalTouchProfile=JSON.parse(JSON.stringify(state.profile));
+  if(pauseControl().checked || pauseControl().disabled) throw Error('Unexpected pause setting');
+  click(pauseSelector);
+  await until(()=>profileSession.savedVersion===profileEditVersion && !profileSession.pending);
+  originalTouchProfile.adb.deployment_with_pause=true;
+  if(!pauseControl().checked || JSON.stringify(state.profile)!==JSON.stringify(originalTouchProfile) ||
+     !document.querySelector('[data-pause-note]')?.textContent.includes('pressEsc')) throw Error('Pause edited unrelated fields');
+  await inspect('minitouch pause deployment');
   try {
     const version=profileEditVersion, before=JSON.stringify(state.profile), scopeBeforeTouch=currentToolsScope();
     let warnings=0;
@@ -3295,9 +3306,17 @@ async function exercise() {
     if(warnings!==2 || settingsTouch().value!==TOUCH_MODES[2] || state.profile.adb.touch_mode!==TOUCH_MODES[2] ||
         state.profile.tasks[0].params.touch_mode!==TOUCH_MODES[2]) throw Error('ADB confirmation did not sync');
     if (currentToolsScope()!==scopeBeforeTouch) throw Error('Touch setting changed tools identity');
+    if(!pauseControl().checked || pauseControl().disabled ||
+      !document.querySelector('[data-pause-note]')?.textContent.includes('不支持暂停部署')) throw Error('Lost saved pause selection');
     await inspect('touch warning and consent');
+    click(pauseSelector);
+    await until(()=>profileSession.savedVersion===profileEditVersion && !profileSession.pending);
+    if(!pauseControl().disabled || pauseControl().checked || state.profile.adb.deployment_with_pause!==false ||
+        settingsTouch().value!==TOUCH_MODES[2]) throw Error('Incompatible pause not cleared');
+    await inspect('adb input pause disabled');
     setValue(settingsTouch(),TOUCH_MODES[0]);
     await until(()=>profileSession.savedVersion===profileEditVersion && !profileSession.pending);
+    if(pauseControl().disabled || pauseControl().checked) throw Error('Pause unexpectedly restored');
   } finally {window.confirm=originalConfirm;}
   if (Array.from(adbPreset().options,o=>o.text).join('|')!=='通用ADB|快速ADB') throw Error('ADB presets');
   for (const mode of ['ModifiedADB', 'General']) {
