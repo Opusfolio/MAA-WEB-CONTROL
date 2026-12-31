@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Lock
 from typing import Any, Iterator
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from .mini_preferences import PreferenceConflict, public_preferences, read_preference, validate_preference
 
@@ -95,6 +95,35 @@ def read_tools_state(project_root: Path | None, *, identity: str = "") -> dict[s
         if identity and "_mini_preferences" in state:
             result["mini_preferences"] = public_preferences(state)
         return result
+
+
+def roster_sync_time(project_root: Path, identity: str) -> datetime | None:
+    """Read only the private import. An atomic replacement is safe to read without creating a lock in preview."""
+    if not identity:
+        return None
+    try:
+        record = _scope(_load(_path(project_root)), identity).get("_yituliu")
+        if not isinstance(record, dict) or type(record.get("skipped")) is not int or record["skipped"]:
+            return None
+        rows = record.get("operators")
+        if not isinstance(rows, list) or not 1 <= len(rows) <= 4096:
+            return None
+        seen = set()
+        for row in rows:
+            key = row.get("id") if isinstance(row, dict) else None
+            if not isinstance(key, str) or not key.strip() or key in seen:
+                return None
+            if not (type(row.get("elite")) is int and 0 <= row["elite"] <= 2
+                    and type(row.get("level")) is int and 1 <= row["level"] <= 90):
+                return None
+            seen.add(key)
+        version = record.get("version")
+        if not isinstance(version, str) or UUID(version).hex != version:
+            return None
+        stamp = datetime.fromisoformat(record.get("synced_at"))
+        return stamp if stamp.tzinfo == timezone.utc and stamp.year > 1 else None
+    except (OSError, TypeError, ValueError, OverflowError, RecursionError):
+        return None
 
 
 def save_yituliu(project_root: Path | None, identity: str, record: dict | None, expected: str) -> dict | None:

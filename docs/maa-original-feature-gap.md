@@ -24,7 +24,7 @@
 - [官方桌面端的黑流树海标注](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/RoguelikeTaskUserControlModel.cs#L411-L412) 仍将官服和 B 服以外的客户端标为未适配。韩服已有资源更新，开放前还需核对本地化、地图导航和结束回执。
 - 核心根据实际游戏界面和可代理状态选关，Web 无法预先确认最终层数。试排只核对已有字段，未模拟游戏助战列表、实际借人或全部编队限制。
 - 定时启动容器和完成后自定义命令各有启用开关。停用后置命令存为「无动作」并保留内容和超时。旧配置中已启用的命令保持启用。沿用宿主机命令策略，不扩展到任意脚本、Windows 专用连接与系统管理。
-- 一图流使用单次读取授权。「更新数据」的自动队列继续走游戏识别，手动同步不会重置该任务的每日或每周周期。
+- [原版更新数据](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/UserDataUpdateTaskUserControlModel.cs) 可在队列内请求一图流。Web 保留单次读取授权，不保存令牌。每日或每周任务可单独启用「本周期已同步一图流时跳过干员箱识别」。仅参考同一身份、无未匹配条目的手动同步，不记作游戏识别成功。仓库与每次执行的任务不受影响。
 
 ## 既有能力与历史核对点（2026-12-29，MaaCore v6.23.5）
 

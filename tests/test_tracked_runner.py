@@ -2,6 +2,7 @@ import asyncio
 import json
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -12,6 +13,7 @@ from app.manual_review import ManualPlanChanged, ManualReview
 from app.models import AppendCall, EventRecord, Profile, TaskDefinition
 from app.run_safety import ConfirmationRequired, check_scheduled_profile
 from app.runner import DryRunMaaAdapter, MaaRunnerService
+from app.tools_state import save_yituliu
 
 
 class CallbackAdapter:
@@ -621,6 +623,111 @@ class TrackedRunnerTest(unittest.IsolatedAsyncioTestCase):
         self.runner._sleep = lambda seconds: None
         status = await self.run_profile([TaskDefinition(id="startup", type="StartUp", params={"startup_retry_times": 2, "startup_retry_wait_a_seconds": 0, "startup_retry_wait_b_seconds": 0})])
         self.assertEqual(status.state, "Failed")
+
+    def periodic_sync(self, *, client="Official", **params):
+        root = Path(self.temp.name)
+        task = TaskDefinition(id="data", type="UserDataUpdate",
+                              params={"trigger_interval": "Daily", "skip_if_yituliu_synced": True, **params})
+        profile = Profile(name="daily", tasks=[task])
+        profile.adb.client_type = client
+        self.ledger = ExecutionLedger(root / "test-sync.json", self.events, tools_root=root)
+        self.runner = MaaRunnerService(self.adapter, self.events, ledger=self.ledger)
+        record = save_yituliu(root, profile_identity(profile), dict(skipped=0, operators=[
+            dict(id="char_002_amiya", name="private-name", elite=2, level=55)]), "")
+        return profile, record
+
+    async def test_periodic_import_only_skips_opted_in_step_and_never_marks_device_success(self):
+        profile, record = self.periodic_sync()
+        rows = self.runner.preview(profile)["rows"]
+        self.assertEqual([row["status"] for row in rows], ["ready", "skipped"])
+        self.assertIn("手动同步一图流", rows[1]["detail"])
+        self.assertNotIn("private-name", str(rows))
+        self.assertNotIn(record["version"], str(rows))
+        await self.runner.run(profile)
+        self.assertEqual((await self.runner.wait_for_completion()).state, "Completed")
+        self.assertEqual([call.type for call in self.adapter.calls], ["Depot"])
+        self.assertEqual(self.adapter.calls[0].params, {"enable": True})
+        state = self.ledger.planning_state(profile)
+        self.assertEqual(set(state["userdata_sync"]), {"Depot"})
+        self.assertNotIn("data", state["userdata"])
+        self.assertEqual([r["status"] for r in self.runner.preview(profile)["rows"]], ["skipped", "skipped"])
+        save_yituliu(Path(self.temp.name), profile_identity(profile), None, record["version"])
+        self.assertEqual([r["status"] for r in self.runner.preview(profile)["rows"]], ["skipped", "ready"])
+
+    async def test_periodic_import_noop_without_connection_or_post_action_and_does_not_affect_other_tasks(self):
+        profile, _ = self.periodic_sync(update_depot=False)
+        self.runner._execute_post_action = AsyncMock()
+        await self.runner.run(profile)
+        self.assertEqual((await self.runner.wait_for_completion()).state, "Stopped")
+        self.assertFalse(self.adapter.is_connected)
+        self.runner._execute_post_action.assert_not_awaited()
+        profile.tasks.append(TaskDefinition(id="ordinary", type="UserDataUpdate",
+                                            params={"update_depot": False, "trigger_interval": "Daily"}))
+        self.assertEqual([r["status"] for r in self.runner.preview(profile)["rows"]], ["skipped", "ready"])
+        await self.runner.run(profile)
+        await self.runner.wait_for_completion()
+        self.assertEqual([c.task_id for c in self.adapter.calls], ["ordinary:operbox"])
+
+    async def test_clearing_import_invalidates_the_reviewed_queue(self):
+        profile, record = self.periodic_sync()
+        request = dict(profile=profile.model_dump(mode="json"), scope="all", anchor=None, post_action="none", overrides=[])
+        review = ManualReview("tag", request, [])
+        result = self.runner.preview(profile, manual=review)
+        self.assertTrue(result["can_run"])
+        review = ManualReview("tag", request, [], result["plan_id"])
+        save_yituliu(Path(self.temp.name), profile_identity(profile), None, record["version"])
+        with self.assertRaises(ManualPlanChanged):
+            await self.runner.run(profile, confirmation="", manual=review)
+        self.assertFalse(self.adapter.is_connected)
+
+    async def test_periodic_import_respects_game_day_week_identity_and_real_clock(self):
+        profile, _ = self.periodic_sync(client="YoStarJP", update_depot=False)
+        file = Path(self.temp.name) / "data/tools_state.json"
+        data = json.loads(file.read_text(encoding="utf-8"))
+        record = data["_profiles"][profile_identity(profile)]["_yituliu"]
+        boundary = datetime(2027, 1, 3, 19, tzinfo=timezone.utc)
+        self.ledger._now = lambda: boundary
+        def put(stamp):
+            record["synced_at"] = stamp.isoformat()
+            file.write_text(json.dumps(data), encoding="utf-8")
+        def status(at=boundary):
+            return self.runner.preview(profile, at=at)["rows"][0]["status"]
+        put(boundary - timedelta(seconds=1))
+        self.assertEqual(status(boundary - timedelta(seconds=1)), "skipped")
+        for interval in ("Daily", "Weekly"):
+            profile.tasks[0].params["trigger_interval"] = interval
+            self.assertEqual(status(), "ready")
+        put(boundary)
+        self.assertEqual(status(), "skipped")
+        self.assertEqual(status(boundary + timedelta(days=6)), "skipped")
+        self.assertEqual(status(boundary + timedelta(days=7)), "ready")
+        profile.tasks[0].params["trigger_interval"] = "Daily"
+        self.assertEqual(status(boundary + timedelta(days=1)), "ready")
+        self.assertEqual(status(boundary - timedelta(seconds=1)), "ready")
+        put(boundary + timedelta(minutes=1))
+        self.assertEqual(status(boundary + timedelta(minutes=5)), "ready")
+        put(boundary)
+        for key, value in (("skip_if_yituliu_synced", False), ("skip_if_yituliu_synced", "true"),
+                           ("trigger_interval", "EveryTime"), ("trigger_interval", "other")):
+            with patch.dict(profile.tasks[0].params, {key: value}):
+                self.assertEqual(status(), "ready")
+        profile.adb.address = "localhost:19999"
+        self.assertEqual(status(), "ready")
+
+    async def test_incomplete_or_unreadable_import_keeps_periodic_scan(self):
+        profile, _ = self.periodic_sync(update_depot=False)
+        file = Path(self.temp.name) / "data/tools_state.json"
+        data = json.loads(file.read_text(encoding="utf-8"))
+        record = data["_profiles"][profile_identity(profile)]["_yituliu"]
+        for key, value in (("skipped", 1), ("skipped", False), ("synced_at", "2027-01-03"),
+                           ("version", "bad"), ("operators", []), ("operators", record["operators"] * 2),
+                           ("operators", [{"id": "a", "elite": 0, "level": False}])):
+            with patch.dict(record, {key: value}):
+                file.write_text(json.dumps(data), encoding="utf-8")
+                self.assertEqual(self.runner.preview(profile)["rows"][0]["status"], "ready")
+        file.write_text("{invalid", encoding="utf-8")
+        self.assertEqual(self.runner.preview(profile)["rows"][0]["status"], "ready")
+        self.assertEqual(file.read_text(encoding="utf-8"), "{invalid")
 
     async def test_userdata_success_is_independent_of_later_task_failure(self):
         original = self.adapter.start

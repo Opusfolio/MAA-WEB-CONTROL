@@ -60,6 +60,16 @@ class PortableTemplateTest(unittest.TestCase):
             self.assertEqual(report["document"], out["document"])
         self.assertEqual(raw, original)
 
+    def test_periodic_roster_template_only_preserves_the_explicit_preference(self):
+        params = dict(update_oper_box=True, trigger_interval="Daily", skip_if_yituliu_synced=True)
+        raw = profile(("UserDataUpdate", dict(params, token=SECRET, synced_at=SECRET, operators=[SECRET])))
+        doc = export_template(raw)["document"]
+        self.assertEqual(doc, template("UserDataUpdate", **params))
+        rebuilt = build_profile(doc, "clean", "")
+        self.assertFalse(rebuilt["tasks"][0]["enabled"])
+        self.assertNotIn(SECRET, json.dumps(rebuilt))
+        self.assertEqual(export_template(rebuilt)["document"], doc)
+
     def test_build_is_detached_stable_and_disabled_with_new_unique_ids(self):
         raw = profile(("Fight", {}), ("Fight", {}), ("Fight", {}), ("UserDataUpdate", {}))
         raw["tasks"][1]["id"] = "remaining-sanity"

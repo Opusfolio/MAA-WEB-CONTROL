@@ -130,15 +130,23 @@ def empty_scan_reason(params: dict) -> str | None:
     return "仓库和干员箱均未勾选，跳过更新数据"
 
 
-def scan_skip_reason(state: dict, task_id: str, kind: str, day: str, interval: str) -> str | None:
+def use_sync_for_period(params: dict) -> bool:
+    return (params.get("skip_if_yituliu_synced") is True and params.get("update_oper_box", True) is True
+            and params.get("trigger_interval") in ("Daily", "Weekly"))
+
+
+def scan_skip_reason(state: dict, task_id: str, kind: str, day: str, interval: str,
+                     *, synced_day: str | None = None) -> str | None:
     """Use the same server game day for the decision and its displayed boundary."""
+    record = "（沿用旧任务记录）" if "userdata_sync" not in state else ""
     if scan_due(state, task_id, kind, day, interval):
-        return None
+        if kind != "OperBox" or not synced_day or synced_day > day or userdata_due(synced_day, day, interval):
+            return None
+        record = "（已手动同步一图流练度，跳过游戏识别）"
     current = date.fromisoformat(day)
     weekly = interval == "Weekly"
     following = current + timedelta(days=7 - current.weekday() if weekly else 1)
     period = "本周" if weekly else "本游戏日"
-    record = "（沿用旧任务记录）" if "userdata_sync" not in state else ""
     return f"{period}已更新{record}，下个周期从区服时间 {following} {YJ_DAY_START_HOUR:02d}:00 开始"
 
 

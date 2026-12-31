@@ -14,7 +14,7 @@ from .inventory import CORE_UNLIMITED_TIMES, inventory_medicine_days
 from .mall_policy import daily_for, has_daily_limit
 from .queue_rules import (
     UNLIMITED_TASK_TIMES, checked_count, empty_scan_reason, game_day, inventory_allowance,
-    mall_params, scan_skip_reason, selected_plan,
+    mall_params, scan_skip_reason, selected_plan, use_sync_for_period,
 )
 from .resource_paths import normalize_client_type
 from .roguelike_policy import describe_roguelike
@@ -298,7 +298,7 @@ def _describe(call: AppendCall, state: dict, day: str, root: Path, now: datetime
 
 def queue_preview(profile: Profile, calls: list[AppendCall], *, state: dict, source_dir: Path,
                   now: datetime, messages: list[str], post_action: PostAction,
-                  stock_goals: dict[str, StockGoal] | None = None) -> dict[str, Any]:
+                  stock_goals: dict[str, StockGoal] | None = None, synced_day: str | None = None) -> dict[str, Any]:
     client = normalize_client_type(profile.adb.client_type)
     day = game_day(client, now).isoformat()
     warnings = list(messages)
@@ -341,7 +341,8 @@ def queue_preview(profile: Profile, calls: list[AppendCall], *, state: dict, sou
             status, detail = _describe(call, state, day, source_dir, now, budget, warnings)
             if task.type == "UserDataUpdate" and status != "skipped":
                 interval = task.params.get("trigger_interval", "EveryTime")
-                skip = scan_skip_reason(state, task.id, call.type, day, interval)
+                skip = scan_skip_reason(state, task.id, call.type, day, interval,
+                                        synced_day=synced_day if use_sync_for_period(task.params) else None)
                 if skip:
                     status, detail = "skipped", f"{detail} · {skip}"
                 else:

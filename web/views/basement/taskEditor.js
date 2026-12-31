@@ -142,7 +142,12 @@ function onTaskEditorChange(event) {
       lastTaskForm = taskFormValues();
     }
     if (selectedTask()?.type === "UserDataUpdate" && $("userDataSummary")) {
-      $("userDataSummary").textContent = userDataSummary(selectedTask().params);
+      const params = selectedTask().params;
+      const option = $("skip_if_yituliu_synced");
+      option.disabled = !canUseSyncedRoster(params);
+      option.checked = !option.disabled && params.skip_if_yituliu_synced === true;
+      $("userDataSummary").textContent = userDataSummary(params);
+      lastTaskForm = taskFormValues();
     }
     if (selectedTask()?.type === "Mall") {
       syncMallForm(selectedTask().params);

@@ -193,7 +193,7 @@ _SCHEMA = {
     "Roguelike": {"theme": _one_of(_THEMES.values()), "stop_at_final_boss": _flag, "stop_at_max_level": _flag},
     "Depot": {}, "OperBox": {},
     "UserDataUpdate": {"trigger_interval": _one_of({"EveryTime", "Daily", "Weekly"}),
-                       "update_oper_box": _flag, "update_depot": _flag},
+                       "update_oper_box": _flag, "update_depot": _flag, "skip_if_yituliu_synced": _flag},
     "DepotMaintain": {
         "targets": _array(_target, 100), "max_times": _integer(1, 10), "sort_by_progress": _flag,
         "only_first": _flag, "count_dual_chips": _flag, "use_auto_series": _flag, "skip_during_activity": _flag,

@@ -21,7 +21,7 @@ from .infrast_receipts import InfrastReceipts, infrast_warning
 from .infrast_plans import InfrastPlan, native_schedule
 from .mall_policy import daily_for, has_daily_limit
 from .progression import progress_action
-from .queue_rules import game_day, mall_params, scan_due, scan_skip_reason, selected_plan, userdata_due
+from .queue_rules import game_day, mall_params, scan_due, scan_skip_reason, selected_plan, use_sync_for_period, userdata_due
 from .recruit_receipts import RecruitReceipts, daily_recruit, read_receipts
 from .recruit_recognition import RecognitionResult
 from .resource_paths import normalize_client_type, resolve_maa_root
@@ -29,10 +29,10 @@ from .routine_receipts import RoutineReceipts, read_monthly, read_routines
 from .run_summary import summarize_run
 from .startup_policy import configured_account
 from .storage import _replace_bytes
-from .tools_state import record_depot, record_recognition
+from .tools_state import record_depot, record_recognition, roster_sync_time
 
 if TYPE_CHECKING:
-    from .models import AppendCall, EventRecord, Profile
+    from .models import AppendCall, EventRecord, Profile, TaskDefinition
 
 
 MAX_REPORT_SESSIONS = 1000
@@ -534,8 +534,23 @@ class ExecutionLedger:
         last = self._state().get("userdata", {}).get(task_id)
         return userdata_due(last, self._day(), interval)
 
-    def scan_skip_reason(self, task_id: str, interval: str, kind: str) -> str | None:
-        return scan_skip_reason(self._state(), task_id, kind, self._day(), interval)
+    def roster_sync_day(self, profile: Profile, at: datetime) -> str | None:
+        if self._tools_root is None:
+            return None
+        stamp = roster_sync_time(self._tools_root, profile_identity(profile))
+        if stamp is None or stamp > at or stamp > self._now():
+            return None
+        return game_day(profile.adb.client_type, stamp).isoformat()
+
+    def scan_skip_reason(self, task: TaskDefinition, kind: str) -> str | None:
+        now = self._now()
+        state = self._state()
+        assert self._profile is not None
+        day = game_day(self._profile.adb.client_type, now).isoformat()
+        synced_day = (self.roster_sync_day(self._profile, now)
+                      if kind == "OperBox" and use_sync_for_period(task.params) else None)
+        return scan_skip_reason(state, task.id, kind, day, task.params.get("trigger_interval", "EveryTime"),
+                                synced_day=synced_day)
 
     def mark_userdata(self, task_id: str) -> None:
         if self._switch_task is not None and not self.account_verified:

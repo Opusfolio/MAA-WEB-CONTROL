@@ -32,7 +32,8 @@ from .models import AppendCall, EventRecord, PostAction, Profile, RunnerStatus, 
 from .options import (auto_supply_entries, generic_story_navigation, has_red_module_entry, has_yellow_module_entry, monthly_stores,
                       story_navigation, supports_core_624)
 from .queue_preview import queue_preview
-from .queue_rules import bind_shift_reviews, empty_scan_reason, game_day, validate_compiled_calls, validate_queue_source
+from .queue_rules import (bind_shift_reviews, empty_scan_reason, game_day, use_sync_for_period,
+                          validate_compiled_calls, validate_queue_source)
 from .recruit_calc import recruit_tags
 from .run_guard import ReviewRequired, RunGuard
 from .run_reports import RunReports
@@ -492,8 +493,13 @@ class MaaRunnerService:
                         manual: ManualReview | None) -> dict[str, Any]:
         # In particular, do not prepare on the live ledger or touch pending approvals.
         state = self.ledger.planning_state(profile) if self.ledger else {}
+        synced_day = None
+        if self.ledger and any(t.enabled and t.type == "UserDataUpdate" and use_sync_for_period(t.params)
+                               for t in profile.tasks):
+            synced_day = self.ledger.roster_sync_day(profile, plan.now)
         preview = queue_preview(profile, plan.calls, state=state, source_dir=plan.source_dir,
-                                now=plan.now, messages=plan.messages, post_action=action, stock_goals=plan.stock_goals)
+                                now=plan.now, messages=plan.messages, post_action=action, stock_goals=plan.stock_goals,
+                                synced_day=synced_day)
         if blocker := self._switch_blocker(plan.calls):
             preview["blocker"] = blocker
             preview["warnings"].append(blocker)
@@ -819,9 +825,7 @@ class MaaRunnerService:
                 # recheck each scan at dispatch after earlier receipts arrive.
                 sources = _userdata_sources(profile)
                 if calls and all(c.task_id in sources for c in calls):
-                    reasons = [self.ledger.scan_skip_reason(
-                        sources[c.task_id].id, sources[c.task_id].params.get("trigger_interval", "EveryTime"), c.type)
-                        for c in calls]
+                    reasons = [self.ledger.scan_skip_reason(sources[c.task_id], c.type) for c in calls]
                     if all(reasons):
                         for call, reason in zip(calls, reasons):
                             self._skip_scan(call, reason)
@@ -1069,7 +1073,7 @@ class MaaRunnerService:
                 # period. The other half of a combined scan is independent.
                 if interval in ("Daily", "Weekly") and any(c.type == call.type for c in batch):
                     await flush()
-                reason = self.ledger.scan_skip_reason(source.id, interval, call.type)
+                reason = self.ledger.scan_skip_reason(source, call.type)
                 if reason:
                     self._skip_scan(call, reason)
                     continue
