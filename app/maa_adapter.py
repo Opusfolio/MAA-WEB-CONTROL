@@ -31,7 +31,8 @@ from .login_screen import is_wake_screen, wake_template
 from .logs import MaaLogService
 from .models import AppendCall, EventRecord, InferenceConfig, Profile, retired_connection
 from .progression_logs import append_progression_log
-from .reporting import drop_notice, public_drop_error
+from .game_data_reporting import Report, ReportOptions, deliver, prepare_report
+from .reporting import REPORT_TARGETS, drop_notice, public_drop_error
 from .recruit_recognition import parse_recruit_combinations as _parse_recruit_combinations
 from .resource_paths import normalize_client_type, resource_incremental_roots
 from .roguelike_logs import append_roguelike_log
@@ -131,6 +132,8 @@ class OfficialMaaAdapter:
         self._queued_switches: set[int] = set()
         self._ignore_requirements_ids: set[int] = set()
         self._roguelike_themes: dict[int, str] = {}
+        self._report_options: dict[int, ReportOptions] = {}
+        self._pending_reports: set[asyncio.Task] = set()
         self._last_task_id = 0
         self.connection_target: tuple[str, str, str] | None = None
         self.resources_loaded = False
@@ -266,6 +269,7 @@ class OfficialMaaAdapter:
             self._queued_switches.clear()
             self._ignore_requirements_ids.clear()
             self._roguelike_themes.clear()
+            self._report_options.clear()
             self._last_task_id = 0
             self._capture_results.clear()
             self._capture_result_changed.set()
@@ -321,6 +325,10 @@ class OfficialMaaAdapter:
         if not self._queued_ids:
             self._ignore_requirements_ids.clear()
             self._roguelike_themes.clear()
+            self._report_options.clear()
+        options = ReportOptions.from_task(call.type, call.params, self._connection_diagnostics.client_type)
+        if options:
+            self._report_options[task_id] = options
         if call.type == "Roguelike" and isinstance(call.params.get("theme"), str):
             self._roguelike_themes[task_id] = call.params["theme"]
         if call.type == "Copilot" and call.params.get("ignore_requirements") is True:
@@ -385,6 +393,7 @@ class OfficialMaaAdapter:
                 raise RuntimeError("MaaCore 上次停止结果未知，请重启服务。")
             self._queued_ids.clear()
             self._queued_switches.clear()
+            self._report_options.clear()
             try:
                 await self._receipts.stop(self._asst.stop, self._asst.running, started=self._has_started,
                                           poll=self._poll_interval, timeout=CALLBACK_DRAIN_TIMEOUT_SECONDS)
@@ -629,9 +638,7 @@ class OfficialMaaAdapter:
         if generation is not self._generation:
             return
         batch = self._receipts
-        # ReportRequest contains private headers, IDs and request bodies. It is
-        # never a public callback, even when malformed or from an unknown service.
-        if message == 30000:
+        if message == 30000 and isinstance(details, (bytes, str)) and len(details) > 1024 * 1024:
             return
         # This same object feeds callback history, subscribers, ledger and log cards.
         decoded_details = decode_callback_details(details)
@@ -664,6 +671,10 @@ class OfficialMaaAdapter:
             return  # new handles may reuse IDs and the old handle emits Destroyed
         if batch is not self._receipts and (message == 3 or message >= 10000):
             return
+        # ReportRequest is private. Process it in FIFO order before any event publication.
+        if message == 30000:
+            self._queue_report(batch, decoded_details)
+            return
         accepted = self._receipts.accept(message, decoded_details)
         if self.uncertain_reason:
             self._connected = False
@@ -690,6 +701,37 @@ class OfficialMaaAdapter:
             self._publish_callback_event(semantic_event)
         if message == 4 and isinstance(decoded_details, dict) and decoded_details.get("what") == "Screencap":
             self._accept_capture_result(decoded_details)
+
+    def _queue_report(self, batch: CallbackBarrier, data: dict) -> None:
+        active = batch.active_task
+        if not self._has_started or not active or not self._loop or not self._loop.is_running():
+            return
+        task_id, chain = active
+        options = self._report_options.get(task_id)
+        name = data.get("subtask")
+        if not options or options.chain != chain or not isinstance(name, str) or name not in REPORT_TARGETS:
+            return
+        report = prepare_report(data, task_id, options)
+        if report is None or len(self._pending_reports) >= 4:
+            if self._log_service is not None:
+                reason = "设置或请求不匹配" if report is None else "上报队列已满"
+                self._log_service.append(f"{REPORT_TARGETS[name]}上报已跳过，{reason}。", color_key="WarningLogBrush")
+            return
+        task = self._loop.create_task(self._send_report(report, self._generation, batch))
+        self._pending_reports.add(task)
+        task.add_done_callback(self._pending_reports.discard)
+
+    async def _send_report(self, report: Report, generation: object, batch: CallbackBarrier) -> None:
+        if (generation is not self._generation or batch is not self._receipts
+                or batch.reason or batch.interrupt_requested or batch.status == "Stopped"):
+            return
+        try:
+            confirmed = await asyncio.to_thread(deliver, report)
+        except Exception:
+            confirmed = False  # Never surface transport exceptions with private request details.
+        if (self._log_service is not None and generation is self._generation and batch is self._receipts
+                and self._has_started and not confirmed):
+            self._log_service.append(f"{report.service}上报未获确认，请核对服务状态。", color_key="WarningLogBrush")
 
     def _capture_hint(self, message: int, details: Any) -> None:
         try:
@@ -1277,6 +1319,7 @@ class OfficialMaaAdapter:
                          interrupt=interrupt)
         if batch is self._receipts:
             self._capture_hint(3, None)
+            self._report_options.clear()
             self._has_started = False
 
     def _require_asst(self) -> Any:

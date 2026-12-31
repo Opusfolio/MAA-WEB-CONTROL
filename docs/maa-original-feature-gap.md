@@ -8,6 +8,7 @@
 
 | 能力 | Web 行为 | 兼容与授权 |
 |---|---|---|
+| [ReportRequest 转发](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Task/ReportDataTask.cpp) | 按作战、公招和目标服务重建请求，限流并隔离请求头。企鹅物流支持官方备用域名 | 只认已开始任务的显式开关。旧设置仍有效，繁中服跳过企鹅物流。无授权、任务不明或数据不符均不发，不自动写回新 ID。仅做模拟网络验证 |
 | [掉落与上报诊断](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Task/Fight/StageDropsTaskPlugin.cpp#L347-L413) | 区分识别失败、无常规奖励和两家服务的五类跳过原因 | 私有上报请求和旧版企鹅 ID 不进入公开回调。跳过上报不改作战结果 |
 | [基建布局识别](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Task/Infrast/InfrastInfoTask.cpp#L425-L574) | 未进房也保留布局识别失败及核心报告的尝试次数。运行日志、摘要、逐轮战报和异常文本分别提示 | 只处理明确的布局错误，不推测房间，不追加重试或生成换班成功回执。旧战报不补算 |
 | [任务节点与仓库模板错误](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Main/AsstProxy.cs#L1945-L1999) | 当前任务明确报告节点未定义或仓库模板加载失败时，请求停止队列并保留复核原因。日志最多列 8 个受限标识，登录阶段隐藏名称 | 核验启动回执、任务编号与任务链，不用普通识别失败触发。复核后由用户检查自定义任务名及资源，不自动更新或重试 |
@@ -95,7 +96,7 @@
 
 报告明细可在关卡与材料视图间切换。材料卡片按当前区服物品排序号排列，按关卡累计来源数量，支持点选联动趋势。缺少排序号时按 ID 排在末尾，导出保留按数量排列的兼容格式。
 
-### 第三方上报对齐
+### 第三方上报对齐（早期参数支持，实际转发见页首）
 
 对照 [dev-v2 第三方服务设置](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UserControl/Settings/ThirdPartyServiceSettingsUserControlModel.cs) 和 [公招任务](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/RecruitTaskUserControlModel.cs)，Web 支持在当前配置中批量修改作战与公招的上报开关和 ID。保留单项差异，关闭服务时不下发 ID。批量操作只影响当前已有任务，不覆盖之后新加的任务。尚未接入一图流干员数据 OpenAPI，本轮仅做离线参数验证。
 

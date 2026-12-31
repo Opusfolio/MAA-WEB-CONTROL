@@ -102,6 +102,14 @@ class CallbackBarrier:
     def task_completed(self, task_id: int) -> bool:
         return not self.reason and type(task_id) is int and task_id in self._succeeded
 
+    @property
+    def active_task(self) -> tuple[int, str] | None:
+        """ReportRequest has no task ID. Use the current FIFO chain, never guess from the queue."""
+        active = self._active_chain
+        if not active or self._ready or self.interrupt_requested or active[0] in self._failed | self._succeeded:
+            return None
+        return active
+
     def task_open(self, task_id: int) -> bool:
         return (type(task_id) is int and task_id in self.ids and not self._ready
                 and not self.interrupt_requested and self.status is None and task_id not in self._succeeded)

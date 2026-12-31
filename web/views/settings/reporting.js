@@ -44,7 +44,7 @@ function reportingFields([key, title]) {
       <option value="keep">保留各自设置</option><option value="on">开启</option><option value="off">关闭</option>
     </select></label>
     <label>上报 ID<select data-id-mode aria-label="${title} ID 设置">
-      <option value="keep">保留各自 ID</option><option value="auto">清除并使用自动 ID</option>
+      <option value="keep">保留各自 ID</option><option value="auto">清除已填 ID</option>
       <option value="replace">统一替换</option>
     </select></label>
     <label hidden>新 ID<input type="password" autocomplete="off" data-id maxlength="128"
@@ -62,7 +62,7 @@ function openReporting() {
     session.savedVersion === version && profileEditVersion === version;
   if (!current()) return showNotice("请等当前配置保存完成后再管理上报，若有冲突请先重新载入。", "warning");
   dialog.innerHTML = `<h2 id="reportingTitle">管理数据上报</h2>
-    <p>当前配置 · ${escapeHtml(profile.name)}。保存只修改所选任务，执行任务时核心才可能向第三方发送数据。</p>
+    <p>当前配置 · ${escapeHtml(profile.name)}。保存只修改所选任务。执行时，Web 可按已开启的服务发送掉落或公招数据和对应的上报 ID。繁中服跳过企鹅物流。</p>
     <label>应用范围<select id="reportingScope"><option value="all">作战与公招</option>
       <option value="Fight">作战（含剩余理智）</option><option value="Recruit">公招</option></select></label>
     <p id="reportingCount"></p>
