@@ -1,5 +1,6 @@
 """Republish the official stable Linux x86_64 archive as verifiable Gitee attachments."""
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import re
 import secrets
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
@@ -31,6 +33,24 @@ class AssetRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def retry_read(label, read):
+    # No automatic replay of POSTs. A later run checks for existing parts first.
+    for attempt in range(1, 4):
+        print(label, 'attempt', attempt, flush=True)
+        try:
+            return read()
+        except urllib.error.HTTPError as error:
+            if error.code not in (408, 500, 502, 503, 504) or attempt == 3:
+                raise
+            print('HTTP', error.code, flush=True)
+        except (OSError, http.client.HTTPException) as error:
+            reason = getattr(error, 'reason', error)
+            print('Read error:', type(reason).__name__, getattr(reason, 'errno', None), flush=True)
+            if attempt == 3:
+                raise
+        time.sleep(attempt * 3)
+
+
 def api(url, data=None, content_type='application/json'):
     headers = {'User-Agent': 'MAA-Web-Control-Mirror', 'Accept': 'application/json'}
     if data is not None:
@@ -40,8 +60,14 @@ def api(url, data=None, content_type='application/json'):
     elif url.startswith('https://api.github.com/') and os.getenv('GH_TOKEN'):
         headers['Authorization'] = 'Bearer ' + os.environ['GH_TOKEN']
     request = urllib.request.Request(url, data=data, headers=headers)
-    with urllib.request.build_opener(NoRedirect()).open(request, timeout=180) as r:
-        return json.loads(r.read(4 * 1024**2))
+    def read():
+        with urllib.request.build_opener(NoRedirect()).open(request, timeout=240 if data else 25) as r:
+            return json.loads(r.read(4 * 1024**2))
+    label = urlsplit(url).hostname + ' ' + urlsplit(url).path
+    if data is None:
+        return retry_read('Reading ' + label, read)
+    print('Posting to', label, flush=True)
+    return read()
 
 
 def candidate():
@@ -62,7 +88,7 @@ def candidate():
 def fetch(origin, dest, size, sha):
     checksum = hashlib.sha256()
     seen = 0
-    with urllib.request.build_opener(AssetRedirect()).open(origin, timeout=90) as r, dest.open('xb') as out:
+    with urllib.request.build_opener(AssetRedirect()).open(origin, timeout=60) as r, dest.open('wb') as out:
         while block := r.read(256 * 1024):
             seen += len(block)
             if seen > size:
@@ -114,7 +140,7 @@ def sync():
         return
     with tempfile.TemporaryDirectory() as folder:
         package = Path(folder) / name
-        fetch(origin, package, size, sha)
+        retry_read('Downloading official GitHub archive', lambda: fetch(origin, package, size, sha))
         print('Verified upstream archive', flush=True)
         if release is None:
             body = (f'非官方镜像，仅供 MAA Web 自动更新。附件是 Linux x86_64 原包的连续分卷，按序合并后校验。'
@@ -145,5 +171,6 @@ if __name__ == '__main__':
         sync()
     except urllib.error.HTTPError as error:
         sys.exit(f'HTTP {error.code} at {urlsplit(error.url).hostname} during mirror sync')
-    except (urllib.error.URLError, OSError) as error:
-        sys.exit(f'Transfer failed: {type(error).__name__}')
+    except (OSError, http.client.HTTPException) as error:
+        reason = getattr(error, 'reason', error)
+        sys.exit(f'Transfer failed: {type(reason).__name__}, errno={getattr(reason, "errno", None)}')
