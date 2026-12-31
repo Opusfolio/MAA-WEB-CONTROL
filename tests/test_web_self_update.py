@@ -70,6 +70,26 @@ class Setup:
 
 
 class WebTimers(Setup, unittest.IsolatedAsyncioTestCase):
+    async def test_fallback_replaces_installable_snapshot_and_blocks_automatic_install(self):
+        self.attach()
+        self.configure(startup=True, auto_install=True)
+        self.approve()
+        await self.service.check()
+        self.assertTrue(self.service.state()['can_install'])
+        self.check.return_value = dict(RESULT, fallback='CNB')
+        with patch.object(self.service, 'install') as install:
+            await self.service.tick(SLOT, startup=True)
+            install.assert_not_called()
+        view = self.service.state()
+        self.assertFalse(view['can_install'])
+        with self.assertRaises(WebConflict):
+            self.service.install(view['revision'], TAG, SHA)
+        self.mirror.assert_not_called()
+        self.download.assert_not_called()
+        self.check.return_value = RESULT
+        await self.service.check()
+        self.assertTrue(self.service.state()['can_install'])
+
     async def test_legacy_source_is_retired_and_no_manual_source_is_saved(self):
         self.attach()
         self.assertTrue(self.service.state()['automatic_source'])

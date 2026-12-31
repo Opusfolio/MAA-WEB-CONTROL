@@ -12,7 +12,7 @@ class MirrorUnavailable(Exception):
 
 
 @contextmanager
-def public_ref(repository: str, ref: str, deadline: float, proxy: str):
+def _public_git(deadline: float, proxy: str):
     executable = shutil.which('git')
     if not executable:
         raise MirrorUnavailable
@@ -35,11 +35,25 @@ def public_ref(repository: str, ref: str, deadline: float, proxy: str):
             remaining = deadline - monotonic()
             if remaining <= 0:
                 raise MirrorUnavailable
-            env['GIT_ALLOW_PROTOCOL'] = 'https' if args[0] == 'fetch' else ''
+            env['GIT_ALLOW_PROTOCOL'] = 'https' if args[0] in ('fetch', 'ls-remote') else ''
             return subprocess.check_output(
                 [*options, *args], env=env, cwd=tmp, timeout=remaining,
                 stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
+        yield git
+
+
+def public_tags(repository: str, deadline: float, proxy: str) -> list[str]:
+    # Only read the advertisement. Do not fetch any objects for version checks.
+    with _public_git(deadline, proxy) as git:
+        lines = git('ls-remote', '--tags', '--refs', repository, 'refs/tags/v*').splitlines()
+    return [line.split(b'\trefs/tags/', 1)[1].decode('ascii', 'replace')
+            for line in lines if b'\trefs/tags/' in line]
+
+
+@contextmanager
+def public_ref(repository: str, ref: str, deadline: float, proxy: str):
+    with _public_git(deadline, proxy) as git:
         git('init', '--bare', '--template=', '--quiet')
         git('fetch', '--quiet', '--depth=1', '--no-tags', '--no-recurse-submodules',
             '--no-auto-gc', repository, f'{ref}:{ref}')

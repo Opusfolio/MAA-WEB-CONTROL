@@ -9,6 +9,7 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
+from time import monotonic
 from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -19,7 +20,7 @@ from .maa_versions import get_maa_version_info
 from .models import AdbConfig, EventRecord, Profile, UpdateConfig
 from .resource_paths import DEFAULT_CLIENT_TYPE, resolve_maa_root
 from .runner import MaaRunnerService
-from .update_checking import UpdateChecker
+from .update_checking import VERSION_FEEDS, UpdateChecker
 from .update_sources import fetch_core, fetch_resource
 from .update_history import UpdateHistory
 from .update_progress import UpdateProgress
@@ -224,7 +225,8 @@ class UpdateService:
             return result
         # A partial discovery is useful to a human, not automatic permission
         # to install. A manual action performs its own component-only check.
-        if any(result[k].get('ok') is not True for k in ('core', 'resource')):
+        if (any(result[k].get('ok') is not True for k in ('core', 'resource'))
+                or result['resource'].get('source') == 'CNB'):
             return _public(result)
         if result.get("core", {}).get("has_update") and self._config.auto_download_update_package:
             result["core_action"] = await self.update_core(client_type, checked=result, manual=False)
@@ -507,7 +509,7 @@ class UpdateService:
     def _fetch_core(self, core: dict, package_path: Path):
         asset = core['asset']
         self._progress.stage("connect", source="MirrorChyan" if core.get("source") == "MirrorChyan" else "Github")
-        if core.get('source') == 'MaaApi':
+        if core.get('source') in ('MaaApi', 'MaaApi2'):
             return fetch_core(core, package_path, fetch=self._fetch_json, proxy=self._proxy_url(),
                               direct=self._config.force_github_global_source, blocked=self._blocked, progress=self._progress)
         return self._download_file(asset['browser_download_url'], package_path)
@@ -740,6 +742,10 @@ class UpdateService:
             load_resources(asst_cls, profile)
 
     def _download_file(self, url: str, target: Path) -> int:
+        if url in VERSION_FEEDS and target.suffix == '.json':
+            # Prefer the next independent endpoint to repeatedly waiting on the same one.
+            return download(url, target, self._proxy_url(), attempts=1, timeout=5,
+                            deadline=monotonic() + 10, limit=2 * 1024**2)
         if target.suffix == '.json':
             return download(url, target, self._proxy_url())
         return download(url, target, self._proxy_url(), blocked=self._blocked, progress=self._progress)

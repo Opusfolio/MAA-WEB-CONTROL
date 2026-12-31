@@ -8,15 +8,18 @@ import json
 import os
 import re
 import socket
+import subprocess
 from threading import Lock
 from time import monotonic
 import unicodedata
 
+from .update_git import MirrorUnavailable, public_tags
 from .version import WEB_VERSION, release_key, web_build
 from .web_package import MAX_PACKAGE
 
 
 _REPO = 'Opusfolio/MAA-WEB-CONTROL'
+CNB_WEB_REPOSITORY = 'https://cnb.cool/opusfolio-maa/MAA-WEB-CONTROL.git'
 _PAGE_SIZE, _PAGES, _BYTES = 100, 4, 3 * 1024 * 1024
 _MAX_NOTES = 4096
 
@@ -117,15 +120,18 @@ def _read_body(response: http.client.HTTPResponse, sock: socket.socket | None,
     return raw
 
 
-def _page(number: int, remaining: int, deadline: float) -> tuple[list, bool, int]:
+def _page(number: int, remaining: int, deadline: float, *, relay=False) -> tuple[list, bool, int]:
     # Never follow redirects or merge a netrc, cookies or the inbound request's headers.
-    connection = _connection('api.github.com', deadline)
+    connection = _connection('gh-proxy.com' if relay else 'api.github.com', deadline)
+    prefix = '/https://api.github.com' if relay else ''
     try:
-        connection.request('GET', f'/repos/{_REPO}/releases?per_page={_PAGE_SIZE}&page={number}', headers={
+        connection.request('GET', f'{prefix}/repos/{_REPO}/releases?per_page={_PAGE_SIZE}&page={number}', headers={
             'User-Agent': 'MAA-WEB-CONTROL', 'Accept': 'application/vnd.github+json',
             'Accept-Encoding': 'identity', 'X-GitHub-Api-Version': '2022-11-28',
         })
         with connection.getresponse() as response:
+            if response.status >= 400 and response.getheader('X-RateLimit-Remaining') == '0':
+                raise ReleaseLimited
             raw = _read_body(response, connection.sock, remaining, deadline, ('application/json', 'application/vnd.github+json'))
             # Only recognize GitHub's relation markers. Never follow a Link URL.
             links = response.getheader('Link', '')
@@ -218,13 +224,17 @@ def _attachment(row: dict, ids: Counter) -> dict | None:
     return asset
 
 
+def _compare(key: tuple, current: tuple | None) -> str:
+    if current is None:
+        return 'unknown'
+    return 'newer' if key > current else 'older' if key < current else 'same'
+
+
 def _candidate(row: dict, key: tuple, current: tuple | None, ids: Counter) -> dict:
     notes = (row.get('body') or '').replace('\r\n', '\n').replace('\r', '\n')
     text = ''.join(c if c in '\n\t' or unicodedata.category(c)[0] != 'C' else '\ufffd'
                    for c in notes[:_MAX_NOTES])
-    comparison = 'unknown'
-    if current is not None:
-        comparison = 'newer' if key > current else 'older' if key < current else 'same'
+    comparison = _compare(key, current)
     candidate = {'tag': row['tag_name'], 'published_at': row['published_at'], 'comparison': comparison,
                  'notes': text, 'truncated': len(notes) > _MAX_NOTES}
     asset = _attachment(row, ids)
@@ -256,6 +266,60 @@ def release_snapshot(rows: list, label: str, now: datetime) -> dict:
     return result
 
 
+def _feed(deadline: float, *, relay=False) -> dict:
+    # Each source must supply its own complete feed, even after a mid-page limit.
+    remaining, rows = _BYTES, []
+    advertised = False
+    for number in range(1, _PAGES + 1):
+        page, more, size = _page(number, remaining, deadline, relay=relay)
+        if advertised and not page:
+            raise ReleaseError
+        if relay:
+            for row in page:
+                if isinstance(row, dict):
+                    row.pop('assets', None)
+                    row.pop('body', None)
+        rows.extend(page)
+        remaining -= size
+        _remaining(deadline)
+        if not more and len(page) < _PAGE_SIZE:
+            result = release_snapshot(rows, WEB_VERSION, datetime.now(timezone.utc))
+            _remaining(deadline)
+            return result
+        advertised = more
+    raise ReleaseError  # No partial page sets or stale "latest" fallback.
+
+
+def _fallback(deadline: float) -> dict:
+    # Neither a cached feed nor a Git tag is permission to install. Project only
+    # the version numbers, never third-party notes, timestamps, asset IDs or hashes.
+    try:
+        snapshot = _feed(min(deadline, monotonic() + 5), relay=True)
+        tags = {row['tag'] for row in (snapshot['stable'], snapshot['preview']) if row}
+        if not tags:
+            raise ReleaseError
+        source = 'GHProxy'
+    except ReleaseProxyError:
+        raise
+    except (ReleaseError, OSError, http.client.HTTPException, ValueError, TypeError, OverflowError, RecursionError):
+        port = _proxy_port()
+        proxy = f'http://127.0.0.1:{port}' if port else ''
+        tags = public_tags(CNB_WEB_REPOSITORY, deadline, proxy)
+        source = 'CNB'
+
+    build, current = web_build(WEB_VERSION)
+    versions = {key: tag for tag in tags if (key := release_key(tag))}
+    if not versions:
+        raise ReleaseError
+    result = dict(current=WEB_VERSION, build=build, checked_at=datetime.now(timezone.utc).isoformat(),
+                  fallback=source)
+    for channel in ('stable', 'preview'):
+        key = max((k for k, tag in versions.items() if channel == 'preview' or '-' not in tag), default=None)
+        result[channel] = dict(tag=versions[key], comparison=_compare(key, current)) if key else None
+    _remaining(deadline)
+    return result
+
+
 class WebReleaseChecks:
     """Per-service limit, held by the worker even if its caller disconnects."""
     def __init__(self):
@@ -270,21 +334,16 @@ class WebReleaseChecks:
             if start < self._next:
                 raise ReleaseBusy
             self._next = start + 15
-            deadline, remaining, rows = start + 12, _BYTES, []
-            advertised = False
-            for number in range(1, _PAGES + 1):
-                page, more, size = _page(number, remaining, deadline)
-                if advertised and not page:
-                    raise ReleaseError
-                rows.extend(page)
-                remaining -= size
-                _remaining(deadline)
-                if not more and len(page) < _PAGE_SIZE:
-                    result = release_snapshot(rows, WEB_VERSION, datetime.now(timezone.utc))
-                    _remaining(deadline)
-                    return result
-                advertised = more
-            raise ReleaseError  # No partial page sets or stale "latest" fallback.
+            deadline = start + 12
+            try:
+                return _feed(deadline)
+            except ReleaseLimited:
+                try:
+                    return _fallback(deadline)
+                except ReleaseProxyError:
+                    raise
+                except (MirrorUnavailable, subprocess.SubprocessError, OSError, ReleaseError):
+                    error = ReleaseLimited
         except TimeoutError:
             error = TimeoutError
         except (OSError, ValueError, TypeError, OverflowError, RecursionError, http.client.HTTPException):

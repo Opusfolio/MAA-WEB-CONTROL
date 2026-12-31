@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import hashlib
 from io import BytesIO
 import json
@@ -15,7 +16,7 @@ from app.api import create_api_router
 from app.events import EventBus
 from app.models import UpdateConfig
 from app.storage import ProfileStore
-from app.update_checking import GITHUB_RESOURCE_VERSION, UpdateChecker
+from app.update_checking import CNB_RESOURCE_VERSION, GITHUB_RESOURCE_CONTENT, GITHUB_RESOURCE_VERSION, UpdateChecker
 from app.update_history import UpdateHistory
 from app.update_helpers import install_resources
 from app.update_progress import UpdateProgress
@@ -63,8 +64,63 @@ class Updates(TestCase):
         self.assertNotIn('sensitive-url', str((urls, result, self.service.state)))
         self.assertNotIn('mirrorchyan', str(urls).lower())
 
+    def test_fallback_checks_are_independent_and_cnb_does_not_trigger_installation(self):
+        service = self.service
+        service._config.update_channel = 'beta'
+        service._config.auto_install_update_package = service._config.auto_download_update_package = True
+        service._fetch_json.side_effect = [denied(), CORE, HTTPError('private', 429, '', {}, None), RESOURCE]
+        service.update_core = Mock(side_effect=AssertionError)
+        service.update_resource = Mock(side_effect=AssertionError)
+        result = asyncio.run(service.check_and_auto_update('Official', reason='scheduled'))
+        self.assertTrue(result['resource']['ok'] and result['resource']['has_update'])
+        self.assertEqual(result['resource']['source'], 'CNB')
+        self.assertEqual(result['core']['source'], 'MaaApi2')
+        self.assertTrue(result['core']['has_update'])
+        self.assertEqual([c.args[0] for c in service._fetch_json.call_args_list], [
+            'https://api.maa.plus/MaaAssistantArknights/api/version/beta.json',
+            'https://api2.maa.plus/MaaAssistantArknights/api/version/beta.json',
+            GITHUB_RESOURCE_VERSION, CNB_RESOURCE_VERSION])
+        self.assertNotIn('sensitive-url', str((result, service.state, service.history.snapshot())))
+        service.update_core.assert_not_called()
+        service.update_resource.assert_not_called()
+
+    def test_resource_contents_fallback_and_force_github(self):
+        payload = json.dumps(RESOURCE).encode()
+        envelope = dict(path='resource/version.json', type='file', size=len(payload), encoding='base64',
+                        content=base64.encodebytes(payload).decode(), download_url='https://private/')
+        for force in (True, False):
+            self.service._config.force_github_global_source = force
+            fetch = self.service._fetch_json = Mock(side_effect=[
+                CORE, denied(), *([] if force else [dict(last_updated='invalid')]), envelope])
+            result = asyncio.run(self.service.check_updates())
+            self.assertEqual(result['resource']['source'], 'GithubContents')
+            self.assertEqual(result['resource']['latest'], RESOURCE['last_updated'])
+            self.assertEqual([c.args[0] for c in fetch.call_args_list][1:],
+                             [GITHUB_RESOURCE_VERSION, *([] if force else [CNB_RESOURCE_VERSION]), GITHUB_RESOURCE_CONTENT])
+            self.assertNotIn('private', str(result))
+        for corrupt in [dict(size=0), dict(type='symlink'), dict(path='other'), dict(content='---')]:
+            self.service._fetch_json.side_effect = [CORE, denied(), {}, dict(envelope, **corrupt)]
+            self.assertEqual(asyncio.run(self.service.check_updates())['resource']['http_status'], 403)
+
+    def test_mirror_authorization_failure_never_resubmits_key_elsewhere(self):
+        self.service._config.update_source = 'MirrorChyan'
+        self.service._fetch_json.side_effect = denied()
+        result = asyncio.run(self.service.check_updates())
+        self.assertFalse(result['core']['ok'] or result['resource']['ok'])
+        self.assertEqual(self.service._fetch_json.call_count, 2)
+        for call in self.service._fetch_json.call_args_list:
+            self.assertTrue(call.args[0].startswith('https://mirrorchyan.com/'))
+        self.assertNotIn('sensitive-url', str(result))
+
+    def test_backup_core_still_requires_github_asset_verification(self):
+        with patch('app.update_service.fetch_core', side_effect=InvalidPackage) as pin:
+            with self.assertRaises(InvalidPackage):
+                self.service._fetch_core(dict(asset={}, source='MaaApi2'), self.root / 'pkg')
+        pin.assert_called_once()
+        self.assertFalse((self.root / 'pkg').exists())
+
     def test_remote_403_does_not_lose_core_result_or_trigger_an_install(self):
-        self.service._fetch_json.side_effect = [CORE, denied(), CORE, denied()]
+        self.service._fetch_json.side_effect = [CORE, denied(), denied(), denied()] * 2
         self.service._config.auto_install_update_package = self.service._config.auto_download_update_package = True
         self.service.update_core = Mock(side_effect=AssertionError)
         result = asyncio.run(self.service.check_and_auto_update('Official', reason='scheduled'))
@@ -86,7 +142,7 @@ class Updates(TestCase):
         self.assertEqual(hist.json()['entries'][2]['trigger'], 'scheduled')
 
     def test_manual_core_never_depends_on_resource_check(self):
-        self.service._fetch_json.side_effect = [{'version': 'v6.9.5'}, denied()]
+        self.service._fetch_json.side_effect = [{'version': 'v6.9.5'}, denied(), denied()]
         result = asyncio.run(self.service.update_core())
         self.assertTrue(result['ok'])
         self.service._fetch_json.assert_called_once()
@@ -97,7 +153,10 @@ class Updates(TestCase):
         self.assertNotIn('sensitive-url', str(self.service.state))
 
     def test_broken_core_and_invalid_resource_do_not_look_current(self):
-        self.service._fetch_json.side_effect = [TimeoutError(), RESOURCE, {}, {}, denied(), RESOURCE]
+        self.service._fetch_json.side_effect = [
+            TimeoutError(), denied(), RESOURCE,
+            {}, {}, {}, {}, {},
+            denied(), TimeoutError(), RESOURCE]
         for reason, resource_ok in [('timeout', True), ('invalid_response', False), ('http', True)]:
             result = asyncio.run(self.service.check_updates())
             self.assertEqual(result['core']['reason'], reason)

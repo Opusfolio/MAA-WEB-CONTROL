@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import base64
+import http.client
+import json
 import re
+import urllib.error
 import urllib.parse
 from collections.abc import Callable
 from typing import Any
@@ -10,6 +14,7 @@ from .models import UpdateConfig
 from .update_transport import InvalidPackage
 from .update_helpers import (
     MAA_API_BASE,
+    MAA_API_FALLBACK_BASE,
     MIRROR_CHYAN_CORE,
     MIRROR_CHYAN_RESOURCE,
     MIRROR_SP_ID,
@@ -23,7 +28,14 @@ from .update_helpers import (
 )
 
 GITHUB_RESOURCE_VERSION = 'https://raw.githubusercontent.com/MaaAssistantArknights/MaaResource/main/resource/version.json'
+CNB_RESOURCE_VERSION = 'https://cnb.cool/opusfolio-maa/MaaResource/-/git/raw/main/resource/version.json'
+GITHUB_RESOURCE_CONTENT = 'https://api.github.com/repos/MaaAssistantArknights/MaaResource/contents/resource/version.json?ref=main'
 CORE_REPO = 'MaaAssistantArknights/MaaAssistantArknights'
+CORE_FEEDS = (('MaaApi', MAA_API_BASE), ('MaaApi2', MAA_API_FALLBACK_BASE))
+VERSION_FEEDS = frozenset({
+    GITHUB_RESOURCE_VERSION, CNB_RESOURCE_VERSION, GITHUB_RESOURCE_CONTENT,
+    *(f'{base}/version/{channel}.json' for _, base in CORE_FEEDS for channel in ('stable', 'beta', 'alpha')),
+})
 
 
 def github_package(core: dict, fetch: Callable[[str], dict]) -> tuple[str, str]:
@@ -58,10 +70,48 @@ def _release(value: object) -> str:
     return value
 
 
+def _resource_stamp(data: dict) -> str:
+    value = data.get('last_updated')
+    if (not isinstance(value, str) or not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{1,6}', value)
+            or parse_mirror_time(value) <= 0):
+        raise ValueError('资源版本时间无效')
+    return value
+
+
+def _resource_content(data: dict) -> str:
+    # The Contents endpoint returns a file envelope, never follow its download_url.
+    raw = data.get('content')
+    if (data.get('path') != 'resource/version.json' or data.get('type') != 'file'
+            or data.get('encoding') != 'base64' or not isinstance(raw, str) or len(raw) > 131072):
+        raise ValueError('资源文件信息无效')
+    body = base64.b64decode(raw.replace('\n', ''), validate=True)
+    doc = json.loads(body.decode('utf-8'))
+    if not isinstance(doc, dict) or len(body) != data.get('size'):
+        raise ValueError('资源文件不完整')
+    return _resource_stamp(doc)
+
+
 class UpdateChecker:
     def __init__(self, config: UpdateConfig, fetch_json: Callable[[str], dict[str, Any]]) -> None:
         self._config = config
         self._fetch_json = fetch_json
+
+    def _version(self, sources: list[tuple[str, str, Callable[[dict], Any]]]) -> tuple[str, Any]:
+        # Preserve the primary diagnostic if every independent check failed.
+        # Never retry on a different host with a signed URL or MirrorChyan CDK.
+        first = None
+        for source, url, parse in sources:
+            try:
+                data = self._fetch_json(url)
+                if not isinstance(data, dict):
+                    raise ValueError('版本信息无效')
+                return source, parse(data)
+            except (urllib.error.URLError, http.client.HTTPException, ConnectionError, TimeoutError, ValueError) as exc:
+                if first is None:
+                    first = exc
+        if first is not None:
+            raise first
+        raise ValueError('没有可用的版本源')
 
     def check_core(self, current_version: str) -> dict[str, Any]:
         if current_version == MISSING_VERSION:
@@ -79,6 +129,7 @@ class UpdateChecker:
         # Check the same repository as the archive. A stored MirrorChyan CDK
         # must never be sent, or even consulted, in GitHub mode.
         if mirror:
+            source = 'MirrorChyan'
             data = self._fetch_json(mirror_resource_url(timestamp, self._config))
             if str(data.get('code')) != '0' or not isinstance(data.get('data'), dict):
                 raise ValueError('镜像未返回有效资源信息')
@@ -86,13 +137,17 @@ class UpdateChecker:
             latest = str(body.get('version_name') or '')
         else:
             body = {}
-            latest = str(self._fetch_json(GITHUB_RESOURCE_VERSION).get('last_updated') or '')
+            sources = [('Github', GITHUB_RESOURCE_VERSION, _resource_stamp)]
+            if not self._config.force_github_global_source:
+                sources.append(('CNB', CNB_RESOURCE_VERSION, _resource_stamp))
+            sources.append(('GithubContents', GITHUB_RESOURCE_CONTENT, _resource_content))
+            source, latest = self._version(sources)
         latest_ts = parse_mirror_time(latest)
         if not latest_ts:
             raise ValueError('资源版本时间无效')
         has_update = bool(latest_ts and timestamp and timestamp < latest_ts)
         return {
-            "source": "MirrorChyan" if mirror else "Github",
+            "source": source,
             "ok": bool(timestamp),
             "reason": "" if timestamp else "unavailable",
             "has_update": has_update,
@@ -102,6 +157,7 @@ class UpdateChecker:
             "url": str(body.get("url") or ""),
             "requires_cdk": mirror and has_update and not bool(self._config.mirror_chyan_cdk.strip()),
             "message": ("本机资源时间不可用，未判断更新。" if not timestamp else
+                        f"CNB 备用资源时间 {latest} UTC，镜像可能延迟。" if source == 'CNB' else
                         f"发现新资源版本: {latest} UTC" if has_update else "资源没有更新版本"),
         }
 
@@ -127,8 +183,12 @@ class UpdateChecker:
         }
 
     def _check_core_maa_api(self, current_version: str) -> dict[str, Any]:
-        detail = self._fetch_json(f"{MAA_API_BASE}/version/{self._config.update_channel}.json")
-        latest = _release(detail.get('version'))
+        path = f"/version/{self._config.update_channel}.json"
+
+        def parse(doc):
+            return _release(doc.get('version')), doc
+
+        source, (latest, detail) = self._version([(name, base + path, parse) for name, base in CORE_FEEDS])
         has_update = bool(latest) and semver_less(current_version, latest)
         details = detail.get("details", {}) if isinstance(detail.get("details"), dict) else {}
         assets = details.get('assets', [])
@@ -139,7 +199,7 @@ class UpdateChecker:
                       'ota' not in str(x.get('name', '')).lower()]
         asset = select_platform_asset(assets, current_version, latest)
         return {
-            "source": "MaaApi",
+            "source": source,
             "has_update": has_update,
             "current": current_version,
             "latest": latest,

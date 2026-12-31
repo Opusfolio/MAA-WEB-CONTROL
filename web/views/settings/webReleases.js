@@ -47,6 +47,10 @@ function reviewedWebReleases(data, current) {
   if (!data || !reviewVersion(current) || data.current !== current || data.build !== (local?.build ?? "unknown") ||
       !webUtc(data.checked_at)) return null;
   const result = {current, build:data.build, checked:data.checked_at};
+  if (data.fallback !== undefined) {
+    if (!["GHProxy", "CNB"].includes(data.fallback)) return null;
+    result.fallback = data.fallback;
+  }
   for (const channel of ["stable", "preview"]) {
     const item = data[channel];
     if (item === null) { result[channel] = null; continue; }
@@ -54,7 +58,13 @@ function reviewedWebReleases(data, current) {
     const {tag, published_at:published, notes, truncated, comparison} = item;
     const release = webOrder(tag.slice(1));
     if (release?.build !== "release" || (channel === "stable" && release.key[3] !== 3) ||
-        webCompare(release.key, local?.key) !== comparison || !webUtc(published) ||
+        webCompare(release.key, local?.key) !== comparison) return null;
+    if (result.fallback) {
+      if (Object.keys(item).some(key => !["tag", "comparison"].includes(key))) return null;
+      result[channel] = {tag, comparison, key:release.key};
+      continue;
+    }
+    if (!webUtc(published) ||
         Date.parse(published) > Date.parse(result.checked) || typeof notes !== "string" || notes.length > 8192 ||
         [...notes].length > 4096 || /[\p{Cf}\p{Cs}\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(notes) || typeof truncated !== "boolean") return null;
     result[channel] = {tag, published, notes, truncated, comparison, key:release.key};
@@ -66,6 +76,7 @@ function reviewedWebReleases(data, current) {
     }
   }
   const {stable, preview} = result;
+  if (result.fallback && !preview) return null;
   if (stable && (!preview || webCompare(preview.key, stable.key) === "older")) return null;
   if (preview?.key[3] === 3 && JSON.stringify(stable) !== JSON.stringify(preview)) return null;
   return result;
@@ -82,6 +93,12 @@ function webReleaseResult() {
   const time = value => value.slice(0, 19).replace("T", " ") + " UTC";
   const title = `<p>最近成功检查 ${time(snapshot.checked)} · ${build[snapshot.build]}</p>`;
   const item = snapshot[channel];
+  if (snapshot.fallback) {
+    const source = snapshot.fallback === "CNB" ? "CNB 标签" : "GH-Proxy 发行列表";
+    const hint = item ? `当前 ${snapshot.current} · ${source} ${item.tag}` : "备用来源未找到稳定版";
+    return title + `<p><strong>${hint}</strong></p>
+      <p class="webReleaseWarning">GitHub 拒绝请求或已限流。备用版本可能滞后，仅供参考。请在 GitHub 恢复后重新检查，再安装更新。</p>`;
+  }
   if (!item) return title + (channel === "stable" ? "未找到公开稳定版，可切换到含预发布的范围。" : "未找到可比较的公开发行版。");
   const comparison = {newer:"有更高版本可供核对", older:"公开版本号低于当前版本，不建议降级", same:"版本号一致，未核对文件内容", unknown:"仅列出公开版本，不判断是否更新"};
   const url = `https://github.com/Opusfolio/MAA-WEB-CONTROL/releases/tag/${item.tag}`;
@@ -210,7 +227,7 @@ function webDownloadPlan() {
 
 function webReviewOpen() {
   const local = webUpdate.local;
-  return Boolean(webReleases.request || webReleases.error || webUpdate.notice || local?.phase === "failed" ||
+  return Boolean(webReleases.request || webReleases.error || webReleases.snapshot?.fallback || webUpdate.notice || local?.phase === "failed" ||
     local?.phase === "rolled_back" || webReleases.snapshot?.[webReleases.channel]?.comparison === "newer");
 }
 
@@ -219,6 +236,10 @@ function webAvailability() {
   const local = webUpdate.local;
   if (request || webMaintenance()) return "";
   if (error || webUpdate.notice && !local) return "请查看 Web 更新详情";
+  if (snapshot?.fallback && snapshot.current === SETTINGS_STATE.webVersion) {
+    const tag = snapshot[channel]?.tag;
+    return tag ? `Web 备用检查 · ${tag}（仅供参考）` : "备用来源未找到稳定版";
+  }
   if (!local || local.current !== SETTINGS_STATE.webVersion) return "请刷新本地状态";
   const item = snapshot?.[channel];
   if (!item || snapshot.current !== local.current) return "请先检查 Web 版本";
@@ -234,7 +255,7 @@ function webCanInstall() {
   const {snapshot, channel} = webReleases;
   const item = snapshot?.[channel];
   return webCanEdit() && local.managed && local.can_install && local.preflight?.allowed !== false && !webConfigDirty() && !webConfigProblem() &&
-    local.snapshot === snapshot && local.config.channel === channel && item?.comparison === "newer" && Boolean(item.asset) &&
+    local.snapshot === snapshot && !snapshot?.fallback && local.config.channel === channel && item?.comparison === "newer" && Boolean(item.asset) &&
     (item.key[3] === 3 || local.allow_preview);
 }
 
@@ -369,7 +390,7 @@ function runWebUpdateAction(button) {
       if (!webCanSave()) return;
       const config = {...draft};
       const times = [config.startup && "服务启动时", config.scheduled && "每天北京时间 04:00、22:00"].filter(Boolean);
-      const check = times.length ? `${times.join("及")}由主机访问 api.github.com 检查本项目的公开发行版，可使用 Web 专用代理。` : "不自动检查。";
+      const check = times.length ? `${times.join("及")}由主机访问 api.github.com 检查本项目的公开发行版，限流时依次查询 GH-Proxy 和 CNB，可使用 Web 专用代理。` : "不自动检查。";
       const install = config.auto_install ? "仅对主机已按版本和 SHA256 预授权的更新自动下载、校验、备份、安装并重启服务。" : "不自动安装。";
       if (!window.confirm(`保存${WEB_INSTANCES[local.instance]}的 Web 设置？\n渠道：${config.channel === "stable" ? "稳定版" : "稳定版及 Beta / RC"}\n${check}\n${webDownloadPlan()}\n${install}`)) return;
       if (!ready() || !webCanSave() || !sameWebConfig(config, draft)) return;
@@ -462,7 +483,7 @@ async function checkWebReleases(button) {
   if (state.eventsDisconnected) return clearWebReleases();
   if (!ready()) return;
   if (!reviewVersion(current)) return clearWebReleases("当前 Web 版本未载入，未发起检查。请刷新后重试。");
-  if (!window.confirm("允许控制台主机访问 api.github.com，读取 Opusfolio/MAA-WEB-CONTROL 的公开发行列表？\n可使用 Web 专用代理，不使用核心更新代理或凭据，不上传配置，不下载或安装。")) return;
+  if (!window.confirm("允许控制台主机访问 api.github.com，读取 Opusfolio/MAA-WEB-CONTROL 的公开发行列表？\n若请求被拒绝或限流，将依次查询 GH-Proxy 发行列表和 CNB 标签。\n可使用 Web 专用代理，不使用核心更新代理或凭据，不上传配置，不下载或安装。")) return;
   if (!ready()) return;
   const request = {controller:new AbortController()};
   Object.assign(webReleases, {request, error:"", snapshot:null});

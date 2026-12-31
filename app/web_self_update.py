@@ -144,6 +144,8 @@ class WebSelfUpdate:
             return '正式实例只允许稳定渠道，请重新保存。', 'policy'
         if not self._snapshot or monotonic() >= self._valid_until:
             return '请先检查 Web 版本；检查结果 30 分钟内有效。', 'unavailable'
+        if self._snapshot.get('fallback'):
+            return '备用来源只提供版本号，请在 GitHub 恢复后重新检查安装包。', 'no_package'
         candidate = self._candidate
         if not candidate or candidate.get('comparison') != 'newer':
             return '当前渠道没有可安装的更高版本。', 'no_update'
@@ -227,7 +229,8 @@ class WebSelfUpdate:
             self._message = OUTCOMES.get(self._phase, '')
             candidate = self._candidate or {}
             self._finish(record, 'ok', stage='check', target=candidate.get('tag', ''),
-                         reason='no_update' if candidate.get('comparison') in (None, 'same', 'older') else '')
+                         reason='no_package' if snapshot.get('fallback') else
+                         'no_update' if candidate.get('comparison') in (None, 'same', 'older') else '')
             return snapshot
         except asyncio.CancelledError:
             self._snapshot = None
@@ -353,7 +356,8 @@ class WebSelfUpdate:
         try:
             await self.check('startup' if startup and self.config['startup'] else 'scheduled')
             candidate = self._candidate
-            if self.config['auto_install'] and candidate and candidate['comparison'] == 'newer':
+            if (self.config['auto_install'] and candidate and candidate['comparison'] == 'newer'
+                    and not self._snapshot.get('fallback')):
                 # On CN servers both discovery timers share the same minute. Allow
                 # a concurrent read-only core check to finish, never wait out a
                 # running game task or queue an install against changed consent.

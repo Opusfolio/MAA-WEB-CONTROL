@@ -33,7 +33,7 @@ function updateDiagnostic(item, message = "") {
   ].filter(part => part && !message.includes(part)).join(" · ");
 }
 
-const UPDATE_SOURCES = {MaaApi:"Maa API", CNB:"CNB", Github:"GitHub", GHProxy:"GH-Proxy", MirrorChyan:"Mirror酱", cli:"maa-cli"};
+const UPDATE_SOURCES = {MaaApi:"Maa API", MaaApi2:"MAA 备用接口", GithubContents:"GitHub 备用接口", CNB:"CNB", Github:"GitHub", GHProxy:"GH-Proxy", MirrorChyan:"Mirror酱", cli:"maa-cli"};
 
 function updateSourceName(source) {
   return updateCode(UPDATE_SOURCES, source) || "来源未知";
@@ -106,6 +106,7 @@ function resourceCandidateText(resource) {
   if (!current || !latest || typeof resource.has_update !== "boolean") return `版本信息不足，无法判断（${source}）`;
   if (loaded && loaded !== current) return `基于 ${current}，请重新检查（${source}）`;
   // 本地版本是主机时间，上游版本是 UTC，不能按字符串比较先后。
+  if (resource.source === "CNB") return `CNB 备用版本 ${latest} UTC · 镜像可能延迟`;
   const result = resource.has_update ? "新资源" : "未发现资源更新，源版本";
   return `${result} ${latest} UTC（${source}）${resource.requires_cdk ? " · 需配置 CDK" : ""}`;
 }

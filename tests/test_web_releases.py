@@ -129,9 +129,62 @@ class PublicWebReleases(unittest.TestCase):
         self.connection.getresponse.side_effect = [Page([release()],Link='<private>; rel="next"') for _ in range(4)]
         with self.assertRaises(ReleaseError):
             WebReleaseChecks().check()
-        self.connection.getresponse.side_effect = [Page([release(f'v0.1.{i}') for i in range(100)]),Page(status=429)]
+        self.connection.getresponse.side_effect = [
+            Page([release(f'v0.1.{i}') for i in range(100)]), Page(status=429), Page(status=503)]
+        self.enterContext(patch('app.web_releases.public_tags', return_value=[]))
         with self.assertRaises(ReleaseLimited):
             WebReleaseChecks().check()
+
+    def test_limit_restarts_pagination_without_mixing_sources_or_accepting_mirror_assets(self):
+        bad_asset = dict(id=1, size=1024, name='MAA-WEB-CONTROL-0.4.8.zip', state='uploaded',
+                         digest='sha256:' + '0' * 64,
+                         browser_download_url='https://github.com/Opusfolio/MAA-WEB-CONTROL/releases/download/'
+                                              'v0.4.8/MAA-WEB-CONTROL-0.4.8.zip')
+        self.connection.getresponse.side_effect = [
+            Page([release('v9.9.9')], Link='<private>; rel="next"'), Page(status=403),
+            Page([release('v0.4.8', body='private', assets=[bad_asset])], Link='<private>; rel="next"'),
+            Page([release('v0.5.0-beta.1'), release('v0.6.0', draft=True)])]
+        with patch('app.web_releases.WEB_VERSION', '0.4.8'), patch('app.web_releases.public_tags') as tags:
+            result = WebReleaseChecks().check()
+        tags.assert_not_called()
+        self.assertEqual(result['fallback'], 'GHProxy')
+        self.assertEqual(result['stable'], dict(tag='v0.4.8', comparison='same'))
+        self.assertEqual(result['preview'], dict(tag='v0.5.0-beta.1', comparison='newer'))
+        self.assertNotIn('private', str(result))
+        self.assertEqual([c.args[0] for c in self.connect.call_args_list], ['api.github.com']*2 + ['gh-proxy.com']*2)
+        relay = self.connection.request.call_args_list[2]
+        self.assertEqual(relay.args[1], '/https://api.github.com/repos/Opusfolio/MAA-WEB-CONTROL/releases?per_page=100&page=1')
+        self.assertNotIn('Authorization', relay.kwargs['headers'])
+
+    def test_cnb_tag_check_inherits_only_web_proxy_and_has_no_install_data(self):
+        self.connection.getresponse.side_effect = [Page(status=429), Page([release('v0.4.8', html_url='private')])]
+        with (patch.dict(os.environ, MAA_WEB_UPDATE_PROXY='http://127.0.0.1:1234', HTTPS_PROXY='private'),
+              patch('app.update_git.shutil.which', return_value='git'),
+              patch('app.update_git.subprocess.check_output', return_value=b''.join(
+                  b'a'*40 + b'\trefs/tags/' + tag + b'\n' for tag in
+                  (b'v0.9.1', b'v0.10.2', b'v0.11.0-rc.3', b'v9.99.9-private', b'v99.99.9^{}'))) as run):
+            result = WebReleaseChecks().check()
+        self.assertEqual(result['fallback'], 'CNB')
+        self.assertEqual(result['stable']['tag'], 'v0.10.2')
+        self.assertEqual(result['preview']['tag'], 'v0.11.0-rc.3')
+        self.assertNotIn('asset', str(result))
+        self.assertEqual([c.args[0] for c in self.connect.call_args_list], ['127.0.0.1']*2)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0][-5:], ['ls-remote', '--tags', '--refs',
+                                                      'https://cnb.cool/opusfolio-maa/MAA-WEB-CONTROL.git', 'refs/tags/v*'])
+        self.assertEqual(run.call_args.kwargs['env']['https_proxy'], 'http://127.0.0.1:1234')
+        self.assertNotIn('private', str(run.call_args))
+
+    def test_all_sources_limited_keep_original_error_and_cooldown(self):
+        self.connection.getresponse.side_effect = [Page(status=403), Page(status=429)]
+        checks = WebReleaseChecks()
+        with patch('app.web_releases.public_tags', side_effect=OSError('private')):
+            with self.assertRaises(ReleaseLimited) as raised:
+                checks.check()
+        self.assertFalse(raised.exception.args)
+        self.assertIsNone(raised.exception.__context__)
+        with self.assertRaises(ReleaseBusy):
+            checks.check()
 
     def test_real_http_decoder_with_synthetic_chunked_and_exact_page_boundaries(self):
         rows = [release(f'v0.3.{i}') for i in range(100)]

@@ -214,6 +214,29 @@ class WebSelfUpdateUI(unittest.TestCase):
           assert.equal(webUpdate.local.revision,'2'.repeat(32));
         """)
 
+    def test_backup_versions_label_the_source_and_never_offer_installation(self):
+        self.node(r"""
+          const hint = ({tag,comparison}) => ({tag,comparison});
+          const snapshot = {...feed, fallback:'CNB', stable:hint(stable), preview:hint(preview)};
+          await load({...local,snapshot});
+          assert.match(output.innerHTML,/CNB 标签 v1\.0\.1.*仅供参考/s);
+          assert.match(webAvailability(),/备用检查.*v1\.0\.1/);
+          assert.doesNotMatch(output.innerHTML,/更新说明|SHA256|最新版/);
+          assert.ok(actions.install.disabled);
+          assert.equal(reviewedWebReleases({...snapshot, stable},feed.current),null);
+          assert.equal(reviewedWebReleases({...snapshot, fallback:'other'},feed.current),null);
+          approve = true;
+          replies.push({...local,snapshot:{...snapshot,fallback:'GHProxy'}});
+          await click('refresh'); select('preview');
+          assert.match(output.innerHTML,/GH-Proxy 发行列表 v1\.0\.2-rc\.2/);
+          assert.ok(actions.install.disabled);
+          const core = {current:'v6.23.4',latest:'v6.23.5',source:'MaaApi2',has_update:true};
+          assert.match(coreCandidateText(core,core.current),/v6\.23\.5.*MAA 备用接口/);
+          const stamp = '2026-12-28 01:02:03.000';
+          const resource = {current:stamp,latest:stamp,source:'CNB',has_update:false};
+          assert.match(resourceCandidateText(resource),/CNB 备用版本 2026-12-28.*镜像可能延迟/);
+        """)
+
     def test_manual_check_preserves_draft_but_requires_fresh_authority_to_install(self):
         self.node(r"""
           await load({...local,snapshot:null,can_install:false});

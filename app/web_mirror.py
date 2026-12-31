@@ -9,10 +9,9 @@ from zipfile import BadZipFile
 from . import web_build, web_package
 from .update_git import MirrorUnavailable, public_ref
 from .version import release_key
-from .web_releases import _proxy_port, _valid_asset
+from .web_releases import CNB_WEB_REPOSITORY as REPOSITORY, _proxy_port, _valid_asset
 
 
-REPOSITORY = 'https://cnb.cool/opusfolio-maa/MAA-WEB-CONTROL.git'
 MIRROR_TIMEOUT = 90
 
 
