@@ -1,8 +1,9 @@
 // Session-only shortlist. Never a Recruit parameter, never inferred from a name.
-const RECRUIT_REVIEW = { scope: "", picks: new Map(), view: "all" };
+const RECRUIT_REVIEW = { scope: "", picks: new Map(), view: "all", training: "" };
 
 function resetRecruitReview() {
   RECRUIT_REVIEW.scope = "";
+  RECRUIT_REVIEW.training = "";
   RECRUIT_REVIEW.picks.clear();
   RECRUIT_REVIEW.view = "all";
   RECRUIT_CALC.profile = null;
@@ -20,28 +21,46 @@ function recruitReviewScope(client) {
   const scope = JSON.stringify([currentToolsScope(), toolsIdentity, client]);
   if (RECRUIT_REVIEW.scope !== scope) {
     RECRUIT_REVIEW.scope = scope;
+    RECRUIT_REVIEW.training = "";
     RECRUIT_REVIEW.picks.clear();
     RECRUIT_REVIEW.view = "all";
   }
   return RECRUIT_REVIEW;
 }
 
-function recruitRoster(client) {
+function recruitSameClient(client) {
   const configured = state.profile?.adb?.client_type;
-  if (!toolsReady() || !TOOLS_STATE.operDone ||
-      !TOOLS_STATE.operSyncTime || client !== recruitProfileClient() ||
-      (configured === "Bilibili" ? "Official" : configured) !== client) return null;
+  return toolsReady() && client === recruitProfileClient() &&
+    (configured === "Bilibili" ? "Official" : configured) === client;
+}
+
+function recruitTraining(client) {
+  const record=TOOLS_STATE.yituliu;
+  if (!TOOLS_STATE.showPotential || !record || !recruitSameClient(client) ||
+      typeof record.version !== "string" || !/^[a-f0-9]{32}$/.test(record.version) ||
+      !Array.isArray(record.operators) || !record.operators.length ||
+      toolsReloadAfterSave || !profileSession?.tag || profileSession.pending ||
+      profileSession.savedVersion !== profileEditVersion) return null;
+  return record;
+}
+
+function recruitRoster(client, training=null) {
+  if (!recruitSameClient(client)) return null;
+  if (training ? training !== recruitTraining(client) : !TOOLS_STATE.operDone || !TOOLS_STATE.operSyncTime) return null;
   const byId = new Map();
   const put = (op, status) => {
     if (typeof op?.id === "string" && op.id) byId.set(op.id, byId.has(op.id) ? null : status);
   };
-  for (const op of TOOLS_STATE.operOwnList) {
+  for (const op of training ? training.operators : TOOLS_STATE.operOwnList) {
     const potential = op?.potential;
     const valid = Number.isInteger(potential) && potential >= 1 && potential <= 6;
-    put(op, op?.own !== true ? null : { label:valid ? `潜能 ${potential}${potential===6 ? "（满潜）" : ""}` : "已拥有 · 潜能未知",
+    put(op, !training && op?.own !== true ? null : { label:valid ? `潜能 ${potential}${potential===6 ? "（满潜）" : ""}` : "已拥有 · 潜能未知",
       low:valid && potential < 6, full:valid && potential===6, potential:valid ? potential : undefined });
   }
-  for (const op of TOOLS_STATE.operNotOwnList) put(op, op?.own === false ? {label:"未拥有", missing:true} : null);
+  // An import contains only known operators. Do not mix sources or mark absences.
+  if (!training) {
+    for (const op of TOOLS_STATE.operNotOwnList) put(op, op?.own === false ? {label:"未拥有", missing:true} : null);
+  }
   return byId;
 }
 
@@ -55,7 +74,11 @@ function orderedRecruitCandidates(row,roster) {
 function recruitResults(rows, client, labels = new Map()) {
   const review = recruitReviewScope(client);
   const picks = review.picks;
-  const roster = TOOLS_STATE.showPotential ? recruitRoster(client) : null;
+  const available = recruitTraining(client);
+  if (!available || review.training !== available.version) review.training = "";
+  const training = review.training ? available : null;
+  const roster = TOOLS_STATE.showPotential ? recruitRoster(client,training) : null;
+  if (training && ["missing", "improve"].includes(review.view)) review.view = "all";
   if (!roster && ["low", "missing", "full", "improve"].includes(review.view)) review.view = "all";
   const star = n => Number.isInteger(n) && n >= 1 && n <= 6;
   if (rows.length > 25 || rows.some(row => !star(row?.level) || !Array.isArray(row.tags) || !row.tags.length ||
@@ -71,7 +94,8 @@ function recruitResults(rows, client, labels = new Map()) {
   };
   const visible = rows.filter(row => review.view === "all" || row.opers.some(focus));
   const filters = [["all", "全部组合"], ["picked", "含关注干员"]];
-  if (roster) filters.push(["missing", "含未拥有"], ["low", "含未满潜"], ["improve","含未拥有或未满潜"], ["full","含满潜"]);
+  if (training) filters.push(["low","含未满潜"], ["full","含满潜"]);
+  else if (roster) filters.push(["missing", "含未拥有"], ["low", "含未满潜"], ["improve","含未拥有或未满潜"], ["full","含满潜"]);
   const candidate = op => {
     const name = typeof operatorDisplayName === "function" ? operatorDisplayName(op.name) : op.name;
     const mark = picks.has(op.id);
@@ -86,7 +110,10 @@ function recruitResults(rows, client, labels = new Map()) {
       <select data-rec-view aria-label="筛选整组公招候选">${filters.map(([v,t]) => option(v,t,review.view)).join("")}</select>
       ${picks.size ? `<button type="button" data-rec-clear>清空关注 (${picks.size})</button>` : ""}</div>
     <p class="toolsInfo">点干员加入或移出本页关注，不改变自动公招。筛选保留整组，不提高最低星级。${picks.size ? ` 关注：${escapeHtml([...picks.values()].join("、"))}` : ""}</p>
-    ${TOOLS_STATE.showPotential ? `<p class="toolsInfo">${roster ? `参考本配置干员识别（${escapeHtml(TOOLS_STATE.operSyncTime)}），仅按 ID 匹配，结果可能过时。` : "无同服完整干员记录，暂不显示潜能。请核对账号并使用干员识别。"}</p>` : ""}
+    ${available ? `<label class="toolsInfo"><input type="checkbox" data-rec-training="${available.version}" ${training ? "checked" : ""}>
+      本次用一图流练度对照潜能（${escapeHtml(toolSnapshotDate(available.synced_at))}）</label>` : ""}
+    ${TOOLS_STATE.showPotential ? `<p class="toolsInfo">${training ? "仅按一图流记录中的干员 ID 对照，未收录按未知显示。请核对账号和同步时间。" :
+      roster ? `参考本配置干员识别（${escapeHtml(TOOLS_STATE.operSyncTime)}），仅按 ID 匹配，结果可能过时。` : "无同服完整干员记录，暂不显示潜能。请核对账号并使用干员识别。"}</p>` : ""}
     ${visible.length ? visible.map(row => `<div class="recruitCombo"><div class="comboHead">
       <strong class="comboLevel lv${row.level}">最低 ${row.level}★</strong>
       ${row.tags.map(tag => `<span class="recruitTag">${escapeHtml(labels.get(tag) ?? tag)}</span>`).join("")}
@@ -106,6 +133,14 @@ function changeRecruitFilter(input) {
   RECRUIT_REVIEW.view = input.value;
   refreshRecruitResults();
   document.querySelector("[data-rec-view]")?.focus({preventScroll:true});
+}
+
+function changeRecruitTraining(input) {
+  const client = TOOLS_STATE.tab === 9 ? RECRUIT_CALC.client : recruitProfileClient();
+  const review = recruitReviewScope(client), available = recruitTraining(client);
+  review.training = input.checked && available && available.version === input.dataset.recTraining ? available.version : "";
+  refreshRecruitResults();
+  document.querySelector("[data-rec-training]")?.focus({preventScroll:true});
 }
 
 function editRecruitReview(button) {

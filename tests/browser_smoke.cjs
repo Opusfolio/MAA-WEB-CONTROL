@@ -1419,6 +1419,19 @@ async function exercise() {
     if (i===0) {
       const results = () => document.querySelector('[data-rec-results]').textContent;
       if (!results().includes('潜能 4') || !results().includes('未拥有')) throw Error('Recognition did not match roster');
+      const originalTraining=TOOLS_STATE.yituliu;
+      TOOLS_STATE.yituliu={version:'a'.repeat(32),synced_at:'2026-12-24T00:00:00Z',operators:[{id:'tester',potential:6}]};
+      refreshRecruitResults();
+      click('[data-rec-training]');
+      if(!results().includes('潜能 6') || !results().includes('模拟另一位 · 未知') || results().includes('未拥有'))
+        throw Error('Recognition mixed potential sources');
+      await inspect('recruit synced potential');
+      click('[data-tools-field="showPotential"]');
+      click('[data-tools-field="showPotential"]');
+      if(!results().includes('潜能 4') || document.querySelector('[data-rec-training]').checked)
+        throw Error('Recruit source should reset when potential is disabled');
+      TOOLS_STATE.yituliu=originalTraining;
+      refreshRecruitResults();
       const potentialView=document.querySelector('[data-rec-view]');
       potentialView.value='full';potentialView.dispatchEvent(new Event('change',{bubbles:true}));
       if(!results().includes('没有匹配组合')) throw Error('Unknown potential considered max');
@@ -1821,6 +1834,14 @@ async function exercise() {
       await inspect('recruit receipts');
       click('.recruitHistory [data-rec-replay]');
       await until(()=>document.querySelector('[data-rc-results]')?.textContent.includes('潜能 4'));
+      const savedTraining=TOOLS_STATE.yituliu;
+      TOOLS_STATE.yituliu={version:'e'.repeat(32),synced_at:'2026-12-24T00:00:00Z',operators:[{id:'tester',potential:2}]};
+      refreshRecruitResults();
+      click('[data-rec-training]');
+      if(!document.querySelector('[data-rc-results]').textContent.includes('潜能 2')) throw Error('Calc missed synced potential');
+      click('[data-rec-training]');
+      TOOLS_STATE.yituliu=savedTraining;
+      refreshRecruitResults();
       if (!document.querySelector('[data-rc-tag]').checked || !document.querySelector('[data-rec-clear]')) throw Error('Recruit replay lost tag or shortlist');
       click('[data-rec-clear]');
       await inspect('recalculate by tags');

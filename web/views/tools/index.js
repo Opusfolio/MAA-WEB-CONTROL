@@ -541,6 +541,7 @@ function onToolsChange(event) {
   if (["operRarity","operRole","operProgress","operSort"].some(k=>event.target.dataset[k]!==undefined)) return updateOperPage(event.target);
   if (typeof handleRecordControl === "function" && handleRecordControl(event, "change")) return;
   if (event.target.dataset.recView !== undefined) return changeRecruitFilter(event.target);
+  if (event.target.dataset.recTraining !== undefined) return changeRecruitTraining(event.target);
   if (event.target.dataset.toolsTime) {
     updateRecruitTime(event.target.dataset.toolsTime, event.target.value);
     persistToolsState();
@@ -602,7 +603,10 @@ function onToolsInput(event) {
 
 function updateToolsField(field, target) {
   if (field === "autoTime") TOOLS_STATE.autoTime = target.checked;
-  if (field === "showPotential") TOOLS_STATE.showPotential = target.checked;
+  if (field === "showPotential") {
+    TOOLS_STATE.showPotential = target.checked;
+    if (!target.checked && typeof RECRUIT_REVIEW !== "undefined") RECRUIT_REVIEW.training = "";
+  }
   if (field.startsWith("level")) TOOLS_STATE.levels[field.replace("level", "")] = target.checked;
   if (field === "miniGame") TOOLS_STATE.miniGame = target.value;
   if (field === "secretEnding") TOOLS_STATE.secretEnding = target.value;

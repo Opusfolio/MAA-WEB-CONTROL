@@ -346,6 +346,56 @@ class RecruitReviewTest(unittest.TestCase):
         assert.equal(JSON.stringify(mixed),before);
         """)
 
+    def test_recruit_potential_source_is_explicit_version_bound_and_never_merges_missing(self):
+        self.check_js(r"""
+        const s=TOOLS_STATE, version='b'.repeat(32);
+        s.yituliu={version,synced_at:'2026-12-21T00:00:00Z',
+          operators:[{id:'a',name:'Alias',potential:6},{id:'c',name:'丙',potential:1}]};
+        const before=JSON.stringify([s.yituliu,s.operOwnList,s.operNotOwnList,combo,buildRecruitCalcParams()]);
+        const choose=(checked=true)=>changeRecruitTraining({checked,dataset:{recTraining:version}});
+        assert.match(render(),/甲 · 潜能 4/);
+        RECRUIT_REVIEW.view='missing';
+        choose();
+        const html=render();
+        assert.equal(RECRUIT_REVIEW.view,'all');
+        assert.match(html,/甲 · 潜能 6（满潜）/);
+        assert.match(html,/乙 · 未知/);
+        assert.match(html,/丙 · 潜能 1/);
+        assert.doesNotMatch(html,/未拥有|Alias/);
+        assert.equal(JSON.stringify([s.yituliu,s.operOwnList,s.operNotOwnList,combo,buildRecruitCalcParams()]),before);
+        assert.ok(!s.yituliuReview && !s.yituliuAssist);
+        RECRUIT_REVIEW.view='full';
+        assert.match(render(),/最低 3★/);
+        s.yituliu={...s.yituliu,version:'a'.repeat(32)};
+        choose();assert.equal(RECRUIT_REVIEW.training,'');
+        RECRUIT_REVIEW.view='all';
+        assert.match(render(),/甲 · 潜能 4/);
+        assert.equal(pending.length,0);
+        """)
+
+    def test_synced_potential_without_a_scan_still_requires_current_identity_client_and_unique_ids(self):
+        self.check_js(r"""
+        const s=TOOLS_STATE, version='f'.repeat(32);
+        s.operDone=false;
+        s.yituliu={version,synced_at:'2026-12-21T00:00:00Z',
+          operators:[{id:'a',potential:6},{id:'a',potential:3},{id:'b',potential:2},{id:'c',potential:null}]};
+        render();
+        const choose=()=>changeRecruitTraining({checked:true,dataset:{recTraining:version}});
+        choose();
+        const html=render();
+        assert.match(html,/甲 · 未知/);
+        assert.match(html,/乙 · 潜能 2/);
+        assert.match(html,/丙 · 已拥有 · 潜能未知/);
+        assert.doesNotMatch(recruitResults([combo],'YoStarEN'),/data-rec-training|潜能 2/);
+        assert.doesNotMatch(render(),/潜能 2/);
+        choose();profileSession.pending=1;
+        assert.doesNotMatch(render(),/data-rec-training|潜能 2/);
+        profileSession.pending=0;choose();login.account='other';
+        assert.doesNotMatch(render(),/data-rec-training|潜能 2/);
+        assert.equal(RECRUIT_REVIEW.training,'');
+        assert.equal(pending.length,0);
+        """)
+
     def test_malformed_missing_or_cross_client_roster_is_never_matched_by_name(self):
         self.check_js(r"""
         TOOLS_STATE.operOwnList.push({...ops[0],own:true,potential:2});
