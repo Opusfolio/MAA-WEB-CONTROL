@@ -6,7 +6,7 @@ function monitorRecruit(data) {
   const keys = ["detected", "result", "special", "preserved", "confirm", "refreshed", "error"];
   if (!data || !keys.every(k => fightCount(data[k])) || typeof data.truncated !== "boolean") return "";
   const signals = [`识别 ${data.detected}`, `组合结果 ${data.result}`, `保留标签 ${data.preserved}`,
-    data.special && `稀有标签 ${data.special}`, data.refreshed && `刷新 ${data.refreshed}`,
+    data.special && `稀有标签 ${data.special}`, data.refreshed && `刷新回执 ${data.refreshed}`,
     data.confirm ? `确认信号 ${data.confirm}` : "未见确认信号", data.error && `异常 ${data.error}`];
   return `<section class="monitorEvidence"><h3>公招回执</h3><p>${signals.filter(Boolean).join(" · ")}</p>
     <small>${data.truncated ? "仅保留部分信号。" : ""}识别和保留不是招募，确认信号也不代表已获得干员。</small></section>`;

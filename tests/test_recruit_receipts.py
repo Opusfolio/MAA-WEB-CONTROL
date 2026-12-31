@@ -142,7 +142,7 @@ class RecruitReceiptsTest(unittest.TestCase):
         send(10001)
         send(20003, what="RecruitTagsDetected", details={"tags": TAGS})
         send(20003, what="RecruitTagsRefreshed", details=dict(count=4, refresh_limit=3))
-        self.assertIn("已刷新 4 次（核心上限 3）", repr(logs.cards()))
+        self.assertIn("尝试刷新公招标签 4 次（核心上限 3）", repr(logs.cards()))
         self.assertNotIn("已达到上限", repr(logs.cards()))
         send(20003, what="RecruitTagsDetected", details={"tags": TAGS})
         send(20000, what="RecruitError", why="refresh count reached the limit",
@@ -156,6 +156,53 @@ class RecruitReceiptsTest(unittest.TestCase):
                          dict(kind="error", reason="refresh_limit", refresh_limit=True)]
         self.assertEqual(read_receipts([row])[0]["events"], [dict(kind="error"), dict(kind="error"),
                                                              dict(kind="error", reason="refresh_limit")])
+
+    def test_refresh_prompt_matches_once_per_detection_without_proving_a_recruitment(self):
+        self.start()
+        step = dict(subtask="ProcessTask", details=dict(task="RecruitRefreshConfirm", action="ClickSelf", result=PRIVATE))
+        self.extra("TagsDetected", tags=TAGS)
+        self.send(20002, **step)
+        self.send(20001, 2, **step)
+        self.send(20001, subtask="ProcessTask", details=dict(task="RecruitRefreshConfirm", action="DoNothing"))
+        self.extra("TagsRefreshed", count=1)
+        self.extra("TagsDetected", tags=TAGS)
+        self.send(20001, **step)
+        self.send(20001, **step)
+        self.send(20002, **step)
+        self.extra("TagsRefreshed", count=2, refresh_limit=3)
+        self.extra("TagsRefreshed", count=2, refresh_limit=3)
+        self.extra("TagsDetected", tags=TAGS)
+        self.send(20001, **step)
+        identity, run = profile_identity(self.profile), self.ledger._run
+        summary = self.ledger.run_summary(identity, run)["recruit"]
+        self.assertEqual((summary["refreshed"], summary["confirm"]), (2, 0))
+        self.send(10004)
+        row, = ExecutionLedger(self.path, EventBus()).snapshot(self.profile)["recruit_receipts"]
+        self.assertEqual(row["status"], "stopped")
+        self.assertEqual([e for e in row["events"] if e["kind"] != "detected"], [
+            dict(kind="refreshed", count=1), dict(kind="refreshed", count=2, refresh_limit=3, requested=True),
+            dict(kind="refresh_request")])
+        self.assertNotIn(PRIVATE, repr(row))
+        self.assertEqual(self.ledger.run_summary(identity, run)["recruit"], summary)
+
+    def test_refresh_prompt_card_rearms_on_detection_and_does_not_increment_confirmation(self):
+        logs = MaaLogService(self.bus)
+        adapter = OfficialMaaAdapter(self.path.parent, self.path.parent, python_dir=None, events=self.bus, log_service=logs)
+        adapter._receipts = CallbackBarrier([1])
+        task = dict(taskchain="Recruit", taskid=1)
+        step = dict(task, subtask="ProcessTask", details=dict(task="RecruitRefreshConfirm", action="ClickSelf"))
+        adapter._handle_callback(10001, task)
+        for i in (1, 2):
+            adapter._handle_callback(20003, dict(task, what="RecruitTagsDetected", details=dict(tags=TAGS)))
+            for code in (20001, 20001, 20002):
+                adapter._handle_callback(code, step)
+            adapter._handle_callback(20003, dict(task, what="RecruitTagsRefreshed", details=dict(count=i)))
+        adapter._handle_callback(20001, dict(step, details=dict(task="RecruitConfirm")))
+        adapter._handle_callback(10002, task)
+        text = " ".join(i["content"] for c in logs.cards() for i in c["items"])
+        self.assertEqual(text.count("发起标签刷新确认"), 2)
+        self.assertIn("第 1 次确认操作", text)
+        self.assertNotIn("已刷新", text)
 
     def test_native_confirm_starts_count_per_task_and_bad_refresh_values_do_not_throw(self):
         logs = MaaLogService(self.bus)

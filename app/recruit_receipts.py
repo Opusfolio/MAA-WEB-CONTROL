@@ -70,11 +70,16 @@ def recruit_error_message(data: dict) -> str:
     return "自动公招子任务报错，请核对招募画面。"
 
 
+def refresh_prompt(outer: dict, detail: dict) -> bool:
+    return (outer.get("taskchain") == "Recruit" and outer.get("subtask") == "ProcessTask"
+            and detail.get("task") == "RecruitRefreshConfirm" and detail.get("action") == "ClickSelf")
+
+
 def refresh_message(data: dict) -> str:
+    # AutoRecruitTask increments the counter even when refresh() returned false.
     if event := _event("refreshed", data, native=True):
-        return f"公招标签已刷新 {event['count']} 次（核心上限 {event['refresh_limit']}）"
-    if "refresh_limit" not in data and _limit(data.get("count")):
-        return f"公招标签已刷新 {data['count']} 次"
+        limit = f"（核心上限 {event['refresh_limit']}）" if "refresh_limit" in event else ""
+        return f"核心报告尝试刷新公招标签 {event['count']} 次{limit}，请以重新识别结果为准。"
     return "收到公招标签刷新回执，次数待核对。"
 
 
@@ -91,7 +96,7 @@ def _event(kind: str, d: dict, *, native: bool = False) -> dict | None:
             if reason == "refresh_limit" and _limit(d.get("refresh_limit")):
                 event["refresh_limit"] = d["refresh_limit"]
         return event
-    if kind in ("confirm", "permit_unknown"):
+    if kind in ("confirm", "permit_unknown", "refresh_request"):
         return {"kind": kind}
     if (kind == "detected" and _tags(tags, 1 if native else 0, 5)) or (kind == "selected" and _tags(tags, 0, 3)):
         return {"kind": kind, "tags": tags.copy()}
@@ -101,10 +106,17 @@ def _event(kind: str, d: dict, *, native: bool = False) -> dict | None:
         return {"kind": kind, "continue": d["continue"]}
     if kind == "reserved" and type(d.get("current")) is int and 0 <= d["current"] <= 99999:
         return {"kind": kind, "current": d["current"]}
-    if (kind == "refreshed" and type(d.get("count")) is int and _limit(d.get("refresh_limit"))
-            and 1 <= d["count"] <= d["refresh_limit"] + 1):
+    if kind == "refreshed" and type(d.get("count")) is int:
         # Core checks > limit *before* incrementing. count is not a delta.
-        return {"kind": kind, "count": d["count"], "refresh_limit": d["refresh_limit"]}
+        if "refresh_limit" not in d and _limit(d["count"]):
+            event = {"kind": kind, "count": d["count"]}
+        elif _limit(d.get("refresh_limit")) and 1 <= d["count"] <= d["refresh_limit"] + 1:
+            event = {"kind": kind, "count": d["count"], "refresh_limit": d["refresh_limit"]}
+        else:
+            return None
+        if not native and d.get("requested") is True:
+            event["requested"] = True
+        return event
     if kind == "result" and _level(d.get("level")) and _tags(tags, 0, 5):
         options = d.get("result" if native else "combinations")
         combos = []
@@ -173,7 +185,9 @@ class RecruitReceipts:
                 self._current = None
                 return True
             what = outer.get("what")
-            if message == 20001 and outer.get("subtask") == "ProcessTask" and detail.get("task") == "RecruitConfirm":
+            if message == 20001 and refresh_prompt(outer, detail):
+                self._add("refresh_request", detail)
+            elif message == 20001 and outer.get("subtask") == "ProcessTask" and detail.get("task") == "RecruitConfirm":
                 self._add("confirm", detail)
             elif message == 20000 and what == "RecruitError":
                 self._add("error", {"why": outer.get("why"), "refresh_limit": detail.get("refresh_limit")})
@@ -208,6 +222,13 @@ class RecruitReceipts:
                                or (kind == "result" and set(event["tags"]) != set(self._detected))):
             return
         self._seen.add(kind)
+        # One roll, one slot in the bounded history. A stop or error before
+        # the count arrives leaves the prompt visible without counting a refresh.
+        events = self._current["events"]
+        if (kind == "refreshed" and "refresh_request" in self._seen and events
+                and events[-1]["kind"] == "refresh_request" and not self._current["truncated"]):
+            events[-1] = {**event, "requested": True}
+            return
         if len(self._current["events"]) < MAX_EVENTS:
             self._current["events"].append(event)
         else:

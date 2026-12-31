@@ -36,7 +36,7 @@ from .progression_logs import append_progression_log
 from .game_data_reporting import Report, ReportOptions, deliver, prepare_report
 from .reporting import REPORT_TARGETS, drop_notice, public_drop_error
 from .recruit_recognition import parse_recruit_combinations as _parse_recruit_combinations
-from .recruit_receipts import public_recruit_error, recruit_error_message, refresh_message
+from .recruit_receipts import public_recruit_error, recruit_error_message, refresh_message, refresh_prompt
 from .resource_paths import normalize_client_type, resource_incremental_roots
 from .roguelike_logs import append_roguelike_log, routing_restart
 from .routine_receipts import visit_failed
@@ -138,6 +138,7 @@ class OfficialMaaAdapter:
         self._roguelike_themes: dict[int, str] = {}
         self._exhibitions: set[int] = set()
         self._recruit_confirms = 0
+        self._refresh_prompt_seen = False
         self._report_options: dict[int, ReportOptions] = {}
         self._pending_reports: set[asyncio.Task] = set()
         self._last_task_id = 0
@@ -830,10 +831,14 @@ class OfficialMaaAdapter:
             active = self._receipts.active_task
             task = _sub_details(details).get("task")
             if (active and active[1] == "Recruit" and details.get("taskchain") == "Recruit"
-                    and details.get("taskid") == active[0] and task == "RecruitConfirm" and self._log_service is not None):
-                self._recruit_confirms += 1
-                self._log_service.append(f"公招发起第 {self._recruit_confirms} 次确认操作（不代表已获得干员）",
-                                         color_key="MessageLogBrush", raw=detail)
+                    and type(details.get("taskid")) is int and details["taskid"] == active[0] and self._log_service is not None):
+                if task == "RecruitConfirm":
+                    self._recruit_confirms += 1
+                    self._log_service.append(f"公招发起第 {self._recruit_confirms} 次确认操作（不代表已获得干员）",
+                                             color_key="MessageLogBrush", raw=detail)
+                elif not self._refresh_prompt_seen and refresh_prompt(details, _sub_details(details)):
+                    self._refresh_prompt_seen = True
+                    self._log_service.append("公招发起标签刷新确认，等待核心回执。", color_key="MessageLogBrush")
             if (active and active[1] == "Custom" and active[0] in self._exhibitions
                     and details.get("taskchain") == "Custom" and details.get("taskid") == active[0]
                     and task in ("CheckEncounter-Uncollected", "MiniGame@InteractiveExhibition@CheckEncounter-Uncollected")):
@@ -847,6 +852,7 @@ class OfficialMaaAdapter:
         if self._log_service is not None and isinstance(details, dict):
             if message == 10001:
                 self._recruit_confirms = 0
+                self._refresh_prompt_seen = False
                 key = details.get("taskid") if details.get("taskchain") == "Fight" else None
                 self._fight_log = FightLog(key if type(key) is int else None)
             elif message in (3, 10000, 10002, 10004):
@@ -1159,6 +1165,7 @@ class OfficialMaaAdapter:
 
         # ── 公招 ──────────────────────────────────────────────────────────────
         if extra_what == "RecruitTagsDetected":
+            self._refresh_prompt_seen = False
             tags = d.get("tags") or []
             tag_text = "\n".join(str(t) for t in tags) if tags else "无"
             ls.append(f"公招识别结果:\n{tag_text}", color_key="InfoLogBrush", split_mode="Before",

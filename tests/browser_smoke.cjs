@@ -553,6 +553,7 @@ function mockApi(url, request) {
     recruit_receipts:[{run_id,status:'completed',ended_at:'2026-12-24T12:00:00+08:00',events:[
       {kind:'detected',tags:['治疗']},{kind:'result',level:4,combinations:[{level:4,tags:['治疗']}]},
       {kind:'selected',tags:['治疗']},{kind:'confirm'},{kind:'detected',tags:['治疗']},
+      {kind:'refreshed',requested:true,count:1,refresh_limit:3},{kind:'detected',tags:['治疗']},
       {kind:'error',reason:'refresh_limit',refresh_limit:3}]}]};
   }
   const data = {
@@ -2085,6 +2086,8 @@ async function exercise() {
       await inspect('routine receipts');
       click('.recruitHistory summary');
       if (!document.querySelector('.recruitHistory').textContent.includes('尝试点选')) throw Error('Missing selection receipt');
+      if (!document.querySelector('.recruitHistory').textContent.includes('已发起标签刷新确认，核心报告尝试刷新 1 次'))
+        throw Error('Recruit refresh attempt mistaken for a success');
       if (!document.querySelector('.recruitHistory').textContent.includes('刷新已达到上限（核心上限 3）')) throw Error('Missing recruit reason');
       await inspect('recruit receipts');
       click('.recruitHistory [data-rec-replay]');

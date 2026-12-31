@@ -198,7 +198,9 @@ function renderRecruitHistory(receipts) {
       case "selected": return `尝试点选：${tags}`;
       case "special": return `稀有标签：${escapeHtml(e.tag || "未记录")}`;
       case "preserved": return `保留槽位：${escapeHtml(e.tag || "未记录标签")}`;
-      case "refreshed": return `公招标签已刷新 ${Number(e.count)} 次${limit}`;
+      case "refresh_request": return "已发起标签刷新确认，未收到次数回执";
+      case "refreshed": return (e.requested === true ? "已发起标签刷新确认，" : "") +
+        `核心报告尝试刷新 ${Number(e.count)} 次${limit}，请以重新识别结果为准`;
       case "no_permit": return e.continue ? "无许可，继续尝试刷新" : "招聘许可不足";
       case "reserved": return `保留招聘许可，当前 ${Number(e.current)} 张`;
       case "permit_unknown": return "许可数量识别失败";
