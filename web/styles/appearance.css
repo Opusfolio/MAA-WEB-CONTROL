@@ -59,6 +59,37 @@
 .customBackground :is(.taskBox,.taskEditor,.settingsFold,.toolsPanel,.logList,.eventColumn) {
   background-color: color-mix(in srgb, var(--panel) 82%, transparent);
 }
+.windowShell[data-practice-theme]::before {
+  background-image: var(--practice-art);
+  background-size: cover;
+  filter: blur(min(4px, var(--background-blur)));
+}
+[data-practice-theme] {
+  --glow: radial-gradient(ellipse 42% 65% at var(--theme-x, 70%) var(--theme-y, 28%), #fff8ce99, transparent);
+}
+[data-practice-theme="solar"] {
+  --practice-art: var(--glow),
+    radial-gradient(circle at 72% 34%, #fff8c4 0 10%, transparent 10.5% 14%, #fff5c699 14.5%, transparent 15% 23%, #fff4ce80 23.5%, transparent 24%),
+    linear-gradient(161deg, transparent 62%, #934654 62.4% 74%, #482d56 74.4%),
+    linear-gradient(28deg, #ffbf55, #f88e69 56%, #985181);
+}
+[data-practice-theme="ridge"] {
+  --practice-art: var(--glow),
+    linear-gradient(24deg, #164648 0 32%, transparent 32.4%),
+    linear-gradient(158deg, transparent 58%, #24706d 58.4%),
+    linear-gradient(33deg, #3a9285 0 50%, transparent 50.5%),
+    linear-gradient(143deg, transparent 42%, #76b6a1 42.5% 68%, transparent 68.5%),
+    linear-gradient(190deg, #8bd3ca, #f8f1cc);
+}
+[data-practice-theme="tide"] {
+  --practice-art: var(--glow),
+    radial-gradient(ellipse 77% 110% at 90% 144%, #734374 62%, #c77891 62.5% 78%, transparent 78.5%),
+    radial-gradient(ellipse 89% 113% at 8% 145%, #db5063 68%, #fa8775 68.5% 82%, #ffe4be 82.5% 84%, transparent 84.5%),
+    linear-gradient(132deg, #ffa9a7, #fac38d);
+}
+@media (prefers-reduced-motion: reduce) {
+  .windowShell[data-practice-theme] { --theme-x: 70% !important; --theme-y: 28% !important; }
+}
 .pixelPreview { display: block; image-rendering: pixelated; max-width: 100%; border: 1px solid var(--line); margin: 12px 0; }
 .pixelImport { padding: 10px; border: 1px dashed var(--line); border-radius: 6px; }
 .pixelImport label, .pixelImport .buttonRow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }

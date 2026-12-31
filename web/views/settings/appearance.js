@@ -1,12 +1,54 @@
 const APPEARANCE_FIELDS = new Set(["uiTheme","dateFormat","operatorLanguage","backgroundEnabled","backgroundOpacity","backgroundBlur","backgroundFit","backgroundVersion"]);
 
+let stopThemePointer;
+
+function applyPracticeTheme(shell, theme) {
+  stopThemePointer?.();
+  stopThemePointer=undefined;
+  if (!theme) {
+    if (shell.dataset?.practiceTheme) delete shell.dataset.practiceTheme;
+    return;
+  }
+  shell.dataset.practiceTheme=theme;
+  const reduced=window.matchMedia?.("(prefers-reduced-motion: reduce)");
+  let frame=0, x, y;
+  function draw() {
+    frame=0;
+    const rect=shell.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    shell.style.setProperty("--theme-x",Math.round((x-rect.left)/rect.width*100)+"%");
+    shell.style.setProperty("--theme-y",Math.round((y-rect.top)/rect.height*100)+"%");
+  }
+  function move(event) {
+    if (event.pointerType==="touch" || reduced?.matches) return;
+    x=event.clientX;
+    y=event.clientY;
+    if (!frame) frame=requestAnimationFrame(draw);
+  }
+  function clear() {
+    if (frame) cancelAnimationFrame(frame);
+    frame=0;
+    shell.style.removeProperty("--theme-x");
+    shell.style.removeProperty("--theme-y");
+  }
+  shell.addEventListener("pointermove",move,{passive:true});
+  shell.addEventListener("pointerleave",clear);
+  stopThemePointer=()=>{
+    shell.removeEventListener("pointermove",move);
+    shell.removeEventListener("pointerleave",clear);
+    clear();
+  };
+}
+
 function applyAppearance() {
   const theme = SETTINGS_STATE.uiTheme || "system";
   const light = theme === "light" || (theme === "system" && window.matchMedia?.("(prefers-color-scheme: light)").matches);
   document.documentElement.dataset.theme = light ? "light" : "dark";
   const shell = document.querySelector(".windowShell");
   if (!shell) return;
-  shell.classList.toggle("customBackground",Boolean(SETTINGS_STATE.backgroundEnabled));
+  const practice=!SETTINGS_STATE.backgroundEnabled && typeof MaaTutorial!=="undefined" ? MaaTutorial.themeChoices().selected : "";
+  shell.classList.toggle("customBackground",Boolean(SETTINGS_STATE.backgroundEnabled || practice));
+  applyPracticeTheme(shell,practice);
   shell.style.setProperty("--custom-background",`url("${appUrl(`/api/ui/background?v=${Number(SETTINGS_STATE.backgroundVersion || 0)}`)}")`);
   shell.style.setProperty("--background-opacity",String(Number(SETTINGS_STATE.backgroundOpacity ?? 50)/100));
   shell.style.setProperty("--background-blur",`${Number(SETTINGS_STATE.backgroundBlur || 0)}px`);

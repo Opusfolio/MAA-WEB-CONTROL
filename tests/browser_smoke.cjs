@@ -1069,6 +1069,41 @@ async function exercise() {
     }
     if(!document.querySelector('[data-tutorial]').textContent.includes('作战规划　定时安排　工具应用') ||
        JSON.stringify(state.profile)!==saved || profileSession.tag!==tag) throw Error('Unexpected tutorial state');
+    const shop='.practiceShop', item=id=>`[data-practice-shop="${id}"]`;
+    const balance=value=>document.querySelector(shop+' summary').textContent.includes('· '+value+' 牛牛币');
+    const shell=document.querySelector('.windowShell');
+    const custom=SETTINGS_STATE.backgroundEnabled, savedConfirm=window.confirm;
+    try {
+      click(shop+' summary');
+      if (!MaaTutorial.themeChoices().options.length) {
+        if(!balance(18)) throw Error('Wrong tutorial rewards');
+        window.confirm=()=>false;
+        click(item('solar'));
+        if(!balance(18) || MaaTutorial.themeChoices().options.length) throw Error('Charged on cancel');
+        window.confirm=()=>true;
+        for (const id of ['solar','ridge','tide']) click(item(id));
+      }
+      if(!balance(3.51) || MaaTutorial.themeChoices().options.length!==3) throw Error('Wrong shop balance');
+      SETTINGS_STATE.backgroundEnabled=false;
+      click(item('ridge'));
+      if(shell.dataset.practiceTheme!=='ridge' || !balance(3.51) ||
+         !getComputedStyle(shell,'::before').backgroundImage.includes('gradient') ||
+         !renderBackgroundSection().includes('value="ridge" selected')) throw Error('Interactive theme missing');
+      await inspect('practice reward themes');
+      SETTINGS_STATE.backgroundEnabled=true;
+      applyAppearance();
+      if(shell.dataset.practiceTheme || !shell.classList.contains('customBackground')) throw Error('Custom background lost');
+      SETTINGS_STATE.backgroundEnabled=false;
+      applyAppearance();
+      if(shell.dataset.practiceTheme!=='ridge') throw Error('Theme not restored');
+      click(item('ridge'));
+      if(shell.dataset.practiceTheme || !balance(3.51) || JSON.stringify(state.profile)!==saved ||
+         profileSession.tag!==tag) throw Error('Theme disabled incorrectly');
+    } finally {
+      window.confirm=savedConfirm;
+      SETTINGS_STATE.backgroundEnabled=custom;
+      applyAppearance();
+    }
   }
   for (let i=0;i<10;i++) {
     click(`[data-tools-tab="${i}"]`);

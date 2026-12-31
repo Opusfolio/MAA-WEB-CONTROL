@@ -282,6 +282,13 @@ function updateSettingsField(target, { commit = true } = {}) {
   const field = target.dataset.settingsField;
   if (!field) return false;
   if (isSettingsEditingLocked()) return true;
+  if (field==="practiceTheme") {
+    if (commit && !MaaTutorial.selectTheme(target.value)) {
+      target.value=MaaTutorial.themeChoices().selected;
+      showNotice("互动背景未保存，请检查本地存储和兑换记录。","error");
+    }
+    return true;
+  }
   if (field.startsWith("notification.")) {
     return updateNotificationField(field, target);
   }

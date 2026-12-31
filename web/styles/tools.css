@@ -94,6 +94,16 @@
 .tutorial [role=status] { color: var(--blue-fg); font-weight: 600; }
 .tutorial [hidden] { display: none; }
 .tutorial [data-practice-order] { font-variant-numeric: tabular-nums; }
+.practiceShop { margin-top: 8px; padding-block: 4px; border-bottom: 1px solid var(--line); }
+.practiceShop summary { color: var(--blue-fg); font-weight: 600; cursor: pointer; }
+.practiceThemes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(140px,100%), 1fr));
+  gap: 12px;
+  margin-block: 10px;
+}
+.practiceThemes > div { display: grid; gap: 3px; text-align: center; }
+.practicePreview { min-height: 76px; border-radius: 6px; background-image: var(--practice-art); }
 
 .toolsContent {
   min-height: 0;

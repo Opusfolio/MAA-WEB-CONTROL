@@ -67,10 +67,88 @@ const MaaTutorial = (() => {
   ];
   let index=0, draft=null, result="", passed=false;
   const completed = new Set();
+  // Match the upstream difficulty rewards and prices, in hundredths of a coin.
+  const rewardsKey="maa-web.tutorial.rewards.v1";
+  const weights={StagePriority:2,ChipStock:2,DailyReconnect:2,TimerOnce:2,DragDropUpdate:3};
+  const themes=[
+    {id:"solar",name:"暮光轨道",cost:325},
+    {id:"ridge",name:"青峰叠影",cost:799},
+    {id:"tide",name:"珊瑚潮汐",cost:325}
+  ];
+  const formatCoins=value=>String(value/100);
+  const reward=lesson=>weights[lesson.id] || 1;
+  let shopNote="";
+
+  function rewards() {
+    load();
+    const saved=MaaStorage.readObject(rewardsKey,{});
+    const earned=lessons.reduce((total,lesson)=>total+(completed.has(lesson.id)?100*reward(lesson):0),0);
+    const owned=[];
+    let balance=earned;
+    for (const id of Array.isArray(saved.owned)?saved.owned:[]) {
+      const item=themes.find(theme=>theme.id===id);
+      if (!item || owned.includes(id) || balance<item.cost) continue;
+      owned.push(id);
+      balance-=item.cost;
+    }
+    return {earned,balance,owned,selected:owned.includes(saved.selected)?saved.selected:""};
+  }
+
+  function selectTheme(id) {
+    const {owned}=rewards();
+    if (id!=="" && !owned.includes(id)) return false;
+    MaaStorage.writeObject(rewardsKey,{owned,selected:id});
+    if (rewards().selected!==id) return false;
+    if (typeof applyAppearance==="function") applyAppearance();
+    return true;
+  }
+
+  function themeChoices() {
+    const {owned,selected}=rewards();
+    return {selected,options:themes.filter(t=>owned.includes(t.id)).map(t=>({value:t.id,label:t.name}))};
+  }
+
+  function shopAction(id) {
+    const item=themes.find(t=>t.id===id);
+    if (!item) return;
+    const {owned,selected,balance}=rewards();
+    const failure="保存失败，请检查浏览器是否允许本地存储。";
+    if (owned.includes(id)) {
+      const next=selected===id?"":id;
+      if (!selectTheme(next)) shopNote=failure;
+      else if (!next) shopNote="已关闭互动背景。";
+      else if (typeof SETTINGS_STATE!=="undefined" && SETTINGS_STATE.backgroundEnabled)
+        shopNote="已选择"+item.name+"。关闭「设置 → 背景设置 → 显示自定义背景」后显示。";
+      else shopNote="正在使用"+item.name+"。";
+      return;
+    }
+    if (balance<item.cost || !window.confirm(`使用 ${formatCoins(item.cost)} 牛牛币兑换「${item.name}」？\n只使用本浏览器的练习奖励。`)) return;
+    const latest=rewards();
+    if (latest.owned.includes(id) || latest.balance<item.cost) return;
+    MaaStorage.writeObject(rewardsKey,{owned:[...latest.owned,id],selected:latest.selected});
+    shopNote=rewards().owned.includes(id)?"已兑换"+item.name+"，点「使用」即可切换。":failure;
+  }
+
+  function renderShop() {
+    const {owned,selected,balance,earned}=rewards();
+    return `<details class="practiceShop">
+      <summary>互动背景商城 · ${formatCoins(balance)} 牛牛币</summary>
+      <small>首次答对每题可得 1–3 币。累计获得 ${formatCoins(earned)} / 18 币。仅限本浏览器，不涉及游戏货币。</small>
+      <div class="practiceThemes">${themes.map(t=>{
+        const active=t.id===selected, unlocked=owned.includes(t.id);
+        return `<div><span class="practicePreview" data-practice-theme="${t.id}" aria-hidden="true"></span>
+          <strong>${t.name}</strong>
+          <small>${active?"已选中":unlocked?"已兑换":formatCoins(t.cost)+" 牛牛币"}</small>
+          <button type="button" data-practice-shop="${t.id}" ${!unlocked && t.cost>balance?"disabled":""}>${active?"关闭":unlocked?"使用":t.cost>balance?"余额不足":"兑换"}</button></div>`;
+      }).join("")}</div>
+      <p aria-live="polite">${esc(shopNote)}</p>
+    </details>`;
+  }
 
   function reset(i) {
     const lesson=lessons[i];
     if (!Number.isInteger(i) || !lesson) return;
+    shopNote="";
     index=i;
     result="";
     passed=false;
@@ -106,11 +184,12 @@ const MaaTutorial = (() => {
     return `<div class="toolsScroll tutorial" data-tutorial>
       <header><strong>交互教程 · 练习区</strong><span>${completed.size} / ${lessons.length}
         <progress aria-label="练习进度" value="${completed.size}" max="${lessons.length}"></progress></span></header>
-      <small>仅使用示例数据。不会启动任务、连接设备或修改配置。完成记录保存在当前浏览器。</small>
+      <small>仅使用示例数据。不会启动任务、连接设备或修改任务配置。完成记录保存在当前浏览器。</small>
+      ${renderShop()}
       <nav aria-label="练习列表">${lessons.map((l,i)=>
         `<button type="button" data-practice-go="${i}" ${completed.has(l.id)?"data-passed":""} ${i===index?'aria-current="step"':""}>${i+1}. ${l.name}</button>`).join("")}</nav>
       <section>
-        <h3 tabindex="-1">${index+1}. ${lesson.name}</h3><p>${lesson.goal}</p>
+        <h3 tabindex="-1">${index+1}. ${lesson.name} <small>${completed.has(lesson.id)?"已完成":"首次通过 +"+reward(lesson)+" 币"}</small></h3><p>${lesson.goal}</p>
         <div class="practiceFields">${lesson.fields.map(field).join("")}
           ${lesson.action?`<div class="practiceActions"><button type="button" data-practice-action="apply">${lesson.action}</button>
             ${draft.queue?`<span data-practice-order>${draft.queue.join(" → ")||"尚未添加"}</span>`:""}</div>`:""}
@@ -148,6 +227,15 @@ const MaaTutorial = (() => {
     const btn=event.target.closest("button");
     if (!btn || !draft) return;
     const root=btn.closest("[data-tutorial]"), lesson=lessons[index];
+    if (btn.dataset.practiceShop) {
+      shopAction(btn.dataset.practiceShop);
+      const shop=root.querySelector(".practiceShop");
+      shop.outerHTML=renderShop();
+      const next=root.querySelector(".practiceShop");
+      next.open=true;
+      [...next.querySelectorAll("button")].find(el=>el.dataset.practiceShop===btn.dataset.practiceShop)?.focus({preventScroll:true});
+      return;
+    }
     const action=btn.dataset.practiceAction;
     if (btn.dataset.practiceGo!==undefined) reset(Number(btn.dataset.practiceGo));
     else if (action==="reset") reset(index);
@@ -174,5 +262,5 @@ const MaaTutorial = (() => {
     focus.focus({preventScroll:true});
     focus.scrollIntoView({block:"nearest"});
   }
-  return {render,click,edit};
+  return {render,click,edit,themeChoices,selectTheme};
 })();
