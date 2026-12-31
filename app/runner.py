@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Protocol
 
 from .adb_connection import connection_target
+from .custom_policy import YELLOW_MODULES
 from .events import EventBus
 from .execution_ledger import ExecutionLedger, profile_identity
 from .fight_stages import SUPPLY_CALENDAR
@@ -25,7 +26,7 @@ from .mall_policy import bind_mall_reviews, has_daily_limit, mall_params
 from .manual_review import ManualReview
 from .mapper import TaskMappingError, profile_to_append_calls
 from .models import AppendCall, EventRecord, PostAction, Profile, RunnerStatus, TaskDefinition
-from .options import auto_supply_entries, supports_core_624
+from .options import auto_supply_entries, has_yellow_module_entry, supports_core_624
 from .queue_preview import queue_preview
 from .queue_rules import bind_shift_reviews, empty_scan_reason, game_day, validate_compiled_calls, validate_queue_source
 from .recruit_calc import recruit_tags
@@ -72,6 +73,7 @@ def _check_core_features(calls: list[AppendCall], adapter: Any, *, connected: bo
     """Validate v6.24 features of the calls that can actually be dispatched."""
     stages = set()
     sequential = False
+    modules = False
     for call in calls:
         if call.type == "Fight":
             stages.add(call.params.get("stage"))
@@ -79,10 +81,12 @@ def _check_core_features(calls: list[AppendCall], adapter: Any, *, connected: bo
                 stages.add(call.params.get("remaining_sanity_stage"))
         elif call.type == "DepotMaintain":
             stages.update(row["stage"] for row in call.params["targets"])
-        elif call.type == "Custom" and call.params.get("sequential") is True:
-            sequential = True
+        elif call.type == "Custom":
+            sequential |= call.params.get("sequential") is True
+            names = call.params.get("task_names")
+            modules |= isinstance(names, list) and YELLOW_MODULES in names
     required = stages.intersection(SUPPLY_CALENDAR)
-    if not required and not sequential:
+    if not required and not sequential and not modules:
         return ""
     if required and (source is None or not required <= auto_supply_entries(source)):
         raise TaskMappingError("资源关自动选关缺少对应的导航资源，请先更新资源，或改选带编号的关卡。")
@@ -91,6 +95,10 @@ def _check_core_features(calls: list[AppendCall], adapter: Any, *, connected: bo
         features.append("资源关自动选关")
     if sequential:
         features.append("自定义任务顺序执行")
+    if modules:
+        if not has_yellow_module_entry(source or resolve_maa_root(adapter=adapter)):
+            raise TaskMappingError("未找到黄票商店模组数据块的独立兑换入口，请更新资源后重试。")
+        features.append("黄票兑换模组数据块")
     message = "、".join(features) + "需要 MaaCore v6.24.0 或以上"
     # A cold scheduler may not have loaded MaaCore yet. Never load it for a
     # preview. Recheck the connected core before appending even the first task.
@@ -99,7 +107,8 @@ def _check_core_features(calls: list[AppendCall], adapter: Any, *, connected: bo
     if version == MISSING_VERSION and not connected:
         return message + "，连接后将再次检查版本。"
     if not supports_core_624(version):
-        raise TaskMappingError(message + ("，请更新核心后重试。" if sequential else "，请更新核心或改选带编号的关卡。"))
+        hint = "请更新核心后重试。" if sequential or modules else "请更新核心或改选带编号的关卡。"
+        raise TaskMappingError(message + "，" + hint)
     return ""
 
 

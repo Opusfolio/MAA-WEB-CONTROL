@@ -4,6 +4,9 @@ from __future__ import annotations
 import re
 from typing import Any
 
+YELLOW_PERMITS = "YellowTicket@Store@Begin"
+YELLOW_MODULES = "YellowTicketModuleDataBlock@Store@Begin"
+
 
 def check_custom_mode(params: dict[str, Any]) -> None:
     if type(params.get("sequential", False)) is not bool:

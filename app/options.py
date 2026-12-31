@@ -8,6 +8,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
+from .custom_policy import YELLOW_MODULES, YELLOW_PERMITS
 from .event_shop import event_shop_options
 from .fight_stages import SUPPLIES
 from .infrast_plans import list_resources
@@ -114,7 +115,10 @@ def build_ui_options(
     fallback = by_client[DEFAULT_CLIENT_TYPE]
     return {
         **fallback,
-        "custom": {"sequential": supports_core_624(core_version)},
+        "custom": {
+            "sequential": supports_core_624(core_version),
+            "yellow_ticket_modules": supports_core_624(core_version) and has_yellow_module_entry(source),
+        },
         "inventory_presets": inventory_presets(),
         "resource": {
             "root": str(source),
@@ -288,6 +292,7 @@ def reviewed_activity_game(source: Path, params: dict, adapter: Any, *, now_utc:
         raise ValueError("小游戏已关闭、资源已变化或核心版本不满足要求，请重新载入后核对。")
     if reviewed["value"] in {
         "Reclamation", "StrongholdProtocol@Farm@Begin", "MiniGame@SecretFront", "SS@Store@Begin",
+        YELLOW_PERMITS, YELLOW_MODULES,
         "MiniGame@PixelPaint", "MiniGame@PixelPaint@Begin", "MiniGame@MaterialSynthesis@Begin",
         "MiniGame@AutoRaisePotential@Begin", "MiniGame@CursedRelic@Begin",
     }:
@@ -388,6 +393,17 @@ def _collect_start_operators(value: Any) -> list[str]:
 def supports_core_624(version: str) -> bool:
     current = _game_version(version)
     return bool(current and current >= (6, 24, 0, True, ()))
+
+
+def has_yellow_module_entry(source: Path) -> bool:
+    # Store@Begin is shared. A generic match alone does not select modules.
+    tasks = _read_json(source / "resource/tasks/tasks.json")
+    if not isinstance(tasks, dict):
+        return False
+    choice = tasks.get("YellowTicketModuleDataBlock@Store@ChooseTicketType")
+    target = "MonthlyYellowTicketFindModuleDataBlock"
+    return (isinstance(choice, dict) and isinstance(choice.get("next"), list)
+            and target in choice["next"] and isinstance(tasks.get(target), dict) and bool(tasks[target]))
 
 
 def auto_supply_entries(source: Path) -> set[str]:

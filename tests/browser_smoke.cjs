@@ -1125,6 +1125,37 @@ async function exercise() {
           !document.querySelector('[data-secret-progress]').textContent.includes('阶段 3C 还差 情报 1') ||
           miniGameTaskName() !== 'MiniGame@SecretFront@Begin@EndingD@游侠') throw Error('Secret Front route or task mismatch');
       await inspect('secret front route and stat review');
+      const ticketOptions = UI_OPTIONS.custom;
+      UI_OPTIONS.custom = {sequential:true,yellow_ticket_modules:false};
+      miniCatalog.push({value:'YellowTicketModuleDataBlock@Store@Begin',label:'旧入口',enabled:true});
+      click('[data-tools-action="toggleMiniDropdown"]');
+      if (document.querySelector('[data-mini-value="YellowTicketModuleDataBlock@Store@Begin"]')) throw Error('Duplicate yellow shop');
+      click('[data-mini-value="YellowTicket@Store@Begin"]');
+      const storeItem = key => document.querySelector('[data-yellow-ticket="'+key+'"]');
+      const ticketStart = () => document.querySelector('[data-tools-action="startMini"]');
+      if (!ticketStart().disabled || !storeItem('module').disabled || storeItem('permit').checked) throw Error('Unsafe yellow shop defaults');
+      storeItem('permit').click();
+      if (ticketStart().disabled || JSON.stringify(yellowTicketRequest())!=='{"task_names":["YellowTicket@Store@Begin"]}') {
+        throw Error('Legacy yellow permits unavailable');
+      }
+      UI_OPTIONS.custom.yellow_ticket_modules=true;
+      renderToolsView();
+      if (storeItem('permit').checked || !ticketStart().disabled) throw Error('Yellow ticket selection survived remount');
+      storeItem('module').click();
+      if (JSON.stringify(yellowTicketRequest())!=='{"task_names":["YellowTicketModuleDataBlock@Store@Begin"]}') {
+        throw Error('Modules alone must not purchase permits');
+      }
+      storeItem('permit').click();
+      const yellowBoth=yellowTicketRequest();
+      if (yellowBoth.sequential!==true || yellowBoth.task_names.join('|')!=='YellowTicket@Store@Begin|YellowTicketModuleDataBlock@Store@Begin' ||
+          !document.querySelector('[data-yellow-preview]').textContent.includes('寻访凭证 → 模组数据块')) throw Error('Incorrect ticket sequence');
+      await inspect('yellow ticket exchange review');
+      storeItem('permit').click();
+      storeItem('module').click();
+      if (!ticketStart().disabled) throw Error('Empty ticket exchange enabled');
+      miniCatalog.pop();
+      if (ticketOptions === undefined) delete UI_OPTIONS.custom;
+      else UI_OPTIONS.custom=ticketOptions;
       UI_OPTIONS.by_client[client].tools.stronghold = {status:'ok',custom:true,squad:['甲'],
         shop:['乙','甲','<img>'],substitutes:['丙'],excluded:['丁'],forms:[]};
       click('[data-tools-action="toggleMiniDropdown"]');

@@ -97,6 +97,7 @@ class ActivityGamesTest(unittest.TestCase):
 
     def test_calendar_cannot_bypass_parameterized_tools(self):
         for name in ("Reclamation", "StrongholdProtocol@Farm@Begin", "MiniGame@PixelPaint@Begin",
+                     "YellowTicket@Store@Begin", "YellowTicketModuleDataBlock@Store@Begin",
                      "MiniGame@AutoRaisePotential@Begin", "SS@Store@Begin", "MiniGame@PixelPaint",
                      "MiniGame@SecretFront", "MiniGame@MaterialSynthesis@Begin", "MiniGame@CursedRelic@Begin"):
             self.write(name)
@@ -184,6 +185,47 @@ class ActivityGamesTest(unittest.TestCase):
         `,context).catch(e=>{console.error(e);process.exitCode=1;});
         """
         result = subprocess.run(["node","-"], input=script, capture_output=True, cwd=Path(__file__).resolve().parents[1],
+                                encoding="utf8", timeout=25)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "Node missing")
+    def test_yellow_store_request_binds_targets_order_and_profile(self):
+        code = r"""
+        const fs=require('node:fs'), vm=require('node:vm'), assert=require('node:assert/strict');
+        const requests=[], errors=[], permit={checked:false}, moduleChoice={checked:false};
+        const form={dataset:{yellowStore:'first'},querySelector:key=>key.includes('permit')?permit:moduleChoice};
+        globalThis.window={};
+        globalThis.document={getElementById:()=>null,querySelector:()=>form};
+        const UI_OPTIONS={custom:{yellow_ticket_modules:true}};
+        function activeClientOptions(){return {tools:{mini_games:[]}};}
+        function api(path,opts){requests.push(opts);return Promise.resolve({ok:true});}
+        for(const name of ['core/storage','core/state','views/tools/index','views/tools/modern'])
+          vm.runInThisContext(fs.readFileSync('web/'+name+'.js','utf8'));
+        showNotice=()=>{};showError=e=>errors.push(e.message);
+        state.profile={name:'daily'};toolsIdentity='first';toolsScope=currentToolsScope();
+        TOOLS_STATE.miniGame=YELLOW_PERMITS;
+        const submit=()=>{TOOLS_STATE.miniRunning=true;manageMiniGameTask();};
+        submit();
+        assert.match(errors.pop(),/至少选择/);
+        permit.checked=moduleChoice.checked=true;
+        submit();
+        const request=requests.pop();
+        assert.equal(request.headers['X-MAA-Tools-Identity'],'first');
+        assert.deepEqual(JSON.parse(request.body),{profile_name:'daily',tool:'custom',
+          params:{task_names:[YELLOW_PERMITS,YELLOW_MODULES],sequential:true}});
+        request.beforeStart();
+        TOOLS_STATE.miniRunning=false;
+        assert.throws(()=>request.beforeStart(),/取消/);
+        UI_OPTIONS.custom.yellow_ticket_modules=false;
+        submit();
+        assert.match(errors.pop(),/模组数据块/);
+        moduleChoice.checked=false;
+        toolsIdentity='other';
+        submit();
+        assert.match(errors.pop(),/配置已变化/);
+        assert.equal(requests.length,0);
+        """
+        result = subprocess.run(["node","-"], input=code, capture_output=True, cwd=Path(__file__).resolve().parents[1],
                                 encoding="utf8", timeout=25)
         self.assertEqual(result.returncode, 0, result.stderr)
 

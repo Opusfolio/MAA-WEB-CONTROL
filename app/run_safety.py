@@ -8,7 +8,7 @@ import time
 from typing import TYPE_CHECKING
 
 from .award_policy import award_params, check_monthly_exchanges
-from .custom_policy import check_custom_mode, custom_params
+from .custom_policy import YELLOW_MODULES, YELLOW_PERMITS, check_custom_mode, custom_params
 from .inventory import normalize_inventory_params
 from .progression import compile_progression
 from .queue_rules import inventory_allowance
@@ -100,6 +100,12 @@ def risk_reasons(calls: list[AppendCall]) -> list[str]:
                     raise ValueError("资源包识别仅允许通过开始唤醒运行。")
                 if any(node in folded for node in _DRAW_NODES):
                     draws += 1
+                if name == YELLOW_PERMITS:
+                    reasons.append("黄票商店将兑换寻访凭证，请确认至少有 258 张黄票。")
+                    continue
+                if name == YELLOW_MODULES:
+                    reasons.append("黄票商店将尽量兑换模组数据块，每个 20 张黄票，每月最多 4 个。")
+                    continue
                 for key, label in (*_STORE_NODES.items(), ("gacha", "干员寻访")):
                     if key in folded:
                         reasons.append(f"将执行{label}，可能消耗现有票据或寻访资源。")

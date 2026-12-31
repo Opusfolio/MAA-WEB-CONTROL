@@ -17,14 +17,14 @@ const MINI_LINKS = [
 ];
 
 function availableMiniGames() {
-  const permanent = new Set(["SS@Store@Begin","GreenTicket@Store@Begin","YellowTicket@Store@Begin","RA@Store@Begin","MiniGame@SecretFront",STRONGHOLD_GAME]);
+  const permanent = new Set(["SS@Store@Begin","GreenTicket@Store@Begin",YELLOW_PERMITS,"RA@Store@Begin","MiniGame@SecretFront",STRONGHOLD_GAME]);
   const base = MINI_GAMES.filter(item => permanent.has(item.value)).map(item => ({
     ...item, category: item.value.includes("@Store@") ? "常驻功能" : "常驻玩法"
   })).concat(MINI_LINKS.map(item=>({...item})));
   const calendar = activeClientOptions()?.tools?.mini_games;
   const games = new Map();
   for (const item of Array.isArray(calendar) ? calendar : []) {
-    if (!item?.value || LEGACY_STRONGHOLD_GAMES.includes(item.value) || games.has(item.value)) continue;
+    if (!item?.value || item.value === YELLOW_MODULES || LEGACY_STRONGHOLD_GAMES.includes(item.value) || games.has(item.value)) continue;
     const fixed = base.find(row => row.value === item.value);
     if (fixed) {
       if (item.enabled === false) Object.assign(fixed, {enabled:false,tip:item.tip});
@@ -104,6 +104,57 @@ function eventShopSettings() {
   }
   const saved = MINI_PREFS.shop || TOOLS_STATE.eventShopByClient[client] || {presets:[], other:true, text:""};
   return {client, options, saved};
+}
+
+function canExchangeYellowModules() {
+  return UI_OPTIONS?.custom?.yellow_ticket_modules === true &&
+    !activeClientOptions()?.tools?.mini_games?.some(item => item?.value === YELLOW_MODULES && item.enabled === false);
+}
+
+// A purchase selection lives only in this form. Changing profiles, reopening
+// the store or finishing a request must never reselect a spending option.
+function renderYellowTicketOptions() {
+  const modules = canExchangeYellowModules();
+  const ready = toolsReady() && !toolsReloadAfterSave;
+  const prompt = TOOLS_STATE.miniRunning ? "正在处理本次兑换。" :
+    ready ? "请至少选择一项商品。" : "请先保存并载入当前配置。";
+  return `<div class="toolsScroll eventShop" data-yellow-store="${escapeHtml(toolsIdentity)}">
+    <fieldset${ready && !TOOLS_STATE.miniRunning ? "" : " disabled"}><legend>本次兑换</legend>
+      <label><input type="checkbox" data-yellow-ticket="permit"/>寻访凭证</label>
+      <label><input type="checkbox" data-yellow-ticket="module"${modules ? "" : " disabled"}/>模组数据块</label>
+      <p data-yellow-preview role="status">${prompt}</p>
+    </fieldset>
+    <small>兑换寻访凭证前请确认至少有 258 张黄票。模组数据块每个 20 张黄票，每月最多 4 个，会尽量兑换。\n${modules ? "同时选择时，先兑换寻访凭证，再兑换模组数据块。" : "模组数据块需要 MaaCore v6.24.0 或以上和对应的商店资源，请更新并核对区服。"}</small>
+  </div>`;
+}
+
+function yellowTicketRequest() {
+  const form = document.querySelector("[data-yellow-store]");
+  if (!toolsReady() || toolsReloadAfterSave || form?.dataset.yellowStore !== toolsIdentity ||
+      TOOLS_STATE.miniGame !== YELLOW_PERMITS) throw Error("黄票商店配置已变化，请重新核对。");
+  const names = [];
+  if (form.querySelector('[data-yellow-ticket="permit"]').checked) names.push(YELLOW_PERMITS);
+  if (form.querySelector('[data-yellow-ticket="module"]').checked) {
+    if (!canExchangeYellowModules()) throw Error("暂时无法兑换模组数据块，请更新核心和资源后重试。");
+    names.push(YELLOW_MODULES);
+  }
+  if (!names.length) throw Error("请至少选择一项商品。");
+  return names.length === 2 ? {task_names:names, sequential:true} : {task_names:names};
+}
+
+function updateYellowTicket(target) {
+  const panel = target.closest(".miniGameTool");
+  if (!panel || TOOLS_STATE.miniRunning) return;
+  const preview = panel.querySelector("[data-yellow-preview]");
+  const start = panel.querySelector(".miniStart");
+  try {
+    const {task_names} = yellowTicketRequest();
+    preview.textContent = "兑换顺序 · " + task_names.map(name => name === YELLOW_PERMITS ? "寻访凭证" : "模组数据块").join(" → ");
+    start.disabled = Boolean(toolsUnavailable());
+  } catch (error) {
+    preview.textContent = error.message;
+    start.disabled = true;
+  }
 }
 
 function eventShopRequest() {

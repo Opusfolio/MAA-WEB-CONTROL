@@ -1,4 +1,5 @@
 """Custom candidate-list compatibility and native v6.24 sequences."""
+import json
 import shutil
 import subprocess
 import tempfile
@@ -11,7 +12,7 @@ from app.events import EventBus
 from app.mapper import TaskMappingError, task_to_append_call
 from app.models import AppendCall, Profile, TaskDefinition, ToolRequest
 from app.options import build_ui_options
-from app.run_safety import check_scheduled_profile, risk_reasons
+from app.run_safety import ConfirmationRequired, check_scheduled_profile, risk_reasons
 from app.runner import DryRunMaaAdapter, MaaRunnerService
 from app.tool_tasks import tool_append_call
 
@@ -232,3 +233,52 @@ class SequenceDispatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(call.type, "Custom")
         self.assertEqual(call.params, {**self.task.params, "enable": True})
         self.assertEqual(self.tool.params, self.task.params)
+
+    async def test_yellow_store_checks_resources_and_approval_even_after_preview(self):
+        permits = "YellowTicket@Store@Begin"
+        modules = "YellowTicketModuleDataBlock@Store@Begin"
+        self.version.return_value = "v6.24.0"
+        root = self.adapter._core_dir
+        path = root / "resource/tasks/tasks.json"
+        path.parent.mkdir(parents=True)
+        target = "MonthlyYellowTicketFindModuleDataBlock"
+        entry = "YellowTicketModuleDataBlock@Store@ChooseTicketType"
+        both = tool_append_call(ToolRequest(tool="custom", params={"task_names":[permits, modules], "sequential":True}))
+        for invalid in ({}, {"Store@Begin":{}}, {entry:{"next":[target]}}, {entry:{"next":target}, target:{"next":["A"]}}):
+            path.write_text(json.dumps(invalid))
+            self.assertFalse(build_ui_options(root, adapter=self.adapter)["custom"]["yellow_ticket_modules"])
+            with self.assertRaisesRegex(TaskMappingError, "独立兑换入口"):
+                await self.runner.run_external(self.profile, both, confirmation="")
+        path.write_text(json.dumps({entry:{"next":[target]}, target:{"next":["A"]}}))
+        self.assertTrue(build_ui_options(root, adapter=self.adapter)["custom"]["yellow_ticket_modules"])
+        with self.assertRaisesRegex(ValueError, "票据商店"):
+            check_scheduled_profile(Profile(name="demo", tasks=[custom(task_names=[modules])]))
+        with self.assertRaisesRegex(ValueError, "仅允许手动"):
+            await self.runner.run_external(self.profile, both, remote=True)
+        single = tool_append_call(ToolRequest(tool="custom", params={"task_names":[modules]}))
+        with self.assertRaises(ConfirmationRequired) as first:
+            await self.runner.run_external(self.profile, single, confirmation="")
+        self.assertIn("模组数据块", str(first.exception))
+        self.assertNotIn("寻访凭证", str(first.exception))
+        with self.assertRaises(ConfirmationRequired) as changed:
+            await self.runner.run_external(self.profile, both, confirmation=first.exception.token)
+        self.assertRegex(str(changed.exception), r"寻访凭证.*258\D+模组数据块.*20")
+        path.unlink()
+        with self.assertRaisesRegex(TaskMappingError, "独立兑换入口"):
+            await self.runner.run_external(self.profile, both, confirmation=changed.exception.token)
+        self.assertFalse(self.adapter.is_connected)
+        self.adapter.append_task.assert_not_awaited()
+
+    async def test_yellow_permits_still_run_alone_on_legacy_after_confirmation(self):
+        self.version.return_value = "v6.23.5"
+        params = {"task_names":["YellowTicket@Store@Begin"]}
+        single = tool_append_call(ToolRequest(tool="custom", params=params))
+        with self.assertRaises(ConfirmationRequired) as first:
+            await self.runner.run_external(self.profile, single, confirmation="")
+        self.assertIn("寻访凭证", str(first.exception))
+        self.assertNotIn("模组数据块", str(first.exception))
+        result = await self.runner.run_external(self.profile, single, confirmation=first.exception.token)
+        self.assertTrue(result["ok"])
+        await self.runner.wait_for_completion()
+        self.adapter.append_task.assert_awaited_once()
+        self.assertEqual(self.adapter.append_task.await_args.args[0].params, params)
