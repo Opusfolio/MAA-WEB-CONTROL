@@ -3,14 +3,14 @@ from __future__ import annotations
 
 from datetime import date
 
-from .callback_safety import CLIENT_FAILURES
+from .callback_safety import CLIENT_FAILURES, SAVE_CONFLICTS
 from .infrast_receipts import infrast_warning, valid_infrast
 
 
 _COSTS = {'sanity': '理智', 'medicine': '药剂', 'expiring_medicine': '临期药', 'stone': '源石'}
 _OUTCOMES = {'failed': '失败', 'partial': '部分失败', 'review': '待核', 'unconfirmed': '结果待核',
              'interrupted': '中断', 'completed': '已完成', 'stopped': '已停止'}
-_REASONS = {**CLIENT_FAILURES, 'disconnected': '连接中断', 'connect': '连接阶段出错', 'timeout': '超时',
+_REASONS = {**CLIENT_FAILURES, **SAVE_CONFLICTS, 'disconnected': '连接中断', 'connect': '连接阶段出错', 'timeout': '超时',
             'gpu_device_removed': 'GPU 推理设备失效，请重启 Web 服务后复核', 'out_of_memory': '核心内存不足',
             'resource_mismatch': '资源缺失或与核心不匹配，请核对任务和资源版本',
             'battle_offline': '战斗后掉线，请核对结算和药石消耗',

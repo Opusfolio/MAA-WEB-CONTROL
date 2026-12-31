@@ -13,8 +13,8 @@ from typing import Any, Mapping
 
 from .adb_connection import MODIFIED_ADB, connection_preset, connection_target, normalize_touch_mode
 from .callback_privacy import decode_callback_details, login_callback, public_resource_fault
-from .callback_safety import (CLIENT_FAILURES, NATIVE_FATAL, CallbackBarrier, client_failure, offline_stop,
-                              require_native_bool, resource_fault)
+from .callback_safety import (CLIENT_FAILURES, NATIVE_FATAL, SAVE_CONFLICTS, CallbackBarrier, client_failure,
+                              offline_stop, reclamation_conflict, require_native_bool, resource_fault)
 from .connection_diagnostics import ConnectionDiagnostics, public_connection
 from .copilot_logs import (
     append_copilot_log, copilot_setup_message, missing_operators, public_copilot_error, public_copilot_file,
@@ -232,6 +232,10 @@ class OfficialMaaAdapter:
     @property
     def completed_with_errors(self) -> bool:
         return self._receipts.completed_with_errors
+
+    @property
+    def reclamation_issue(self) -> str:
+        return next(iter(self._receipts.save_conflicts.values()), "")
 
     @property
     def is_connected(self) -> bool:
@@ -670,6 +674,10 @@ class OfficialMaaAdapter:
             return
         if message == _MSG_CONNECTION_INFO:
             decoded_details = public_connection(decoded_details)
+        elif message in (20001, 20002) and reclamation_conflict(decoded_details):
+            node = decoded_details["details"]["task"]
+            decoded_details = {k: decoded_details.get(k) for k in ("taskid", "taskchain", "subtask")}
+            decoded_details["details"] = {"task": node, "action": "DoNothing"}
         elif message == 20000 and isinstance(decoded_details, dict):
             if client_failure(decoded_details):
                 decoded_details = {k: decoded_details.get(k) for k in ("taskid", "taskchain", "subtask")}
@@ -714,6 +722,8 @@ class OfficialMaaAdapter:
                 return
             if key != active[0]:
                 return
+        if message == 20001 and reclamation_conflict(decoded_details) and (not self._has_started or not batch.active_task):
+            return
         accepted = self._receipts.accept(message, decoded_details)
         if self.uncertain_reason:
             self._connected = False
@@ -807,6 +817,11 @@ class OfficialMaaAdapter:
             return []
 
         if message == 20001 and isinstance(details, dict) and details.get("subtask") == "ProcessTask":
+            if issue := reclamation_conflict(details):
+                text = "生息演算未执行。" + SAVE_CONFLICTS[issue] + "。"
+                if self._log_service is not None:
+                    self._log_service.append(text, color_key="ErrorLogBrush", weight="Bold", raw=detail)
+                return [EventRecord.now("maa.sub_task.error", text, level="error", detail=detail)]
             if self.uncertain_reason in ("game_offline", "battle_offline"):
                 text = NATIVE_FATAL[self.uncertain_reason]
                 if self._log_service is not None:
@@ -872,6 +887,9 @@ class OfficialMaaAdapter:
                 if message != 3 and self._log_service is not None:
                     self._log_service.append(text, color_key='WarningLogBrush', raw=detail)
                 return [EventRecord.now('maa.task_chain.error', text, level='warning', detail=detail)]
+            if (message == 10002 and isinstance(details, dict) and type(details.get("taskid")) is int
+                    and details["taskid"] in self._receipts.save_conflicts):
+                return [EventRecord.now("maa.task_chain.error", "生息演算因存档与策略不符而结束。", level="error", detail=detail)]
             if self._log_service is not None:
                 self._append_task_chain_log(msg_name, details, detail)
             event_type, text, level = TASK_CHAIN_EVENTS[msg_name]

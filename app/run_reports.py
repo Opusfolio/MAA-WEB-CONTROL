@@ -13,7 +13,8 @@ from pathlib import Path
 from typing import Callable
 
 from .batch_receipts import BatchReceipts
-from .callback_safety import CLIENT_FAILURES, NATIVE_FATAL, client_failure, fatal_reason, subtask_abort
+from .callback_safety import (CLIENT_FAILURES, NATIVE_FATAL, SAVE_CONFLICTS, client_failure, fatal_reason,
+                              reclamation_conflict, subtask_abort)
 from .fight_attempts import FightAttempts, valid_fight
 from .infrast_receipts import InfrastReceipts, valid_infrast
 from .profile_metadata import task_step_ids
@@ -25,7 +26,7 @@ _KINDS = set("StartUp Fight Infrast Recruit Mall Award SwitchTheme Roguelike Cop
 _SOURCES = set("queue single manual scheduled remote tool copilot".split())
 _STATUSES = set("running completed partial failed stopped interrupted review unconfirmed skipped".split())
 _STEPS = set("not_run queued running completed failed skipped stopped unconfirmed recovered".split())
-_REASONS = {"", *NATIVE_FATAL, *CLIENT_FAILURES, *"interrupted disconnected missing_receipt stop_failed timeout storage_error cancelled unknown connect append dispatch post_action task_error disabled conditions not_due stock_unknown stock_met closed paused deferred stopped simulated insufficient not_reached login_expired".split()}
+_REASONS = {"", *NATIVE_FATAL, *CLIENT_FAILURES, *SAVE_CONFLICTS, *"interrupted disconnected missing_receipt stop_failed timeout storage_error cancelled unknown connect append dispatch post_action task_error disabled conditions not_due stock_unknown stock_met closed paused deferred stopped simulated insufficient not_reached login_expired".split()}
 _KEYS = set("identity id day started_at ended_at source schedule status simulated reason post_action steps omitted".split())
 _STEP_KEYS = set("order kind attempt status reason started_at ended_at".split())
 _IO_ERRORS = (OSError, ValueError, TypeError, OverflowError, RecursionError)
@@ -180,7 +181,7 @@ class RunReports:
         self._pending: dict[int, dict] = {}
         self._infrast: dict[int, InfrastReceipts] = {}
         self._fights: dict[int, FightAttempts] = {}
-        self._client_failures: dict[int, str] = {}
+        self._step_issues: dict[int, str] = {}
         self._queue = BatchReceipts()
         self._dispatching = False
         self._external = False
@@ -435,7 +436,7 @@ class RunReports:
         self._pending.clear()
         self._infrast.clear()
         self._fights.clear()
-        self._client_failures.clear()
+        self._step_issues.clear()
         self._queue.reset()
         _close_steps(self._active, 'simulated' if self._active['simulated'] else 'missing_receipt', final=False)
 
@@ -492,7 +493,9 @@ class RunReports:
                 step['fight'] = attempts.data
         if msg >= 20000:
             if msg == 20000 and (failure := client_failure(outer)):
-                self._client_failures[key] = failure
+                self._step_issues[key] = failure
+            if msg == 20001 and (conflict := reclamation_conflict(outer)):
+                self._step_issues.setdefault(key, conflict)
             if abort := subtask_abort(msg, outer, monitored=self._queue.monitored):
                 # The barrier rejects any later success for this batch. Retain
                 # the cause on the affected attempt without storing task names.
@@ -511,9 +514,11 @@ class RunReports:
                 step['infrast'] = self._infrast[key].data
         else:
             status, reason = {10000: ('failed', 'task_error'), 10002: ('completed', ''), 10004: ('stopped', 'stopped')}[msg]
-            diagnostic = self._client_failures.pop(key, None)
+            diagnostic = self._step_issues.pop(key, None)
             if msg == 10000:
                 reason = fatal_reason(outer) or diagnostic or reason
+            elif msg == 10002 and diagnostic in SAVE_CONFLICTS:
+                status, reason = 'failed', diagnostic
             if msg == 10002 and (step['kind'] in ('Depot', 'OperBox', 'OperProgress') or
                                  step['kind'] == 'Recruit' and self._external):
                 status, reason = 'unconfirmed', 'missing_receipt'

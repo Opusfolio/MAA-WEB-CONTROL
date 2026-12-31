@@ -17,6 +17,10 @@ NATIVE_FATAL = {
     "game_offline": "游戏掉线，当前任务未确认完成。请核对登录状态、任务进度和消耗。",
 }
 CLIENT_FAILURES = {"start_game": "启动游戏客户端失败", "stop_game": "退出游戏失败"}
+SAVE_CONFLICTS = {
+    "save_exists": "无存档策略遇到现有存档，请保留存档并核对策略",
+    "save_missing": "有存档策略未找到可继续的演算，请核对存档和策略",
+}
 _ERRORS = {
     **NATIVE_FATAL,
     "disconnected": "MaaCore 连接已失效，无法确认任务结果。",
@@ -41,6 +45,21 @@ def client_failure(data: dict) -> str:
         return "start_game"
     if data.get("taskchain") == "CloseDown" and data.get("subtask") == "StopGameTask":
         return "stop_game"
+    return ""
+
+
+def reclamation_conflict(data: dict) -> str:
+    """Tales stops without an error on either opposite-mode landing screen."""
+    if data.get("taskchain") != "Reclamation" or data.get("subtask") != "ProcessTask":
+        return ""
+    inner = data.get("details")
+    if not isinstance(inner, dict) or inner.get("action") != "DoNothing":
+        return ""
+    node = inner.get("task")
+    if node in ("PNS-Resume", "RA@PNS-Resume", "Tales@RA@PNS-Resume"):
+        return "save_exists"
+    if node in ("PIS-Commence", "RA@PIS-Commence", "Tales@RA@PIS-Commence"):
+        return "save_missing"
     return ""
 
 
@@ -92,6 +111,7 @@ class CallbackBarrier:
         self._active_chain: tuple[int, str] | None = None
         self.reason: Uncertainty | None = None
         self._succeeded: set[int] = set()
+        self.save_conflicts: dict[int, str] = {}
         self._failed: set[int] = set()
         self._diagnostic_failure = False
         self._stopped = False
@@ -125,16 +145,18 @@ class CallbackBarrier:
             return "Failed"
         if self._stopped:
             return "Stopped"
-        if self._failed or self._diagnostic_failure:
+        if self._failed or self._diagnostic_failure or self._succeeded.intersection(self.save_conflicts):
             return "Failed"
         return "Completed" if self._finished else None
 
     @property
     def completed_with_errors(self) -> bool:
-        return bool(self._finished and not self.reason and self._failed and self._succeeded)
+        return bool(self._finished and not self.reason and (self._failed or self.save_conflicts)
+                    and self._succeeded.difference(self.save_conflicts))
 
     def task_completed(self, task_id: int) -> bool:
-        return not self.reason and type(task_id) is int and task_id in self._succeeded
+        return (not self.reason and type(task_id) is int and task_id in self._succeeded
+                and task_id not in self.save_conflicts)
 
     @property
     def active_task(self) -> tuple[int, str] | None:
@@ -193,6 +215,12 @@ class CallbackBarrier:
         if (message == 10001 and type(task_id) is int
                 and task_id not in self._succeeded and task_id not in self._failed):
             self._active_chain = (task_id, chain) if isinstance(chain, str) and chain else None
+        elif message == 20001 and (issue := reclamation_conflict(data)):
+            if self.active_task != (task_id, chain) or task_id in self.save_conflicts:
+                return False
+            # Keep native terminal IDs intact so missing drains and conflicting
+            # terminals still hit the normal receipt checks.
+            self.save_conflicts[task_id] = issue
         elif reason := subtask_abort(message, data, monitored=self._monitored):
             if self._active_chain != (task_id, chain):
                 return False

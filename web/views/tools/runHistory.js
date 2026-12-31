@@ -15,6 +15,7 @@ const runReasons = {
   battle_offline: "战斗后掉线，结算待核",
   game_offline: "游戏掉线，任务进度待核",
   start_game: "启动游戏客户端失败", stop_game: "退出游戏失败",
+  save_exists: "无存档策略遇到现有存档", save_missing: "有存档策略未找到可继续的演算",
   timeout: "执行超时", storage_error: "存储异常", cancelled: "已取消", unknown: "原因未知",
   connect: "连接失败", append: "添加任务失败", dispatch: "下发失败", post_action: "结束动作异常",
   task_error: "任务错误", disabled: "未启用", conditions: "条件不满足", not_due: "未到执行时间",

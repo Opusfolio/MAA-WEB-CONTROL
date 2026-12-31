@@ -58,9 +58,10 @@ class RunHistoryUiTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
 
-    def test_client_failure_labels_and_export(self):
+    def test_client_and_save_failure_labels_and_export(self):
         self.check_js(r"""
-for (const [kind, reason, title] of [['StartUp','start_game','启动游戏客户端失败'],['CloseDown','stop_game','退出游戏失败']]) {
+for (const [kind, reason, title] of [['StartUp','start_game','启动游戏客户端失败'],['CloseDown','stop_game','退出游戏失败'],
+    ['Reclamation','save_exists','无存档策略遇到现有存档'],['Reclamation','save_missing','有存档策略未找到可继续的演算']]) {
   sample.status = 'failed'; sample.steps = [{...step, kind, status:'failed', reason}];
   assert.ok(renderRunHistory(snapshot).includes(title));
   assert.equal(exported()[0].steps[0].reason,reason);

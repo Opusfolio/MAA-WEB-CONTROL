@@ -15,7 +15,7 @@ from app.execution_ledger import ExecutionLedger
 from app.login_recovery import ChainReceipt
 from app.logs import MaaLogService
 from app.maa_adapter import OfficialMaaAdapter
-from app.models import AppendCall, EventRecord, Profile, SchedulerConfig, TaskDefinition, TimerSlot
+from app.models import AppendCall, EventRecord, PostAction, Profile, SchedulerConfig, TaskDefinition, TimerSlot
 from app.queue_preview import require_unattended_queue
 from app.run_guard import ReviewRequired, RunGuard
 from app.run_reports import read_run_history
@@ -606,6 +606,58 @@ class ScheduledLoginTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn('战斗后检测到掉线',str(self.logs.cards()))
         self.assertIsNone(self.adapter._thumbnail_epoch)
         self.assertEqual(RunGuard(self.ledger.path.parent/'guard.json').review(idle=True)['reason'],'battle_offline')
+
+    async def test_reclamation_wrong_save_never_completes_or_exits_game(self):
+        from app.daily_schedule import run_cause
+        from app.report_text import anomaly_text
+        self.profile.tasks = [TaskDefinition(id='ra',type='Reclamation',params={'theme':'Tales','mode':0})]
+        self.runner.set_post_action(PostAction(type='exit_game'))
+        entry = process('Tales@RA@PNS-Resume',action='DoNothing',first='Tales@RA@ProsperityNoSave')
+        entry['details']['result'] = {'text':'private-ocr'}
+        self.native.scripts[1] = [(10001,{}),(20001,entry),(20002,entry),(10002,{})]
+        result = await self.execute(schedule=None)
+        self.assertEqual(result.state,'Failed')
+        self.assertIn('现有存档',result.last_error)
+        self.assertIsNone(self.adapter.uncertain_reason)
+        self.assertFalse(self.adapter.task_completed(1))
+        self.assertFalse(self.ledger.task_succeeded('ra'))
+        self.post.assert_not_awaited()
+        row = self.history()
+        self.assertEqual((row['status'],row['steps'][0]['status'],run_cause(row)),('failed','failed','save_exists'))
+        self.assertIn('现有存档',anomaly_text(row,None))
+        self.assertNotIn('private-ocr',str(self.events.recent()))
+        self.assertNotIn('完成任务: 生息演算',str(self.logs.cards()))
+        self.assertFalse(any(event.type in ('runner.completed','maa.task_chain.completed') for event in self.events.recent()))
+
+    async def test_reclamation_without_save_retains_other_success_and_skips_container_stop(self):
+        self.profile.tasks = [TaskDefinition(id='ra',type='Reclamation',params={'theme':'Tales','mode':1}),self.award]
+        self.runner.set_post_action(PostAction(type='stop_redroid'))
+        entry = process('PIS-Commence',action='DoNothing',first='Tales@RA@ProsperityInSave')
+        self.native.scripts = {1:[(10001,{}),(20001,entry),(20002,entry),(10002,{})], 2:OK}
+        result = await self.execute(schedule=None)
+        self.assertEqual(result.state,'Partial',result.last_error)
+        self.assertIn('未找到可继续',result.last_error)
+        self.assertFalse(self.adapter.task_completed(1))
+        self.assertTrue(self.adapter.task_completed(2))
+        self.assertTrue(self.ledger.task_succeeded(self.award.id))
+        self.post.assert_not_awaited()
+        row = self.history()
+        self.assertEqual(row['status'],'partial')
+        self.assertEqual([(s['status'],s['reason']) for s in row['steps']],[('failed','save_missing'),('completed','')])
+        self.assertFalse(any(event.type=='runner.completed' for event in self.events.recent()))
+
+    async def test_scheduled_save_conflict_survives_deferred_terminal_without_login_retry(self):
+        self.profile.tasks = [self.wake,TaskDefinition(id='ra',type='Reclamation',params={'theme':'Tales','mode':1}),self.award]
+        self.runner.set_post_action(PostAction(type='exit_game'))
+        entry = process('Tales@RA@PIS-Commence',action='DoNothing',first='Tales@RA@ProsperityInSave')
+        self.native.scripts = {2:[(10001,{}),(20001,entry),(20002,entry),(10002,{})]}
+        result = await self.execute()
+        self.assertEqual(result.state,'Partial',result.last_error)
+        self.assertEqual(self.kinds(),['StartUp','Reclamation','Award'])
+        self.assertEqual([step['reason'] for step in self.history()['steps']],['','save_missing',''])
+        self.assertFalse(self.ledger.task_succeeded('ra'))
+        self.assertTrue(self.ledger.task_succeeded(self.award.id))
+        self.post.assert_not_awaited()
 
     async def test_unscheduled_battle_offline_stops_live_core_and_blocks_post_actions(self):
         self.profile.tasks = [TaskDefinition(id='fight', type='Fight', params={'stage':'1-7','times':1})]

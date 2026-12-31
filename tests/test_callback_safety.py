@@ -9,6 +9,30 @@ from app.callback_safety import CallbackBarrier
 
 
 class CallbackSafetyTest(unittest.TestCase):
+    def test_save_mismatch_requires_active_exact_node_and_does_not_replace_native_receipts(self):
+        batch = CallbackBarrier([1,2])
+        chain = {'taskid':1,'taskchain':'Reclamation'}
+        data = {**chain,'subtask':'ProcessTask','details':{'action':'DoNothing','task':'PIS-Commence'}}
+        self.assertFalse(batch.accept(20001,data))
+        batch.accept(10001,chain)
+        self.assertFalse(batch.accept(20001,{**data,'taskid':2}))
+        for extra in ({'taskchain':'Fight'}, {'subtask':'OtherTask'},
+                      {'details':{'action':'ClickSelf','task':'PIS-Commence'}},
+                      {'details':{'action':'DoNothing','task':'Other@PNS-Resume'}},
+                      {'details':{'action':'DoNothing','task':'PIS-Resume'}}):
+            batch.accept(20001,{**data,**extra})
+        batch.accept(20002,data)
+        self.assertEqual(batch.save_conflicts,{})
+        self.assertTrue(batch.accept(20001,data))
+        self.assertFalse(batch.accept(20001,data))
+        self.assertIsNone(batch.status)
+        self.assertTrue(batch.accept(10002,chain))
+        self.assertFalse(batch.accept(20001,data))
+        self.assertEqual(batch.status,'Failed')
+        self.assertFalse(batch.task_completed(1))
+        self.assertFalse(batch.accept(10000,chain))
+        self.assertEqual(batch.reason,'missing_receipt')
+
     def test_post_battle_disconnect_must_be_a_live_stop_and_never_a_login_or_a_candidate(self):
         chain = {"taskid":1, "taskchain":"Fight"}
         stop = {"task":"OfflineConfirmAfterBattle", "action":"Stop"}

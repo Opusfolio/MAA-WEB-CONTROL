@@ -12,6 +12,7 @@ from typing import Any, Awaitable, Callable, Protocol
 from . import yituliu_queue
 from .adb_connection import connection_target
 from .copilot_operbox import check_operbox_core, operbox_call
+from .callback_safety import SAVE_CONFLICTS
 from .custom_policy import RED_MODULES, YELLOW_MODULES
 from .events import EventBus
 from .execution_ledger import ExecutionLedger, profile_identity
@@ -1065,6 +1066,10 @@ class MaaRunnerService:
                 and not (login and login.interrupted) and (self._appended_work or not needs_work)
                 and allow_post_action(calls, status, stopped=self._stop_requested, errors=self._run_had_errors))
 
+    def _reclamation_warning(self) -> str:
+        issue = getattr(self._adapter, "reclamation_issue", "")
+        return SAVE_CONFLICTS.get(issue, "") if isinstance(issue, str) else ""
+
     async def _execute_native(self, *, started: Callable[[], None] | None = None,
                               require_task: int | None = None, monitor: ChainReceipt | None = None) -> str:
         verify = self.ledger.check if self.ledger and self._profile is not None else None
@@ -1105,6 +1110,9 @@ class MaaRunnerService:
                                              before_battle=monitor.core_id if before_battle else None)
         if monitor and self.ledger:
             self.guard.check_receipts(self.ledger.check)
+        if status == "Failed" and (warning := self._reclamation_warning()):
+            self._partial_warning = warning
+            self._run_had_errors = True
         if battle and battle.requested:
             # A natural terminal can win the race with the interrupt. Do not
             # start a queued suffix, retry a login or disguise a failed chain.
@@ -1330,6 +1338,8 @@ class MaaRunnerService:
             if final and failed and succeeded:
                 self._run_had_errors = True
             elif failed:
+                if warning := self._reclamation_warning():
+                    raise RuntimeError(warning + "。")
                 raise RuntimeError("任务队列执行失败，未启动后续动态任务。")
 
         for call in calls:
@@ -1833,8 +1843,10 @@ class MaaRunnerService:
             self._run_had_errors = True
             final_status = "Completed"
         if final_status == "Failed":
-            self._fail("MaaCore task chain failed.")
-            await self._fire_run_event("error", "MaaCore task chain failed.")
+            warning = self._reclamation_warning()
+            message = warning + "。" if warning else "MaaCore task chain failed."
+            self._fail(message)
+            await self._fire_run_event("error", message)
             return
         if final_status == "Stopped":
             self._stop("MaaCore task chain stopped.")

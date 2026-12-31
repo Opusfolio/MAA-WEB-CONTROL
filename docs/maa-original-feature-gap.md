@@ -8,6 +8,7 @@
 
 | 能力 | Web 行为 | 兼容与授权 |
 |---|---|---|
+| [生息演算存档冲突](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Main/AsstProxy.cs#L2285-L2291) | 沙洲遗闻遇到与策略相反的入口、命中 [PIS-Commence](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/resource/tasks/RA/plugin/Tales.json#L154-L159) 或 [PNS-Resume](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/resource/tasks/RA/plugin/Tales.json#L647-L652) 的空操作时，Web 标明该步骤失败，保留其他步骤的结果 | 只核对当前任务实际执行的节点。不自动换策略、删档或重试。保留停止、掉线及缺失回执的原有保护 |
 | [小游戏最低核心版本](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Services/StageManager.cs#L565-L642) | 合成、升潜、诅咒藏品和像素画直接入口也显示日历版本限制。工具接口按所选区服复查当前有效的版本要求，包括商店、隐秘战线和卫戍协议 | 像素画兼容两种节点名。无要求的旧日历保留原行为，版本不足不影响本地预览或停止任务。保留原消费确认 |
 | [启动与退出客户端失败](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Main/AsstProxy.cs#L1926-L1933) | 区分启动客户端和退出游戏失败，提示核对区服、安装情况和 ADB。当前步骤收到对应子任务错误且任务链最终失败时，战报和异常摘要会显示原因 | 启动插件返回编号 0 时仅提示。保留原登录恢复、停止和后置动作判定，不记录账号、命令或原始错误 |
 | [普通掉线提醒](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Main/AsstProxy.cs#L2246-L2259) | 手动、远程和工具的当前任务遇到明确的掉线停止节点，也请求停止并进入待复核，不采信后续完成回执 | 仅本次定时任务中有监听的单条任务链交由原恢复流程处理。唤醒中的确认不触发保护，战后掉线始终不重打 |
