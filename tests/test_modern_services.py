@@ -252,6 +252,72 @@ class RemoteContractTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.runner.run_external.await_count, 1)
         self.assertEqual(self.runner.run_external.call_args.args[0].name, "daily")
 
+    async def test_repeated_history_does_not_hide_new_tasks_or_reset_after_restart(self):
+        seen = {"id": "old", "type": "LinkStart"}
+        await self.poll([seen])
+        self.service = RemoteControlService(self.root / "remote.json", self.store, self.runner, self.events)
+        tasks = [None, {}, seen] * 101 + [{"id": "next", "type": "CaptureImage"},
+                                         {"id": "stop", "type": "StopTask"}]
+        await self.poll(tasks)
+        await self.poll(tasks)
+        self.runner.run.assert_awaited_once()
+        self.runner.stop.assert_awaited_once()
+        self.runner.capture_image.assert_awaited_once()
+        self.assertEqual(len(self.service._records), 3)
+
+    async def test_full_queue_still_takes_immediate_commands_and_keeps_sequence(self):
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def hold(*args, **kwargs):
+            entered.set()
+            await release.wait()
+
+        self.runner.run.side_effect = hold
+        first = {"id": "running", "type": "LinkStart"}
+        with patch("app.remote_control.MAX_REMOTE_QUEUE", 2):
+            with patch("app.remote_control.post_json", return_value={"tasks": [first]}):
+                await self.service.poll_once()
+            await asyncio.wait_for(entered.wait(), 2)
+            tasks = [{"id": str(i), "type": "Settings-ConnectAddress", "params": "serial" + str(i)}
+                     for i in range(3)]
+            try:
+                with patch("app.remote_control.post_json", return_value={"tasks": tasks}):
+                    await self.service.poll_once()
+                self.assertEqual(self.service.state["queued"], 2)
+                tail = [{"id": "hb", "type": "HeartBeat"}, {"id": "stop", "type": "StopTask"},
+                        {"id": "screen", "type": "CaptureImageNow"}]
+                with patch("app.remote_control.post_json", return_value={"tasks": tasks + tail}):
+                    await self.service.poll_once()
+                    records = {r["task"]: r for r in self.service._records.values()}
+                    self.assertEqual(records["hb"]["payload"], "running")
+                    self.assertEqual(records["stop"]["status"], "SUCCESS")
+                    self.assertNotIn("screen", records)
+                    self.assertNotIn("2", records)
+                    await self.service.poll_once()
+                    self.runner.stop.assert_awaited_once()
+                    self.runner.capture_image.assert_awaited_once()
+                    self.assertEqual(self.service.state["queued"], 2)
+                    self.assertIsNone(self.store.load("daily").adb_address_history)
+            finally:
+                release.set()
+                await self.service._worker
+            await self.poll(tasks + tail)
+            self.assertEqual(self.store.load("daily").adb_address_history[:3], ["serial2", "serial1", "serial0"])
+            self.runner.run.assert_awaited_once()
+            self.runner.stop.assert_awaited_once()
+
+    async def test_lane_limits_count_new_ids_and_keep_first_command_per_id(self):
+        tasks = [{"id": "a", "type": "CaptureImage"}, {"id": "b", "type": "LinkStart"},
+                 {"id": "a", "type": "StopTask"}, {"id": "b", "type": "StopTask"},
+                 {"id": "c", "type": "HeartBeat"}, {"id": "d", "type": "CaptureImageNow"}]
+        with patch("app.remote_control.MAX_REMOTE_QUEUE", 1):
+            await self.poll(tasks)
+            self.assertEqual([r["task"] for r in self.service._records.values()], ["c", "a"])
+            await self.poll(tasks)
+            self.assertEqual([r["task"] for r in self.service._records.values()], ["c", "a", "d", "b"])
+        self.runner.stop.assert_not_awaited()
+        self.runner.run.assert_awaited_once()
+
     async def test_report_failure_does_not_block_other_reports_or_reexecute(self):
         await self.poll([{"id": "one", "type": "HeartBeat"}, {"id": "two", "type": "CaptureImageNow"}])
         def report(url, body):

@@ -187,6 +187,33 @@ class RemoteControlService:
                     self._last_error = error
             await asyncio.sleep(self._config.interval_ms / 1000)
 
+    def _poll_batch(self, tasks: list, config: RemoteControlConfig) -> list[tuple[str, dict]]:
+        # Servers may return the entire task list on every poll. Limit new
+        # admissions per lane, not the prefix inspected in the bounded reply.
+        scope = hashlib.sha256(json.dumps([config.poll_url, config.user, config.device]).encode()).hexdigest()
+        free = max(0, MAX_REMOTE_QUEUE - len(self._queue))
+        sequential, immediate = [], []
+        seen = set()
+        for task in tasks:
+            if not isinstance(task, dict):
+                continue
+            task_id, kind = task.get("id"), task.get("type")
+            if not isinstance(task_id, str) or not task_id or len(task_id) > 256 or not isinstance(kind, str):
+                continue
+            record_key = f"{scope}:{task_id}"
+            if record_key in self._records or record_key in seen:
+                continue
+            # A duplicate id with a different type cannot cross lanes.
+            seen.add(record_key)
+            if kind in IMMEDIATE_COMMANDS:
+                if len(immediate) < MAX_REMOTE_QUEUE:
+                    immediate.append((record_key, task))
+            elif len(sequential) < free:
+                sequential.append((record_key, task))
+            if len(immediate) == MAX_REMOTE_QUEUE and len(sequential) == free:
+                break
+        return immediate + sequential
+
     async def poll_once(self) -> None:
         config = self.config
         generation = self._generation
@@ -198,20 +225,12 @@ class RemoteControlService:
             return
         if not isinstance(result.get("tasks"), list):
             raise ValueError("远控响应缺少 tasks 数组")
-        for task in result["tasks"][:MAX_REMOTE_QUEUE]:
+        for record_key, task in self._poll_batch(result["tasks"], config):
             if generation != self._generation:
                 break
-            if not isinstance(task, dict):
-                continue
-            task_id, kind = task.get("id"), task.get("type")
-            if not isinstance(task_id, str) or not task_id or len(task_id) > 256 or not isinstance(kind, str):
-                continue
-            scope = hashlib.sha256(json.dumps([config.poll_url, config.user, config.device]).encode()).hexdigest()
-            record_key = f"{scope}:{task_id}"
             if record_key in self._records:
                 continue
-            if len(self._queue) >= MAX_REMOTE_QUEUE and kind not in IMMEDIATE_COMMANDS:
-                break
+            task_id, kind = task["id"], task["type"]
             if task.get("params") is not None and (not isinstance(task["params"], str) or len(task["params"]) > 1024):
                 status, payload = "FAILED", "参数必须是短字符串"
             else:
