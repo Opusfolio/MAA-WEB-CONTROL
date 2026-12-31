@@ -97,14 +97,14 @@ const SETTINGS_SEARCH_GROUPS = {
   ],
   update: [
     ["", "核心更新 资源更新 回滚 备份 更新历史 维护记录 脱敏导出 诊断 rollback resource history"],
-    ["[data-web-channel]", "Web 版本检查", "自动下载源 Gitee 码云 镜像 加速 安装包 进度 速度 自更新 安装预检 维护窗口 托管 启动 定时 自动安装 发行版 稳定版 更新说明 预发布 GitHub Releases Beta RC SHA256"],
+    ["[data-web-channel]", "Web 版本检查", "自动下载源 腾讯 CNB GH-Proxy 镜像 加速 安装包 进度 速度 自更新 安装预检 维护窗口 托管 启动 定时 自动安装 发行版 稳定版 更新说明 预发布 GitHub Releases Beta RC SHA256"],
     ["startupUpdateCheck", "启动时检查更新"],
     ["scheduledUpdateCheck", "定时检查更新"],
     ["autoDownloadUpdatePackage", "自动下载更新包"],
     ["autoInstallUpdatePackage", "自动安装更新包"],
     ["forceGithubGlobalSource", "强制使用 GitHub"],
     ["updateChannel", "更新渠道", "版本"],
-    ["updateSource", "更新源", "自动加速 失败回退 镜像 GitHub GH-Proxy Gitee Mirror酱 MirrorChyan"],
+    ["updateSource", "更新源", "自动加速 失败回退 镜像 GitHub GH-Proxy CNB Mirror酱 MirrorChyan"],
     ["mirrorChyanCdk", "Mirror酱 CDK", "密钥"],
     ["proxyType", "Proxy 类型", "代理类型 SOCKS5 HTTP"],
     ["proxyAddress", "Proxy 地址", "代理地址"]

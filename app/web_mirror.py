@@ -1,4 +1,4 @@
-"""Recreate a deterministic Web release from its public, read-only Gitee tag."""
+"""Recreate a deterministic Web release from its public, read-only CNB tag."""
 from __future__ import annotations
 
 import re
@@ -12,12 +12,12 @@ from .version import release_key
 from .web_releases import _proxy_port, _valid_asset
 
 
-REPOSITORY = 'https://gitee.com/opusfolio/MAA-WEB-CONTROL.git'
+REPOSITORY = 'https://cnb.cool/opusfolio/MAA-WEB-CONTROL.git'
 MIRROR_TIMEOUT = 90
 
 
 class MirrorMismatch(Exception):
-    """The mirror returned content we cannot verify. Stop the installation."""
+    """The mirror returned content we cannot verify. Discard these bytes."""
 
 
 def _from_tag(tag: str, deadline: float, progress=None) -> bytes:

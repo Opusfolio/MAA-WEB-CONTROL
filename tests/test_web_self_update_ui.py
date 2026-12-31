@@ -148,11 +148,11 @@ class WebSelfUpdateUI(unittest.TestCase):
           renderSettingsView();
           assert.equal((root.innerHTML.match(/settingsSplit settingsUpdateGrid/g)||[]).length,1);
           assert.doesNotMatch(root.innerHTML,/data-web-source[ >]/);
-          assert.match(sourceHint.textContent,/Gitee.*GitHub/);
+          assert.match(sourceHint.textContent,/CNB.*GitHub/);
           assert.match(root.innerHTML,/Web 版本[\s\S]*核心版本[\s\S]*资源版本[\s\S]*构建日期[\s\S]*资源日期/);
           assert.equal((root.innerHTML.match(/data-update-progress=/g)||[]).length,3);
           assert.equal(actions.install.disabled,false);
-          await click('install'); assert.match(confirmations.at(-1),/Gitee.*GitHub/);
+          await click('install'); assert.match(confirmations.at(-1),/CNB.*GitHub/);
           assert.equal(calls.length,1);
           assert.equal(reviewedWebUpdateState({...local,config:{...config,source:'bad'}}),null);
         """)

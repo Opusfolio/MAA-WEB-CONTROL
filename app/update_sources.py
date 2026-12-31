@@ -22,51 +22,7 @@ from .update_transport import InvalidPackage, MaintenanceConflict, download, ver
 GH_PROXY = 'https://gh-proxy.com/'
 NETWORK_ERRORS = (urllib.error.URLError, http.client.HTTPException, TimeoutError, ConnectionError, ssl.SSLError)
 
-
-GITEE_CORE = 'https://gitee.com/opusfolio/MaaAssistantArknights/releases/download'
-PART_SIZE = 24 * 1024**2
-
-
-class _PartProgress:
-    """Report progress against the whole package, including finished parts."""
-    def __init__(self, progress, offset):
-        self.progress = progress
-        self.offset = offset
-
-    def stage(self, *args, **kwargs):
-        pass  # Only the outer download controls stage and source.
-
-    def received(self, n):
-        self.progress.received(self.offset + n)
-
-
-def _gitee_core(target, asset, tag, digest, proxy, deadline, progress, blocked):
-    size, name = asset['size'], asset['name']
-    base = f"{GITEE_CORE}/{tag}/{name}"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=target.parent, prefix='.maa-core-') as tmp:
-        package = Path(tmp) / 'full.tar.gz'
-        piece = Path(tmp) / 'part'
-        checksum = hashlib.sha256()
-        progress.stage('download', source='Gitee', total=size, attempt=1)
-        with package.open('xb') as output:
-            for index, offset in enumerate(range(0, size, PART_SIZE), 1):
-                length = min(PART_SIZE, size - offset)
-                download(f'{base}.part{index:03d}', piece, proxy, size=length, limit=length,
-                         progress=_PartProgress(progress, offset), blocked=blocked, timeout=20,
-                         deadline=deadline, attempts=1)
-                with piece.open('rb') as stream:
-                    while block := stream.read(128 * 1024):
-                        checksum.update(block)
-                        output.write(block)
-                piece.unlink()
-        progress.stage('verify')
-        if checksum.hexdigest() != digest or package.stat().st_size != size:
-            raise InvalidPackage
-        if blocked():
-            raise MaintenanceConflict
-        package.replace(target)
-    return 1
+CNB_CORE = 'https://cnb.cool/opusfolio/MaaAssistantArknights/-/releases/download'
 
 
 def fetch_core(core: dict, target: Path, *, fetch, proxy, direct, blocked, progress) -> int:
@@ -77,9 +33,8 @@ def fetch_core(core: dict, target: Path, *, fetch, proxy, direct, blocked, progr
     deadline = monotonic() + 1200
     sources = []
     if not direct:
-        if (re.fullmatch(r'v[0-9]{1,6}(?:\.[0-9]{1,6}){2,3}', core['latest'])
-                and asset['name'] == f"MAA-{core['latest']}-linux-x86_64.tar.gz"):
-            sources.append(('Gitee', None))
+        if re.fullmatch(r'v[0-9]{1,6}(?:\.[0-9]{1,6}){2,3}', core['latest']):
+            sources.append(('CNB', f"{CNB_CORE}/{core['latest']}/{asset['name']}"))
         sources.append(('GHProxy', GH_PROXY + origin))
     sources.append(('Github', endpoint))
     if blocked():
@@ -92,13 +47,11 @@ def fetch_core(core: dict, target: Path, *, fetch, proxy, direct, blocked, progr
         progress.stage('connect', source=source, attempt=previous + 1)
         mirror = source != 'Github'
         try:
-            if source == 'Gitee':
-                return _gitee_core(target, asset, core['latest'], digest, proxy,
-                                   deadline - 750, progress, blocked)
+            cutoff = {'CNB': deadline - 750, 'GHProxy': deadline - 180}.get(source, deadline)
             return download(url, target, proxy, size=asset['size'], sha256=digest,
                             blocked=blocked, progress=progress, previous=previous,
                             attempts=1 if mirror else 2, timeout=20 if mirror else 60,
-                            deadline=deadline - 90 if mirror else deadline)
+                            deadline=cutoff)
         except (*NETWORK_ERRORS, ValueError):
             # The failed candidate cannot replace the cache. Never retry the
             # installation, only the transfer of the same GitHub-pinned asset.
@@ -107,7 +60,7 @@ def fetch_core(core: dict, target: Path, *, fetch, proxy, direct, blocked, progr
 
 
 RESOURCE_TREE = 'https://api.github.com/repos/MaaAssistantArknights/MaaResource/git/trees/main'
-GITEE_RESOURCE = 'https://gitee.com/opusfolio/MaaResource.git'
+CNB_RESOURCE = 'https://cnb.cool/opusfolio/MaaResource.git'
 PROXY_RESOURCE = GH_PROXY + 'https://github.com/MaaAssistantArknights/MaaResource/archive/refs/heads/main.zip'
 PREFIX = 'MaaResource-main/resource/'
 
@@ -172,9 +125,9 @@ def _verified_archive(raw: Path, output: Path, pin: str) -> None:
         raise InvalidPackage
 
 
-def _gitee_archive(raw: Path, pin: str, proxy: str, progress) -> None:
+def _cnb_archive(raw: Path, pin: str, proxy: str, progress) -> None:
     ref = 'refs/heads/main'
-    with public_ref(GITEE_RESOURCE, ref, monotonic() + 60, proxy) as git:
+    with public_ref(CNB_RESOURCE, ref, monotonic() + 60, proxy) as git:
         if git('rev-parse', '--verify', ref + ':resource').strip() != pin.encode():
             raise InvalidPackage
         progress.stage('package')
@@ -192,7 +145,7 @@ def fetch_resource(target: Path, *, fetch, proxy, blocked, progress) -> int:
         pin = None
     previous = 0
     if pin:
-        for source in ('Gitee', 'GHProxy'):
+        for source in ('CNB', 'GHProxy'):
             if blocked():
                 raise MaintenanceConflict
             previous += 1
@@ -200,9 +153,9 @@ def fetch_resource(target: Path, *, fetch, proxy, blocked, progress) -> int:
                 raw = Path(tmp) / 'download.zip'
                 verified = Path(tmp) / 'verified.zip'
                 try:
-                    if source == 'Gitee':
+                    if source == 'CNB':
                         progress.stage('fetch', source=source, attempt=previous)
-                        _gitee_archive(raw, pin, proxy, progress)
+                        _cnb_archive(raw, pin, proxy, progress)
                     else:
                         progress.stage('connect', source=source, attempt=previous)
                         download(PROXY_RESOURCE, raw, proxy, blocked=blocked, progress=progress, limit=128 * 1024**2,

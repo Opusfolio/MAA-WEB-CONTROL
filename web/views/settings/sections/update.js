@@ -33,7 +33,7 @@ function updateDiagnostic(item, message = "") {
   ].filter(part => part && !message.includes(part)).join(" · ");
 }
 
-const UPDATE_SOURCES = {MaaApi:"Maa API", Gitee:"Gitee", Github:"GitHub", GHProxy:"GH-Proxy", MirrorChyan:"Mirror酱", cli:"maa-cli"};
+const UPDATE_SOURCES = {MaaApi:"Maa API", CNB:"CNB", Github:"GitHub", GHProxy:"GH-Proxy", MirrorChyan:"Mirror酱", cli:"maa-cli"};
 
 function updateSourceName(source) {
   return updateCode(UPDATE_SOURCES, source) || "来源未知";
@@ -244,7 +244,7 @@ function renderUpdateSection() {
           { label: "Mirror酱", value: "MirrorChyan" }
         ], SETTINGS_STATE.updateSource, "updateSource", "settingsControlL"))}
         ${isGithub ? `<p class="webSourceHint">${SETTINGS_STATE.forceGithubGlobalSource ? "核心与资源仅使用 GitHub" :
-          "Linux x86_64 核心和资源优先用 Gitee，其次用 GH-Proxy，最后回退 GitHub。"}</p>` : ""}
+          "稳定版核心和资源优先用 CNB，其次用 GH-Proxy，最后回退 GitHub。"}</p>` : ""}
         ${isMirror ? fieldRow("Mirror酱 CDK", textBox(SETTINGS_STATE.mirrorChyanCdk, "settingsControlL", "mirrorChyanCdk", ' type="password" autocomplete="off"'), "CDK 保存在服务端，不写入浏览器本地存储。") : ""}
         <h3 class="settingsUpdateTitle">Web 更新设置</h3>
         <div data-web-options>${web ? webUpdateOptions() : ""}</div>

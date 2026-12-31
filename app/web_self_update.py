@@ -34,10 +34,6 @@ _TRANSFER_ERRORS = {
 
 
 def _download_failure(exc: Exception) -> tuple[str, dict]:
-    from .web_mirror import MirrorMismatch
-    if isinstance(exc, MirrorMismatch):
-        return ('Gitee 镜像与 GitHub 发行包校验不符，已停止安装。请核对标签同步状态。',
-                dict(stage='verify', reason='invalid_package'))
     if isinstance(exc, ReleaseProxyError):
         return (_TRANSFER_ERRORS['proxy'][1], dict(stage='download', reason='policy'))
     # Never forward an exception, arbitrary labels or a signed redirect URL.
@@ -272,8 +268,8 @@ class WebSelfUpdate:
             raise WebConflict('已发现新版；缺少本实例对该版本和摘要的一次性预授权，未自动安装。')
         self._revision = uuid4().hex
         self._phase = 'downloading'
-        self._progress = UpdateProgress("fetch", "Gitee")
-        self._message = '正在从 Gitee 获取版本标签并核对 GitHub 发行包摘要。'
+        self._progress = UpdateProgress("fetch", "CNB")
+        self._message = '正在从 CNB 获取版本标签并核对 GitHub 发行包摘要。'
         self._download = asyncio.create_task(self._stage(tag, candidate['asset'].copy(), automatic, record))
         # A shutdown can cancel the task before its coroutine even starts.
         self._download.add_done_callback(lambda task: self._cancelled(task, record))
@@ -286,14 +282,20 @@ class WebSelfUpdate:
             self._finish(record, 'interrupted', stage='download', reason='cancelled')
 
     async def _transfer(self, tag, asset):
-        from .web_assets import DOWNLOAD_TIMEOUT, download_release
-        from .web_mirror import MirrorUnavailable, download_mirror
+        from .web_assets import DOWNLOAD_TIMEOUT, download_proxy, download_release
+        from .web_mirror import MirrorMismatch, MirrorUnavailable, download_mirror
         deadline = monotonic() + DOWNLOAD_TIMEOUT
         try:
             return await asyncio.to_thread(download_mirror, tag, asset, progress=self._progress)
-        except MirrorUnavailable:
-            self._message = 'Gitee 镜像暂不可用，正在从 GitHub 下载同一发行包。'
-        return await asyncio.to_thread(download_release, tag, asset, deadline=deadline, progress=self._progress)
+        except (MirrorUnavailable, MirrorMismatch):
+            self._message = 'CNB 未提供可验证的安装包，正在尝试 GH-Proxy。'
+        try:
+            return await asyncio.to_thread(download_proxy, tag, asset, deadline=min(deadline, monotonic() + 120),
+                                           progress=self._progress)
+        except (ReleaseError, TimeoutError):
+            self._message = '加速源不可用，正在从 GitHub 下载同一发行包。'
+        return await asyncio.to_thread(download_release, tag, asset, deadline=deadline,
+                                       progress=self._progress, previous=2)
 
     async def _stage(self, tag, asset, automatic, record):
         reserved = False

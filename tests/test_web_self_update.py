@@ -52,6 +52,7 @@ class Setup:
         self.service = WebSelfUpdate(self.root, self.runner, busy=self.busy, **self.service_options())
         self.check = self.enterContext(patch.object(self.service._checks, 'check', return_value=RESULT))
         self.mirror = self.enterContext(patch('app.web_mirror.download_mirror', side_effect=MirrorUnavailable))
+        self.proxy = self.enterContext(patch('app.web_assets.download_proxy', side_effect=ReleaseError))
         self.download = self.enterContext(patch('app.web_assets.download_release', return_value=RAW))
         self.restart = Mock()
         self.manager = Managed(self.root, 'production', 'a' * 32)
@@ -72,7 +73,7 @@ class WebTimers(Setup, unittest.IsolatedAsyncioTestCase):
     async def test_legacy_source_is_retired_and_no_manual_source_is_saved(self):
         self.attach()
         self.assertTrue(self.service.state()['automatic_source'])
-        for prior in ('github', 'gitee'):
+        for prior in ('github', 'cnb'):
             save(self.area / 'download-source.json', {'source': prior})
             other = WebSelfUpdate(self.root, self.runner)
             other.attach(self.manager, self.restart)
@@ -81,7 +82,7 @@ class WebTimers(Setup, unittest.IsolatedAsyncioTestCase):
             self.configure(startup=True)
             self.assertEqual(document(self.data / 'web_update.json'), dict(DEFAULTS, startup=True))
             self.assertEqual(document(self.area / 'download-source.json'), {'source': prior})
-        for bad in ('github', 'gitee', 'https://example.invalid', None, {}, True):
+        for bad in ('github', 'cnb', 'https://example.invalid', None, {}, True):
             with self.assertRaises(ValueError):
                 self.configure(source=bad)
         self.check.assert_not_called()
@@ -92,13 +93,16 @@ class WebTimers(Setup, unittest.IsolatedAsyncioTestCase):
         self.attach()
         await self.service.check()
         self.mirror.side_effect = MirrorMismatch
+        self.download.side_effect = ReleaseError
         start = self.service.install(self.service.state()['revision'], TAG, SHA)
-        self.assertEqual(start['progress']['source'], 'Gitee')
+        self.assertEqual(start['progress']['source'], 'CNB')
         self.assertEqual(start['progress']['stage'], 'fetch')
         self.assertIsNone(start['progress']['total'])
         await self.service._download
         self.assertIsNone(self.service.state()['progress'])
-        self.download.assert_not_called()
+        self.proxy.assert_called_once()
+        self.download.assert_called_once()
+        self.restart.assert_not_called()
 
     async def test_mirror_still_requires_approval_and_exact_package_for_automatic_install(self):
         self.attach()
@@ -113,22 +117,29 @@ class WebTimers(Setup, unittest.IsolatedAsyncioTestCase):
             self.download.assert_not_called()
         self.assertEqual(self.manager.consume('0.4.1'), (RAW, TAG, SHA))
 
-    async def test_mirror_only_falls_back_for_unavailable_transport(self):
+    async def test_corrupt_cnb_result_is_discarded_before_proxy_fallback(self):
         self.attach()
         await self.service.check()
-        with patch('app.web_mirror.download_mirror', side_effect=MirrorMismatch('private')):
-            self.service.install(self.service.state()['revision'], TAG, SHA)
-            await self.service._download
-            self.download.assert_not_called()
-            self.restart.assert_not_called()
-            self.assertNotIn('private', self.service.state()['message'])
-            self.assertIn('校验不符', self.service.state()['message'])
-        with patch('app.web_mirror.download_mirror', side_effect=MirrorUnavailable):
-            self.service.install(self.service.state()['revision'], TAG, SHA)
-            await self.service._download
-            self.assertEqual(self.download.call_args.args, (TAG, ASSET))
-            self.assertIn('deadline', self.download.call_args.kwargs)
-            self.assertEqual(self.manager.consume('0.4.1'), (RAW, TAG, SHA))
+        self.mirror.side_effect = MirrorMismatch('private')
+        self.proxy.side_effect = None
+        self.proxy.return_value = RAW
+        self.service.install(self.service.state()['revision'], TAG, SHA)
+        await self.service._download
+        self.proxy.assert_called_once()
+        self.download.assert_not_called()
+        self.assertNotIn('private', self.service.state()['message'])
+        self.assertEqual(self.manager.consume('0.4.1'), (RAW, TAG, SHA))
+
+    async def test_unavailable_cnb_and_proxy_use_same_github_asset(self):
+        self.attach()
+        await self.service.check()
+        self.service.install(self.service.state()['revision'], TAG, SHA)
+        await self.service._download
+        self.assertEqual(self.proxy.call_args.args, (TAG, ASSET))
+        self.assertEqual(self.download.call_args.args, (TAG, ASSET))
+        self.assertEqual(self.download.call_args.kwargs['previous'], 2)
+        self.assertIn('deadline', self.download.call_args.kwargs)
+        self.assertEqual(self.manager.consume('0.4.1'), (RAW, TAG, SHA))
 
     async def test_default_off_automatic_slots_are_beijing_once_no_catchup(self):
         await self.service.tick(SLOT, startup=True)

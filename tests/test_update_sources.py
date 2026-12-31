@@ -57,36 +57,32 @@ class AutomaticSources(TestCase):
         self.asset['mirrors'] = ['https://example.invalid/?secret']
         self.open.return_value = Response()
         self.assertEqual(self.core(), 1)
-        self.assertEqual(self.urls(), [self.part(1)])
-        self.assertEqual(self.progress.snapshot()['source'], 'Gitee')
+        self.assertEqual(self.urls(), [self.cnb_url()])
+        self.assertEqual(self.progress.snapshot()['source'], 'CNB')
         self.assertEqual(self.target.read_bytes(), b'test')
         self.assertEqual(self.core(), 0)
         self.open.assert_called_once()
 
-    def part(self, n):
-        return f'https://gitee.com/opusfolio/MaaAssistantArknights/releases/download/v6.23.5/{NAME}.part{n:03d}'
+    def cnb_url(self):
+        return f'https://cnb.cool/opusfolio/MaaAssistantArknights/-/releases/download/v6.23.5/{NAME}'
 
-    @patch('app.update_sources.PART_SIZE', 3)
-    def test_gitee_reassembled_in_order_with_cumulative_progress(self):
-        self.open.side_effect = [Response(b'tes', 3), Response(b't', 1)]
-        meter = self.options['progress'] = Mock(wraps=self.progress)
-        self.assertEqual(self.core(), 1)
-        self.assertEqual(self.urls(), [self.part(1), self.part(2)])
-        self.assertEqual([c.args[0] for c in meter.received.call_args_list], [3, 4])
-        self.assertEqual(self.target.read_bytes(), b'test')
-        self.assertEqual(list(self.root.iterdir()), [self.target])
-
-    @patch('app.update_sources.PART_SIZE', 2)
-    def test_gitee_missing_or_corrupt_part_uses_whole_proxy_package(self):
-        for last in (TimeoutError(), Response(b'xx', 2), Response(b't', 1)):
+    def test_cnb_missing_or_corrupt_uses_verified_proxy(self):
+        for first in (TimeoutError(), Response(b'xxxx'), Response(b't', 1)):
             self.open.reset_mock()
             self.target.write_bytes(b'keep')
-            self.open.side_effect = [Response(b'te', 2), last, Response()]
+            self.open.side_effect = [first, Response()]
             self.assertEqual(self.core(), 2)
-            self.assertEqual(self.urls(), [self.part(1), self.part(2), sources.GH_PROXY + URL])
+            self.assertEqual(self.urls(), [self.cnb_url(), sources.GH_PROXY + URL])
             self.assertEqual(self.progress.snapshot()['source'], 'GHProxy')
             self.assertEqual(self.target.read_bytes(), b'test')
             self.assertEqual(list(self.root.iterdir()), [self.target])
+
+    def test_cnb_asset_redirect_is_https_and_host_bound(self):
+        location = 'https://asset.cnb.cool/public/download'
+        redirect = _TLSRedirect().redirect_request(Request(self.cnb_url()), None, 302, '', {}, location)
+        self.assertEqual(redirect.full_url, location)
+        with self.assertRaises(InvalidPackage):
+            _TLSRedirect().redirect_request(redirect, None, 302, '', {}, 'https://asset.cnb.cool.invalid/file')
 
     def test_unverified_package_does_not_replace_last_good_file(self):
         self.open.side_effect = [Response(b'evil'), Response(b'evil'), Response(b'evil')]
@@ -95,16 +91,16 @@ class AutomaticSources(TestCase):
         self.assertEqual(self.target.read_bytes(), b'keep')
         self.assertEqual(list(self.root.iterdir()), [self.target])
         with self.assertRaises(InvalidPackage):
-            _TLSRedirect().redirect_request(Request(self.part(1)), None, 302, '', {},
+            _TLSRedirect().redirect_request(Request(self.cnb_url()), None, 302, '', {},
                                              'https://other.invalid/file')
 
-    def test_gitee_skip_other_platforms_and_honor_maintenance_before_replace(self):
+    def test_cnb_stable_arm_package_and_honor_maintenance_before_replace(self):
         with patch.dict(self.asset, name=NAME.replace('x86_64', 'aarch64'),
                         browser_download_url=URL.replace('x86_64', 'aarch64')):
             self.release['assets'][0].update(self.asset)
             self.open.return_value = Response()
             self.assertEqual(self.core(), 1)
-            self.assertEqual(self.urls(), [sources.GH_PROXY + self.asset['browser_download_url']])
+            self.assertEqual(self.urls(), [self.cnb_url().replace('x86_64', 'aarch64')])
         self.release['assets'][0].update(self.asset)
         self.target.write_bytes(b'keep')
         self.open.return_value = Response()
@@ -133,7 +129,7 @@ class AutomaticSources(TestCase):
                 self.target.write_bytes(b'keep')
                 self.open.side_effect = [TimeoutError(), error, Response()]
                 self.assertEqual(self.core(), 3)
-                self.assertEqual(self.urls(), [self.part(1), sources.GH_PROXY + URL, API])
+                self.assertEqual(self.urls(), [self.cnb_url(), sources.GH_PROXY + URL, API])
                 self.assertEqual(self.progress.snapshot()['source'], 'Github')
                 self.assertEqual(self.target.read_bytes(), b'test')
 
@@ -143,7 +139,7 @@ class AutomaticSources(TestCase):
         rest.headers['Content-Range'] = 'bytes 2-3/4'
         self.open.side_effect = [TimeoutError(), Response(b'xx'), rest, Response()]
         self.assertEqual(self.core(), 4)
-        self.assertEqual(self.urls(), [self.part(1), sources.GH_PROXY + URL, API, API])
+        self.assertEqual(self.urls(), [self.cnb_url(), sources.GH_PROXY + URL, API, API])
         self.assertEqual(self.open.call_args_list[2].args[0].get_header('Range'), 'bytes=2-')
         self.assertFalse(self.open.call_args_list[3].args[0].has_header('Range'))
         self.assertEqual(self.target.read_bytes(), b'test')
@@ -159,7 +155,7 @@ class AutomaticSources(TestCase):
                                              'https://other.invalid/file')
 
     @patch('app.update_sources.public_ref')
-    def test_gitee_is_used_only_for_pinned_main_resource(self, public_ref):
+    def test_cnb_is_used_only_for_pinned_main_resource(self, public_ref):
         def git(command, *args):
             if command == 'rev-parse':
                 self.assertEqual(args[-1], 'refs/heads/main:resource')
@@ -168,15 +164,15 @@ class AutomaticSources(TestCase):
             Path(next(s[9:] for s in args if s.startswith('--output='))).write_bytes(archive())
         public_ref.return_value.__enter__.return_value = git
         self.assertEqual(self.resource(), 1)
-        self.assertEqual(public_ref.call_args.args[:2], (sources.GITEE_RESOURCE, 'refs/heads/main'))
-        self.assertEqual(self.progress.snapshot()['source'], 'Gitee')
+        self.assertEqual(public_ref.call_args.args[:2], (sources.CNB_RESOURCE, 'refs/heads/main'))
+        self.assertEqual(self.progress.snapshot()['source'], 'CNB')
         self.open.assert_not_called()
         with zipfile.ZipFile(self.target) as z:
             self.assertEqual(z.namelist(), [sources.PREFIX + 'version.json'])
             self.assertEqual(z.read(z.namelist()[0]), b'{}')
 
     @patch('app.update_sources.public_ref')
-    def test_stale_gitee_tree_uses_verified_proxy(self, public_ref):
+    def test_stale_cnb_tree_uses_verified_proxy(self, public_ref):
         public_ref.return_value.__enter__.return_value = Mock(return_value=b'0' * 40)
         raw = archive()
         self.open.return_value = Response(raw, len(raw))
@@ -184,7 +180,7 @@ class AutomaticSources(TestCase):
         self.assertEqual(self.urls(), [sources.PROXY_RESOURCE])
         self.assertEqual(self.progress.snapshot()['source'], 'GHProxy')
 
-    @patch('app.update_sources._gitee_archive', side_effect=sources.MirrorUnavailable)
+    @patch('app.update_sources._cnb_archive', side_effect=sources.MirrorUnavailable)
     def test_bad_zip_or_wrong_tree_falls_back_and_leaves_no_mirror_files(self, _):
         for raw in (archive(b'wrong'), archive(name='../x'), b'not a zip'):
             self.open.reset_mock()
@@ -196,14 +192,14 @@ class AutomaticSources(TestCase):
             self.assertEqual(self.target.read_bytes(), direct)
             self.assertEqual(list(self.root.iterdir()), [self.target])
 
-    @patch('app.update_sources._gitee_archive')
-    def test_no_github_pin_bypasses_all_mirrors(self, gitee):
+    @patch('app.update_sources._cnb_archive')
+    def test_no_github_pin_bypasses_all_mirrors(self, cnb):
         for fetch in (Mock(side_effect=TimeoutError()), lambda _: dict(TREE, truncated=True), lambda _: {}):
             self.open.reset_mock()
             self.open.return_value = Response()
             self.assertEqual(self.resource(fetch), 1)
             self.assertEqual(self.urls(), [sources.GITHUB_RESOURCE_ZIP])
-        gitee.assert_not_called()
+        cnb.assert_not_called()
 
     def test_do_not_change_source_for_maintenance_or_disk_errors(self):
         self.options['blocked'] = lambda: True
@@ -215,5 +211,5 @@ class AutomaticSources(TestCase):
         self.open.side_effect = PermissionError()
         with self.assertRaises(PermissionError):
             self.core()
-        self.assertEqual(self.urls(), [self.part(1)])
+        self.assertEqual(self.urls(), [self.cnb_url()])
         self.assertEqual(self.target.read_bytes(), b'keep')

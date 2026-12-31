@@ -32,7 +32,7 @@ class _TLSRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         _validate(newurl)
         src, dst = urlsplit(req.full_url), urlsplit(newurl)
-        if src.hostname in {'gitee.com', 'foruda.gitee.com'} and dst.hostname not in {'gitee.com', 'foruda.gitee.com'}:
+        if src.hostname in {'cnb.cool', 'asset.cnb.cool'} and dst.hostname != 'asset.cnb.cool':
             raise InvalidPackage
         if src.hostname == 'gh-proxy.com' and dst.hostname != src.hostname:
             raise InvalidPackage

@@ -133,7 +133,7 @@ function reviewedWebUpdateState(data) {
   if (!config || !reviewVersion(data.current) || typeof data.revision !== "string" || !/^[0-9a-f]{32}$/.test(data.revision) ||
       typeof data.instance !== "string" || !Object.hasOwn(WEB_INSTANCES, data.instance) ||
       typeof data.phase !== "string" || !Object.hasOwn(WEB_PHASES, data.phase) ||
-      !["stable", "preview"].includes(config.channel) || (config.source !== undefined && !["github", "gitee"].includes(config.source)) ||
+      !["stable", "preview"].includes(config.channel) || (config.source !== undefined && config.source !== "github") ||
       Object.keys(WEB_OPTIONS).some(key => typeof config[key] !== "boolean") ||
       ["managed", "allow_preview", "can_configure", "can_install", "checking"].some(key => typeof data[key] !== "boolean") ||
       ["reason", "message", "checked_reason"].some(key => typeof data[key] !== "string" || data[key].length > 1024)) return null;
@@ -201,11 +201,11 @@ function webCanSave() {
 
 function webSourceHint() {
   if (webUpdate.local && !webUpdate.local.managed) return "仅托管实例支持在线安装。";
-  return "自动选源 · Gitee 优先，GitHub 备用";
+  return "自动选源 · CNB → GH-Proxy → GitHub";
 }
 
 function webDownloadPlan() {
-  return "优先从 Gitee 镜像下载，镜像不可用时回退 GitHub。校验不符将停止安装。";
+  return "优先从 CNB 下载，失败时依次尝试 GH-Proxy、GitHub。";
 }
 
 function webReviewOpen() {

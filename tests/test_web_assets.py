@@ -35,7 +35,7 @@ def binary(raw=ZIP, **headers):
     return Page(raw, **{'Content-Type': 'application/octet-stream', **headers})
 
 
-class GiteeMirror(unittest.TestCase):
+class CNBMirror(unittest.TestCase):
     def test_tag_is_fixed_to_mirror_and_git_has_no_ambient_credentials(self):
         calls = []
         def capture(args, **kwargs):
@@ -52,7 +52,7 @@ class GiteeMirror(unittest.TestCase):
         self.assertEqual(export.call_args.args, ('ab' * 20, TAG))
         self.assertEqual(len(calls), 3)
         args, env, folder = calls[1]
-        self.assertEqual(args[-2:], ['https://gitee.com/opusfolio/MAA-WEB-CONTROL.git',
+        self.assertEqual(args[-2:], ['https://cnb.cool/opusfolio/MAA-WEB-CONTROL.git',
                                      f'refs/tags/{TAG}:refs/tags/{TAG}'])
         for arg in ('--depth=1', '--no-tags', '--no-recurse-submodules', 'http.followRedirects=false',
                     'credential.helper='):
@@ -182,6 +182,23 @@ class WebAssets(unittest.TestCase):
         self.assertEqual(frames[-1]['total'], ASSET['size'])
         self.assertEqual(frames[-1]['source'], 'Github')
         self.assertEqual(progress.snapshot()['stage'], 'verify')
+
+    def test_proxy_uses_only_public_release_url_and_pinned_sha(self):
+        from app.web_assets import download_proxy
+        from time import monotonic
+        progress = UpdateProgress()
+        self.responses.return_value = binary()
+        self.assertEqual(download_proxy(TAG, ASSET, deadline=monotonic()+30, progress=progress), ZIP)
+        self.assertEqual(self.connect.call_args.args, ('gh-proxy.com',))
+        method, target = self.connection.request.call_args.args
+        self.assertEqual((method, target), ('GET', '/' + UPLOAD['browser_download_url']))
+        self.assertEqual(progress.snapshot()['source'], 'GHProxy')
+        for response in [binary(b'x' * len(ZIP)), Page(status=302, Location=LOCATION)]:
+            self.connect.reset_mock()
+            self.responses.return_value = response
+            with self.assertRaises(ReleaseError):
+                download_proxy(TAG, ASSET, deadline=monotonic()+30)
+            self.connect.assert_called_once()
 
     def test_direct_response_and_one_signed_redirect_never_forward_credentials(self):
         locations = [None, LOCATION, 'https://objects.githubusercontent.com/github-production-release-asset-2e65be' + OBJECT]

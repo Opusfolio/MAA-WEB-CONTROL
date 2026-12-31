@@ -39,12 +39,14 @@ class _Attempt:
     stage = 'api'
     status: int | None = None
 
-    def fetch(self, asset_id: int, size: int, deadline: float, progress=None) -> bytes:
+    def fetch(self, asset_id: int, size: int, deadline: float, progress=None, *, proxy_path=None) -> bytes:
         host, target = 'api.github.com', _asset_path(asset_id)
-        for hop in range(2):
+        if proxy_path:
+            host, target = 'gh-proxy.com', proxy_path
+        for hop in range(1 if proxy_path else 2):
             self.stage = 'cdn' if hop else 'api'
             headers = {'User-Agent': 'MAA-WEB-CONTROL', 'Accept': 'application/octet-stream', 'Accept-Encoding': 'identity'}
-            if not hop:
+            if not hop and not proxy_path:
                 headers['X-GitHub-Api-Version'] = '2022-11-28'
             # Same TLS policy as discovery; no cookies, authorization or automatic redirects.
             connection = web_releases._connection(host, deadline)
@@ -60,7 +62,7 @@ class _Attempt:
                         raise ReleaseError
                     if response.status == 302:
                         self.stage = 'redirect'
-                        if hop:
+                        if hop or proxy_path:
                             self.status = 302
                             raise ReleaseError
                         host, target = _redirect(response.getheader('Location'))
@@ -110,20 +112,24 @@ def _failure(stage: str, category: str, attempts: int, status: int | None = None
     return error
 
 
-def download_release(tag: str, asset: dict, *, deadline: float | None = None, progress=None) -> bytes:
+def download_release(tag: str, asset: dict, *, deadline: float | None = None, progress=None,
+                     via_proxy=False, previous=0) -> bytes:
     """Use only the server-side tag and asset projection from WebReleaseChecks.check()."""
     if not release_key(tag) or not _valid_asset(asset):
         raise _failure('input', 'invalid', 0)
     if deadline is None:
         deadline = web_releases.monotonic() + DOWNLOAD_TIMEOUT
     asset_id, size, sha256 = asset['id'], asset['size'], asset['sha256']
-    for number in (1, 2):
+    # Build the public URL locally. Never forward API redirects, credentials or signed queries.
+    path = (f'/https://github.com/{web_releases._REPO}/releases/download/{tag}/'
+            f'MAA-WEB-CONTROL-{tag[1:]}.zip') if via_proxy else None
+    for number in range(1, 2 if via_proxy else 3):
         # Never retry a signed URL or stitch bytes from different responses together.
         attempt = _Attempt()
         try:
             if progress:
-                progress.stage("connect", source="Github", attempt=number)
-            raw = attempt.fetch(asset_id, size, deadline, progress)
+                progress.stage("connect", source="GHProxy" if via_proxy else "Github", attempt=previous + number)
+            raw = attempt.fetch(asset_id, size, deadline, progress, proxy_path=path)
             _remaining(deadline)
             attempt.stage = 'verify'
             if progress:
@@ -136,7 +142,11 @@ def download_release(tag: str, asset: dict, *, deadline: float | None = None, pr
             return raw
         except Exception as exc:
             category, retry = attempt.classify(exc, deadline)
-            if retry and number == 1:
+            if retry and number == 1 and not via_proxy:
                 continue
         # Raise outside the handler so even __context__ cannot expose a signed URL.
         raise _failure(attempt.stage, category, number, attempt.status) from None
+
+
+def download_proxy(tag, asset, *, deadline, progress=None):
+    return download_release(tag, asset, deadline=deadline, progress=progress, via_proxy=True, previous=1)
