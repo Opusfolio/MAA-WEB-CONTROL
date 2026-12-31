@@ -108,7 +108,7 @@ class CallbackBarrierTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RuntimeError):
             await asyncio.wait_for(self.adapter.wait_until_idle(), 1)
         self.assertEqual(self.adapter.task_chain_status, "Failed")
-        self.assertEqual(self.adapter.uncertain_reason, "missing_receipt")
+        self.assertEqual(self.adapter.uncertain_reason, "out_of_memory")
 
     async def test_stop_clears_unstarted_ids_before_next_native_queue(self):
         await self.adapter.stop()

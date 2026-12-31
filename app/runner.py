@@ -324,6 +324,8 @@ class MaaRunnerService:
     def _announce_review(self) -> None:
         self._approvals = RunApprovals()
         message = "执行结果待复核，已暂停启动新任务。核查设备和消耗后，请在一键长草解除保护。"
+        if getattr(self._adapter, "restart_required", False) is True:
+            message = "已暂停启动新任务。请重启 Web 服务，核查设备和消耗后在一键长草解除保护。"
         self._logs.append(message, color_key="WarningLogBrush", split_mode="Both")
         self._events.publish(EventRecord.now("runner.review", message, level="warning"))
 

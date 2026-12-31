@@ -188,6 +188,7 @@
 .ocrDiagnostics summary { cursor: pointer; padding: 5px 0; }
 .ocrDiagnostics details p { margin-left: 14px; }
 .ocrDiagnostics > button { display: block; margin: 8px auto 0; }
+.ocrDiagnostics [aria-pressed="true"] { border-color: var(--blue); font-weight: 700; }
 
 .settingsGlobalTip {
   margin: 0;

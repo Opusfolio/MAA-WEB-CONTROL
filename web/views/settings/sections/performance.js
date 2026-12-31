@@ -1,5 +1,5 @@
 // Diagnostics are temporary and never written into profiles or localStorage.
-const ocrProbe = {busy:false,devices:null,report:null,error:""};
+const ocrProbe = {busy:false,devices:null,report:null,error:"",trials:new Map()};
 
 function ocrSelection() {
   const {backend="default",device=0} = SETTINGS_STATE.inference || {};
@@ -11,26 +11,39 @@ function sameOcrSelection(config) {
   return config && ["backend","device","client"].every(k=>config[k]===current[k]);
 }
 
+function ocrVerdict(r) {
+  return r.ok ? "自检通过" : r.fallback ? "已回退 CPU" : r.accurate ? "所选后端未确认" : "自检未通过";
+}
+
 function renderInferenceDevices() {
   const info = ocrProbe.devices;
   if (!info) return "";
   const list = info.devices.map(device=>{
     const label = info.source==="drm" ? (device.accessible ? "节点可读写" : "节点无读写权限")
-      : device.software ? "软件设备" : "Vulkan 设备";
+      : device.software ? "软件渲染" : "Vulkan 设备";
     return `<li>${escapeHtml(device.name)} · ${label}</li>`;
   }).join("");
-  const candidates = info.devices.filter(d=>d.accessible!==false);
-  const options = candidates.map((_,i)=>`<button class="settingsButtonSmall" type="button" data-ocr-index="${i}"${ocrProbe.busy?" disabled":""}>WebGPU #${i}</button>`).join("");
+  // Dawn orders adapters by power preference. A render node is not a WebGPU index.
+  const candidates = info.devices.filter(d=>d.accessible!==false && !d.software);
+  const config = ocrSelection();
+  const options = candidates.map((_,i)=>{
+    const trial = ocrProbe.trials.get(i);
+    const known = trial && trial.client === config.client;
+    const selected = config.backend === "webgpu" && config.device === i;
+    return `<button class="settingsButtonSmall" type="button" data-ocr-index="${i}" aria-pressed="${selected}"
+      ${ocrProbe.busy || (known && !trial.ok) ? " disabled" : ""}>WebGPU #${i}${known ? " · "+ocrVerdict(trial) : ""}</button>`;
+  }).join("");
   return `<div class="ocrDiagnostics">
-    ${list?`<ul>${list}</ul>`:"未检测到 Vulkan 设备或渲染节点，可手动输入序号自检。"}
-    ${options?`<p>系统设备顺序可能与核心不同。选择候选序号后，运行自检确认后端。</p><div class="timerFlags">${options}</div>`:""}
+    ${list?`<ul>${list}</ul>`:"未检测到 Vulkan 设备或渲染节点。"}
+    <p>${options?"核心序号与系统列表顺序可能不同。选择序号后，运行 OCR 自检确认后端。":"未找到可试选的硬件设备，建议先用 CPU 自检。"}可手动输入序号复测。</p>
+    <div class="timerFlags"><button class="settingsButtonSmall" type="button" data-ocr-index="cpu" aria-pressed="${config.backend==="cpu"}"${ocrProbe.busy?" disabled":""}>CPU</button>${options}</div>
   </div>`;
 }
 
 function renderOcrReport() {
   const r = ocrProbe.report;
   if (!sameOcrSelection(r?.config)) return "";
-  const verdict = r.ok ? "自检通过" : r.fallback ? "已回退 CPU" : r.accurate ? "所选后端未确认" : "自检未通过";
+  const verdict = ocrVerdict(r);
   const rows = r.results.map(item=>{
     const score = item.minimum==null ? "无文字" : `最低置信度 ${Number(item.minimum).toFixed(3)}`;
     return `<details><summary>${item.passed?"通过":"失败"} · ${escapeHtml(item.id)} · ${escapeHtml(item.backend)}${item.fallback?"（回退）":""} · ${item.ms??"—"} ms</summary>
@@ -58,14 +71,22 @@ async function runInferenceProbe(action) {
   }
   ocrProbe.busy = true;
   ocrProbe.error = "";
-  if (ocr) ocrProbe.report=null;
-  else ocrProbe.devices=null;
+  ocrProbe.report=null;
+  if (!ocr) {
+    ocrProbe.devices=null;
+    ocrProbe.trials.clear();
+  } else if (config.backend === "webgpu") ocrProbe.trials.delete(config.device);
   renderSettingsView();
   try {
     if (ocr) {
       const result = await api("/api/inference/ocr",{method:"POST",body:JSON.stringify(config)});
-      if (sameOcrSelection(result.config)) ocrProbe.report=result;
-      else ocrProbe.error="区服或推理选项已更改，请重新自检。";
+      if (sameOcrSelection(config) && sameOcrSelection(result.config)) {
+        ocrProbe.report=result;
+        if (config.backend === "webgpu") {
+          const {ok,accurate,fallback} = result;
+          ocrProbe.trials.set(config.device,{client:config.client,ok,accurate,fallback});
+        }
+      } else ocrProbe.error="区服或推理选项已更改，请重新自检。";
     } else ocrProbe.devices=await api("/api/inference/devices",{method:"POST"});
   } catch (error) { ocrProbe.error=error.message||"检测失败"; }
   finally { ocrProbe.busy=false;renderSettingsView(); }

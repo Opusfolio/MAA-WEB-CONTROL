@@ -15,11 +15,11 @@ from pathlib import Path
 from typing import Any, Callable
 from uuid import uuid4
 
-from .callback_safety import require_native_bool
+from .callback_safety import NATIVE_FATAL, require_native_bool
 from .storage import _replace_with_retry
 
 
-_REASONS = frozenset({"interrupted", "disconnected", "missing_receipt", "stop_failed",
+_REASONS = frozenset({*NATIVE_FATAL, "interrupted", "disconnected", "missing_receipt", "stop_failed",
                       "timeout", "storage_error", "cancelled", "unknown"})
 _ID = re.compile(r"[0-9a-f]{32}")
 _IDLE = {"version": 1, "phase": "idle"}
@@ -188,7 +188,7 @@ class RunGuard:
 
     def check_adapter(self, adapter: Any) -> None:
         reason = getattr(adapter, "uncertain_reason", None)
-        if reason in ("disconnected", "missing_receipt", "stop_failed"):
+        if isinstance(reason, str) and (reason in NATIVE_FATAL or reason in ("disconnected", "missing_receipt", "stop_failed")):
             self.protect(reason)
         self.check()
 

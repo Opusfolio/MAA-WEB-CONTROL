@@ -79,9 +79,9 @@ class CallbackSafetyTest(unittest.TestCase):
             self.assertIsNone(batch.reason)
             self.assertTrue(batch.accept(10000, {"taskid": 4, "details": {"error": error}}))
             self.assertFalse(batch.accept(10004, {"taskid": 4}))
-            self.assertEqual(batch.reason, "missing_receipt")
+            self.assertEqual(batch.reason, "gpu_device_removed" if error == "GpuDeviceRemoved" else "out_of_memory")
             self.assertEqual(batch.status, "Failed")
-            with self.assertRaises(RuntimeError):
+            with self.assertRaisesRegex(RuntimeError, "GPU" if error == "GpuDeviceRemoved" else "内存不足"):
                 batch.check()
 
     def test_global_native_failures_and_anonymous_exception_stop_are_not_a_hand_stop(self):

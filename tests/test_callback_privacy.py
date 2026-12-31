@@ -74,7 +74,7 @@ class CallbackPrivacyTest(unittest.TestCase):
             failed = self.decode({**CHAIN, "details": {"error": code, "output": SECRET}})
             self.assertTrue(login_callback(failed))
             self.assertTrue(barrier.accept(10000, failed))
-            self.assertEqual(barrier.reason, "missing_receipt")
+            self.assertEqual(barrier.reason, "gpu_device_removed" if code == "GpuDeviceRemoved" else "out_of_memory")
         self.decode({**CHAIN, "details": {"error": SECRET}})
 
     def test_never_coerces_a_bad_id_into_an_accepted_receipt(self):

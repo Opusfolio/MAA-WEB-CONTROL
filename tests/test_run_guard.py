@@ -237,7 +237,7 @@ class NativeStartSafetyTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(guard.review(idle=True)["reason"], "disconnected")
 
     async def test_native_exceptions_block_against_rollover_without_leaking_raw_text(self):
-        for reason in (None, "disconnected", "missing_receipt", "stop_failed"):
+        for reason in (None, "disconnected", "missing_receipt", "stop_failed", "gpu_device_removed", "out_of_memory"):
             guard = RunGuard()
             adapter = self.adapter()
             async def fail():

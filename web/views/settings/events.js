@@ -26,8 +26,10 @@ function onSettingsClick(event) {
     return;
   }
   const device = event.target.closest("[data-ocr-index]");
-  if (device && !ocrProbe.busy && !isSettingsEditingLocked()) {
-    SETTINGS_STATE.inference = {backend:"webgpu",device:Number(device.dataset.ocrIndex)};
+  if (device && !device.disabled && !ocrProbe.busy && !isSettingsEditingLocked()) {
+    const index = device.dataset.ocrIndex;
+    SETTINGS_STATE.inference = index === "cpu" ? {backend:"cpu",device:0} : {backend:"webgpu",device:Number(index)};
+    if (!sameOcrSelection(ocrProbe.report?.config)) ocrProbe.report=null;
     ocrProbe.error = "";
     renderSettingsView();
     return;

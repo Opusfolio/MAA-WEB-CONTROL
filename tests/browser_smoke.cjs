@@ -103,7 +103,7 @@ function mockApi(url, request) {
   }
   if (query==='inference/devices') {
     assert.equal(request.method,'POST');assert.ok(!request.postData);
-    return {source:'vulkan',devices:[{name:'GPU <img src="unwanted">'},{name:'llvmpipe',software:true}]};
+    return {source:'vulkan',devices:[{name:'GPU <img src="unwanted">'},{name:'GPU B'},{name:'llvmpipe',software:true}]};
   }
   if (query==='inference/ocr') {
     assert.equal(request.method,'POST');
@@ -786,6 +786,14 @@ async function exercise() {
   document.documentElement.dataset.theme=themeBefore;
   click('[data-quick-action="status"]');
   if (document.activeElement!==guard || !start.disabled || quick.open) throw Error('Status jump acknowledged the hold or lost focus');
+  const originalReview=state.runReview;
+  state.runReview={...originalReview,reason:'gpu_device_removed',can_acknowledge:false};
+  renderRunReview();
+  if (!guard.textContent.includes('GPU 推理设备失效') || !document.querySelector('#runReviewWait').textContent.includes('重启 Web 服务') ||
+      !document.querySelector('#runReviewAcknowledge').disabled || !start.disabled) throw Error('GPU hold released');
+  await inspect('GPU restart required');
+  state.runReview=originalReview;
+  renderRunReview();
   click('#runReviewRefresh');
   await until(()=>!document.querySelector('#runReviewAcknowledge').disabled);
   const originalConfirm = window.confirm;
@@ -1797,6 +1805,7 @@ async function exercise() {
   const initialInference=SETTINGS_STATE.inference;
   click('[data-settings-action="detectDevices"]');
   await until(()=>document.querySelector('[data-ocr-index="1"]'));
+  if(document.querySelector('[data-ocr-index="2"]')) throw Error('Software adapter presented as hardware');
   click('[data-ocr-index="1"]');
   click('[data-settings-action="checkOcr"]');
   await until(()=>document.querySelector('[data-ocr-report]'));
@@ -1805,6 +1814,11 @@ async function exercise() {
      document.querySelector('.ocrDiagnostics img')) throw Error('Unsafe or false positive OCR report');
   report.querySelector('details').open=true;
   await inspect('OCR check with CPU fallback');
+  const rejected=document.querySelector('[data-ocr-index="1"]');
+  if(!rejected.disabled || !rejected.textContent.includes('已回退 CPU')) throw Error('Failed candidate not identified');
+  click('[data-ocr-index="cpu"]');
+  if(SETTINGS_STATE.inference.backend!=='cpu' || document.querySelector('[data-ocr-report]') ||
+     !document.querySelector('[data-ocr-index="1"]').disabled) throw Error('Fallback not scoped');
   const indexField=document.querySelector('[data-settings-field="inference.device"]');
   indexField.value='2';indexField.dispatchEvent(new Event('change',{bubbles:true}));
   if(document.querySelector('[data-ocr-report]')) throw Error('Stale OCR result');

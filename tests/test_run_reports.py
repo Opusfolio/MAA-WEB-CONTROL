@@ -47,6 +47,21 @@ class RunReportTests(unittest.TestCase):
     def latest(self):
         return self.history.snapshot(self.identity)['runs'][0]
 
+    def test_native_failure_is_preserved_in_closed_history_and_anomaly_text(self):
+        from app.report_text import anomaly_text
+        for code, reason, label in (('GpuDeviceRemoved','gpu_device_removed','GPU'), ('OutOfMemory','out_of_memory','内存不足')):
+            self.begin()
+            self.append()
+            self.history.dispatch()
+            self.emit(10001)
+            self.emit(10000, details={'error':code,'diagnostic':'private'})
+            self.history.finish('Failed', {'reason':reason})
+            row = read_run_history(self.path.read_bytes())[0]
+            self.assertEqual((row['status'],row['reason']), ('review',reason))
+            self.assertEqual(row['steps'][0]['reason'],reason)
+            self.assertIn(label, anomaly_text(row,None))
+            self.assertNotIn('private', str(row))
+
     def test_verified_post_action_is_distinct_from_an_unconfirmed_request(self):
         self.begin(post_action=True)
         self.append()

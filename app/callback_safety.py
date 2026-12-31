@@ -7,12 +7,27 @@ from collections.abc import Awaitable, Callable, Iterable
 from typing import Any, Literal
 
 
-Uncertainty = Literal["disconnected", "missing_receipt", "stop_failed"]
+Uncertainty = Literal["disconnected", "missing_receipt", "stop_failed", "gpu_device_removed", "out_of_memory"]
+NATIVE_FATAL = {
+    "gpu_device_removed": "MaaCore 的 GPU 推理设备已失效，剩余任务已中止。请检查驱动并重启 Web 服务后复核。",
+    "out_of_memory": "MaaCore 内存不足，剩余任务已中止。请检查主机或容器内存限制，释放内存后复核。",
+}
 _ERRORS = {
+    **NATIVE_FATAL,
     "disconnected": "MaaCore 连接已失效，无法确认任务结果。",
     "missing_receipt": "MaaCore 任务回执不完整或核心异常，无法确认任务结果。",
     "stop_failed": "MaaCore 未确认停止，请重启服务后复核任务结果。",
 }
+
+
+def fatal_reason(details: object) -> Uncertainty | None:
+    inner = details.get("details") if isinstance(details, dict) else None
+    code = inner.get("error") if isinstance(inner, dict) else None
+    if code == "GpuDeviceRemoved":
+        return "gpu_device_removed"
+    if code == "OutOfMemory":
+        return "out_of_memory"
+    return None
 
 
 def require_native_bool(value: Any) -> bool:
@@ -138,12 +153,10 @@ class CallbackBarrier:
             self._stopped = True
             self._changed.set()
         elif message in (10000, 10002):
-            error = data.get("details")
-            fatal = (message == 10000 and isinstance(error, dict)
-                     and error.get("error") in ("OutOfMemory", "GpuDeviceRemoved"))
+            fatal = fatal_reason(data) if message == 10000 else None
             if fatal:
                 # These clear the native queue without AllTasksCompleted. Never retry.
-                self.invalidate("missing_receipt")
+                self.invalidate(fatal)
             if task_id is None:
                 return False
             own, opposite = ((self._failed, self._succeeded) if message == 10000

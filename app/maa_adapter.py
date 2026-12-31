@@ -12,7 +12,7 @@ from typing import Any, Mapping
 
 from .adb_connection import MODIFIED_ADB, connection_preset, connection_target
 from .callback_privacy import decode_callback_details, login_callback, offline_stop
-from .callback_safety import CallbackBarrier, require_native_bool
+from .callback_safety import NATIVE_FATAL, CallbackBarrier, require_native_bool
 from .connection_diagnostics import ConnectionDiagnostics, public_connection
 from .copilot_logs import append_copilot_log, missing_operators, public_copilot_file
 from .depot_receipts import depot_log_counts
@@ -148,7 +148,7 @@ class OfficialMaaAdapter:
 
     @property
     def restart_required(self) -> bool:
-        return self._faulted
+        return self._faulted or self.uncertain_reason == "gpu_device_removed"
 
     def task_completed(self, task_id: int) -> bool:
         return self._receipts.task_completed(task_id)
@@ -239,6 +239,9 @@ class OfficialMaaAdapter:
         async with self._native_lock:
             if self._faulted:
                 raise RuntimeError("MaaCore 上次停止结果未知，请重启服务后再连接。")
+            if self.uncertain_reason == "gpu_device_removed":
+                # Reconnecting the ADB handle cannot replace a lost process-wide GPU context.
+                raise RuntimeError(NATIVE_FATAL["gpu_device_removed"])
             if self._has_started:
                 raise RuntimeError("请在重新连接前先确认 MaaCore 已停止。")
             self._loop = asyncio.get_running_loop()
@@ -717,6 +720,11 @@ class OfficialMaaAdapter:
         # ── TaskChain events (10001 / 10002 / 10000 / 10004 / 3) ──────────────
         msg_name = _MSG_EVENT_MAP.get(message, "")
         if msg_name in TASK_CHAIN_EVENTS:
+            if message == 10000 and self.uncertain_reason in NATIVE_FATAL:
+                text = NATIVE_FATAL[self.uncertain_reason]
+                if self._log_service is not None:
+                    self._log_service.append(text, color_key="ErrorLogBrush", weight="Bold", split_mode="Both")
+                return [EventRecord.now("maa.task_chain.error", text, level="error", detail=detail)]
             if self._receipts.interrupt_requested and message in (10002, 10004, 3):
                 # Preserve the raw native receipt, not its misleading green
                 # completion or an apparent manual stop in the semantic log.

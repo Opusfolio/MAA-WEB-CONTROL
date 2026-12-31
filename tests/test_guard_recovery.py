@@ -73,7 +73,9 @@ os._exit(73)
         return job
 
     async def test_callback_gaps_and_disconnect_survive_a_second_boot(self):
-        for fault in ("disconnect", "partial", "stale", "fatal"):
+        expected = {"disconnect": "disconnected", "partial": "missing_receipt", "stale": "missing_receipt",
+                    "OutOfMemory": "out_of_memory", "GpuDeviceRemoved": "gpu_device_removed"}
+        for fault, reason in expected.items():
             with self.subTest(fault=fault):
                 guard = RunGuard(self.path)
                 core = SimulatedCore()
@@ -90,14 +92,14 @@ os._exit(73)
                     core.batch.accept(10002, {"taskid": 18})
                     core.batch.accept(3, {"taskid": 7, "finished_tasks": [6, 7]})
                 else:
-                    core.batch.accept(10000, {"taskid": 18, "details": {"error": "OutOfMemory"}})
+                    core.batch.accept(10000, {"taskid": 18, "details": {"error": fault}})
                     core.batch.accept(10004, {"taskid": 18})
                 with self.assertRaises(ReviewRequired):
                     await asyncio.wait_for(job, .8)
                 guard.finish()
                 restarted = RunGuard(self.path)
                 review = restarted.review(idle=True)
-                self.assertEqual(review["reason"], "disconnected" if fault == "disconnect" else "missing_receipt")
+                self.assertEqual(review["reason"], reason)
                 with self.assertRaises(ReviewRequired):
                     restarted.begin()
                 restarted.acknowledge(review["id"], idle=True)

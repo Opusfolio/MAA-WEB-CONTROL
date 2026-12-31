@@ -10,6 +10,7 @@ _COSTS = {'sanity': '理智', 'medicine': '药剂', 'expiring_medicine': '临期
 _OUTCOMES = {'failed': '失败', 'partial': '部分失败', 'review': '待核', 'unconfirmed': '结果待核',
              'interrupted': '中断', 'completed': '已完成', 'stopped': '已停止'}
 _REASONS = {'disconnected': '连接中断', 'connect': '连接阶段出错', 'timeout': '超时',
+            'gpu_device_removed': 'GPU 推理设备失效，请重启 Web 服务后复核', 'out_of_memory': '核心内存不足',
             'stop_failed': '停止失败', 'storage_error': '存储出错', 'append': '添加任务出错',
             'dispatch': '派发阶段出错', 'post_action': '后置操作出错', 'insufficient': '库存目标未达标'}
 _ISSUES = {'staff': '人手不足', 'product': '产物待核', 'group': '分组匹配失败'}

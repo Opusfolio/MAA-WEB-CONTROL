@@ -136,6 +136,53 @@ class OfficialMaaAdapterTest(unittest.IsolatedAsyncioTestCase):
         FakeAsst.reset()
         self.enterContext(patch("app.maa_adapter.subprocess.run"))  # never invoke local ADB
 
+    async def test_fatal_inference_error_holds_the_queue_and_only_gpu_loss_requires_restart(self):
+        from app.run_guard import ReviewRequired, RunGuard
+        from app.runner import MaaRunnerService
+        for code, reason, label in (("GpuDeviceRemoved", "gpu_device_removed", "GPU"),
+                                     ("OutOfMemory", "out_of_memory", "内存不足")):
+            root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+            events = EventBus()
+            logs = MaaLogService(events)
+            adapter = OfficialMaaAdapter(core_dir=root, user_dir=root, asst_cls=FakeAsst,
+                                         events=events, log_service=logs, poll_interval=.01)
+            path = root / "guard.json"
+            runner = MaaRunnerService(adapter, events, logs, guard=RunGuard(path))
+            await adapter.connect(Profile(name="test"))
+            await adapter.append_task(AppendCall(task_id="one", type="Fight", params={}))
+            native = FakeAsst.instances[-1]
+
+            def fail():
+                native.callback(10001, b'{"taskid":123,"taskchain":"Fight"}', None)
+                native.callback(10000, json.dumps({"taskid":123,"taskchain":"Fight",
+                                "details":{"error":code}}).encode(), None)
+                native.callback(10004, b'{"taskid":123,"taskchain":"Fight"}', None)
+                native.callback(3, b'{"finished_tasks":[123]}', None)
+                return True
+
+            native.start = fail
+            with self.assertRaisesRegex(RuntimeError, label):
+                await adapter.start()
+            with self.assertRaises(ReviewRequired):
+                runner.guard.check_adapter(adapter)
+            await adapter.stop()
+            self.assertEqual(adapter.task_chain_status, "Failed")
+            self.assertIn(label, str(logs.cards()))
+            self.assertTrue(any(label in event.message and event.type == "maa.task_chain.error" for event in events.recent()))
+            review = runner.status().review
+            self.assertEqual(review["reason"], reason)
+            self.assertEqual(review["can_acknowledge"], code == "OutOfMemory")
+            if code == "GpuDeviceRemoved":
+                with self.assertRaises(ReviewRequired):
+                    runner.acknowledge_review(review["id"])
+                with self.assertRaisesRegex(RuntimeError, "重启"):
+                    await adapter.connect(Profile(name="test"))
+            boot = RunGuard(path)
+            self.assertEqual(boot.review(idle=True)["reason"], reason)
+            self.assertIsNone(boot.start_token)
+            boot.acknowledge(boot.review(idle=True)["id"], idle=True)
+            self.assertIsNotNone(boot.start_token)
+
     async def test_container_stop_retires_old_handle_and_ignores_only_its_disconnect(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         adapter = OfficialMaaAdapter(core_dir=root, user_dir=root, asst_cls=FakeAsst)

@@ -2,6 +2,8 @@ const RUN_REVIEW_REASONS = {
   interrupted: "上次执行中断，结果未确认。",
   disconnected: "执行期间设备连接中断，结果未确认。",
   missing_receipt: "未收到完整的任务回执。",
+  gpu_device_removed: "GPU 推理设备失效，剩余任务已中止。请核查驱动和本轮消耗。",
+  out_of_memory: "核心内存不足，剩余任务已中止。请核查主机内存、容器限制和本轮消耗。",
   stop_failed: "未能确认任务已停止。",
   timeout: "任务超时，结果未确认。",
   storage_error: "执行记录读写失败，无法核实结果。",
@@ -25,6 +27,7 @@ function reviewWaitMessage(review) {
   if (state.runnerStatusReady === false) return "尚未确认最新状态，请刷新状态后再核查。";
   if (typeof review.id !== "string" || !/^[0-9a-f]{32}$/.test(review.id)) return "复核标识无效，请刷新状态。";
   if (review.can_acknowledge !== true || isRunnerBusy()) {
+    if (review.reason === "gpu_device_removed") return "请重启 Web 服务并刷新页面，然后核对任务结果。可在性能设置中运行 OCR 自检。";
     return "暂不能解除。请等待任务停止或维护结束后刷新状态；如仍无法解除，请先检查服务是否需要重启。";
   }
   return "";
