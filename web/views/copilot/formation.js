@@ -51,12 +51,16 @@ function copilotRoster(version = "") {
   // Keep name matching for old snapshots only when no form is requested.
   roster.forms = new Map();
   roster.records = new Map();
+  roster.skillCounts = new Map();
   const catalogue = typeof operCatalogue === "function" ? operCatalogue() : new Map();
   for (const [id, item] of catalogue) {
     if (!item?.name || !item.role || item.is_virtual) continue;
     const roles = roster.forms.get(item.name) || new Map();
     roles.set(item.role, roles.has(item.role) ? null : id);
     roster.forms.set(item.name,roles);
+    if (Number.isInteger(item.skill_count) && item.skill_count >= 0 && item.skill_count <= 3) {
+      roster.skillCounts.set(id,item.skill_count);
+    }
   }
   function remember(op, value) {
     if (!op.id || catalogue.get(op.id)?.name !== op.name) return;
@@ -84,6 +88,17 @@ function copilotRoster(version = "") {
     }
   }
   return roster;
+}
+
+function copilotCatalogueId(roster, op) {
+  const forms = roster?.forms?.get(op.name);
+  return op.role ? forms?.get(op.role) : forms?.size === 1 ? forms.values().next().value : null;
+}
+
+function copilotSkillWarning(roster, op) {
+  if (!op.skill || !roster?.skillCounts) return "";
+  const count = roster.skillCounts.get(copilotCatalogueId(roster,op));
+  return count !== undefined && op.skill > count ? "指定技能超出本地目录范围，请核对形态和技能" : "";
 }
 
 function copilotRecord(roster, op) {
@@ -197,11 +212,13 @@ function copilotSupportPreview(slots, roster, known, short, uncertain, job, asse
 }
 
 function copilotTrainingStatus(op, roster) {
+  const warning = copilotSkillWarning(roster,op);
+  if (warning) return {text:warning,borrow:false};
   const level = copilotRecord(roster, op);
   const req = op.requirements || {};
   if (!level) {
     const forms = roster.forms?.get(op.name);
-    const id = op.role ? forms?.get(op.role) : forms?.size === 1 && forms.values().next().value;
+    const id = copilotCatalogueId(roster,op);
     // A known catalogue id missing from the import is only a hypothetical
     // loan, never proof of non-ownership. Exclude ambiguous/duplicate ids.
     return {text:op.role || forms?.size > 1 ? "职业形态待核对" : "未收录",
@@ -255,17 +272,21 @@ function copilotLineup(row, roster, job = {}) {
         copilotSupportPreview(slots,roster,selected,unconfirmed,false,job,assessment)}
       <p>按作业声明试排，同名干员只占一个位置。未收录不代表未拥有，确认数不含助战和追加干员。${job.ignore_requirements ? "已选择忽略属性要求，试排仍按原要求核对。" : ""}${job.operbox_version ? "实际选人由核心决定，可能与试排不同。" : "试排不会改写编队。"}</p></details>`;
   }
-  const known = copilotMatch(slots, (_,op) => copilotRecord(roster,op) === true);
+  // Apply the same constraints to direct matches and all steps of a loan plan.
+  // Keep the original choices intact for the review and the actual job.
+  const usable = slots.map(slot=>({...slot,operators:slot.operators.filter(op=>!copilotSkillWarning(roster,op))}));
+  const known = copilotMatch(usable, (_,op) => copilotRecord(roster,op) === true);
   if (!row.choices.length && known.every(Boolean)) return "";
-  const possible = copilotMatch(slots, (_,op) => copilotRecord(roster,op) !== false);
+  const possible = copilotMatch(usable, (_,op) => copilotRecord(roster,op) !== false);
   const covered = known.filter(Boolean).length;
   const short = possible.filter(op => !op).length;
-  const uncertain = slots.some(slot => slot.operators.some(op => copilotRecord(roster,op) == null));
-  const groupRows = slots.map((slot, i) => {
+  const uncertain = usable.some(slot => slot.operators.some(op => copilotRecord(roster,op) == null));
+  const groupRows = usable.map((slot, i) => {
     const op = known[i];
     if (i < row.operators.length && op) return "";
     let status;
     if (op) status = `${copilotOperLabel(op)} · ${op.skill ? escapeHtml(op.skill) + " 技" : "默认技能"}`;
+    else if (!slot.operators.length) status = "没有可核对的候选，请检查指定技能";
     else if (slot.operators.some(item => copilotRecord(roster,item) == null)) status = "存在未确认的干员";
     else if (slot.operators.some(item => copilotRecord(roster,item))) status = "已有候选与其他位置冲突";
     else status = "快照中未拥有";
@@ -275,8 +296,8 @@ function copilotLineup(row, roster, job = {}) {
     <summary>按名称试排 · 可匹配 ${covered} / ${slots.length} 个位置</summary>
     ${short ? `<p class="cpWarn">${uncertain ? "即使未知干员都可用，仍有" : "有"} ${short} 个位置无法同时匹配。</p>` : ""}
     ${groupRows}
-    ${copilotSupportPreview(slots,roster,known,short,uncertain,job)}
-    <p>同名干员只占一个位置。仅按识别快照试排，匹配数不含助战，未计入追加干员和练度要求，不会修改编队。</p>
+    ${usable.every(slot=>slot.operators.length) ? copilotSupportPreview(usable,roster,known,short,uncertain,job) : ""}
+    <p>同名干员只占一个位置。按识别快照试排，排除超出本地目录范围的技能。匹配数不含助战，未计入追加干员和练度要求，不会修改编队。</p>
   </details>`;
 }
 
@@ -307,9 +328,10 @@ function copilotOperators(ops, roster) {
   return ops.map(op => {
     const {skill} = op;
     const own = copilotRecord(roster,op);
-    const tag = roster?.training ? " · " + (checkTraining(op,roster) || "满足已列要求") :
+    const warning = copilotSkillWarning(roster,op);
+    const tag = warning ? " · " + warning : roster?.training ? " · " + (checkTraining(op,roster) || "满足已列要求") :
       !roster ? "" : own === true ? " · 已有" : own === false ? " · 未拥有" : " · 未知";
-    return `<span class="cpOper${own === false ? " cpWarn" : ""}">${copilotOperLabel(op)} · ${skill ? `${escapeHtml(skill)} 技` : "默认技能"}${tag}${copilotRequirements(op)}</span>`;
+    return `<span class="cpOper${own === false || warning ? " cpWarn" : ""}">${copilotOperLabel(op)} · ${skill ? `${escapeHtml(skill)} 技` : "默认技能"}${tag}${copilotRequirements(op)}</span>`;
   }).join("");
 }
 

@@ -368,6 +368,45 @@ class CopilotReviewTest(unittest.TestCase):
           assert.equal(copilotRoster(),null);
         """)
 
+    def test_skill_limits_follow_the_exact_form_for_owned_missing_and_support_candidates(self):
+        self.js(r"""
+          globalThis.toolsReady=()=>true;
+          globalThis.toolSnapshotDate=()=> 'today';
+          const catalogue=new Map([
+            ['caster',{name:'甲',role:'Caster',skill_count:3}],
+            ['guard',{name:'甲',role:'Warrior',skill_count:2}],
+            ['other',{name:'乙',role:'Medic',skill_count:1}],
+            ['robot',{name:'丙',role:'Medic',skill_count:0}],
+            ['legacy',{name:'丁',role:'Medic'}]]);
+          globalThis.operCatalogue=()=>catalogue;
+          const caster={name:'甲',role:'Caster',skill:3},guard={...caster,role:'Warrior'};
+          const a={id:'caster',name:'甲',own:true,elite:2,level:80,skill:7,mastery:[3,3,3]};
+          const b={...a,id:'guard'}, other={name:'乙',skill:1};
+          const team={operators:[],choices:[{name:'替补',operators:[guard,{...other,skill:2},other]}]};
+          const snapshot={version:'one',operators:[a,b]};
+          const before=JSON.stringify([snapshot,team]);
+          globalThis.TOOLS_STATE={yituliu:snapshot,yituliuReview:'one',operDone:true,operSyncTime:'now',
+            operOwnList:[a,b],operNotOwnList:[{id:'other',name:'乙',own:false}]};
+          const roster=copilotRoster();
+          assert.equal(checkTraining(caster,roster),'');
+          assert.match(checkTraining(guard,roster),/目录范围/);
+          assert.match(checkTraining({name:'甲',skill:3},roster),/待核对/);
+          assert.equal(copilotTrainingStatus({...other,skill:2},roster).borrow,false);
+          assert.equal(copilotTrainingStatus({name:'丙',skill:1},roster).borrow,false);
+          assert.equal(copilotTrainingStatus({name:'丙',skill:0},roster).borrow,true);
+          assert.equal(copilotTrainingStatus({name:'丁',skill:2},roster).borrow,true);
+          TOOLS_STATE.yituliuReview='';
+          for (const value of [roster,copilotRoster()]) {
+            const html=copilotLineup(team,value);
+            assert.match(html,/助战补缺试排 · 1 名人选/);
+            assert.match(html,/借 <bdi>乙.*1 技/);
+            assert.doesNotMatch(html,/借 <bdi>甲|2 技/);
+            assert.match(copilotOperators([guard],value),/指定技能超出/);
+            assert.doesNotMatch(copilotLineup({operators:[guard],choices:[]},value),/借 <bdi>|同名位置冲突/);
+          }
+          assert.equal(before,JSON.stringify([snapshot,team]));
+        """)
+
     def test_training_support_replaces_an_owned_copy_and_respects_unknown_records(self):
         self.js(r"""
           globalThis.toolsReady=()=>true;
