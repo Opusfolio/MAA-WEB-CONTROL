@@ -11,6 +11,7 @@ from threading import Lock
 from typing import TYPE_CHECKING, Any, Callable, Iterator
 from uuid import uuid4
 
+from .award_policy import MONTHLY_EXCHANGES, monthly_groups
 from .batch_receipts import BatchReceipts
 from .depot_receipts import depot_counts
 from .events import EventBus
@@ -24,7 +25,7 @@ from .queue_rules import game_day, mall_params, scan_due, scan_skip_reason, sele
 from .recruit_receipts import RecruitReceipts, daily_recruit, read_receipts
 from .recruit_recognition import RecognitionResult
 from .resource_paths import normalize_client_type, resolve_maa_root
-from .routine_receipts import RoutineReceipts, read_routines
+from .routine_receipts import RoutineReceipts, read_monthly, read_routines
 from .run_summary import summarize_run
 from .startup_policy import configured_account
 from .storage import _replace_bytes
@@ -38,6 +39,8 @@ MAX_REPORT_SESSIONS = 1000
 
 
 def _may_consume_stock(call: AppendCall) -> bool:
+    if call.type == "Award":
+        return bool(monthly_groups(call.params))
     return call.type == "OperProgress" or (call.type == "Custom" and any(
         "materialsynthesis" in str(name).casefold() for name in call.params.get("task_names", [])
     ))
@@ -74,6 +77,8 @@ class ExecutionLedger:
                         record["recruit_receipts"] = read_receipts(record["recruit_receipts"])
                     if "routine_receipts" in record:
                         record["routine_receipts"] = read_routines(record["routine_receipts"])
+                    if "monthly_exchanges" in record:
+                        record["monthly_exchanges"] = read_monthly(record["monthly_exchanges"])
                 self._data = loaded
             except (OSError, ValueError, TypeError, RecursionError):
                 self.available = False
@@ -99,6 +104,7 @@ class ExecutionLedger:
         self._fight_receipts = FightReceipts()
         self._recruits = RecruitReceipts()
         self._routines = RoutineReceipts()
+        self._monthly_rows: dict[str, dict] = {}
         self._recognition: RecognitionResult | None = None
         self._pending_rosters: set[str] = set()
         self._prior_roster: tuple[RecognitionResult, set[str]] | None = None
@@ -127,6 +133,7 @@ class ExecutionLedger:
         self._fight_receipts = FightReceipts()
         self._recruits = RecruitReceipts()
         self._routines = RoutineReceipts()
+        self._monthly_rows.clear()
         self._discard_recognition()
         self._sessions.clear()
         self._error = None
@@ -176,6 +183,8 @@ class ExecutionLedger:
         if call.type == "Fight" and call.params.get("enable", True) is not False:
             self._fight_receipts.expect(core_id, call.params)
         self._started.discard(core_id)
+        if call.type == "Award":
+            self._monthly_rows.pop(call.task_id, None)
         if call.type in ("Depot", "OperBox"):
             self._publication_errors.discard(call.task_id)
             self._roster_payloads.discard(call.task_id)
@@ -314,10 +323,27 @@ class ExecutionLedger:
     def shift_warning(self, task_id: str) -> str:
         return self._shift_warnings.get(task_id, ('', ''))[1]
 
+    def monthly_warning(self, call: AppendCall) -> str:
+        if self._error:
+            return "月度兑换记录写入失败，请核实游戏内库存后再试"
+        row = self._monthly_rows.get(call.task_id, {})
+        missing = []
+        for store, keys in monthly_groups(call.params).items():
+            if all(key in row.get("seen", []) for key in keys):
+                continue
+            reason = row.get("incomplete", {}).get(store)
+            note = {"underfunded": "凭证不足", "unrecognized": "余额识别失败"}.get(reason, "未收到完成节点")
+            missing.append("、".join(MONTHLY_EXCHANGES[key] for key in keys) + f"（{note}）")
+        return "月度兑换待核实：" + "、".join(missing) if missing else ""
+
     def missing_evidence(self, call: AppendCall) -> str:
         """Do not mistake the end of a recognition chain for its payload."""
         if call.type == "Infrast":
             return self._shift_warnings.get(call.task_id, ('', ''))[0]
+        if call.type == "Award" and monthly_groups(call.params):
+            if self._error:
+                return "storage_error"
+            return "missing_receipt" if self.monthly_warning(call) else ""
         if call.task_id in self._publication_errors:
             return "storage_error"
         if call.type == "OperBox" and call.task_id not in self._roster_payloads:
@@ -341,6 +367,8 @@ class ExecutionLedger:
         """Do not begin a run, create an account entry or copy private reports."""
         record = self._data["profiles"].get(profile_identity(profile), {})
         result = {key: deepcopy(record.get(key, {})) for key in ("daily", "infrast", "userdata")}
+        if "monthly_exchanges" in record:
+            result["monthly_exchanges"] = deepcopy(record["monthly_exchanges"])
         if "userdata_sync" in record:
             result["userdata_sync"] = deepcopy(record["userdata_sync"])
         return result
@@ -421,6 +449,13 @@ class ExecutionLedger:
     def prepare(self, call: AppendCall, *, source_dir: Path | None = None) -> AppendCall:
         self.check()
         result = call.model_copy(deep=True)
+        if call.type == "Award" and (groups := monthly_groups(result.params)):
+            month = result.params.pop("_monthly_review", None)
+            if not self.available or not self.account_verified or month != self._day()[:7]:
+                raise RuntimeError("月度兑换的账号、记录或游戏月份发生变化，请重新确认。")
+            records = self._state().get("monthly_exchanges", {})
+            if any(records.get(store) == {"month": month, "items": keys} for store, keys in groups.items()):
+                raise RuntimeError("本月兑换记录已变化，请重新预览。")
         if call.type == "Mall":
             if has_daily_limit(result.params) and not self.available:
                 raise RuntimeError("信用每日限次记录不可用，请先核对执行记录。")
@@ -704,6 +739,8 @@ class ExecutionLedger:
             if update:
                 update['routine_receipts'][-1]['run_id'] = self._run
                 self._save_routine(state, update)
+                if call.type == "Award" and not self._error and monthly_groups(call.params):
+                    self._monthly_rows[call.task_id] = update["routine_receipts"][-1]
         if _may_consume_stock(call) and message == 10001 and state.get("inventory"):
             # Even a failed promotion can consume EXP, LMD or crafting materials.
             state["inventory"]["trusted"] = False
@@ -760,6 +797,8 @@ class ExecutionLedger:
                     changed = True
             plan = self._rotations.pop(core_id, None)
             verified = call.type != "Infrast" or call.task_id not in self._shift_warnings
+            if call.type == "Award" and self.missing_evidence(call):
+                verified = False
             if plan and verified and message == 10002 and self.account_verified and call.params.get("enable", True):
                 self._completed_shifts[call.task_id] = plan
             self._succeeded[call.task_id] = verified and message == 10002 and call.type != "Depot"

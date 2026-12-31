@@ -161,16 +161,19 @@ class MallPolicyTest(unittest.TestCase):
 
     def test_manual_suppressions_only_reduce_scope_without_altering_sources(self):
         doc = dict(name='daily',tasks=[dict(id='m',type='Mall',enabled=True,params=dict(credit_fight=True,shopping=True)),
-                  dict(id='a',type='Award',enabled=True,params=dict(mail=True,free_gacha=True,recruit=True,mining=True))])
+                  dict(id='a',type='Award',enabled=True,params=dict(mail=True,free_gacha=True,recruit=True,mining=True,
+                                                                   yellow_ticket_module_data_block=True))])
         before = deepcopy(doc)
         overrides = [dict(id='m',skip_shopping=True,skip_credit_fight=True,skip_visits=True),
-                     dict(id='a',skip_free_gacha=True,skip_mail=True)]
+                     dict(id='a',skip_free_gacha=True,skip_mail=True,skip_monthly_exchanges=True)]
         edited, changes = prepare_manual(doc,doc,'all',None,overrides)
         self.assertEqual(doc,before)
         self.assertIn('本次跳过免费单抽',str(changes))
+        self.assertIn('本次跳过月度兑换',str(changes))
         m,a = [t['params'] for t in edited['tasks']]
         self.assertFalse(any(m[k] for k in ('credit_fight','shopping','visit_friends')))
         self.assertFalse(a['recruit'] or a['free_gacha'] or a['mail'])
+        self.assertFalse(a['yellow_ticket_module_data_block'])
         award = Row(task_id='a',type='Award',params=award_params(a))
         result = self.preview(shop(**m),award)
         self.assertFalse(result['risks'] or result['budget']['shopping'])

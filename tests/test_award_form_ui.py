@@ -179,6 +179,31 @@ class AwardFormTest(unittest.TestCase):
           assert.equal(prompts.length + errors.length, 0);
         """)
 
+    def test_monthly_exchange_available_stores_manual_only_and_tampered_edits(self):
+        self.check_js(r"""
+          UI_OPTIONS = {award:{monthly_stores:['green','red']}};
+          mount({daily:false, mail:false});
+          assert.ok($('yellow_ticket_headhunting_permit').disabled);
+          assert.ok(!$('green_ticket_floor2_headhunting_permit').disabled);
+          assert.ok(!$('awardEmptyWarning').hidden);
+          change('green_ticket_floor2_headhunting_permit',true);
+          assert.equal(selectedTask().params.green_ticket_floor1, undefined);
+          assert.equal(selectedTask().params.green_ticket_floor2_headhunting_permit,true);
+          assert.ok($('awardEmptyWarning').hidden);
+          assert.match($('awardSummary').textContent, /月度兑换 1 项/);
+          assert.ok(!$('awardClearExchanges').disabled);
+          $('red_ticket_module_data_block').checked=true;
+          assert.throws(collectTaskForm, /逐项选择/);
+          renderEditor();
+          change('red_ticket_module_data_block',true);
+          assert.equal(selectedTask().params.red_ticket_module_data_block,true);
+          click('awardClearExchanges');
+          assert.equal(selectedTask().params.red_ticket_module_data_block,false);
+          assert.equal(selectedTask().params.green_ticket_floor2_headhunting_permit,false);
+          assert.ok(!$('awardEmptyWarning').hidden && $('awardClearExchanges').disabled);
+          assert.equal(prompts.length + errors.length, 0);
+        """)
+
     def test_monthly_exchange_warning_and_scoped_clear(self):
         self.check_js(r"""
           const exchange = {green_ticket_floor1:true, green_ticket_floor2_headhunting_permit:true,

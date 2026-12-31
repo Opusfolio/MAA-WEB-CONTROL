@@ -8,6 +8,21 @@
 
 .awardForm [hidden] { display: none; }
 
+.awardMonthly summary {
+  color: var(--info-fg);
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.awardMonthly summary span {
+  margin-inline-start: 6px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.awardMonthly fieldset { margin-top: 10px; }
+.awardMonthly .toggleRow:has(:disabled) { color: var(--muted); cursor: default; }
+
 .awardOverview, .awardActions {
   display: flex;
   align-items: center;

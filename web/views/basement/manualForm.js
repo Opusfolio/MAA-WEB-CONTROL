@@ -11,7 +11,7 @@ const MANUAL_NUMBERS = new Map([
 const MANUAL_RESOURCES = new Set(["medicine", "expire_days", "stone"]);
 const MANUAL_SKIPS = new Map([
   ["Mall", [["skip_shopping", "自动购物"], ["skip_credit_fight", "信用作战"], ["skip_visits", "访问好友"]]],
-  ["Award", [["skip_free_gacha", "免费单抽"], ["skip_mail", "全部邮件"]]],
+  ["Award", [["skip_free_gacha", "免费单抽"], ["skip_mail", "全部邮件"], ["skip_monthly_exchanges", "月度兑换"]]],
   ["Roguelike", [["skip_investment", "源石锭投资"]]]
 ]);
 const MANUAL_SCOPES = new Map([

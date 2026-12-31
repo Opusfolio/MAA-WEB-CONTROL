@@ -7,7 +7,7 @@ import secrets
 import time
 from typing import TYPE_CHECKING
 
-from .award_policy import award_params, check_monthly_exchanges
+from .award_policy import award_params, monthly_groups, monthly_risks
 from .custom_policy import YELLOW_MODULES, YELLOW_PERMITS, check_custom_mode, custom_params
 from .inventory import normalize_inventory_params
 from .progression import compile_progression
@@ -39,7 +39,8 @@ def check_scheduled_profile(profile: Profile) -> None:
         # At schedule creation keep rejecting either spelling in the source,
         # even if a conflicting core key would currently shadow the UI key.
         if task.type == "Award":
-            check_monthly_exchanges(task.params)
+            if monthly_groups(task.params):
+                raise ValueError("定时配置不能包含月度兑换，请手动确认后运行。")
             if task.params.get("free_gacha") or task.params.get("recruit"):
                 raise ValueError("定时配置不能包含每日免费单抽。")
         if task.type == "OperProgress" and task.params.get("enable") is not False:
@@ -78,6 +79,7 @@ def risk_reasons(calls: list[AppendCall]) -> list[str]:
                 reasons.append("公招开启自动加急，核心不限制加急许可用量，可能超过招募次数。")
         elif call.type == "Award":
             award = award_params(p)
+            reasons.extend(monthly_risks(award))
             if award.get("enable", True) and award["recruit"]:
                 draws += 1
         elif call.type == "Roguelike" and p.get("enable", True) and p.get("starts_count", 1) >= 99999:

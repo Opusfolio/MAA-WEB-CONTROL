@@ -88,7 +88,7 @@ def _check_dispatch(scheduler, files: dict[str, bytes]) -> None:
 
 def check_initialized(main, managed: Managed, version: str, expected: dict[str, str]) -> None:
     from .recruit_receipts import read_receipts
-    from .routine_receipts import read_routines
+    from .routine_receipts import read_monthly, read_routines
 
     check_bindings(main, managed, version)
     files = verify_data(managed.root, expected, initialized=True)
@@ -101,6 +101,8 @@ def check_initialized(main, managed: Managed, version: str, expected: dict[str, 
             record['recruit_receipts'] = read_receipts(record['recruit_receipts'])
         if 'routine_receipts' in record:
             record['routine_receipts'] = read_routines(record['routine_receipts'])
+        if 'monthly_exchanges' in record:
+            record['monthly_exchanges'] = read_monthly(record['monthly_exchanges'])
     require(main.runner.ledger._data == ledger, '执行账本未正确载入。')
     for name, content in files.items():
         if name.startswith('data/profiles/'):

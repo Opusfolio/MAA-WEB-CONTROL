@@ -22,6 +22,30 @@ function awardExchangeKeys(p) {
   return Object.keys(AWARD_EXCHANGES).filter(key => Object.hasOwn(p, key) && p[key] !== false);
 }
 
+function awardStoreReady(key) {
+  const stores = typeof UI_OPTIONS !== "undefined" && UI_OPTIONS?.award?.monthly_stores;
+  return Array.isArray(stores) && stores.includes(key.split("_")[0]);
+}
+
+function renderAwardExchanges(p, exchanges) {
+  const keys = Object.keys(AWARD_EXCHANGES);
+  const selected = new Set(exchanges.filter(key => p[key] === true));
+  const available = keys.some(awardStoreReady);
+  const rows = store => keys.filter(key => key.startsWith(store + "_")).map(key =>
+    checkRow(key, AWARD_EXCHANGES[key], selected.has(key), "", !awardStoreReady(key))).join("");
+  return `<details class="awardMonthly"${exchanges.length ? " open" : ""}>
+    <summary>月度兑换 <span id="awardExchangeCount">${selected.size} / ${keys.length} 项</span></summary>
+    <p class="awardWarning">消耗凭证，不预留余额。仅限手动确认。相同配置和账号下，本月已收到完成回执的相同商店选项会跳过。</p>
+    ${keys.every(awardStoreReady) ? "" : "<small>灰色选项需要 MaaCore v6.24.0 及对应商店资源，请更新后刷新。</small>"}
+    ${available || exchanges.length ? `<button type="button" id="awardClearExchanges" data-award-action="clear-exchanges"${exchanges.length ? "" : " disabled"}>清除月度兑换设置</button>` : ""}
+    <fieldset><legend>绿票</legend>${rows("green")}
+      <small>二层每月需先买空一层才能解锁。只选二层不会代买一层。</small></fieldset>
+    <fieldset><legend>黄票</legend>${rows("yellow")}
+      <small>全套寻访凭证需 258 张，单抽已售罄时需 190 张。模组每个 20 张，每月最多 4 个。同时勾选时先买空寻访凭证，再换模组。</small></fieldset>
+    <fieldset><legend>红票</legend>${rows("red")}<small>在余额范围内尽量兑换，每月最多 4 个。</small></fieldset>
+  </details>`;
+}
+
 function awardView(p = {}) {
   const flags = {};
   const invalidParams = !p || typeof p !== "object" || Array.isArray(p);
@@ -36,24 +60,27 @@ function awardView(p = {}) {
   }
   const notices = [];
   const exchanges = awardExchangeKeys(p);
-  if (exchanges.length) {
-    notices.push("当前版本无法执行以下月度兑换，请清除设置或停用本任务。" +
-      exchanges.map(key => AWARD_EXCHANGES[key]).join("、") + "。");
+  const unavailable = exchanges.filter(key => p[key] !== true || !awardStoreReady(key));
+  if (unavailable.length) {
+    notices.push("以下月度兑换设置无效或缺少支持，请清除或停用本任务。" +
+      unavailable.map(key => AWARD_EXCHANGES[key]).join("、") + "。");
   }
   if (invalid) notices.push("奖励开关格式有误，无效项按关闭显示。请重新选择并核对。");
   if (conflict) notices.push("旧配置的开关不一致，按核心设置显示。仅同步你修改的选项。");
   const enabled = Object.hasOwn(p, "enable") ? p.enable : true;
   if (typeof enabled !== "boolean") notices.push("任务总开关无效，请修复配置后再运行。");
   const count = Object.values(flags).filter(Boolean).length;
-  const summary = `${enabled === false ? "核心任务已停用 · " : ""}已选 ${count} / 7 项`;
+  const monthly = exchanges.filter(key => p[key] === true).length;
+  const summary = `${enabled === false ? "核心任务已停用 · " : ""}已选 ${count} / 7 项` +
+    (monthly ? ` · 月度兑换 ${monthly} 项` : "");
   // 即使核心键显式关闭，旧的 free_gacha 仍可能触发定时保护。
   const canCancel = ["free_gacha", "recruit"].some(key => Object.hasOwn(p, key) && p[key] !== false);
   if (canCancel && !flags.free_gacha) notices.push("旧的单抽设置可能阻止定时运行，请点「取消免费单抽」清除。");
-  return { flags, count, summary, canCancel, exchanges, warning: notices.join("") };
+  return { flags, count, summary, canCancel, exchanges, monthly, warning: notices.join("") };
 }
 
 function renderAwardGeneral(p) {
-  const { flags, count, summary, canCancel, exchanges, warning } = awardView(p);
+  const { flags, count, summary, canCancel, exchanges, monthly, warning } = awardView(p);
   const row = ([id, , title, note]) => checkRow(id, `<span>${title}<small>${note}</small></span>`, flags[id]);
   return `
     <div class="maaParams wideForm awardForm">
@@ -65,14 +92,14 @@ function renderAwardGeneral(p) {
         </div>
       </div>
       <p class="awardWarning" id="awardInvalidWarning" role="status"${warning ? "" : " hidden"}>${warning}</p>
-      ${exchanges.length ? '<button type="button" id="awardClearExchanges" data-award-action="clear-exchanges">清除月度兑换设置</button>' : ""}
-      <p class="awardWarning" id="awardEmptyWarning" role="status"${count ? " hidden" : ""}>未选择任何奖励。启用任务前请至少勾选一项。</p>
+      <p class="awardWarning" id="awardEmptyWarning" role="status"${count || monthly ? " hidden" : ""}>未选择任何奖励。启用任务前请至少勾选一项。</p>
       <fieldset><legend>日常领取</legend>${AWARD_FIELDS.slice(0, 2).map(row).join("")}</fieldset>
       <fieldset><legend>限定寻访</legend>
         ${row(AWARD_FIELDS[2])}
         <p class="awardWarning" id="awardGachaWarning" role="alert"${flags.free_gacha ? "" : " hidden"}>识别错误可能消耗寻访资源。保存不等于授权，运行时须手动确认，禁止定时和远控执行。</p>
       </fieldset>
       <fieldset><legend>限时活动</legend>${AWARD_FIELDS.slice(3).map(row).join("")}</fieldset>
+      ${renderAwardExchanges(p, exchanges)}
     </div>`;
 }
 
@@ -87,6 +114,12 @@ const awardEditChecks = new WeakMap();
 
 function confirmAwardChange(input) {
   if (!input) return false;
+  if (Object.hasOwn(AWARD_EXCHANGES, input.id)) {
+    if (!awardEditable(input) || !awardStoreReady(input.id)) return false;
+    const task = selectedTask(), params = task.params;
+    awardEditChecks.set(input, previous => previous === params && awardEditable(input) && selectedTask() === task);
+    return true;
+  }
   if (input.id !== "free_gacha") return true;
   awardEditChecks.delete(input);
   if (!awardEditable(input) || typeof input.checked !== "boolean") return false;
@@ -135,13 +168,28 @@ function collectAwardParams(previous = {}) {
     }
     if (snapshot || input.checked !== before[id]) flags[id] = input.checked;
   }
-  return awardPatch(previous, flags);
+  const patch = awardPatch(previous, flags);
+  for (const key of Object.keys(AWARD_EXCHANGES)) {
+    const input = $(key);
+    if (!input || input.disabled || input.isConnected === false || !awardStoreReady(key)) continue;
+    const checked = input.checked === true;
+    if (!snapshot) {
+      const edited = awardEditChecks.get(input);
+      awardEditChecks.delete(input);
+      if (checked === (previous?.[key] === true)) continue;
+      if (!edited?.(previous)) throw new Error("请在月度兑换中逐项选择。");
+    }
+    patch[key] = checked;
+  }
+  return patch;
 }
 
 function syncAwardForm(p) {
-  const { flags, count, summary, canCancel, warning } = awardView(p);
+  const { flags, count, summary, canCancel, exchanges, monthly, warning } = awardView(p);
   if ($("awardSummary")) $("awardSummary").textContent = summary;
-  if ($("awardEmptyWarning")) $("awardEmptyWarning").hidden = count > 0;
+  if ($("awardEmptyWarning")) $("awardEmptyWarning").hidden = count + monthly > 0;
+  if ($("awardClearExchanges")) $("awardClearExchanges").disabled = exchanges.length === 0;
+  if ($("awardExchangeCount")) $("awardExchangeCount").textContent = `${monthly} / ${Object.keys(AWARD_EXCHANGES).length} 项`;
   if ($("awardGachaWarning")) $("awardGachaWarning").hidden = !flags.free_gacha;
   if ($("awardCancelGacha")) $("awardCancelGacha").disabled = !canCancel;
   if ($("awardInvalidWarning")) {

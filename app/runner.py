@@ -22,11 +22,12 @@ from .inventory import (
 from .login_recovery import ChainReceipt, ScheduledLogin, monitored_chain
 from .resource_paths import CLIENT_OPTIONS, normalize_client_type, resolve_maa_root
 from .logs import MaaLogService
+from .award_policy import bind_monthly_reviews, monthly_groups
 from .mall_policy import bind_mall_reviews, has_daily_limit, mall_params
 from .manual_review import ManualReview
 from .mapper import TaskMappingError, profile_to_append_calls
 from .models import AppendCall, EventRecord, PostAction, Profile, RunnerStatus, TaskDefinition
-from .options import auto_supply_entries, has_yellow_module_entry, supports_core_624
+from .options import auto_supply_entries, has_yellow_module_entry, monthly_stores, supports_core_624
 from .queue_preview import queue_preview
 from .queue_rules import bind_shift_reviews, empty_scan_reason, game_day, validate_compiled_calls, validate_queue_source
 from .recruit_calc import recruit_tags
@@ -74,6 +75,7 @@ def _check_core_features(calls: list[AppendCall], adapter: Any, *, connected: bo
     stages = set()
     sequential = False
     modules = False
+    stores = set()
     for call in calls:
         if call.type == "Fight":
             stages.add(call.params.get("stage"))
@@ -81,16 +83,22 @@ def _check_core_features(calls: list[AppendCall], adapter: Any, *, connected: bo
                 stages.add(call.params.get("remaining_sanity_stage"))
         elif call.type == "DepotMaintain":
             stages.update(row["stage"] for row in call.params["targets"])
+        elif call.type == "Award":
+            stores.update(monthly_groups(call.params))
         elif call.type == "Custom":
             sequential |= call.params.get("sequential") is True
             names = call.params.get("task_names")
             modules |= isinstance(names, list) and YELLOW_MODULES in names
     required = stages.intersection(SUPPLY_CALENDAR)
-    if not required and not sequential and not modules:
+    if not required and not sequential and not modules and not stores:
         return ""
     if required and (source is None or not required <= auto_supply_entries(source)):
         raise TaskMappingError("资源关自动选关缺少对应的导航资源，请先更新资源，或改选带编号的关卡。")
     features = []
+    if stores:
+        if not stores <= monthly_stores(source or resolve_maa_root(adapter=adapter)):
+            raise TaskMappingError("所选月度兑换缺少专用商店资源或完成节点，请更新资源后重试。")
+        features.append("月度兑换")
     if required:
         features.append("资源关自动选关")
     if sequential:
@@ -107,7 +115,7 @@ def _check_core_features(calls: list[AppendCall], adapter: Any, *, connected: bo
     if version == MISSING_VERSION and not connected:
         return message + "，连接后将再次检查版本。"
     if not supports_core_624(version):
-        hint = "请更新核心后重试。" if sequential or modules else "请更新核心或改选带编号的关卡。"
+        hint = "请更新核心后重试。" if sequential or modules or stores else "请更新核心或改选带编号的关卡。"
         raise TaskMappingError(message + "，" + hint)
     return ""
 
@@ -201,7 +209,7 @@ class MaaRunnerService:
         self.ledger = ledger if ledger is not None and ledger.available else None
         self.reports = RunReports(ledger.path.with_name("run_history.json") if ledger else None, events)
         self._run_had_errors = False
-        self._shift_warning = ""
+        self._partial_warning = ""
         self._appended_work = False
         self._last_close: tuple[str, int] | None = None
         self._ownership = asyncio.Lock()
@@ -369,6 +377,10 @@ class MaaRunnerService:
                 if not goal.gap:
                     messages.append(goal.describe())
         validate_compiled_calls(profile, calls, has_ledger=self.ledger is not None)
+        if any(c.type == "Award" and monthly_groups(c.params) for c in calls):
+            bind_monthly_reviews(calls, self.ledger.planning_state(profile) if self.ledger else {},
+                                 game_day(profile.adb.client_type, now).isoformat()[:7], messages,
+                                 available=bool(self.ledger and self.ledger.available))
         if note := _check_core_features(calls, self._adapter, source=source_dir, connected=False):
             messages.append(note)
         if any(c.type == "Mall" for c in calls):
@@ -431,6 +443,8 @@ class MaaRunnerService:
                 raise ValueError("唤醒账号与执行记录来源不一致。")
         plan = self._compile_queue(profile, manual, context)
         calls = plan.calls
+        if (remote or schedule is not None) and any(c.type == "Award" and monthly_groups(c.params) for c in calls):
+            raise ValueError("月度兑换仅限手动确认，不能定时或远程执行。")
         if blocker := self._switch_blocker(calls):
             raise ValueError(blocker)
         reviewed_action = self.post_action
@@ -469,7 +483,7 @@ class MaaRunnerService:
             self._timed_out = False
             self._profile = context
             self._run_had_errors = False
-            self._shift_warning = ""
+            self._partial_warning = ""
             self._appended_work = False
             self._last_close = None
             self._logs.clear()
@@ -559,6 +573,8 @@ class MaaRunnerService:
             raise ValueError("干员培养和库存保持须经配置队列核对计划与消耗。")
         if call.type == "Mall":
             raise ValueError("信用收支须通过配置队列校验关卡和每日限次。")
+        if call.type == "Award" and monthly_groups(call.params):
+            raise ValueError("月度兑换须通过配置队列核对账号、商店和当月回执。")
         if call.type == "Custom":
             _check_core_features([call], self._adapter, connected=False)
         self._approvals.check(profile, [call], confirmation or "", interactive=confirmation is not None)
@@ -571,7 +587,7 @@ class MaaRunnerService:
         try:
             status.run_id = self.guard.begin()
             self._run_had_errors = False
-            self._shift_warning = ""
+            self._partial_warning = ""
             if target is not None:
                 source = "remote" if remote else "copilot" if status.copilot else "tool"
                 self.reports.begin(status.run_id, profile_identity(target), game_day(target.adb.client_type, datetime.now(timezone.utc)).isoformat(),
@@ -976,6 +992,14 @@ class MaaRunnerService:
                     continue
                 call = call.model_copy(deep=True)
                 call.params["drops"] = drops
+            if call.type == "Award" and monthly_groups(call.params):
+                # A long fight can cross a store reset. Check eligibility at
+                # dispatch and start the approved native Award on its own.
+                await flush()
+                _check_core_features([call], self._adapter, connected=True)
+                batch.append(self.ledger.prepare(call))
+                await flush()
+                continue
             if ((call.type == "Infrast" and call.params.get("mode") == 10000)
                     or (call.type == "Mall" and (has_daily_limit(call.params) or call.params.get("credit_fight")))):
                 # Don't queue a day-dependent decision behind a long fight.
@@ -1123,11 +1147,12 @@ class MaaRunnerService:
             for call in calls:
                 reason = self.ledger.missing_evidence(call)
                 self.reports.evidence(call.task_id, reason)
-                if call.type == "Infrast" and reason:
+                if reason and call.type in ("Award", "Infrast"):
                     self._run_had_errors = True
-                    self._shift_warning = self.ledger.shift_warning(call.task_id)
-                    self._logs.append(self._shift_warning, color_key="WarningLogBrush")
-                if reason == "storage_error":
+                    self._partial_warning = (self.ledger.monthly_warning(call) if call.type == "Award"
+                                             else self.ledger.shift_warning(call.task_id))
+                    self._logs.append(self._partial_warning, color_key="WarningLogBrush")
+                elif reason == "storage_error":
                     self._run_had_errors = True
                     self._logs.append("识别历史或周期写入失败，下次执行可能再次识别，请检查存储。",
                                       color_key="WarningLogBrush")
@@ -1432,9 +1457,9 @@ class MaaRunnerService:
             if post_error:
                 self._status.state = "Partial"
                 message = f"任务队列部分完成，{post_error}"
-            elif self._shift_warning:
+            elif self._partial_warning:
                 self._status.state = "Partial"
-                message = f"任务队列部分完成，{self._shift_warning}。"
+                message = f"任务队列部分完成，{self._partial_warning}。"
             self._status.last_error = message
             self._logs.complete_run(f"{message}\n(用时 {self._logs.elapsed_text()})")
             self._events.publish(EventRecord.now("runner.completed_with_errors", message, level="warning"))

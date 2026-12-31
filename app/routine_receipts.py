@@ -4,11 +4,14 @@ from __future__ import annotations
 import re
 from datetime import date, datetime
 
-from .award_policy import AWARD_ENTRIES, AWARD_LABELS
+from .award_policy import AWARD_ENTRIES, AWARD_LABELS, MONTHLY_COMPLETED, MONTHLY_EXCHANGES, MONTHLY_NODES, monthly_groups
 from .mall_policy import daily_for
 
 
 MAX_ROUTINES = 40
+_AWARD_STEPS = (*AWARD_LABELS, *MONTHLY_EXCHANGES)
+_INCOMPLETE = {f"Monthly{store.title()}TicketUnderfunded": (store, "underfunded") for store in MONTHLY_NODES}
+_INCOMPLETE["MonthlyYellowTicketBalanceUnrecognized"] = ("yellow", "unrecognized")
 _TERMINAL = {10002: "completed", 10000: "failed", 10004: "stopped"}
 _DAILY = {"VisitLimited": "visit_friends", "VisitNextBlack": "visit_friends", "StageDrops-Stars-3": "credit_fight"}
 _MALL_STEPS = ("visit_friends", "credit_fight", "mall", "shopping", "priority", "only_buy_discount",
@@ -17,7 +20,7 @@ _MALL_STEPS = ("visit_friends", "credit_fight", "mall", "shopping", "priority", 
 
 def _selected(kind: str, p: dict) -> list[str]:
     if kind == "Award":
-        return [key for key in AWARD_LABELS if p.get(key, key == "award") is True]
+        return [key for key in _AWARD_STEPS if p.get(key, key == "award") is True]
     # MallBegin is independent of all three configurable sub-tasks.
     steps = [key for key in ("visit_friends", "credit_fight") if p.get(key, key == "visit_friends") is True]
     steps.append("mall")
@@ -47,7 +50,7 @@ def _canonical(row: dict) -> dict | None:
             return None
     except ValueError:
         return None
-    allowed = _MALL_STEPS if kind == "Mall" else tuple(AWARD_LABELS)
+    allowed = _MALL_STEPS if kind == "Mall" else _AWARD_STEPS
     steps, seen = row.get("steps"), row.get("seen")
     if (not isinstance(steps, list) or not 0 < len(steps) <= len(allowed)
             or steps != [key for key in allowed if key in steps]
@@ -57,6 +60,9 @@ def _canonical(row: dict) -> dict | None:
     clean = dict(kind=kind, day=row["day"], started_at=start, status=status, steps=steps.copy(), seen=seen.copy())
     if isinstance(row.get('run_id'), str) and re.fullmatch(r'[0-9a-f]{32}', row['run_id']):
         clean['run_id'] = row['run_id']
+    if kind == "Award" and isinstance(row.get("incomplete"), dict):
+        clean["incomplete"] = {store: reason for store, reason in row["incomplete"].items()
+                               if (store, reason) in _INCOMPLETE.values()}
     if kind == "Mall":
         if ("mall" not in steps or ("shopping" not in steps and any(k in steps for k in _MALL_STEPS[4:]))
                 or any(k not in _MALL_STEPS[:3] for k in seen)):
@@ -71,6 +77,21 @@ def _canonical(row: dict) -> dict | None:
             return None
         clean["credit_full"] = full
     return clean
+
+
+def read_monthly(records: object) -> dict:
+    """Keep one bounded, canonical item selection per store beyond history rotation."""
+    result = {}
+    if isinstance(records, dict):
+        for store in MONTHLY_NODES:
+            entry = records.get(store)
+            if not isinstance(entry, dict):
+                continue
+            month, items = entry.get("month"), entry.get("items")
+            if (isinstance(month, str) and _day(month + "-01") and isinstance(items, list) and 0 < len(items) <= 3
+                    and items == [k for k in MONTHLY_EXCHANGES if k.startswith(store + "_") and k in items]):
+                result[store] = {"month": month, "items": items.copy()}
+    return result
 
 
 def read_routines(rows: object) -> list[dict]:
@@ -112,16 +133,31 @@ class RoutineReceipts:
             if not isinstance(node, str) or not node.strip() or len(node) > 512:
                 return None
             key = None
-            if kind == "Award":
-                if isinstance(first, list) and len(first) == 1 and isinstance(first[0], str):
-                    key = AWARD_ENTRIES.get(first[0])
-            elif message == 20002 and (flag := _DAILY.get(node.rsplit("@", 1)[-1])):
-                key = flag
-            elif first == ["MallBegin"]:
-                key = "mall"
-            if key not in steps or key in row["seen"]:
-                return None
-            row["seen"] = [k for k in steps if k == key or k in row["seen"]]
+            if kind == "Award" and (node in MONTHLY_COMPLETED or node in _INCOMPLETE):
+                if message != 20002 or day[:7] != row["day"][:7]:
+                    return None
+                store = MONTHLY_COMPLETED.get(node) or _INCOMPLETE[node][0]
+                selected = monthly_groups(params).get(store)
+                if (not selected or selected[0] in row["seen"] or store in row.get("incomplete", {})
+                        or first is not None and first != [f"Monthly@{store.title()}Ticket@Store@Begin"]):
+                    return None
+                if node in _INCOMPLETE:
+                    row["incomplete"] = {**row.get("incomplete", {}), store: _INCOMPLETE[node][1]}
+                else:
+                    row["seen"] = [k for k in steps if k in selected or k in row["seen"]]
+                    update["monthly_exchanges"] = {**state.get("monthly_exchanges", {}),
+                                                   store: {"month": day[:7], "items": selected}}
+            else:
+                if kind == "Award":
+                    if isinstance(first, list) and len(first) == 1 and isinstance(first[0], str):
+                        key = AWARD_ENTRIES.get(first[0])
+                elif message == 20002 and (flag := _DAILY.get(node.rsplit("@", 1)[-1])):
+                    key = flag
+                elif first == ["MallBegin"]:
+                    key = "mall"
+                if key not in steps or key in row["seen"]:
+                    return None
+                row["seen"] = [k for k in steps if k == key or k in row["seen"]]
             if kind == "Mall" and key in _DAILY.values():
                 # First valid proof per action, not per node or calendar day.
                 # A duplicate after 04:00 cannot consume the next allowance.

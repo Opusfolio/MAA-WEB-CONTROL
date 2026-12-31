@@ -480,6 +480,9 @@ function mockApi(url, request) {
       ...(s.infrast ? {infrast:{...s.infrast,rooms:[{...s.infrast.rooms[0],elapsed_ms:15111,confirms:0}]}} : {})
     }));
     return {identity:'simulation', history_available:true, ledger_available:true, game_day:'2026-12-24',game_utc_offset:8,
+      monthly_exchanges:{green:{month:'2026-12',items:['green_ticket_floor2_recruitment_permit']},
+        yellow:{month:'2026-11',items:['yellow_ticket_headhunting_permit']},
+        red:{month:'2026-12',items:['<img src="unexpected">']}},
       inventory:{trusted:true,updated_at:stamp,items:{30011:4,30012:1},unscanned_items:['30012']},
       operbox:{synced_at:stamp, own:[{name:'模拟干员',id:'tester',own:true,elite:1}],not_own:[]},
       runs:[{id:run_id,day:'2026-12-24',started_at:'2026-12-24T00:00:00Z',ended_at:stamp,simulated:false,source:'scheduled',
@@ -1560,6 +1563,9 @@ async function exercise() {
       click('[data-routine="Award"] summary');
       click('[data-routine="Mall"] summary');
       const receipts = document.querySelector('.routineHistory');
+      const stores = document.querySelector('.monthlyReceipts');
+      if (!stores?.textContent.includes('绿票二层招聘许可') || /黄票|unexpected/.test(stores.textContent) ||
+          stores.querySelector('img')) throw Error('Monthly receipt scope');
       for (const label of ['邮件：已进入流程','限时开采：未确认进入','已收到三星结算 · 2026-12-25','信用仍溢出','链失败']) {
         if (!receipts.textContent.includes(label)) throw Error('Missing receipt '+label);
       }
@@ -2391,6 +2397,26 @@ async function exercise() {
   await inspect('monthly exchange warning');
   click('#awardClearExchanges');
   if (award().red_ticket_module_data_block!==false || document.querySelector('#awardClearExchanges')) throw Error('Exchange not cleared');
+  const previousAwardOptions = UI_OPTIONS.award;
+  UI_OPTIONS.award = {monthly_stores:['green','yellow','red']};
+  renderEditor();
+  click('.awardMonthly summary');
+  for (const key of Object.keys(AWARD_EXCHANGES)) {
+    click('#'+key);
+    if (award()[key]!==true) throw Error('Monthly selection not saved '+key);
+  }
+  if (!document.querySelector('#awardSummary').textContent.includes('月度兑换 6 项')) throw Error('Monthly count');
+  await inspect('monthly store choices');
+  click('#awardClearExchanges');
+  if (Object.keys(AWARD_EXCHANGES).some(key=>award()[key])) throw Error('Monthly selections not cleared');
+  const receiptHtml=renderRoutineHistory([{kind:'Award',day:'2026-12-31',status:'completed',
+    steps:['yellow_ticket_headhunting_permit','red_ticket_module_data_block'],seen:['red_ticket_module_data_block'],
+    incomplete:{yellow:'underfunded'}}]);
+  for (const note of ['月度兑换待核实','红票模组数据块','已收到商店完成回执','凭证不足']) {
+    if (!receiptHtml.includes(note)) throw Error('Missing monthly evidence '+note);
+  }
+  UI_OPTIONS.award=previousAwardOptions;
+  renderEditor();
   const originalPrompt = window.prompt, oldVersion=profileEditVersion;
   try {
     window.prompt=()=>null;

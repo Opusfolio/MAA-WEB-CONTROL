@@ -48,7 +48,7 @@ def _validate_data(files: dict[str, bytes], *, protected=False) -> None:
     from .models import AdapterConfig, InferenceConfig, RemoteControlConfig, RunnerConfig, UpdateConfig
     from .notice_claims import _decode
     from .recruit_receipts import read_receipts
-    from .routine_receipts import read_routines
+    from .routine_receipts import read_monthly, read_routines
 
     models = {"adapter.json": AdapterConfig, "runner_config.json": RunnerConfig,
               "update_config.json": UpdateConfig, "inference.json": InferenceConfig}
@@ -114,6 +114,8 @@ def _validate_data(files: dict[str, bytes], *, protected=False) -> None:
                         read_receipts(state["recruit_receipts"])
                     if "routine_receipts" in state:
                         read_routines(state["routine_receipts"])
+                    if "monthly_exchanges" in state:
+                        read_monthly(state["monthly_exchanges"])
                 evidence |= bool(doc["profiles"])
             elif name == "scheduler.json":
                 history = doc.get("_runtime", {}).get("history", [])

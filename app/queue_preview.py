@@ -5,7 +5,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .award_policy import AWARD_LABELS
+from .award_policy import AWARD_LABELS, MONTHLY_EXCHANGES
 from .reporting import reporting_summary
 from .fight_stages import SUPPLY_CALENDAR, fight_limit, supply_label
 from .fight_targets import StockGoal
@@ -187,7 +187,12 @@ def _describe(call: AppendCall, state: dict, day: str, root: Path, now: datetime
             budget["unknown"] = True
         if any(p.get(key) for key in ("recruit", "orundum", "mining", "specialaccess", "signinevent")):
             warnings.append("活动奖励依赖区服、开放时间和识别结果；流程进入不证明已到账。")
-        return "ready", f"领取奖励 {len(items)}/7：" + " → ".join(items)
+        detail = f"领取奖励 {len(items)}/7：" + " → ".join(items) if items else ""
+        monthly = [label for key, label in MONTHLY_EXCHANGES.items() if p.get(key)]
+        if monthly:
+            budget["unknown"] = True
+            detail = (detail + " · " if detail else "") + "月度兑换：" + " → ".join(monthly)
+        return "ready", detail
     if kind == "Recruit":
         count = checked_count(p.get("times", 0), "公招次数")
         budget["recruit"] += count
@@ -313,7 +318,8 @@ def queue_preview(profile: Profile, calls: list[AppendCall], *, state: dict, sou
         if not task.enabled:
             continue
         ids = [task.id]
-        why = {"Fight": "今日周计划为空或无开放候选关卡", "Infrast": "今日不在换班计划内"}.get(task.type, "没有展开步骤")
+        why = {"Fight": "今日周计划为空或无开放候选关卡", "Infrast": "今日不在换班计划内",
+               "Award": "本月已收到所选商店的完成回执"}.get(task.type, "没有展开步骤")
         if task.type == "UserDataUpdate":
             ids = [task.id + ":depot", task.id + ":operbox"]
             why = empty_scan_reason(task.params) or "本周期已更新"

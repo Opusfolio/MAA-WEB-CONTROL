@@ -148,6 +148,7 @@ function renderExecutionRecords() {
     <h3>自动公招回执</h3>
     ${data ? renderRecruitHistory(data.recruit_receipts) : ""}
     <h3>信用与奖励回执</h3>
+    ${data ? renderMonthlyReceipts(data) : ""}
     ${data ? renderRoutineHistory(data.routine_receipts) : ""}
     <h3>干员培养进度</h3>
     ${renderProgressRecords(progress)}

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 
+from .award_policy import MONTHLY_EXCHANGES
 from .fight_stages import FOLLOW_REGULAR
 from .fight_targets import valid_targets
 from .roguelike_policy import investment_limit
@@ -25,7 +26,8 @@ class ManualSourceChanged(ManualQueueError):
 _SKIPS = {
     "Mall": {"skip_shopping": ("自动购物", ("shopping",)), "skip_credit_fight": ("信用作战", ("credit_fight",)),
              "skip_visits": ("访问好友", ("visit_friends",))},
-    "Award": {"skip_free_gacha": ("免费单抽", ("recruit", "free_gacha")), "skip_mail": ("全部邮件", ("mail",))},
+    "Award": {"skip_free_gacha": ("免费单抽", ("recruit", "free_gacha")), "skip_mail": ("全部邮件", ("mail",)),
+              "skip_monthly_exchanges": ("月度兑换", tuple(MONTHLY_EXCHANGES))},
     "Roguelike": {"skip_investment": ("源石锭投资", ("investment_enabled",))},
 }
 _FIELDS = {

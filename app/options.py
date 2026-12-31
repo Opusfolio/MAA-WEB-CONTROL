@@ -8,6 +8,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
+from .award_policy import MONTHLY_COMPLETED, MONTHLY_NODES
 from .custom_policy import YELLOW_MODULES, YELLOW_PERMITS
 from .event_shop import event_shop_options
 from .fight_stages import SUPPLIES
@@ -115,6 +116,7 @@ def build_ui_options(
     fallback = by_client[DEFAULT_CLIENT_TYPE]
     return {
         **fallback,
+        "award": {"monthly_stores": sorted(monthly_stores(source)) if supports_core_624(core_version) else []},
         "custom": {
             "sequential": supports_core_624(core_version),
             "yellow_ticket_modules": supports_core_624(core_version) and has_yellow_module_entry(source),
@@ -393,6 +395,15 @@ def _collect_start_operators(value: Any) -> list[str]:
 def supports_core_624(version: str) -> bool:
     current = _game_version(version)
     return bool(current and current >= (6, 24, 0, True, ()))
+
+
+def monthly_stores(source: Path) -> set[str]:
+    # Old resource packs can resolve a prefixed Begin to the whole store.
+    tasks = _read_json(source / "resource/tasks/tasks.json")
+    if not isinstance(tasks, dict):
+        return set()
+    return {store for completed, store in MONTHLY_COMPLETED.items()
+            if all(isinstance(tasks.get(node), dict) and tasks[node] for node in (MONTHLY_NODES[store], completed))}
 
 
 def has_yellow_module_entry(source: Path) -> bool:
