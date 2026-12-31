@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .models import AppendCall, PostAction
+    from .run_duration import RunDurationLimit
 
 
 class ManualPlanChanged(ValueError):
@@ -20,6 +21,12 @@ class ManualReview:
     request: dict
     changes: list[str]
     expected: str | None = None
+
+    @property
+    def duration_limit(self) -> RunDurationLimit | None:
+        from .run_duration import RunDurationLimit
+        limit = self.request.get("duration_limit")
+        return RunDurationLimit.model_validate(limit) if limit is not None else None
 
     def describe(self, *, preview: dict, calls: list[AppendCall], action: PostAction) -> dict:
         # The request binds the original source, scope and overrides. Include

@@ -80,6 +80,29 @@ class ManualFormUiTest(unittest.TestCase):
                                 encoding="utf-8", capture_output=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_duration_is_consumed_independently_and_cannot_restore_suppressed_actions(self):
+        self.check_js(r"""
+            const root=build(), field=id=>root.querySelector('#manual'+id);
+            assert.ok(!field('Timed').checked && field('Minutes').disabled && field('TimedPost').disabled);
+            field('Timed').checked=true;syncManualForm(root, profile);
+            assert.deepEqual(readManualForm(root).duration_limit,{minutes:240,execute_post_actions:false});
+            for (const v of ['','0','1e2','001','1.2','11452']) {
+              field('Minutes').value=v;assert.throws(()=>readManualForm(root),/11451/);
+            }
+            field('Minutes').value='11451';field('TimedPost').checked=true;
+            const draft=readManualForm(root);
+            assert.deepEqual(draft.duration_limit,{minutes:11451,execute_post_actions:true});
+            assert.deepEqual(readManualForm(build(draft)),draft);
+            assert.deepEqual(remainingManualDraft(profile,draft),initial);
+            field('PostAction').value='none';syncManualForm(root,profile);
+            assert.ok(field('TimedPost').disabled && !field('TimedPost').checked);
+            field('TimedPost').checked=true;
+            assert.equal(readManualForm(root).duration_limit.execute_post_actions,false);
+            field('Timed').checked=false;field('PostAction').value='follow';
+            assert.deepEqual(readManualForm(root),initial);
+            assert.equal(JSON.stringify(profile),original);
+        """, "web/views/basement/manualQueue.js")
+
     def test_manual_budget_is_local_explicit_and_never_increases_an_existing_cap(self):
         self.check_js(r"""
             const source = {tasks:[{id:'a',type:'Fight',params:{stage:'1-7',series:0,medicine:4}}]};

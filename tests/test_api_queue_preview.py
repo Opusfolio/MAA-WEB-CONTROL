@@ -769,6 +769,33 @@ class ManualQueueApiTests(unittest.TestCase):
         self.assertEqual((action.type, self.runner.post_action.type), ("none", "exit_game"))
         self.assertEqual(self.store.load("manual", expected=self.headers["If-Match"]), self.profile)
 
+    def test_duration_limit_bound_to_plan_does_not_bypass_approval_or_persist(self):
+        self.body["duration_limit"] = {"minutes": 240}
+        data = self.preview()
+        self.assertIn("240 分钟", "".join(data["preview"]["warnings"]))
+        self.assertIn("不执行后置动作", "".join(data["preview"]["warnings"]))
+        for limit in (None, {"minutes": 1}, {"minutes": 240, "execute_post_actions": True}):
+            self.body["duration_limit"] = limit
+            self.assertEqual(self.start(data["plan_id"]).status_code, 409)
+        self.body["duration_limit"] = {"minutes": 1}
+        self.body["overrides"] = []
+        self.assertEqual(self.start(self.preview()["plan_id"]).status_code, 428)
+        self.runner._run_profile.assert_not_called()
+        self.assertEqual(self.store.load("manual"), self.profile)
+
+    def test_duration_limit_strict_and_reaches_worker_for_one_run(self):
+        for bad in ({}, 5, {"minutes": 1, "command":"anything"}, {"minutes":1, "execute_post_actions":1},
+                    *({"minutes":v} for v in [True, 0, 11452, "2", 2.5])):
+            self.body["duration_limit"] = bad
+            r = self.client.post("/api/queue/manual/preview", headers=self.headers, json=self.body)
+            self.assertEqual(r.status_code, 400)
+            self.assertEqual(r.json()["detail"], "队列校验请求无效，请检查配置字段。")
+        self.body.update(post_action=None, duration_limit={"minutes":11451, "execute_post_actions":True})
+        result = self.preview()
+        self.assertEqual(self.start(result["plan_id"]).status_code, 200)
+        self.assertEqual(self.runner._run_profile.await_args.kwargs["limit"].model_dump(), self.body["duration_limit"])
+        self.assertEqual(self.store.load("manual"), self.profile)
+
     def test_queue_changes_or_changed_global_action_block_before_approval(self):
         self.body["post_action"] = None
         plan = self.preview()["plan_id"]

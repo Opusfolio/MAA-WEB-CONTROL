@@ -38,6 +38,7 @@ from .queue_rules import (bind_shift_reviews, empty_scan_reason, game_day, use_s
                           validate_compiled_calls, validate_queue_source)
 from .recruit_calc import recruit_tags
 from .roguelike_stop import BattleStop, battle_groups
+from .run_duration import RunDeadline, RunDurationLimit
 from .run_guard import ReviewRequired, RunGuard
 from .run_reports import RunReports
 from .run_safety import RunApprovals
@@ -254,6 +255,7 @@ class MaaRunnerService:
         self._adjustable: dict[str, AppendCall] = {}
         self._battle_ids: set[str] = set()
         self._battle: BattleStop | None = None
+        self._deadline: RunDeadline | None = None
         self._battle_wait = False
         self._shutting_down = False
         self._approvals = RunApprovals()
@@ -279,6 +281,7 @@ class MaaRunnerService:
     def status(self) -> RunnerStatus:
         battle = self._active_battle()
         return self._status.model_copy(update={"review": self.guard.review(idle=self._review_ready()),
+                                               "duration_remaining_seconds": self._deadline.remaining() if self._deadline else None,
                                                "battle_stop": battle.view() if battle else None,
                                                "start_token": self.guard.start_token})
 
@@ -411,13 +414,17 @@ class MaaRunnerService:
             task.exception()  # also consume errors if the HTTP caller disconnected
         self._settle_execution()
 
-    async def _stop_adapter(self) -> None:
+    def _begin_adapter_stop(self) -> asyncio.Task[None] | None:
         if self._host_only:
-            return
+            return None
         task = asyncio.create_task(self._issue_stop())
         self._stop_tasks.add(task)
         task.add_done_callback(self._stop_done)
-        await asyncio.shield(task)
+        return task
+
+    async def _stop_adapter(self) -> None:
+        if task := self._begin_adapter_stop():
+            await asyncio.shield(task)
 
     async def _cleanup_after_error(self) -> None:
         with suppress(ReviewRequired):
@@ -559,6 +566,16 @@ class MaaRunnerService:
         if blocker := self._queue_blocker(profile, plan.calls):
             preview["blocker"] = blocker
             preview["warnings"].append(blocker)
+        if manual and (limit := manual.duration_limit):
+            note = f"本次运行时长上限 {limit.minutes} 分钟，从首项启动后计时。到点停止，肉鸽按设置等待当前战斗。"
+            if limit.execute_post_actions and action.type != "none":
+                if action.type == "run_command" and action.command_stop_policy != "manual":
+                    note += "命令未明确允许手动停止后执行，到点跳过。"
+                else:
+                    note += "确认停止且符合执行条件时，执行所选后置动作。"
+            else:
+                note += "到点不执行后置动作。"
+            preview["warnings"].append(note)
         if manual:
             return manual.describe(preview=preview, calls=plan.calls, action=action)
         return preview
@@ -653,7 +670,8 @@ class MaaRunnerService:
                     and confirmation is None and self.ledger and not isinstance(self._adapter, DryRunMaaAdapter)
                     and callable(getattr(self._adapter, 'task_completed', None))):
                 login = ScheduledLogin.for_queue(profile, calls, plan.now)
-            self._task = asyncio.create_task(self._run_profile(profile, plan, reviewed_action, login=login))
+            self._task = asyncio.create_task(self._run_profile(profile, plan, reviewed_action, login=login,
+                                                              limit=manual.duration_limit if manual else None))
         except BaseException:
             self._host_only = False
             self._ownership.release()
@@ -852,6 +870,19 @@ class MaaRunnerService:
         if (not self._ownership.locked() or (self._external_reserved and self._external_task is None)
                 or self._status.state in ("Stopped", "Failed", "Completed")):
             return self.status()
+        if self._deadline:
+            self._deadline.close()
+            self._deadline.allow_post = False
+            # An immediate stop cancels pending post-actions, but need not
+            # send a second stop while the first one is still in flight.
+            if self._stop_requested and self._deadline.stop_task:
+                await asyncio.shield(self._deadline.stop_task)
+                return self.status()
+        self._mark_stopping()
+        await self._stop_adapter()
+        return self.status()
+
+    def _mark_stopping(self) -> None:
         self._stop_requested = True
         self._stop_wakeup.set()
         if self._battle:
@@ -859,8 +890,26 @@ class MaaRunnerService:
         self._status.state = "Stopping"
         self._logs.append("正在停止……", color_key="WarningLogBrush", split_mode="Before")
         self._events.publish(EventRecord.now("runner.stopping", "Stop requested."))
-        await self._stop_adapter()
-        return self.status()
+
+    def _deadline_reached(self, deadline: RunDeadline) -> None:
+        # Consume synchronously on the owning loop. A delayed coroutine must
+        # never be able to issue a stop against the next run or its post-action.
+        if (deadline is not self._deadline or not self._ownership.locked() or self._stop_requested
+                or self._timed_out or self._battle_wait or self._shutting_down or self._switching
+                or self._status.state not in ("Running", "Connecting", "AppendingTasks")):
+            return
+        deadline.reached = True
+        deadline.allow_post = deadline.limit.execute_post_actions and self._status.state == "Running"
+        message = f"已达到运行时长上限（{deadline.limit.minutes} 分钟），停止本轮任务。"
+        self._logs.append(message, color_key="WarningLogBrush")
+        self._events.emit("runner.duration_limit", message, level="warning")
+        battle = self._active_battle()
+        if battle and (view := battle.view()) and battle.request(view.battle_id):
+            self._battle_wait = True
+            self._logs.append("等待本场战斗结束后停止，最多等待 10 分钟。仍可立即停止。", color_key="WarningLogBrush")
+            return
+        self._mark_stopping()
+        deadline.stop_task = self._begin_adapter_stop()
 
     async def shutdown(self) -> None:
         self._shutting_down = True
@@ -884,8 +933,10 @@ class MaaRunnerService:
         self._logs.append(f"跳过{target}：{reason}。")
 
     async def _run_profile(self, profile: Profile, plan: CompiledQueue,
-                           reviewed_action: PostAction, *, login: ScheduledLogin | None = None) -> None:
+                           reviewed_action: PostAction, *, login: ScheduledLogin | None = None,
+                           limit: RunDurationLimit | None = None) -> None:
         calls = plan.calls
+        self._deadline = RunDeadline(limit, self._deadline_reached) if limit else None
         run_post_action = True
         try:
             for task in profile.tasks:
@@ -962,6 +1013,11 @@ class MaaRunnerService:
             self._fail(str(exc))
             await self._fire_run_event("error", str(exc))
         finally:
+            if self._deadline:
+                self._deadline.close()
+                if self._deadline.reached:
+                    run_post_action = False  # handled once, before releasing the live session
+                self._deadline = None
             self._adjustable.clear()
             self._fight_limits.clear()
             self._battle_ids.clear()
@@ -1007,6 +1063,12 @@ class MaaRunnerService:
         self.reports.dispatch(monitored=monitor is not None)
         status = None
         battle = self._battle
+        if self._deadline and started is None:
+            if callable(getattr(self._adapter, "wait_until_idle", None)):
+                started = self._deadline.arm
+            else:
+                # Blocking adapters have no separate start acknowledgement.
+                self._deadline.arm()
         try:
             with self._events.listening(battle.observe) if battle else nullcontext():
                 result = await self.guard.execute(self._adapter, started=started, stopped=lambda: self._stop_requested,
@@ -1087,7 +1149,19 @@ class MaaRunnerService:
 
     async def _run_calls_and_finish(self, profile: Profile, plan: CompiledQueue, login: ScheduledLogin | None,
                                     action: PostAction) -> None:
-        status = await self._run_calls(profile, plan, login)
+        deadline = self._deadline
+        try:
+            status = await self._run_calls(profile, plan, login)
+        except (RunStopped, BattleStopped):
+            if not deadline or not deadline.reached:
+                raise
+            status = "Stopped"
+        finally:
+            if deadline:
+                deadline.close()
+        if deadline and deadline.reached:
+            await self._finish_duration_stop(deadline, plan, login, action, status)
+            return
         # Device actions need the live session, the run guard and the task timeout.
         # Wait for their own confirmation before sending a completion notification.
         error = None
@@ -1098,6 +1172,32 @@ class MaaRunnerService:
             if self._stop_requested:
                 raise RunStopped("后置动作期间收到停止请求。")
         await self._finish_from_status(status, post_error=error)
+
+    async def _finish_duration_stop(self, deadline: RunDeadline, plan: CompiledQueue,
+                                    login: ScheduledLogin | None, action: PostAction, status: str) -> None:
+        if deadline.stop_task:
+            await asyncio.shield(deadline.stop_task)
+            await asyncio.sleep(0)  # allow _stop_done to settle the guard
+        self.guard.check_adapter(self._adapter)
+        if status == "Failed":
+            raise RuntimeError("达到运行时长上限时任务失败，已取消后置动作。")
+        message = f"已达到 {deadline.limit.minutes} 分钟的运行时长上限，本轮已停止。"
+        if (deadline.allow_post and status == "Stopped" and self._appended_work and not self._host_only
+                and not self._run_had_errors and action.type != "none" and not self._timed_out
+                and (action.type != "run_command" or action.command_stop_policy == "manual")
+                and self._may_run_post(plan, login, "Stopped")):
+            # The timed stop was confirmed. A new explicit stop can still
+            # interrupt the post-action, which runs under the hard timeout.
+            self._stop_requested = False
+            self._status.state = "Stopping"
+            error = await self._execute_post_action(action)
+            if error:
+                message += error
+                self._status.last_error = error
+        elif action.type != "none":
+            self._events.emit("runner.post_action.skipped", "本次运行到时停止，未执行后置动作。")
+        self._stop(message)
+        await self._fire_run_event("stopped", message)
 
     async def _run_calls(self, profile: Profile, plan: CompiledQueue, login: ScheduledLogin | None) -> str:
         calls = plan.calls
@@ -1150,6 +1250,8 @@ class MaaRunnerService:
         client = self._profile.adb.client_type
         source = resolve_maa_root(adapter=self._adapter)
         self._status.state, self._status.current_task = "Running", call.task_id
+        if self._deadline:
+            self._deadline.arm()
         self.reports.roster_sync(call.task_id, "running")
         self._logs.append("正在同步一图流练度……")
         # The network worker only reads. A stop can return promptly even if the socket is slow.

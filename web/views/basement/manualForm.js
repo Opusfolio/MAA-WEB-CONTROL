@@ -169,6 +169,7 @@ function manualParamsMarkup(type, override, params) {
 
 function manualFormMarkup(profile, draft = {}) {
   const { scope = "all", anchor = null, post_action = null, overrides = [] } = draft;
+  const limit = draft.duration_limit;
   if (!MANUAL_SCOPES.has(scope) || ![null, "none"].includes(post_action)) throw new Error("执行范围或后置动作无效。");
   const selected = new Map();
   for (const change of overrides) {
@@ -208,6 +209,13 @@ function manualFormMarkup(profile, draft = {}) {
       ["follow", "沿用全局"], ["none", "仅本次无动作"]
     ], post_action ?? "follow")}</select></label>
   </div>
+  <div class="manualDuration">
+    <label class="manualNatural"><input type="checkbox" id="manualTimed"${limit ? " checked" : ""} />仅本次限制运行时长</label>
+    <label><input type="text" inputmode="numeric" id="manualMinutes" aria-label="本次运行时长上限（分钟）"
+      value="${escapeHtml(String(limit?.minutes ?? 240))}" /> 分钟</label>
+    <label class="manualNatural"><input type="checkbox" id="manualTimedPost"${limit?.execute_post_actions ? " checked" : ""} />到点停止后执行后置动作</label>
+  </div>
+  <p class="manualHint" id="manualTimedHint">首项启动后开始计时。到点按手动停止处理，肉鸽可等待当前战斗。全局任务超时仍然有效。</p>
   <p class="manualRange" aria-live="polite"><strong id="manualCount"></strong> <span id="manualScopeHint"></span></p>
   ${rows.join("") || '<p class="manualHint">当前配置没有任务。</p>'}`;
 }
@@ -304,6 +312,11 @@ function applyManualBudget(item, profile) {
 
 function syncManualForm(root, profile) {
   const { rows, scope } = manualSelection(root);
+  const timed = root.querySelector("#manualTimed").checked;
+  root.querySelector("#manualMinutes").disabled = !timed;
+  const post = root.querySelector("#manualTimedPost");
+  post.disabled = !timed || root.querySelector("#manualPostAction").value === "none";
+  if (post.disabled) post.checked = false;
   root.querySelector("#manualAnchor").disabled = scope === "all";
   root.querySelector("#manualScopeHint").textContent = MANUAL_SCOPES.get(scope);
   root.querySelector("#manualCount").textContent = `已选 ${rows.filter(item => item.active).length} / ${rows.length} 项`;
@@ -367,5 +380,14 @@ function readManualForm(root) {
     if (field("dropMode")) Object.assign(change, readManualDrops(field, index));
     if (Object.keys(change).length > 1) overrides.push(change);
   });
-  return { scope, anchor, post_action, overrides };
+  const draft = { scope, anchor, post_action, overrides };
+  if (root.querySelector("#manualTimed").checked) {
+    const minutes = root.querySelector("#manualMinutes").value;
+    if (!/^[1-9][0-9]{0,4}$/.test(minutes) || Number(minutes) > 11451) {
+      throw new Error("本次运行时长上限须为 1–11451 的整数分钟。");
+    }
+    draft.duration_limit = { minutes: Number(minutes),
+      execute_post_actions: post_action !== "none" && root.querySelector("#manualTimedPost").checked };
+  }
+  return draft;
 }

@@ -107,6 +107,10 @@ function applyRunnerStatus(status) {
   state.runnerStartToken = status.start_token;
   state.runReview = status.review ?? null;
   state.runnerState = status.state;
+  state.durationRemaining = !status.review && !status.copilot && ["Running","AppendingTasks","Connecting","Stopping"].includes(status.state) &&
+    typeof status.run_id === "string" && /^[0-9a-f]{32}$/.test(status.run_id) && Number.isInteger(status.duration_remaining_seconds) &&
+    status.duration_remaining_seconds >= 0 && status.duration_remaining_seconds <= 11451 * 60
+    ? status.duration_remaining_seconds : null;
   state.battleStop = status.state === "Running" && !status.review &&
       typeof status.run_id === "string" && /^[0-9a-f]{32}$/.test(status.run_id) &&
       typeof status.battle_stop?.battle_id === "string" && /^[0-9a-f]{32}$/.test(status.battle_stop.battle_id) &&

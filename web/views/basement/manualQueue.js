@@ -13,7 +13,7 @@ function manualQueueActive() {
 
 function rememberManual(panel, draft) {
   if (panel.session !== profileSession) return;
-  const active = panel.fixed || draft.scope !== "all" || draft.overrides.length || draft.post_action;
+  const active = panel.fixed || draft.scope !== "all" || draft.overrides.length || draft.post_action || draft.duration_limit;
   manualSessionDraft = active ? {
     session: panel.session, fixed: panel.fixed, draft, tasks: JSON.stringify(panel.profile.tasks)
   } : null;
@@ -51,7 +51,10 @@ function syncManualQueue() {
   const button = $("manualQueueButton");
   if (!button) return;
   const selected = manualQueueActive() ? manualSessionDraft : null;
-  $("manualQueueBadge").textContent = selected?.fixed ? "已固定" : (selected ? "有临时调整" : "仅本次调整");
+  const seconds = state.durationRemaining;
+  $("manualQueueBadge").textContent = state.runnerStatusReady && isRunnerBusy() && Number.isInteger(seconds)
+    ? (seconds ? `本轮余约 ${Math.ceil(seconds/60)} 分` : "本轮已到时")
+    : selected?.fixed ? "已固定" : (selected ? "有临时调整" : "仅本次调整");
   button.classList.toggle("active", Boolean(selected));
   button.disabled = !state.profile || runRequestPending;
   const panel = manualPanel;
@@ -208,7 +211,9 @@ async function previewManual() {
     const data = result.preview;
     const markup = queuePreviewMarkup(data);
     const target = $("manualResult");
-    const summary = `游戏日 ${data.game_day} · ${data.client_type} · 完成后：${data.post_action}`;
+    const limit = JSON.parse(body).duration_limit;
+    const summary = `游戏日 ${data.game_day} · ${data.client_type} · 完成后：${data.post_action}` +
+      (limit ? ` · 仅本次 ${limit.minutes} 分钟，到点${limit.execute_post_actions ? "按条件执行后置动作" : "无后置动作"}` : "");
     target.innerHTML = `<h3>本次调整</h3><p>${escapeHtml(summary)}</p>
       <ul>${result.changes.map(line => `<li>${escapeHtml(line)}</li>`).join("")}</ul>${markup}`;
     const ready = result.can_run && data.rows.some(r => r.status !== "skipped");

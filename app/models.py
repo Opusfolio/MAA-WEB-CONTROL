@@ -7,6 +7,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from .profile_metadata import display_label
+from .run_duration import RunDurationLimit
 
 
 RunnerStateName = Literal[
@@ -138,6 +139,7 @@ class RunnerStatus(BaseModel):
     run_id: str | None = None
     copilot: bool = False
     battle_stop: BattleStopView | None = None
+    duration_remaining_seconds: int | None = None
     start_token: str | None = None
     review: dict[str, Any] | None = None
     current_profile: str | None = None
@@ -177,6 +179,7 @@ class ManualQueueRequest(BaseModel):
     scope: Literal["all", "single", "from"]
     anchor: str | None
     post_action: Literal["none"] | None
+    duration_limit: RunDurationLimit | None = None
     overrides: list[dict[str, Any]]
 
 

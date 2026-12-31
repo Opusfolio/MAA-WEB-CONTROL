@@ -340,6 +340,7 @@ function mockApi(url, request) {
       assert.equal(body.scope, 'from');
       assert.equal(body.anchor, 'fight');
       assert.equal(body.post_action, 'none');
+      assert.deepEqual(body.duration_limit,{minutes:90,execute_post_actions:false});
       assert.deepEqual(body.overrides,[{id:'fight',enabled:true,natural:true,times:7,series:3,target_stock:{30011:50}},
         {id:'mall',enabled:true,skip_shopping:true,skip_credit_fight:true},{id:'award',enabled:true,skip_free_gacha:true},
         {id:'roguelike',enabled:true,starts_count:3,skip_investment:true}]);
@@ -869,7 +870,9 @@ async function exercise() {
   {
     const wait = document.querySelector('#battleStopButton'), realApi = api;
     const battle = {state:'Running', run_id:'d'.repeat(32), review:null, start_token:null,
+      duration_remaining_seconds:61,
       appended_tasks:1, total_tasks:1, battle_stop:{battle_id:'e'.repeat(32), waiting:false}};
+    const timer = document.querySelector('#manualQueueBadge');
     let requests = 0;
     if (!wait.hidden) throw Error('Idle battle control');
     try {
@@ -885,17 +888,22 @@ async function exercise() {
       };
       await refreshRunnerStatus();
       if (wait.hidden || wait.disabled || start.disabled || start.textContent!=='立即停止') throw Error('Missing stop choice');
+      if (timer.textContent !== '本轮余约 2 分') throw Error('Missing queue countdown');
+      await inspect('queue time remaining alongside battle stop');
       click('#battleStopButton');
       await until(()=>wait.textContent.includes('10 分钟'));
       if (!wait.disabled || start.disabled || requests!==1 || wait.offsetHeight===0) throw Error('Waiting blocked immediate stop');
       await inspect('stop after current roguelike battle');
       battle.battle_stop = null;
+      battle.duration_remaining_seconds = 0;
       await refreshRunnerStatus();
+      if (timer.textContent !== '本轮已到时') throw Error('Missing deadline');
       if (!wait.hidden || start.textContent!=='停止') throw Error('Battle control outlived the battle');
     } finally {
       api = realApi;
       await refreshRunnerStatus();
     }
+    if (timer.textContent.includes('本轮')) throw Error('Countdown outlived the run');
   }
   const previous = JSON.stringify(state.profile);
   const previewButton = document.querySelector('#queuePreviewButton');
@@ -937,7 +945,13 @@ async function exercise() {
   click('#manualPin');
   manualField('#manualScope','from');
   manualField('#manualAnchor','fight');
+  if(!manual.querySelector('#manualMinutes').disabled) throw Error('Duration active by default');
+  click('#manualTimed');
+  manualField('#manualMinutes','90');
+  click('#manualTimedPost');
+  await inspect('manual time limit and stop action');
   manualField('#manualPostAction','none');
+  if(!manual.querySelector('#manualTimedPost').disabled || manual.querySelector('#manualTimedPost').checked) throw Error('Timed post not suppressed');
   const fight='[data-manual-row="3"] ';
   manualField(fight+'[data-manual-field="enabled"]','run');
   click(fight+'summary');
@@ -983,7 +997,8 @@ async function exercise() {
   const manualStartButton = manual.querySelector('#manualStart');
   await until(()=>!manualStartButton.disabled);
   await inspect('manual review');
-  if (!manual.open || manual.querySelector('img') || !manual.textContent.includes('指定 7 次')) throw Error('Incomplete manual review');
+  if (!manual.open || manual.querySelector('img') || !manual.textContent.includes('指定 7 次') ||
+      !manual.textContent.includes('仅本次 90 分钟')) throw Error('Incomplete manual review');
   for (const el of [manual,manual.querySelector('#manualBody')]) {
     if (el.scrollWidth>el.clientWidth+1 || el.getBoundingClientRect().bottom>innerHeight+1) issues.push('Manual overflow '+el.id);
   }
@@ -996,7 +1011,7 @@ async function exercise() {
     await until(()=>!manual.open && !start.disabled);
     if (accepts!==2 || previous!==JSON.stringify(state.profile) || !start.textContent.includes('核对')) throw Error('Manual submission changed source or lost fixed mode');
     click('#manualQueueButton');
-    if (manual.querySelector('#manualScope').value!=='all' || manual.querySelector(fight+'[data-manual-field="times"]').value!=='' ||
+    if (manual.querySelector('#manualTimed').checked || manual.querySelector('#manualScope').value!=='all' || manual.querySelector(fight+'[data-manual-field="times"]').value!=='' ||
         manual.querySelector(fight+'[data-manual-field="dropMode"]').value!=='follow') throw Error('Consumed overrides survived');
     click('#manualPin');
     click('#manualClose');
