@@ -967,6 +967,9 @@ class OfficialMaaAdapter:
             )
             return
         if what == "TaskChainCompleted":
+            if details.get("taskchain") == "Copilot":
+                self._log_service.append("自动战斗任务链结束，通关结果请以结算回执为准。", color_key="MessageLogBrush", raw=raw_detail)
+                return
             if details.get("taskchain") == "Infrast":
                 self._log_service.append("基建任务链结束，换班结果以房间和助理回执为准。", color_key="MessageLogBrush", raw=raw_detail)
                 return

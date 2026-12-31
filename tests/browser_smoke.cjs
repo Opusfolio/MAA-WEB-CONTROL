@@ -148,6 +148,7 @@ function mockApi(url, request) {
     return {...body,report_revision:'demo-saved'};
   }
   if (query==='status' && copilotActive) return {state:'Running',copilot:true,run_id:cpRunId,review:null,
+    copilot_progress:{total:2,current:2,phase:'battle',cleared:[1]},
     start_token:null,appended_tasks:1,total_tasks:1,current_profile:'offline'};
   if (query.startsWith('copilot/')) {
     assert.equal(request.method,'POST');
@@ -1193,8 +1194,17 @@ async function exercise() {
     await until(()=>!copilotReview && document.querySelector('[data-copilot-action="stop"]:enabled'));
     TOOLS_STATE.operNotOwnList = TOOLS_STATE.operNotOwnList.filter(op=>op!==missingCandidate);
     await inspect('copilot-running');
+    if (!document.querySelector('[data-list-row="0"]').textContent.includes('已确认通关') ||
+        !document.querySelector('[data-list-row="1"]').textContent.includes('战斗中') ||
+        document.querySelector('[data-list-check="0"]').checked || !document.querySelector('[data-list-check="1"]').checked ||
+        !document.querySelector('.copilotListEditor').textContent.includes('本轮通关 1 / 2'))
+      throw Error('Copilot row progress did not match the accepted run');
     click('[data-copilot-action="stop"]');
     await until(()=>cp.idle && !cp.stopping);
+    if (restoreCopilotState().tasks[0].checked || !restoreCopilotState().tasks[1].checked ||
+        copilotStartPayload().copilot_list.length!==1) throw Error('Copilot stop lost verified clears');
+    await inspect('copilot remaining selection');
+    click('[data-list-action="all"]');
     click(field('form'));
     if(TOOLS_STATE.yituliuAssist || copilotStartPayload().operbox_version) throw Error('Stale training');
     TOOLS_STATE.yituliu=previousSnapshot;

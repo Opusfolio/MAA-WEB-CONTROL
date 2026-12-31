@@ -472,8 +472,8 @@ class ReviewedCopilotTest(unittest.TestCase):
         path = Path(params['copilot_list'][0]['filename'])
         self.assertEqual(path.parent, self.root / 'data' / 'copilot_runs')
         self.assertEqual(path.read_bytes(), self.path.read_bytes())
-        self.assertEqual(params.pop('copilot_list'), [dict(filename=str(path), nav_name_override='导向一', is_raid=False),
-                                                      dict(filename=str(path), is_raid=True)])
+        self.assertEqual(params.pop('copilot_list'), [dict(filename=str(path), id=0, nav_name_override='导向一', is_raid=False),
+                                                      dict(filename=str(path), id=1, is_raid=True)])
         self.assertEqual(params, {k: v for k, v in job.items() if k not in {'copilot_list', 'profile_name'}})
 
     def test_sss_only_uses_filename_and_loops(self):

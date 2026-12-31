@@ -168,6 +168,45 @@ class ScheduledLoginTest(unittest.IsolatedAsyncioTestCase):
         self.award = TaskDefinition(id='private-award', type='Award')
         self.profile = Profile(name='private-profile', tasks=[self.wake, self.recruit, self.award])
 
+    async def _copilot_list(self, actions):
+        items = [dict(id=i, filename='/private/job.json', is_raid=bool(i)) for i in range(2)]
+        call = AppendCall(task_id='copilot-Copilot', type='Copilot', params={'copilot_list':items})
+        self.native.scripts = {1: [(10001, {})] + actions + [(10002, {})]}
+        listeners = self.events._listeners.copy()
+        accepted = await self.runner.run_external(self.profile, call)
+        result = await asyncio.wait_for(self.runner.wait_for_completion(), 5)
+        self.assertEqual(self.events._listeners, listeners)
+        self.assertEqual(result.run_id, accepted['run_id'])
+        self.assertEqual(self.native.batches, [['Copilot']])
+        self.assertNotIn('/private/', result.copilot_progress.model_dump_json())
+        return result
+
+    async def test_copilot_confirms_duplicate_files_by_position_and_battle(self):
+        actions = []
+        for i, star in enumerate(('StageDrops-Stars-3', 'StageDrops-Stars-Adverse')):
+            actions.extend([(20003, dict(what='CopilotListLoadTaskFileSuccess', subtask='MultiCopilotTask',
+                                         details=dict(id=i, file_name='/private/job.json'))),
+                            (20001, process('BattleStartAll', action='DoNothing')),
+                            (20001, process(star)), (20001, process(star))])
+        result = await self._copilot_list(actions)
+        self.assertEqual(result.state, 'Completed')
+        self.assertEqual(result.copilot_progress.cleared, [1, 2])
+        self.assertEqual(self.history()['steps'][0]['status'], 'completed')
+
+    async def test_copilot_chain_end_without_second_clear_is_partial(self):
+        def load(i):
+            return 20003, dict(what='CopilotListLoadTaskFileSuccess', subtask='MultiCopilotTask', details={'id':i})
+        begin = (20001, process('BattleStartAll', action='DoNothing'))
+        star = (20001, process('StageDrops-Stars-3'))
+        result = await self._copilot_list([load(0), begin, star, load(1), star, begin,
+                                           (20001, process('StageDrops-Stars-2')), (20002, star[1])])
+        self.assertEqual(result.state, 'Partial')
+        self.assertEqual(result.copilot_progress.cleared, [1])
+        self.assertIn('1/2', result.last_error)
+        row = self.history()
+        self.assertEqual(row['steps'][0]['reason'], 'missing_receipt')
+        self.assertNotEqual(row['status'], 'completed')
+
     async def execute(self, schedule=SLOT, **kwargs):
         listeners = list(self.events._listeners)
         started = await self.runner.run(self.profile, schedule=schedule, **kwargs)

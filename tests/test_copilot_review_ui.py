@@ -860,6 +860,59 @@ class CopilotReviewTest(unittest.TestCase):
           await startReviewedCopilot(p);assert.equal(calls.length,1);
         """)
 
+    def test_confirmed_list_start_applies_each_clear_once_across_status_refreshes(self):
+        self.js(r"""
+          s.useCopilotList=true;
+          s.tasks=[{name:'skip',path:'/a.json',checked:false},{name:'A',path:'/a.json',checked:true},
+                   {name:'A',path:'/a.json',checked:true,raid:true}];
+          persistCopilotState();
+          const p=panel(),run='a'.repeat(32);
+          p.body=JSON.stringify(copilotStartPayload());
+          p.request=new AbortController();p.dialog.close=p.dialog.remove=()=>{};
+          document.getElementById=id=>id==='cpClose'?{}:null;
+          reconcileRunnerStart=()=>{};syncRunnerControls=()=>{};
+          profileRequest=async(session,url,opts)=>{opts.beforeStart();return {
+            ok:true,run_id:run,current_profile:'demo',task_type:'Copilot',task_id:7}};
+          await startReviewedCopilot(p);
+          assert.equal(copilotSelection?.run,run,p.status.textContent);
+          function update(current,phase,cleared,finished=false){
+            applyRunnerStatus({state:finished?'Completed':'Running',copilot:true,current_profile:'demo',
+              run_id:run,start_token:finished?'b'.repeat(32):null,copilot_progress:{total:2,current,phase,cleared}});
+          }
+          update(1,'battle',[]);assert.match(renderCopilotListEditor(),/战斗中/);
+          update(1,'settled',[1,1]);update(1,'settled',[2]);update(1,'loaded',[1]);
+          assert.equal(s.tasks[1].checked,true);
+          update(2,'loaded',[1]);update(2,'loaded',[1]);
+          assert.deepEqual(restoreCopilotState().tasks.map(t=>t.checked),[false,false,true]);
+          assert.match(renderCopilotListEditor(),/本轮通关 1 \/ 2/);
+          update(2,'settled',[1,2],true);
+          assert.deepEqual(restoreCopilotState().tasks.map(t=>t.checked),[false,false,false]);
+          assert.equal(renderCopilotListEditor().match(/已确认通关/g).length,2);
+          assert.ok(!MaaStorage.get(COPILOT_STORAGE_KEY).includes(run));
+        """)
+
+    def test_copilot_receipt_cannot_change_other_runs_profiles_or_edited_lists(self):
+        self.js(r"""
+          s.useCopilotList=true;
+          for (const reason of ['run','profile','session','edit','storage','new-list']) {
+            s.tasks=[{path:'/a.json',checked:true}];persistCopilotState();
+            const status={copilot:true,current_profile:'demo',run_id:'a'.repeat(32),
+              copilot_progress:{total:1,current:1,phase:'settled',cleared:[1]}};
+            copilotSelection={...captureCopilotSelection(panel(),copilotStartPayload()),run:status.run_id};
+            if (reason==='run') status.run_id='b'.repeat(32);
+            if (reason==='profile') status.current_profile='other';
+            if (reason==='session') profileSession={...profileSession};
+            if (reason==='edit') s.tasks[0].raid=true;
+            if (reason==='storage') MaaStorage.writeObject(COPILOT_STORAGE_KEY,{tab:1});
+            if (reason==='new-list') s.tasks=s.tasks.slice();
+            const before=MaaStorage.get(COPILOT_STORAGE_KEY);
+            applyCopilotProgress(status);
+            assert.equal(s.tasks[0].checked,true);
+            assert.equal(MaaStorage.get(COPILOT_STORAGE_KEY),before);
+            assert.equal(copilotSelection,null);
+          }
+        """)
+
     def test_stop_does_not_claim_a_daily_task_or_unknown_owner(self):
         self.js(r"""
           api=async path=>calls.push(path);refreshRunnerStatus=async()=>{};

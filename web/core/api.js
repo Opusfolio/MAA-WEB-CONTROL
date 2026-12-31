@@ -124,7 +124,8 @@ function applyRunnerStatus(status) {
   setText("taskProgress", `${status.appended_tasks} / ${status.total_tasks}`);
   setText("sideTaskProgress", `${status.appended_tasks} / ${status.total_tasks}`);
   syncRunnerControls();
-  if (typeof syncCopilotRunState === "function") syncCopilotRunState(state.runnerState);
+  const listChanged = typeof applyCopilotProgress === "function" && applyCopilotProgress(status);
+  if (typeof syncCopilotRunState === "function") syncCopilotRunState(state.runnerState, true, listChanged);
   // A terminal task-chain event may precede cleanup or a long post-action.
   if (state.runnerStartToken === null && !state.runReview && !isRunnerBusy() && !settleTimer) {
     settleTimer = setTimeout(() => {

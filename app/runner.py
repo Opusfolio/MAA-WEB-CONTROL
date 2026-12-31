@@ -12,6 +12,7 @@ from typing import Any, Awaitable, Callable, Protocol
 from . import yituliu_queue
 from .adb_connection import connection_target
 from .copilot_operbox import check_operbox_core, operbox_call
+from .copilot_receipts import CopilotReceipts, numbered_jobs
 from .callback_safety import SAVE_CONFLICTS
 from .custom_policy import RED_MODULES, YELLOW_MODULES
 from .events import EventBus
@@ -836,9 +837,12 @@ class MaaRunnerService:
                     receipt.update(run_id=self._status.run_id, current_profile=self._status.current_profile)
                 started.set_result(receipt)
 
+            total = 0 if isinstance(self._adapter, DryRunMaaAdapter) else numbered_jobs(call)
+            receipts = CopilotReceipts(self._status, task_id, total) if total else None
             try:
                 async with asyncio.timeout(self._task_timeout_minutes * 60 or None):
-                    status = await self._execute_native(started=announce_start)
+                    with self._events.listening(receipts.observe) if receipts else nullcontext():
+                        status = await self._execute_native(started=announce_start)
             except TimeoutError as exc:
                 self.guard.protect("timeout")
                 raise ReviewRequired("执行超时，结果待复核。") from exc
@@ -854,6 +858,13 @@ class MaaRunnerService:
                 if reason == "storage_error":
                     self._status.last_error = "识别历史或周期写入失败，请检查存储。"
                     status = "Failed"
+            progress = self._status.copilot_progress
+            if progress and status == "Completed" and len(progress.cleared) < progress.total:
+                self.reports.evidence(call.task_id, "missing_receipt")
+                self._status.last_error = (f"作业列表仅确认通关 {len(progress.cleared)}/{progress.total}，"
+                                           "请核对其余关卡的结算结果后再运行。")
+                self._logs.append(self._status.last_error, color_key="WarningLogBrush")
+                status = "Partial"
             self._status.state = status
             self._status.current_task = None
             self._events.publish(EventRecord.now("tool.finished", status))

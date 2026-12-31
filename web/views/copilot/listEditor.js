@@ -2,6 +2,59 @@
 let copilotListRevision = 0;
 let copilotListView = null;
 let copilotListUndo = null;
+let copilotSelection = null;
+
+// Keep the original checked positions, including duplicates. A later status
+// refresh may report several clears at once, after checkboxes have changed.
+function captureCopilotSelection(panel, job) {
+  const s = COPILOT_STATE;
+  if (s.tab !== 0 || !s.useCopilotList || job.task_type !== "Copilot" || !job.copilot_list?.length) return null;
+  const rows = s.tasks.filter(t => t.checked !== false);
+  if (rows.length !== job.copilot_list.length || rows.some((t,i) => {
+    const item = job.copilot_list[i];
+    return item.filename !== t.path || item.is_raid !== Boolean(t.raid) || (item.nav_name_override || "") !== (t.nav || "");
+  })) return null;
+  const stored = MaaStorage.get(COPILOT_STORAGE_KEY);
+  const saved = restoreCopilotState();
+  if (stored && (saved.tab !== 0 || JSON.stringify(saved.tasks) !== JSON.stringify(s.tasks.map(normalizeCopilotTask)))) return null;
+  return {session:panel.session, tag:panel.tag, tasks:s.tasks, refs:s.tasks.slice(), rows, stored, snapshot:JSON.stringify(s.tasks)};
+}
+
+function currentCopilotSelection() {
+  const b = copilotSelection, s = COPILOT_STATE;
+  if (b && (b.session !== profileSession || b.session.tag !== b.tag || b.session.conflict ||
+      b.session.name !== state.profile?.name || s.tab !== 0 || !s.useCopilotList ||
+      b.tasks !== s.tasks || b.refs.some((t,i) => t !== s.tasks[i]) || b.snapshot !== JSON.stringify(s.tasks) ||
+      b.stored !== MaaStorage.get(COPILOT_STORAGE_KEY))) copilotSelection = null;
+  return copilotSelection;
+}
+
+function applyCopilotProgress(status) {
+  const b = currentCopilotSelection();
+  if (!b) return false;
+  if (status.copilot !== true || status.run_id !== b.run || status.current_profile !== b.session.name) {
+    copilotSelection = null;
+    return Boolean(b.progress);
+  }
+  const p = status.copilot_progress, old = b.progress;
+  if (!p || p.total !== b.rows.length || !Number.isInteger(p.current) || p.current < (old?.current || 0) ||
+      p.current > p.total || !["waiting","loaded","battle","settled","unverified"].includes(p.phase) ||
+      !Array.isArray(p.cleared) || p.cleared.length > p.current ||
+      p.cleared.some((n,i) => !Number.isInteger(n) || n <= (p.cleared[i-1] || 0) || n > p.current) ||
+      old?.cleared.some((n,i) => p.cleared[i] !== n) ||
+      (p.phase !== "unverified" && ((p.phase === "waiting") !== (p.current === 0) ||
+       (p.phase === "settled") !== p.cleared.includes(p.current)))) return false;
+  if (old && old.current === p.current && old.phase === p.phase && old.cleared.length === p.cleared.length) return false;
+  const delta = p.cleared.slice(old?.cleared.length || 0);
+  if (delta.length) {
+    for (const n of delta) b.rows[n-1].checked = false;
+    persistCopilotState();
+    b.stored = MaaStorage.get(COPILOT_STORAGE_KEY);
+    b.snapshot = JSON.stringify(b.tasks);
+  }
+  b.progress = p;
+  return true;
+}
 
 function copilotListEditable() {
   const s = COPILOT_STATE;
@@ -21,6 +74,17 @@ function renderCopilotListEditor() {
   const locked = !copilotListEditable();
   const disabled = (condition = false) => locked || condition ? " disabled" : "";
   const paradox = tab === 2;
+  const binding = currentCopilotSelection(), progress = binding?.progress;
+  function receipt(task) {
+    if (!progress) return "";
+    const n = binding.rows.indexOf(task) + 1;
+    if (!n || n > progress.current) return "";
+    if (progress.cleared.includes(n)) return "<strong>已确认通关</strong>";
+    if (n === progress.current && !COPILOT_STATE.idle && progress.phase !== "unverified") {
+      return progress.phase === "battle" ? "<strong>战斗中</strong>" : "<span>已加载</span>";
+    }
+    return '<span class="clWarning">待核对结算</span>';
+  }
   const paths = new Map();
   let selected = 0;
   let missing = 0;
@@ -46,6 +110,7 @@ function renderCopilotListEditor() {
       <label><input type="checkbox" data-list-check="${i}"${checked ? " checked" : ""}${disabled()}>
         <span>#${i + 1} · <bdi>${name}</bdi></span></label>
       <div class="clMeta"><strong>${checked ? `顺序 ${order}` : "未选"}</strong><span>${type}</span>
+        ${receipt(task)}
         ${!paradox && task.nav ? `<span>导航：${escapeHtml(task.nav)}</span>` : ""}
         ${paths.get(path) > 1 ? `<span class="clWarning">相同路径 ×${paths.get(path)}</span>` : ""}
         ${present ? "" : '<span class="clDanger">缺少路径</span>'}</div>
@@ -60,6 +125,7 @@ function renderCopilotListEditor() {
   }
   return `<section class="copilotListEditor" data-list-revision="${copilotListView.revision}" aria-label="作业列表">
     <div class="clMeta" role="status" tabindex="-1"><b>作业列表</b><strong>已选 ${selected} / ${tasks.length}</strong>
+      ${progress ? `<span>本轮通关 ${progress.cleared.length} / ${progress.total}</span>` : ""}
       ${missing ? `<span class="clDanger">已选项中有 ${missing} 项缺少路径</span>` : ""}</div>
     <small>${paradox ? "悖论模拟只使用路径，忽略难度。" : "主线 / 故事集 / SideStory。"}按勾选项从上到下执行，顺序不代表校验通过。</small>
     <div class="clActions">

@@ -180,6 +180,7 @@ function copilotReviewMarkup(plan, job) {
     <p>${job.formation ? `自动编队：${job.formation_index ? `第 ${job.formation_index} 队` : "当前队伍"} · ${assistance}${job.add_trust ? " · 补充低信赖" : ""}${job.ignore_requirements ? ' · <strong class="cpWarn">忽略属性要求</strong>' : ""}` : "不启用自动编队"}</p>
     ${roster?.training ? `<p><strong>${job.operbox_version ? "核心将按一图流练度预检并辅助编队" : "一图流练度仅用于试排"}</strong> · ${roster.trainingCount} 条记录 · ${escapeHtml(roster.synced)}</p>` : ""}
     ${extra.length ? `<div class="cpTags">追加 ${copilotOperators(extra, roster)}</div>` : ""}
+    ${job.copilot_list ? "<p>本页会取消已确认通关项的勾选。刷新页面或更改列表后，请手动核对剩余项。</p>" : ""}
     <ol>${rows}</ol>
     <p>${roster?.training ? `使用一图流练度（${escapeHtml(roster.synced)}），请确认同步账号和模组。` :
       roster?.size ? `按同配置识别快照（${escapeHtml(TOOLS_STATE.operSyncTime)}）核对名称和指定职业。` : "没有可匹配的完整干员快照，不推测是否拥有。"}练度要求来自作业声明。请另行核对技能、练度、最低版本和实际界面。</p>
@@ -290,6 +291,7 @@ async function startReviewedCopilot(panel) {
     panel.start.disabled = panel.consent.disabled = $("cpClose").disabled = true;
     panel.status.textContent = "正在提交，断线后请核实状态，不要重复启动。";
     const job = JSON.parse(panel.body);
+    const selection = captureCopilotSelection(panel, job);
     const response = await profileRequest(panel.session, "/api/copilot/start", {method:"POST", beforeStart:verify,
       body:JSON.stringify({...job, plan_id:panel.plan.plan_id}), signal:globalThis.AbortSignal?.timeout?.(60000)});
     if (response?.ok !== true || !Number.isSafeInteger(response.task_id) || response.task_id <= 0 ||
@@ -298,6 +300,7 @@ async function startReviewedCopilot(panel) {
       reconcileRunnerStart();
       throw Error("未确认启动回执，请核实运行状态，不要重发。");
     }
+    copilotSelection = selection && {...selection, run:response.run_id};
     // Retire the old idle token now. A stalled status GET must not trap the
     // user inside the modal after a confirmed POST.
     reconcileRunnerStart();

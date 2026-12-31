@@ -277,7 +277,10 @@ class CopilotPlan:
         elif self.mode == 'list':
             params['list'] = paths
         else:
-            params['copilot_list'] = [dict(opts, filename=path) for path, (_, opts) in zip(paths, self.sources)]
+            # The same immutable file can appear twice with different difficulties.
+            # MaaCore echoes this zero-based ID on load, before stage navigation.
+            params['copilot_list'] = [dict(opts, filename=path, id=i)
+                                      for i, (path, (_, opts)) in enumerate(zip(paths, self.sources))]
         return params
 
 

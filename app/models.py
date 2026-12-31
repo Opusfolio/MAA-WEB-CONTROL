@@ -135,10 +135,19 @@ class BattleStopView(BaseModel):
     waiting: bool
 
 
+class CopilotProgress(BaseModel):
+    """One-based positions within this run's selection. Zero means no file loaded."""
+    total: int
+    current: int = 0
+    phase: Literal["waiting", "loaded", "battle", "settled", "unverified"] = "waiting"
+    cleared: list[int] = Field(default_factory=list)
+
+
 class RunnerStatus(BaseModel):
     state: RunnerStateName = "Idle"
     run_id: str | None = None
     copilot: bool = False
+    copilot_progress: CopilotProgress | None = None
     battle_stop: BattleStopView | None = None
     duration_remaining_seconds: int | None = None
     start_token: str | None = None

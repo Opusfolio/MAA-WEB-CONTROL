@@ -220,7 +220,7 @@ function renderCopilotInfoBlock() {
     <div class="cpTags">${copilotOperators(opers.slice(0,12), null)}${opers.length > 12 ? `+${opers.length-12}` : ""}</div>`;
 }
 
-function syncCopilotRunState(runnerState = state.runnerState, shouldRender = true) {
+function syncCopilotRunState(runnerState = state.runnerState, shouldRender = true, listChanged = false) {
   const s = COPILOT_STATE;
   const next = runnerState || "Idle";
   const idle = !isRunnerBusy(next) && !s.launching;
@@ -230,7 +230,7 @@ function syncCopilotRunState(runnerState = state.runnerState, shouldRender = tru
   if (!shouldRender) return;
   syncCopilotReview();
   if (!idle && copilotBatch) stopCopilotImport();
-  else if (changed && state.currentView === "copilot") renderCopilotView();
+  else if ((changed || listChanged) && state.currentView === "copilot") renderCopilotView();
 }
 
 function renderCopilotOptions() {
