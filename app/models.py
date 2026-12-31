@@ -79,6 +79,7 @@ class Profile(BaseModel):
     name: str
     display_name: str = ""
     description: str = ""
+    duration_limit: RunDurationLimit | None = None
     adb: AdbConfig = Field(default_factory=AdbConfig)
     tasks: list[TaskDefinition] = Field(default_factory=list)
     # 用户主动删除的内置任务 id，避免每次读写又被模板补回来。

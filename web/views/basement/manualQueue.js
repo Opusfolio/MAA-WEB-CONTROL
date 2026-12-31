@@ -211,9 +211,11 @@ async function previewManual() {
     const data = result.preview;
     const markup = queuePreviewMarkup(data);
     const target = $("manualResult");
-    const limit = JSON.parse(body).duration_limit;
+    const requestData = JSON.parse(body);
+    const limit = requestData.duration_limit ?? requestData.profile.duration_limit;
+    const allowPost = limit?.execute_post_actions && requestData.post_action !== "none";
     const summary = `游戏日 ${data.game_day} · ${data.client_type} · 完成后：${data.post_action}` +
-      (limit ? ` · 仅本次 ${limit.minutes} 分钟，到点${limit.execute_post_actions ? "按条件执行后置动作" : "无后置动作"}` : "");
+      (limit ? ` · ${requestData.duration_limit ? "仅本次" : "沿用配置"} ${limit.minutes} 分钟，到点${allowPost ? "按条件执行后置动作" : "无后置动作"}` : "");
     target.innerHTML = `<h3>本次调整</h3><p>${escapeHtml(summary)}</p>
       <ul>${result.changes.map(line => `<li>${escapeHtml(line)}</li>`).join("")}</ul>${markup}`;
     const ready = result.can_run && data.rows.some(r => r.status !== "skipped");

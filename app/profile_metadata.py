@@ -29,6 +29,21 @@ def display_label(value: str) -> str:
     return value.strip()
 
 
+MAX_RUN_MINUTES = 11451
+
+
+def duration_summary(value: object) -> str:
+    """Validate stored limits even in standalone recovery without Pydantic."""
+    if value is None:
+        return "关闭"
+    if (type(value) is not dict or value.keys() - {"minutes", "execute_post_actions"}
+            or type(value.get("minutes")) is not int or not 1 <= value["minutes"] <= MAX_RUN_MINUTES
+            or type(value.get("execute_post_actions", False)) is not bool):
+        raise ValueError("运行时长上限无效。")
+    policy = "按条件执行后置动作" if value.get("execute_post_actions") else "跳过后置动作"
+    return f'{value["minutes"]} 分钟，到点{policy}'
+
+
 def remaining_sanity(task_id: str) -> bool:
     """Never treat a leftover slot as the main remote combat slot."""
     return task_id == "remaining-sanity" or bool(re.fullmatch(

@@ -19,7 +19,7 @@ from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
-from .profile_metadata import display_label, profile_key
+from .profile_metadata import display_label, duration_summary, profile_key
 from .schedule_policy import claims_minute, validate_minute_key
 from .schedule_snapshots import validate_snapshots
 from .version import WEB_VERSION
@@ -203,6 +203,10 @@ def _validate(name: str, raw: bytes) -> dict:
             display_label(doc.get("display_name", ""))
         except ValueError:
             raise BackupError("配置显示名无效") from None
+        try:
+            duration_summary(doc.get("duration_limit"))
+        except ValueError:
+            raise BackupError("运行时长上限无效") from None
         _fields(doc, adb=dict, tasks=list, hidden_builtins=list)
         for task in doc.get("tasks", []):
             _fields(task, id=str, type=str, enabled=bool, params=dict, strategy=dict)

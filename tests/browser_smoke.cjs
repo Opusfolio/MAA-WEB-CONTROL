@@ -3295,6 +3295,50 @@ async function exercise() {
   const adbPreset = () => document.querySelector('[data-settings-field="connectConfig"]');
   const settingsTouch=()=>document.querySelector('[data-settings-field="touchMode"]');
   if (!SETTINGS_STATE.expanded.game) click('[data-settings-toggle="game"]');
+  {
+    const saved = JSON.stringify(state.profile), session = profileSession;
+    const enable = '[data-duration-enabled]', after = '[data-duration-post]', save = '[data-duration-save]';
+    const minutes = () => document.querySelector('[data-duration-minutes]');
+    const edit = value => {
+      minutes().value = value;
+      minutes().dispatchEvent(new Event('input', {bubbles:true}));
+    };
+    const settled = () => !session.savingDuration && !session.pending && session.savedVersion===profileEditVersion;
+    if(document.querySelector(enable).checked || minutes().value!=='240') throw Error('Duration default');
+    click(enable);
+    click(after);
+    edit('11452');
+    const form = document.querySelector('[data-duration-form]');
+    if (!await saveProfileDuration(form).then(()=>false, e=>e.message.includes('11451'))) throw Error('Invalid limit');
+    edit('52');
+    renderSettingsView();
+    if (minutes().value!=='52' || !document.querySelector(after).checked || JSON.stringify(state.profile)!==saved)
+      throw Error('Lost draft or applied before save');
+    await inspect('review per-profile time limit');
+    const actualProfile = state.profile;
+    try {
+      profileSession={name:'second'};
+      state.profile={name:'second',tasks:[]};
+      if (renderProfileDuration().includes(' checked') || renderProfileDuration().includes('value="52"'))
+        throw Error('Duration followed configuration switch');
+    } finally {
+      profileSession=session; state.profile=actualProfile;
+    }
+    click(save);
+    await until(settled);
+    const expected={...JSON.parse(saved),duration_limit:{minutes:52,execute_post_actions:true}};
+    if(JSON.stringify(expected)!==JSON.stringify(state.profile)) throw Error('Duration saved unrelated settings');
+    renderSettingsView();
+    if(minutes().value!=='52' || !document.querySelector(after).checked ||
+        !document.querySelector('[data-duration-status]').textContent.includes('52 分钟')) throw Error('Lost saved limit');
+    await inspect('saved time limit and post-action');
+    click(enable);
+    if(document.querySelector(after).checked || !document.querySelector('[data-duration-options]').hidden)
+      throw Error('Stale post-action');
+    click(save);
+    await until(settled);
+    if(state.profile.duration_limit!==null) throw Error('Duration not cleared');
+  }
   const pauseSelector='[data-settings-field="deploymentWithPause"]';
   const pauseControl=()=>document.querySelector(pauseSelector);
   const originalTouchProfile=JSON.parse(JSON.stringify(state.profile));

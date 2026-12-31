@@ -7,10 +7,12 @@ from math import ceil
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .profile_metadata import MAX_RUN_MINUTES
+
 
 class RunDurationLimit(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
-    minutes: int = Field(ge=1, le=11451)
+    minutes: int = Field(ge=1, le=MAX_RUN_MINUTES)
     execute_post_actions: bool = False
 
 

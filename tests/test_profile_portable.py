@@ -24,6 +24,16 @@ def template(kind="Fight", **params):
 
 
 class PortableTemplateTest(unittest.TestCase):
+    def test_portable_queue_never_exports_deadline_or_post_action(self):
+        source = profile(("Fight", {"stage": "1-7"}))
+        expected = export_template(source)["document"]
+        source["duration_limit"] = {"minutes": 120, "execute_post_actions": True}
+        portable = export_template(source)
+        self.assertEqual(portable["document"], expected)
+        self.assertIn("不含运行时长上限", str(portable["warnings"]))
+        source["duration_limit"]["minutes"] = False
+        self.reject(export_template, source)
+
     def reject(self, fn, *args):
         with self.assertRaises(PortableError) as caught:
             fn(*args)

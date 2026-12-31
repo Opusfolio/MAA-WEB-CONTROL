@@ -1,5 +1,6 @@
 const SETTINGS_STORAGE_KEY = "maa-web.settingsState";
 const SETTINGS_WRITE_SELECTOR = [
+  "[data-duration-form] input", "[data-duration-save]",
   "[data-reporting-open]",
   "[data-settings-action='bindReports']",
   "[data-settings-action='checkOcr']", "[data-settings-action='saveInference']", "[data-ocr-index]",

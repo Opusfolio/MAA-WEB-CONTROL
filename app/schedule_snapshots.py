@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from itertools import islice
 from uuid import uuid4
 
-from .profile_metadata import display_label
+from .profile_metadata import display_label, duration_summary
 
 
 _VERSION = 1
@@ -58,6 +58,7 @@ def _tasks(profile: dict) -> dict[str, dict]:
     """Check stored field types without coercion; permit omitted model defaults."""
     _fields(profile, description=str, adb=dict, tasks=list, hidden_builtins=list)
     display_label(profile.get("display_name", ""))
+    duration_summary(profile.get("duration_limit"))
     if not _text(profile.get("name")) or any(type(v) is not str for v in profile.get("hidden_builtins", [])):
         raise ValueError("定时快照配置无效。")
     adb = profile.get("adb", {})
@@ -264,6 +265,10 @@ def snapshot_changes(fixed: dict, source: dict) -> list[str]:
     """Bounded, public review notes, always from frozen values to current values."""
     old, new = _tasks(fixed), _tasks(source)
     changes = _identity_changes(fixed, source, old, new)
+    before = duration_summary(fixed.get("duration_limit"))
+    after = duration_summary(source.get("duration_limit"))
+    if before != after:
+        changes.append(f"运行时长上限：{before} → {after}。")
     changes.extend(islice(_task_changes(old, new), _MAX_CHANGES + 1))
     if fixed.get("display_name", "") != source.get("display_name", ""):
         changes.append("配置显示名已变化，不影响设备或账号。")

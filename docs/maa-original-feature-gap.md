@@ -20,6 +20,7 @@
 | [无进展提醒](user-guide.md#订阅日报与异常提醒) | 参考原版 `RunningState.StallTimer_Elapsed`，可单独关闭或设置首次提醒和重复间隔。Web 依据步骤、房间和结算等进度观察计时 | 旧配置仍按任务和历史耗时自动判断，每轮最多一次。重复需手动开启。保留异常通知、摘要和任务超时规则 |
 | [运行中调整](user-guide.md#本轮摘要) | 可下调符合条件的本次普通作战上限 | 手动确认后仅降低上限，不能追加授权或改动原配置 |
 | [单次时限](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/ViewModels/UI/TaskQueueViewModel.cs#L941-L1025) | 手动队列可以限制本次运行时长。首项启动后计时，跨步骤不重置，到点支持等待肉鸽当前战斗 | 预览绑定时长与后置选项。到点动作需要明确勾选，保留全局超时和消费确认 |
+| [配置时限](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Configuration/Single/Settings/RuntimeSettings.cs#L62-L72) | 运行设置支持每轮限时，初值 240 分钟。手动覆盖独立生效一次，定时快照比较分钟数与到点动作 | 桌面端到点动作默认开。Web 涉及主机命令和容器，默认关，单次覆盖不继承授权。旧配置、模板、独立工具不自动启用 |
 | [推理设备与 OCR](user-guide.md#推理设备与-ocr-自检) | Linux 检测设备，独立进程验证内置样例。区分 GPU 失效和内存不足，保留失败原因 | GPU 失效须重启服务后复核。OCR 自检不连接游戏，不保存推理参数 |
 | [交互教程](user-guide.md#交互教程) | 12 个离线练习，支持按难度与进度筛选。含完成奖励、徽章和三种互动背景 | 筛选保留当前作答，下一题只从符合条件的练习中选。进度保留在当前浏览器，不操作真实任务 |
 

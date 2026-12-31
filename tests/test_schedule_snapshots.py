@@ -33,6 +33,21 @@ def slot(key):
 
 
 class RecordsTest(unittest.TestCase):
+    def test_duration_in_snapshots_is_strict_and_review_includes_post_policy(self):
+        base = profile()
+        self.assertEqual(snapshot_changes(base, dict(base, duration_limit=None)), [])
+        fixed = dict(base, duration_limit={"minutes": 30})
+        self.assertEqual(snapshot_changes(fixed, dict(base, duration_limit={
+            "minutes": 30, "execute_post_actions": False})), [])
+        changed = dict(base, duration_limit={"minutes": 30, "execute_post_actions": True})
+        self.assertEqual(snapshot_changes(fixed, changed),
+                         ["运行时长上限：30 分钟，到点跳过后置动作 → 30 分钟，到点按条件执行后置动作。"])
+        self.assertFalse(snapshot_identity_changed(fixed, changed))
+        self.assertIn("关闭", snapshot_changes(base, fixed)[0])
+        for limit in ([], {}, {"minutes": 5, "command": SECRET}, {"minutes": 5, "execute_post_actions": 1},
+                      *({"minutes": m} for m in [True, 0, 3.5, "10", 11452])):
+            self.assert_invalid(validate_candidate, dict(base, duration_limit=limit))
+
     def assert_invalid(self, function, *args):
         with self.assertRaises(ValueError) as caught:
             function(*args)

@@ -552,6 +552,12 @@ class MaaRunnerService:
                 return yituliu_queue.UNAVAILABLE
         return self._switch_blocker(calls)
 
+    @staticmethod
+    def _queue_limit(profile: Profile, manual: ManualReview | None) -> RunDurationLimit | None:
+        # An override replaces both fields. Never inherit permission to run
+        # a post-action from a different time limit.
+        return (manual.duration_limit if manual else None) or profile.duration_limit
+
     def _describe_queue(self, profile: Profile, plan: CompiledQueue, action: PostAction,
                         manual: ManualReview | None) -> dict[str, Any]:
         # In particular, do not prepare on the live ledger or touch pending approvals.
@@ -566,8 +572,9 @@ class MaaRunnerService:
         if blocker := self._queue_blocker(profile, plan.calls):
             preview["blocker"] = blocker
             preview["warnings"].append(blocker)
-        if manual and (limit := manual.duration_limit):
-            note = f"本次运行时长上限 {limit.minutes} 分钟，从首项启动后计时。到点停止，肉鸽按设置等待当前战斗。"
+        if limit := self._queue_limit(profile, manual):
+            origin = "本次" if manual and manual.request.get("duration_limit") else "配置"
+            note = f"{origin}运行时长上限 {limit.minutes} 分钟，从首项启动后计时。到点停止，肉鸽按设置等待当前战斗。"
             if limit.execute_post_actions and action.type != "none":
                 if action.type == "run_command" and action.command_stop_policy != "manual":
                     note += "命令未明确允许手动停止后执行，到点跳过。"
@@ -609,7 +616,9 @@ class MaaRunnerService:
                 raise ValueError("临时队列只能由当前页面直接确认执行。")
             reviewed_action = self._manual_action(manual)
             manual.verify(self._describe_queue(profile, plan, reviewed_action, manual))
-        self._approvals.check(profile, calls, confirmation or "", interactive=confirmation is not None)
+        limit = self._queue_limit(profile, manual)
+        approved_profile = profile if limit == profile.duration_limit else profile.model_copy(update={"duration_limit": limit})
+        self._approvals.check(approved_profile, calls, confirmation or "", interactive=confirmation is not None)
         if self.is_running():
             if not calls or (self._external_reserved and not self._external_task):
                 raise RuntimeError("Runner is busy.")
@@ -670,8 +679,7 @@ class MaaRunnerService:
                     and confirmation is None and self.ledger and not isinstance(self._adapter, DryRunMaaAdapter)
                     and callable(getattr(self._adapter, 'task_completed', None))):
                 login = ScheduledLogin.for_queue(profile, calls, plan.now)
-            self._task = asyncio.create_task(self._run_profile(profile, plan, reviewed_action, login=login,
-                                                              limit=manual.duration_limit if manual else None))
+            self._task = asyncio.create_task(self._run_profile(profile, plan, reviewed_action, login=login, limit=limit))
         except BaseException:
             self._host_only = False
             self._ownership.release()

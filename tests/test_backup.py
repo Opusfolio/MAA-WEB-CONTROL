@@ -62,6 +62,16 @@ class BackupTest(unittest.TestCase):
                 archive.writestr(entry, raw)
             archive.writestr("manifest.json", encoded(manifest))
 
+    def test_recovery_validates_duration_without_application_dependencies(self):
+        with patch("app.backup.find_spec", return_value=None):
+            for limit in (None, {"minutes": 11451, "execute_post_actions": True}):
+                self.bundle({"profiles/daily.json": encoded({"name": "daily", "duration_limit": limit})})
+                verify_backup(self.archive)
+            for limit in ({"minutes": 0}, {"minutes": True}, {"minutes": 3, "execute_post_actions": "true"}):
+                self.bundle({"profiles/daily.json": encoded({"name": "daily", "duration_limit": limit})})
+                with self.assertRaisesRegex(BackupError, "运行时长"):
+                    verify_backup(self.archive)
+
     def test_round_trip_changes_only_selected_files_and_disables_every_timer(self):
         self.put(self.source, {**self.files, "remote_control.json": b"excluded", "profiles/notes.txt": b"excluded"})
         preserved = {"profiles/other.json": b"unchanged", "runner_config.json": b"mine", "cache/blob": b"other"}

@@ -14,6 +14,7 @@ from app.events import EventBus
 from app.execution_ledger import ExecutionLedger, profile_identity
 from app.fight_targets import StockReading
 from app.models import PostAction, Profile, TaskDefinition
+from app.run_duration import RunDurationLimit
 from app.runner import DryRunMaaAdapter, MaaRunnerService
 from app.storage import ProfileStore
 from app.tools_state import record_depot, record_recognition, write_tools_state
@@ -807,6 +808,38 @@ class ManualQueueApiTests(unittest.TestCase):
         self.profile.description = "changed"
         self.store.save(self.profile)
         self.assertEqual(self.start(plan).status_code, 412)
+        self.runner._run_profile.assert_not_called()
+
+    def test_profile_limit_follows_saved_settings_unless_explicitly_replaced(self):
+        self.profile.duration_limit = RunDurationLimit(minutes=30, execute_post_actions=True)
+        self.headers["If-Match"] = self.store.save_versioned(self.profile, expected=self.headers["If-Match"])
+        stale = self.client.post("/api/queue/manual/preview", headers=self.headers, json=self.body)
+        self.assertEqual(stale.status_code, 409)
+        self.assertIn("运行时限", stale.text)
+        self.body["profile"] = self.profile.model_dump()
+        self.body["post_action"] = None
+        normal = self.preview()
+        self.assertIn("配置运行时长上限 30 分钟", str(normal["preview"]["warnings"]))
+        self.body["duration_limit"] = {"minutes": 10}
+        self.assertEqual(self.start(normal["plan_id"]).status_code, 409)
+        once = self.preview()
+        self.assertIn("到点不执行后置动作", str(once["preview"]["warnings"]))
+        self.assertEqual(self.start(once["plan_id"]).status_code, 200)
+        self.assertEqual(self.runner._run_profile.await_args.kwargs["limit"], RunDurationLimit(minutes=10))
+        self.assertEqual(self.store.load("manual"), self.profile)
+
+    def test_spending_challenge_does_not_follow_duration_override(self):
+        self.body["overrides"] = []
+        self.body["duration_limit"] = {"minutes": 5}
+        first = self.preview()["plan_id"]
+        self.body["duration_limit"] = {"minutes": 90}
+        later = self.preview()["plan_id"]
+        self.body["duration_limit"] = {"minutes": 5}
+        challenge = self.start(first)
+        self.assertEqual(challenge.status_code, 428)
+        self.body["duration_limit"] = {"minutes": 90}
+        confirm = {"X-MAA-Confirmation": challenge.json()["detail"]["confirmation"]}
+        self.assertEqual(self.start(later, **confirm).status_code, 428)
         self.runner._run_profile.assert_not_called()
 
     def test_explicit_approval_still_needed_and_rebound_to_source(self):

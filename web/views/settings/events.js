@@ -76,6 +76,11 @@ function onSettingsClick(event) {
     openProfileTransfer(transfer.dataset.profileTransfer);
     return;
   }
+  const durationSave = event.target.closest("[data-duration-save]");
+  if (durationSave) {
+    saveProfileDuration(durationSave.closest("[data-duration-form]")).catch(showError);
+    return;
+  }
   if (event.target.closest("[data-save-profile-label]")) {
     saveProfileLabel().catch(showError);
     return;
@@ -205,6 +210,10 @@ function onSettingsChange(event) {
 function onSettingsInput(event) {
   if (isSettingsEditingLocked() && isSettingsWriteTarget(event.target)) {
     syncSettingsEditingLock();
+    return;
+  }
+  if (event.target.matches("[data-duration-form] input")) {
+    if (profileSession) editProfileDuration(event.target.closest("[data-duration-form]"));
     return;
   }
   if (event.target.matches("[data-profile-label]")) {

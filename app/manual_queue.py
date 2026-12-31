@@ -188,6 +188,8 @@ def prepare_manual(source: dict, baseline: dict, scope: str, anchor: str | None,
         raise ManualQueueError("配置数据无效，请检查任务编号是否为空、重复及字段格式。") from None
     if snapshot_identity_changed(baseline, source):
         raise ManualSourceChanged("连接、账号或唤醒设置已变化，请重新核对并保存配置后再运行。")
+    if baseline.get("duration_limit") != source.get("duration_limit"):
+        raise ManualSourceChanged("配置运行时限或到点动作已变化，请更新手动队列来源后重新校验。")
 
     # A JSON copy also separates references shared by different input rows.
     result = json.loads(json.dumps(source, ensure_ascii=False, allow_nan=False))

@@ -354,7 +354,8 @@ def _report(doc: dict, warnings: list[str]) -> dict:
 def export_template(profile: dict) -> dict:
     """Export a Web profile, including disabled rows, in original order."""
     _check_object(profile)
-    _require(profile.keys() <= {"name", "display_name", "description", "tasks", "adb", "hidden_builtins"}, _PROFILE)
+    _require(profile.keys() <= {"name", "display_name", "description", "tasks", "adb",
+                                "hidden_builtins", "duration_limit"}, _PROFILE)
     try:
         validate_candidate(profile)
         profile_key(profile["name"])
@@ -376,6 +377,8 @@ def export_template(profile: dict) -> dict:
     doc = _document(tasks)
     _check_object(doc)
     warnings = ["不含原名称、任务编号、开关、策略、连接、账号、路径、命令、上报或自由文本。"]
+    if profile.get("duration_limit") is not None:
+        warnings.append("不含运行时长上限和到点后置动作设置。")
     skipped = len(profile["tasks"]) - len(tasks)
     if skipped:
         warnings.append(f"已略过 {skipped} 项：作业、自定义、特殊模式、非标准关卡或其他不支持的任务与参数。")

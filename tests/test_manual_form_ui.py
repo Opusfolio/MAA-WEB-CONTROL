@@ -103,6 +103,19 @@ class ManualFormUiTest(unittest.TestCase):
             assert.equal(JSON.stringify(profile),original);
         """, "web/views/basement/manualQueue.js")
 
+    def test_profile_duration_is_visible_but_override_never_copies_post_permission(self):
+        self.check_js(r"""
+            profile.duration_limit={minutes:92,execute_post_actions:true};
+            const markup=manualFormMarkup(profile);
+            assert.match(markup,/未覆盖时沿用配置的 92 分钟/);
+            const root=build(), field=id=>root.querySelector('#manual'+id);
+            assert.equal(field('Minutes').value,'92');
+            assert.deepEqual(readManualForm(root),initial);
+            field('Timed').checked=true;syncManualForm(root,profile);
+            assert.deepEqual(readManualForm(root).duration_limit,{minutes:92,execute_post_actions:false});
+            assert.equal(profile.duration_limit.execute_post_actions,true);
+        """)
+
     def test_manual_budget_is_local_explicit_and_never_increases_an_existing_cap(self):
         self.check_js(r"""
             const source = {tasks:[{id:'a',type:'Fight',params:{stage:'1-7',series:0,medicine:4}}]};

@@ -19,6 +19,7 @@ const SETTINGS_SEARCH_GROUPS = {
   game: [
     ["", "游戏 运行 上报 企鹅物流 一图流 PenguinStats Yituliu"],
     ["clientType", "客户端类型", "区服 官服 渠道服 海外服 server"],
+    ["[data-duration-enabled]", "运行时长上限", "时限 到点停止 后置动作 分钟 duration limit"],
     ["deploymentWithPause", "划火柴模式", "自动战斗 暂停部署 pressEsc"]
   ],
   performance: [

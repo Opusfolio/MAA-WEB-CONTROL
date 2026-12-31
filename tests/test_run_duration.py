@@ -8,6 +8,7 @@ from app.events import EventBus
 from app.manual_review import ManualReview
 from app.models import PostAction
 from app.runner import MaaRunnerService
+from app.run_duration import RunDurationLimit
 from test_runner import FakeRunnerAdapter, profile_with_task
 
 
@@ -31,6 +32,22 @@ class DurationTests(unittest.IsolatedAsyncioTestCase):
         status = await asyncio.wait_for(self.runner.wait_for_completion(), 2)
         self.assertIsNone(self.runner.status().duration_remaining_seconds)
         return status
+
+    async def test_profile_limit_applies_to_unattended_runs_and_is_frozen_before_worker(self):
+        self.adapter.wait_for_stop = True
+        for options in ({"schedule": {"slot": 2}}, {"remote": True}, {}):
+            self.adapter.started.clear()
+            self.adapter.stop_called = False
+            self.profile.duration_limit = RunDurationLimit(minutes=2)
+            preview = self.runner.preview(self.profile)
+            self.assertIn("配置运行时长上限 2 分钟", str(preview["warnings"]))
+            await self.runner.run(self.profile, **options)
+            self.profile.duration_limit = RunDurationLimit(minutes=5, execute_post_actions=True)
+            await asyncio.wait_for(self.adapter.started.wait(), 2)
+            self.assertIn(self.runner.status().duration_remaining_seconds, (119,120))
+            self.runner._deadline._fire()
+            self.assertEqual((await self.done()).state, "Stopped")
+            self.stop_redroid.assert_not_called()
 
     async def test_wait_for_start_confirmation_before_arming_and_disarm_before_post(self):
         entered, accept, running = asyncio.Event(), asyncio.Event(), asyncio.Event()
