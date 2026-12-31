@@ -1,6 +1,7 @@
-"""Display native assignment decisions separately from real room visits and run history."""
+"""Display base receipts separately from real room visits and run history."""
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from .logs import MaaLogService
@@ -15,6 +16,54 @@ _KEPT = {
 }
 _ASSIGNMENTS = {"CustomInfrastRoomKeptUnchanged", "CustomInfrastRoomsNotConfigured",
                 "CustomInfrastTraineeNotFound", "CustomInfrastAssistantNotFound", "ProductChangeFail"}
+
+
+def public_recycle_product(receipt: dict) -> dict | None:
+    """Keep the Core's display order. This is an OCR hint, never a stock delta."""
+    if receipt.get("taskchain") != "Infrast":
+        return None
+    public: dict[str, Any] = {"taskchain": "Infrast", "what": "InfrastRecycleProduct"}
+    if "taskid" in receipt:
+        public["taskid"] = receipt["taskid"] if type(receipt["taskid"]) is int else None
+    if receipt.get("subtask") == "InfrastRewardRecycleProductTask":
+        public["subtask"] = receipt["subtask"]
+    data = receipt.get("details")
+    data = data if isinstance(data, dict) else {}
+    rows = data.get("drops", [data] if "itemName" in data or "itemId" in data else [])
+    rows = rows if isinstance(rows, list) else []
+    drops = []
+    for row in rows[:32]:
+        if not isinstance(row, dict):
+            continue
+        item, name, qty = row.get("itemId"), row.get("itemName"), row.get("quantity")
+        if not isinstance(item, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", item):
+            item = ""
+        if (not isinstance(name, str) or len(name) > 80 or not name.isprintable()
+                or any(c in name for c in "<>/\\")):
+            name = ""
+        if not item and not name.strip():
+            continue
+        drops.append({"itemId": item, "itemName": name.strip() or item,
+                      "quantity": qty if type(qty) is int and 0 < qty <= 2_147_483_647 else None})
+    public["details"] = {"drops": drops, "incomplete": len(drops) != len(rows)}
+    return public
+
+
+def append_recycle_log(logs: MaaLogService, data: dict, raw: dict) -> None:
+    rows = data.get("drops") or []
+    lines = ["回收站收获（核心识别）"]
+    warning = not rows or data.get("incomplete") is True
+    for row in rows:
+        qty = row["quantity"]
+        warning = warning or qty is None
+        count = f"× {qty:,}" if qty is not None else "数量待核对"
+        lines.append(f"{row['itemName']} {count}")
+    if not rows:
+        lines.append("没有可核对的材料明细。")
+    elif data.get("incomplete"):
+        lines.append("部分材料未显示，请核对游戏内收获。")
+    logs.append("\n".join(lines), color_key="WarningLogBrush" if warning else "InfoLogBrush", raw=raw,
+                tooltip={"kind": "infrast_recycle", "hint": "核心识别不到数量时可能按 1 件显示。库存以仓库识别为准。"})
 
 
 def _names(value: Any) -> str:

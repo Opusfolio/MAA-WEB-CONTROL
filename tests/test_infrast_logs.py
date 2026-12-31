@@ -24,6 +24,41 @@ class AssignmentLogTest(unittest.TestCase):
         self.assertEqual([e.message for e in events], [what])
         return self.logs.cards()[-1]["items"][-1]
 
+    def recycle(self, data, chain="Infrast"):
+        self.adapter._handle_callback(20003, dict(taskid=5, taskchain=chain, what="InfrastRecycleProduct",
+                                      subtask="InfrastRewardRecycleProductTask", details=data, path="private"))
+        return self.logs.cards()[-1]["items"][-1] if self.logs.card_count else None
+
+    def test_recycle_preserves_popup_order_and_repeats_but_only_public_fields(self):
+        row = {"itemId": "30011", "itemName": "源岩", "quantity": 2, "ocr": "private"}
+        payload = {"drops": [row, {"itemId": "30012", "quantity": 1}, row], "message": "private"}
+        self.assertIsNone(self.recycle(payload, "Fight"))
+        self.assertFalse(self.adapter.callback_events)
+        item = self.recycle(payload)
+        self.assertEqual(item["content"].splitlines(), ["回收站收获（核心识别）", "源岩 × 2", "30012 × 1", "源岩 × 2"])
+        self.assertEqual(item["color_key"], "InfoLogBrush")
+        self.assertEqual(item["tooltip"]["kind"], "infrast_recycle")
+        self.assertIn("按 1 件", item["tooltip"]["hint"])
+        self.assertNotIn("private", repr((item, self.adapter.callback_events)))
+        self.assertEqual(self.adapter.callback_events[-1].detail["details"]["taskid"], 5)
+        self.assertIn("固源岩 × 3", self.recycle({"itemName": "固源岩", "quantity": 3})["content"])
+
+    def test_recycle_never_guesses_bad_counts_or_echoes_malformed_items(self):
+        for qty in (False, True, -5, 0, 2.5, "7", None, 2**40):
+            item = self.recycle({"drops": [None, {"itemName": "private\n换行"},
+                {"itemId": "30012", "itemName": "<private>", "quantity": qty}]})
+            self.assertEqual(item["color_key"], "WarningLogBrush")
+            self.assertIn("30012 数量待核对", item["content"])
+            self.assertIn("部分材料未显示", item["content"])
+            self.assertNotIn("private", repr(item))
+        for data in (None, {}, {"drops": []}, {"drops": "private"}):
+            item = self.recycle(data)
+            self.assertIn("没有可核对", item["content"])
+            self.assertNotIn("private", repr(item))
+        many = self.recycle({"drops": [{"itemId": "30011", "quantity": 1}] * 40})
+        self.assertEqual(many["content"].count("30011"), 32)
+        self.assertIn("部分材料未显示", many["content"])
+
     def test_clue_and_dorm_actions_only_after_bound_process_completion(self):
         def send(msg, name, chain="Infrast"):
             self.adapter._handle_callback(msg, dict(taskchain=chain, subtask="ProcessTask", details=dict(task=name)))
@@ -120,6 +155,10 @@ class AssignmentLogTest(unittest.TestCase):
         const header=c.renderTooltipContent({kind:"facility",facility:"训练室",index:1});
         assert.match(header,/设施名称/);
         assert.match(header,/房间序号/);
+        const recycle=c.renderTooltipContent({kind:"infrast_recycle",hint:"数量 <img>"});
+        assert.match(recycle,/回收站收获/);
+        assert.match(recycle,/数量说明/);
+        assert.match(recycle,/&lt;img&gt;/);
         """
         proc = subprocess.run(["node", "-"], input=script, capture_output=True, encoding="utf-8",
                               cwd=Path(__file__).resolve().parents[1], timeout=20)

@@ -232,7 +232,8 @@ function renderTooltipContent(data) {
   if (!data || typeof data !== "object") return `<div class="tooltipRow">${escapeHtml(String(data))}</div>`;
   const KIND_LABELS = {
     stage_drops: "掉落统计", recruit_tags: "公招Tags", recruit_result: "公招结果",
-    facility: "设施", infrast_assignment: "排班核对", screenshot: "截图方式", blackflow_route: "黑流路线预估"
+    facility: "设施", infrast_assignment: "排班核对", infrast_recycle: "回收站收获",
+    screenshot: "截图方式", blackflow_route: "黑流路线预估"
   };
   const kind = data.kind;
   if (kind === "screenshot") return renderScreenshotTooltip(data, KIND_LABELS.screenshot);
@@ -242,6 +243,7 @@ function renderTooltipContent(data) {
     .map(([k, v]) => {
       const val = Array.isArray(v) ? v.join(", ") : typeof v === "object" ? JSON.stringify(v) : String(v ?? "");
       const label = kind==="facility" && k==="facility" ? "设施名称" : kind==="facility" && k==="index" ? "房间序号" :
+        kind==="infrast_recycle" && k==="hint" ? "数量说明" :
         kind==="infrast_assignment" && k==="hint" ? "建议" : k;
       return `<div class="tooltipRow"><span class="tooltipKey">${escapeHtml(label)}</span><span class="tooltipVal">${escapeHtml(val)}</span></div>`;
     }).join("");

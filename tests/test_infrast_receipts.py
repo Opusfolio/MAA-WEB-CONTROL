@@ -80,6 +80,20 @@ class InfrastTests(unittest.TestCase):
         for invalid in [True, -1, 100, None, '3', 1.5]:
             self.assertFalse(valid_infrast({**receipt.data, 'layout_failed_attempts': invalid}))
 
+    def test_recycle_product_dialog_does_not_imply_a_room_visit_or_assignment(self):
+        self.start()
+        self.emit(10001)
+        self.emit(20003, what='InfrastRecycleProduct', subtask='InfrastRewardRecycleProductTask',
+                  details={'drops': [{'itemId': '30011', 'itemName': '源岩', 'quantity': 2}]})
+        self.assertNotIn('infrast', self.step())
+        self.emit(20001, subtask='InfrastRecycleTask')
+        self.extra(facility='Recycle')
+        self.emit(20002, subtask='InfrastRecycleTask')
+        self.emit(10002)
+        room, = self.step()['infrast']['rooms']
+        self.assertEqual(room['facility'], 'Recycle')
+        self.assertFalse(room.get('confirms'))
+
     def test_native_shaped_trace_only_writes_at_boundaries(self):
         self.start()
         self.emit(10001)

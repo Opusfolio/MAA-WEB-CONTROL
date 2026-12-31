@@ -88,6 +88,19 @@ class ExecutionLedgerTest(unittest.TestCase):
         self.assertNotIn("previous", data["previous"])
         self.assertEqual(read_tools_state(root), {})
 
+    def test_recycle_products_are_not_battle_drops_or_confirmed_stock(self):
+        root = self.ledger._tools_root = Path(self.temp.name)
+        identity = profile_identity(self.profile)
+        self.depot(1, {"30011": 4})
+        depot = read_tools_state(root, identity=identity)["depot"]
+        self.start("Infrast", 2, mode=0, facility=["Recycle"])
+        self.emit(20003, 2, what="InfrastRecycleProduct", subtask="InfrastRewardRecycleProductTask",
+                  details={"drops": [{"itemId": "30011", "itemName": "源岩", "quantity": 3}]})
+        self.emit(10002, 2)
+        self.assertEqual(self.ledger.depot_gains(identity, depot), {})
+        self.assertEqual(self.ledger.stock("30011"), 4)
+        self.assertEqual(read_tools_state(root, identity=identity)["depot"], depot)
+
     def test_depot_gains_require_same_scan_verified_drop_and_terminal(self):
         root = self.ledger._tools_root = Path(self.temp.name)
         identity = profile_identity(self.profile)

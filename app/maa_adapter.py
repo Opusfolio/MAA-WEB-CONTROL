@@ -28,7 +28,7 @@ from .image_codec import encode_log_preview
 from .inference import prepare_inference, read_inference_config
 from .infrast_receipts import layout_failure, layout_warning, room_action
 from .infrast_capture import InfrastCapture
-from .infrast_logs import append_assignment_log
+from .infrast_logs import append_assignment_log, append_recycle_log, public_recycle_product
 from .login_screen import is_wake_screen, wake_template
 from .logs import MaaLogService
 from .models import AppendCall, EventRecord, InferenceConfig, Profile, retired_connection
@@ -692,6 +692,10 @@ class OfficialMaaAdapter:
                                                 legacy_screenshot=True)
         elif message == 20003 and decoded_details.get("what") == "BlackFlowStrategyResult":
             decoded_details = public_strategy_result(decoded_details)
+        elif message == 20003 and _callback_what(decoded_details) == "InfrastRecycleProduct":
+            decoded_details = public_recycle_product(decoded_details)
+            if decoded_details is None:
+                return
         elif message in (20001, 20002) and reclamation_conflict(decoded_details):
             node = decoded_details["details"]["task"]
             decoded_details = {k: decoded_details.get(k) for k in ("taskid", "taskchain", "subtask")}
@@ -1119,6 +1123,10 @@ class OfficialMaaAdapter:
             if (details.get("taskchain") == "Fight" and details.get("subtask") == "StageNavigationTask"
                     and type(details.get("taskid")) is int and details["taskid"] == self._fight_log.task_id):
                 ls.append("未找到剿灭入口，本次跳过，请核对本周进度或入口识别。", color_key="WarningLogBrush", raw=raw_detail)
+            return
+        if extra_what == "InfrastRecycleProduct":
+            if details.get("taskchain") == "Infrast":
+                append_recycle_log(ls, d, raw_detail)
             return
         if extra_what in EXTRA_INFO_MESSAGES:
             keys = ("name", "facility", "itemName", "quantity", "count", "reason", "stage", "status", "phase", "tags", "tag", "message", "done", "total", "color")
@@ -1598,7 +1606,6 @@ TASK_DISPLAY_NAMES = {
 }
 
 EXTRA_INFO_MESSAGES = {
-    "InfrastRecycleProduct": "回收站收获",
     "RecruitPreservedTag": "公招保留命中标签的槽位",
     "RecruitPermitReserved": "公招：招聘许可达到保留阈值",
     "RecruitPermitCountRecognitionFailed": "招聘许可数量识别失败，本次跳过三星招募",

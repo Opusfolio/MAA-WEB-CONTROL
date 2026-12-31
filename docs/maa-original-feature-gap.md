@@ -8,6 +8,7 @@
 
 | 能力 | Web 行为 | 兼容与授权 |
 |---|---|---|
+| [回收站收获](https://github.com/MaaAssistantArknights/MaaAssistantArknights/commit/7b3fe576) | 基建日志按核心回调顺序逐项显示材料名与数量。缺名称时用物品 ID，异常数量标为待核对。 | 角标识别失败时官方核心可能按 1 件返回。仅显示识别结果，不累加到库存、作战掉落或房间访问记录。 |
 | [任务转换失败定位](https://github.com/MaaAssistantArknights/MaaAssistantArknights/commit/789ba64f) | 校验按原始队列计数，停用、跳过和展开步骤不影响定位。普通队列点按钮切换任务，手动队列标出临时调整的对应行。 | 保留错误文字，旧服务无序号时只提示原因。配置变化后须重新校验。定位不启动任务，不产生消费授权。 |
 | [莫奈取色](https://github.com/MaaAssistantArknights/MaaAssistantArknights/commit/a0ccdfdb) | 支持跟随自定义图片、三种互动背景或自选颜色，可保持面板中性色。按界面明暗与背景不透明度分别调整按钮底色和文字。 | 默认关闭，设置保存在当前浏览器。取色失败还原默认色，切图后忽略上一张图的结果。保留原有成功、警告与失败色。 |
 | [SMTP 邮件](https://github.com/MaaAssistantArknights/MaaAssistantArknights/commit/6d2cdf46) | 同一封邮件包含 HTML 和纯文本，按事件显示标题和色条，适配窄屏与深色主题。 | 仅使用已允许的通知文字和筛选结果。摘要订阅不附日志，模板不请求外部图片，不改原渠道与发送条件。 |
