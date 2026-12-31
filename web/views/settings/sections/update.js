@@ -3,7 +3,9 @@ const CORE_UPDATE_POLL_LIMIT = 690;
 const RESOURCE_UPDATE_POLL_INTERVAL_MS = 3000;
 const RESOURCE_UPDATE_POLL_LIMIT = 480;
 // Source-level reference for this Web branch, not a minimum or release feed.
-const CORE_REFERENCE = "6.23.5";
+const CORE_REFERENCE = "6.24.0";
+// Keep this threshold aligned with supports_core_624 even as the baseline advances.
+const CORE_FEATURE_MINIMUM = "6.24.0";
 let lastResourceJobId = "";
 let versionRequest = 0;
 let showCoreCheck = false;
@@ -129,6 +131,26 @@ function coreActionText(action) {
   return `${prefix} · 未确认安装版本`;
 }
 
+// Only compare the last reported version. A download, pending restart or
+// resource installation is not proof that a running core can use a feature.
+function coreFeatureReview(loaded, update) {
+  const action = update?.core_action, resource = update?.resource_action;
+  if (action?.restart_required || ["running","restarting"].includes(action?.state)) return "核心切换中，重启后请重新核对";
+  if (resource?.reason === "reload_failed") return "资源重载失败，重启服务后请重新核对";
+  if (resource?.state === "running") return "资源正在更新，请在完成后核对";
+  const features = "资源关自动选关、一图流辅助编队和红票商店";
+  const requirement = `${features}需 v${CORE_FEATURE_MINIMUM} 或以上`;
+  if (!loaded) return `${requirement}，当前核心版本未知`;
+  const tag = loaded.replace(/^v/, "").split("+")[0];
+  const parts = tag.split("-")[0].split(".").map(Number);
+  const minimum = CORE_FEATURE_MINIMUM.split(".").map(Number);
+  const diff = parts.findIndex((part,i) => part !== minimum[i]);
+  if (diff < 0 ? tag.includes("-") : parts[diff] < minimum[diff]) {
+    return `${requirement}。旧版可继续使用原有功能`;
+  }
+  return `${features}已达到版本要求，仍需核对区服、导航和商店资源`;
+}
+
 function renderVersionReview() {
   const update = SETTINGS_STATE.updateState;
   const loaded = reviewVersion(SETTINGS_STATE.coreVersion);
@@ -137,7 +159,7 @@ function renderVersionReview() {
   const resourceFailed = resource?.state === "failed" || resource?.ok === false;
   const pointer = update?.rollback?.rollback_available;
   const report = loaded ? `${loaded} · 核心上次报告${pointer == null ? "（可能为缓存）" : ""}` : "未知，未获取可靠版本";
-  const match = !loaded ? "无法比较" : loaded.replace(/^v/, "") === CORE_REFERENCE
+  const match = !loaded ? "无法比较" : loaded.replace(/^v/, "").split("+")[0] === CORE_REFERENCE
     ? "版本号一致，仍需核对资源" : "版本号不同，请核对任务参数与资源后再运行";
   const rollback = pointer === true ? "有上一版指针，回滚前才校验备份（版本未知）" : pointer === false ? "无有效的上一版指针" : "未确认备份状态";
   const time = update?.checked_at;
@@ -148,6 +170,7 @@ function renderVersionReview() {
     <dl>
       <dt>核心报告</dt><dd data-version-review="loaded">${escapeHtml(report)}</dd>
       <dt>开发基线</dt><dd data-version-review="reference">MaaCore v${CORE_REFERENCE} · ${match}</dd>
+      <dt>新功能</dt><dd data-version-review="features">${escapeHtml(coreFeatureReview(loaded,update))}</dd>
       <dt>核心检查</dt><dd${updateCheckFailed(update?.core) ? ' class="err"' : ""} data-version-review="candidate">${escapeHtml(coreCandidateText(update?.core, loaded) + (update?.core ? checked : ""))}</dd>
       <dt>资源检查</dt><dd${updateCheckFailed(update?.resource) ? ' class="err"' : ""} data-version-review="resource">${escapeHtml(resourceCandidateText(update?.resource) + (update?.resource ? checked : ""))}</dd>
       ${action ? `<dt>核心操作</dt><dd${update?.core_action?.state === "failed" ? ' class="err"' : ""} data-version-review="action">${escapeHtml(action)}</dd>` : ""}

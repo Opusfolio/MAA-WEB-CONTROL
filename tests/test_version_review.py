@@ -58,7 +58,7 @@ class VersionReviewTest(unittest.TestCase):
           SETTINGS_STATE.updateSource = 'MirrorChyan';
           applyVersionInfo(snapshot);
           assert.match(row('loaded'), /v6.23.3/);
-          assert.match(row('reference'), /v6.23.5.*版本号不同/);
+          assert.match(row('reference'), /v6.24.0.*版本号不同/);
           assert.match(row('candidate'), /候选 v6.23.5（Maa API）.*2026-09-08 10:00 UTC/);
           assert.match(row('rollback'), /指针.*校验/);
           assert.match(renderUpdateSection(), /data-settings-action="coreRollback">/);
@@ -183,9 +183,31 @@ class VersionReviewTest(unittest.TestCase):
           }
         """)
 
+    def test_new_features_use_reported_version_and_never_the_candidate(self):
+        self.run_js("""
+          for(const label of ['v6.23.5','6.24.0-rc.1','v6.24.0-beta.1+build']) {
+            applyVersionInfo({...snapshot,core_version:label,update:{core:{...core,current:label,latest:'v6.25.0'}}});
+            assert.match(row('features'), /自动选关.*辅助编队.*红票商店.*需 v6.24.0.*旧版/);
+          }
+          for(const label of ['v6.24.0','6.24.0+build.7','6.24.1','v6.25.0','7.0.0']) {
+            applyVersionInfo({...snapshot,core_version:label});
+            assert.match(row('features'),/达到版本要求.*仍需核对/);
+            if (label.includes('+')) assert.match(row('reference'),/版本号一致/);
+          }
+          applyVersionInfo({...snapshot,core_version:'v6.24.0',update:{core_action:{restart_required:true}}});
+          assert.match(row('features'),/重启后/);
+          applyVersionInfo({...snapshot,core_version:'v6.24.0',update:{resource_action:{reason:'reload_failed'}}});
+          assert.match(row('features'),/重载失败/);
+          applyVersionInfo({...snapshot,core_version:'v6.24.0',update:{resource_action:{state:'running'}}});
+          assert.match(row('features'),/正在更新/);
+          applyVersionInfo({...snapshot,core_version:'unexpected'});
+          assert.match(row('features'),/版本未知/);
+          assert.deepEqual(calls,[]);
+        """)
+
     def test_reference_is_not_a_certification_and_failed_read_drops_old_client(self):
         self.run_js("""
-          applyVersionInfo({...snapshot,core_version:'6.23.5'});
+          applyVersionInfo({...snapshot,core_version:'6.24.0'});
           assert.match(row('reference'), /版本号一致，仍需核对资源/);
           replies.push(Promise.reject(new Error('private request details')));
           await loadVersionInfo();
@@ -243,7 +265,7 @@ class VersionReviewTest(unittest.TestCase):
           applyVersionInfo({update:{core_action:{...action,state:'restarting',rollback:true,version:null}}});
           assert.match(row('action'), /回滚.*等待服务重启/);
           assert.doesNotMatch(row('loaded') + row('candidate') + row('action') + row('rollback'), /v6[.]/);
-          assert.match(row('reference'), /v6.23.5.*无法比较/);
+          assert.match(row('reference'), /v6.24.0.*无法比较/);
           applyVersionInfo({update:{core_action:{state:'completed',package:'secret-path',version:core.latest}}});
           assert.match(row('action'), /已下载.*未确认安装/);
           assert.doesNotMatch(renderVersionReview(), /secret-path/);

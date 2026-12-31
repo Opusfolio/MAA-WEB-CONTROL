@@ -4,7 +4,7 @@
 
 [快速开始](#快速开始) · [0.4.9 发行说明](docs/release-049.md) · [使用指南](docs/user-guide.md) · [部署手册](docs/deployment-redroid-ubuntu.md) · [Web 自更新](docs/web-update.md) · [开发与测试](#开发与测试)
 
-本仓库是 [KlN-4096/MAA-WEB-CONTROL](https://github.com/KlN-4096/MAA-WEB-CONTROL) 的独立维护分支，非 MAA 官方项目。可从 [GitHub Releases](https://github.com/Opusfolio/MAA-WEB-CONTROL/releases/latest) 下载稳定版。Web 与 MaaCore 分别编号；当前面向 **MaaCore v6.23.5** 开发，不代表已通过该版本的实机验收。
+本仓库是 [KlN-4096/MAA-WEB-CONTROL](https://github.com/KlN-4096/MAA-WEB-CONTROL) 的独立维护分支，非 MAA 官方项目。可从 [GitHub Releases](https://github.com/Opusfolio/MAA-WEB-CONTROL/releases/latest) 下载稳定版。Web 与 MaaCore 分别编号。开发分支对照 **MaaCore v6.24.0**，详见[功能对照和验证范围](docs/maa-original-feature-gap.md)。资源关自动选关、一图流辅助编队和独立红票商店需要 v6.24.0 或以上，运行前还需核对对应资源。
 
 > [!WARNING]
 > 启动脚本默认监听 `0.0.0.0:8000`。未设置 `MAA_WEB_ACCESS_TOKEN` 时，API 和 WebSocket 不要求登录。**不要直接暴露到公网。** 下方示例只监听本机。
