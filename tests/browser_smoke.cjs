@@ -1026,11 +1026,18 @@ async function exercise() {
     click('#cpClose');
     const previousSnapshot=TOOLS_STATE.yituliu;
     TOOLS_STATE.yituliu={version:'b'.repeat(32),synced_at:'2026-12-15T00:00:00Z',skipped:0,
-      operators:[{name:'模拟干员',elite:2,level:90,skill:7,mastery:[3],modules:{X:1}},
-        {name:'y'.repeat(62),elite:1,level:50,skill:7,mastery:[0]}]};
+      operators:[{id:'char_001_mock',name:'模拟干员',elite:2,level:90,skill:7,mastery:[3],modules:{X:1}},
+        {id:'char_002_mock',name:'y'.repeat(62),elite:1,level:50,skill:7,mastery:[0]}]};
     refreshCopilotTraining();
     click('[data-cp-training]');
     await until(()=>document.querySelector('dialog.operFile[open]'));
+    const cpDownload=window.downloadTextFile, cpTables=[];
+    try {
+      window.downloadTextFile=(text,name)=>cpTables.push({text,name});
+      click('dialog.operFile [data-file-export="md"]');
+    } finally {window.downloadTextFile=cpDownload;}
+    if(cpTables.length!==1 || !cpTables[0].text.includes('X1') || !cpTables[0].name.includes('Yituliu'))
+      throw Error('Copilot training export');
     click('dialog.operFile [data-close]');
     await until(()=>!document.querySelector('dialog.operFile'));
     if(document.querySelector(field('operboxAssist')).checked || copilotStartPayload().operbox_version)
@@ -1463,14 +1470,32 @@ async function exercise() {
       const prior=JSON.stringify(s.operOwnList);
       const oldTraining=s.yituliu;
       s.yituliu={version:'sample',synced_at:'2026-12-15T00:00:00Z',skipped:1,
-        operators:[{name:'试排干员',level:70,elite:2,potential:6,skill:7,mastery:[3,1,0]}]};
+        operators:[{id:'char_mock',name:'试排干员',level:70,elite:2,potential:6,skill:7,mastery:[3,1,0]},
+          ...Array.from({length:41},(_,i)=>({id:'char_yl'+i,name:'已开模组'+i,level:50,elite:2,skill:7,mastery:[0,3],modules:{X:3}}))]};
       click('[data-yituliu-open]');
       const training=document.querySelector('dialog[aria-label="一图流练度"]');
       if (!training?.open || training.querySelector('[data-assist]').checked || !training.textContent.includes('试排干员')) throw Error('Training record');
       training.querySelector('[data-assist]').click();
       if (s.yituliuReview!=='sample' || JSON.stringify(s.operOwnList)!==prior) throw Error('Training scope');
       await inspect('one-time training and lineup preview');
-      training.querySelector('[data-close]').click();
+      const syncFilter=training.querySelector('[data-file-view]'), syncSearch=training.querySelector('[data-file-query]');
+      const syncDownload=window.downloadTextFile,syncTables=[];
+      try {
+        window.downloadTextFile=(text,name)=>syncTables.push({text,name});
+        if(syncFilter.querySelector('[value="missing"]')) throw Error('Inferred missing from incomplete snapshot');
+        syncSearch.value='no results';syncSearch.dispatchEvent(new Event('input'));
+        if(!training.querySelector('[data-file-export="csv"]').disabled) throw Error('Enabled empty export');
+        click('dialog [data-file-clear]');
+        syncFilter.value='mod3';syncFilter.dispatchEvent(new Event('change'));
+        click('dialog [data-file-next]');
+        if(training.querySelectorAll('.operFileRows li').length!==1) throw Error('Synced training pagination');
+        click('dialog [data-file-export="csv"]');
+        if(syncTables.length!==1 || !syncTables[0].text.includes('已开模组40') || !syncTables[0].text.includes('已开模组0') ||
+          syncTables[0].text.includes('试排干员') || syncTables[0].text.split('\n').length!==42) throw Error('Wrong training export scope');
+        s.yituliu={...s.yituliu,version:'changed'};
+        click('dialog [data-file-export="csv"]');
+        if(syncTables.length!==1 || training.open) throw Error('Stale training exported');
+      } finally {window.downloadTextFile=syncDownload;}
       await until(()=>!training.isConnected);
       s.yituliu=oldTraining;s.yituliuReview='';
       click('[data-oper-local]');

@@ -130,6 +130,29 @@ class RecruitReviewTest(unittest.TestCase):
         assert.throws(()=>operFileTable([],'csv'));assert.throws(()=>operFileTable(rows,'json'));
         """)
 
+    def test_synced_training_table_uses_local_names_and_only_confirmed_fields(self):
+        self.check_js(r"""
+        const input=[{name:"甲",id:"char_1",elite:2,level:80,skill:7,potential:4,mastery:[3,null,0],
+          modules:{X:3,Y:0,D:null,other:2},token:"secret",private:"hide"},
+          {name:"乙",id:"char_2",elite:0,level:1,skill:null,potential:null,mastery:[],modules:{}}];
+        const before=JSON.stringify(input);
+        const local=new Map([["char_1",{name:"甲",rarity:6,names:{en:"One"}}],
+          ["char_2",{name:"旧干员",rarity:5,names:{en:"Two"}}]]);
+        const rows=trainingTableRows(input,local);
+        const view=(text,view)=>operFilePage(rows,{text,view,page:0}).matches;
+        assert.equal(view("ＯＮＥ","mod3")[0].rarity,6);
+        assert.equal(view("Two","all").length,0);
+        assert.equal(view("char_2","all")[0].rarity,undefined);
+        for (const key of ["low","mastery","rank7","max","module","mod3"]) assert.equal(view("",key).length,1);
+        assert.equal(view("","missing").length,0);
+        assert.match(operFileRows(rows),/专精 3\/\?\/0.*部分模组等级未知/);
+        const csv=operFileTable(rows,"csv",true);
+        assert.match(csv,/"甲","char_1","6","2","80","是","4","7","3\/\?\/0","X3"/);
+        assert.doesNotMatch(csv,/secret|hide|other|Y0|One|Two/);
+        assert.match(operFileTable(rows.slice(1),"md",true),/技能等级.*技能专精.*模组/);
+        assert.equal(before,JSON.stringify(input));
+        """)
+
     def test_desktop_file_malformed_rows_do_not_admit_partial_results(self):
         self.check_js(r"""
         const ok={id:'a',name:'甲',own:true};

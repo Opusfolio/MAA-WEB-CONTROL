@@ -5,6 +5,25 @@ function operBrowse() {
   return TOOLS_STATE.operBrowse ??= {text:"", rarity:0, role:"", sort:"scan", progress:"", page:0};
 }
 
+// Build the table from explicit public fields only. Never invent missing
+// operators, skill IDs or module IDs from a partial sync.
+function trainingTableRows(operators, index=operCatalogue()) {
+  return operators.map(op => {
+    const meta = operMetadata(op,index);
+    const rarity = meta?.rarity;
+    const name = operLabel(op,index);
+    return {
+      id:op.id, name:snapshotText(name) ? name : op.name, own:true,
+      aliases:[op.name,...Object.values(meta?.names || {}).filter(snapshotText)],
+      rarity:Number.isInteger(rarity) && rarity>=1 && rarity<=6 ? rarity : undefined,
+      elite:op.elite, level:op.level, potential:op.potential, mainSkillLevel:op.skill,
+      skills:op.mastery.map(level=>({level})),
+      equips:Object.entries(op.modules || {}).filter(([key])=>["X","Y","A","D","B"].includes(key))
+        .map(([type,level])=>({type,level}))
+    };
+  });
+}
+
 function openYituliu(trigger) {
   const identity = toolsIdentity, tag = profileSession?.tag, profile = state.profile;
   const current = () => toolsReady() && tag && tag === profileSession?.tag && toolsIdentity === identity &&
@@ -33,9 +52,15 @@ function openYituliu(trigger) {
       <button type="button" data-clear>清除此记录</button></div>
       <label><input type="checkbox" data-assist ${TOOLS_STATE.yituliuReview === snapshot.version ? "checked" : ""}> 本次在自动战斗预览中按这份练度试排</label>
       <p>试排只影响预览。要让核心使用练度，请在自动编队下单独勾选辅助编队。切换配置或刷新后需重新选择。同步跳过 ${Number(snapshot.skipped) || 0} 名本地未收录的干员。</p>
-      <ul class="operFileRows">${snapshot.operators.map(op => `<li><bdi>${escapeHtml(op.name)}</bdi> · 精英 ${Number(op.elite)} · Lv.${Number(op.level)}
-        <small>潜能 ${Number(op.potential) || "未知"} · 技能 ${Number(op.skill) || "未知"} · 专精 ${op.mastery.map(n=>Number.isInteger(n)?n:"?").join(" / ") || "未知"}
-        · 模组 ${escapeHtml(Object.entries(op.modules || {}).map(([k,v])=>k+(v??"?")).join(" / ") || "未知")}</small></li>`).join("")}</ul>`;
+      <section data-training-table></section>`;
+    const version = snapshot.version;
+    wireOperFileRows(block.querySelector("[data-training-table]"), trainingTableRows(snapshot.operators), () => {
+      if (!current() || TOOLS_STATE.yituliu?.version !== version) {
+        dialog.close();
+        return false;
+      }
+      return !block.inert && (state.currentView === "copilot" || (state.currentView === "tools" && TOOLS_STATE.tab === 1));
+    });
     block.querySelector("[data-assist]").onchange = e => {
       if (!current() || snapshot.version !== TOOLS_STATE.yituliu?.version) return dialog.close();
       TOOLS_STATE.yituliuReview = e.target.checked ? snapshot.version : "";

@@ -49,10 +49,11 @@ function operFileDetails(op) {
   if (op.level) parts.push("Lv"+op.level);
   if (op.potential) parts.push("潜能 "+op.potential);
   if (op.mainSkillLevel) parts.push("技能等级 "+op.mainSkillLevel);
-  if (op.skills?.length) parts.push("专精 "+op.skills.map(s=>s.level).join("/"));
+  if (op.skills?.length) parts.push("专精 "+op.skills.map(s=>s.level??"?").join("/"));
   const mods = op.equips?.filter(e=>e.level>0).map(e=>
     (Object.hasOwn(badges,e.type) ? badges[e.type]+" ("+e.type+")" : e.type)+" "+e.level+" 级");
   if (mods?.length) parts.push("模组 "+mods.join("、"));
+  if (op.equips?.some(e=>e.level==null)) parts.push("部分模组等级未知");
   return parts.join(" · ");
 }
 
@@ -70,7 +71,7 @@ function operFilePage(rows,filter) {
   const norm=value=>String(value).normalize("NFKC").trim().toLowerCase();
   const query=norm(filter.text);
   const matches=rows.filter(op=>{
-    if (query && ![op.name,op.id].some(n=>norm(n).includes(query))) return false;
+    if (query && ![op.name,op.id,...(op.aliases || [])].some(n=>typeof n==="string" && norm(n).includes(query))) return false;
     if (filter.view==="all") return true;
     if (filter.view==="missing") return !op.own;
     if (!op.own) return false;
@@ -91,31 +92,34 @@ function operFilePage(rows,filter) {
   return {page,pages,matches,items:matches.slice(start,start+OPER_PAGE_SIZE)};
 }
 
-function operFileTable(rows,format) {
+function operFileTable(rows,format,includeTraining=false) {
   if (!rows.length || !["md","csv"].includes(format)) throw Error("请选择有记录的干员表和导出格式。");
-  const training=rows.some(op=>op.own && (op.mainSkillLevel!=null || op.skills?.length || op.equips?.length));
+  const training=includeTraining || rows.some(op=>op.own && (op.mainSkillLevel!=null || op.skills?.length || op.equips?.length));
   const headers=["干员名","ID","星级","精英阶段","等级","拥有","潜能"];
   if (training) headers.push("技能等级","技能专精","模组");
   const data=rows.map(op=>{
     const line=[op.name,op.id,op.rarity,op.elite,op.level,op.own ? "是":"否",op.potential];
-    if (training) line.push(op.mainSkillLevel,op.skills?.map(s=>s.level).join("/"),
+    if (training) line.push(op.mainSkillLevel,op.skills?.map(s=>s.level??"?").join("/"),
       op.equips?.filter(e=>e.level>0).map(e=>e.type+e.level).join(" "));
     return line;
   });
   return snapshotTable(headers,data,format);
 }
 
-function wireOperFileRows(preview,rows) {
+function wireOperFileRows(preview,rows,canExportTraining) {
+  const training=typeof canExportTraining==="function";
+  const label=training ? "一图流练度" : "文件中的干员";
+  const views=training ? OPER_FILE_VIEWS.filter(([key])=>!["own","missing"].includes(key)) : OPER_FILE_VIEWS;
   preview.innerHTML=`<div class="operFileControls">
-    <input type="search" data-file-query maxlength="128" placeholder="干员名或 ID" aria-label="搜索文件中的干员">
-    <select aria-label="筛选文件中的干员" data-file-view>${OPER_FILE_VIEWS.map(([k,v])=>option(k,v,"all")).join("")}</select>
+    <input type="search" data-file-query maxlength="128" placeholder="干员名或 ID" aria-label="搜索${label}">
+    <select aria-label="筛选${label}" data-file-view>${views.map(([k,v])=>option(k,v,"all")).join("")}</select>
     <button type="button" data-file-clear>清除</button></div>
-    <div class="operFileControls"><span>导出文件内全部匹配项</span>
+    <div class="operFileControls"><span>${training ? "导出一图流全部匹配项" : "导出文件内全部匹配项"}</span>
       <button type="button" data-file-export="csv">CSV</button>
       <button type="button" data-file-export="md">Markdown</button></div>
     <div class="operNav"><button type="button" data-file-prev>上一页</button><span role="status"></span>
       <button type="button" data-file-next>下一页</button></div>
-    <ul class="operFileRows" tabindex="0" aria-label="文件中的干员"></ul>`;
+    <ul class="operFileRows" tabindex="0" aria-label="${label}"></ul>`;
   const find=k=>preview.querySelector(`[data-file-${k}]`);
   const input=find("query"), select=find("view"), prev=find("prev"), next=find("next");
   const list=preview.querySelector(".operFileRows");
@@ -137,11 +141,12 @@ function wireOperFileRows(preview,rows) {
   input.oninput=select.onchange=()=>render();
   buttons.forEach(btn=>{
     btn.onclick=()=>{
-      if (!btn.isConnected || btn.disabled || !btn.closest("dialog[open]") ||
-          TOOLS_STATE.tab!==1 || state.currentView!=="tools") return;
+      if (!btn.isConnected || btn.disabled || !btn.closest("dialog[open]")) return;
+      if (training ? !canExportTraining() : (TOOLS_STATE.tab!==1 || state.currentView!=="tools")) return;
       const format=btn.dataset.fileExport, {matches}=selection(page);
       if (!matches.length || !["csv","md"].includes(format)) return;
-      downloadTextFile(operFileTable(matches,format),"Arknights_OperBox_Filtered."+format);
+      const prefix=training ? "Arknights_OperBox_Yituliu." : "Arknights_OperBox_Filtered.";
+      downloadTextFile(operFileTable(matches,format,training),prefix+format);
     };
   });
   prev.onclick=()=>render(page-1,prev);
