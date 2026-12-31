@@ -13,8 +13,8 @@ from typing import Any, Mapping
 
 from .adb_connection import MODIFIED_ADB, connection_preset, connection_target, normalize_touch_mode
 from .callback_privacy import decode_callback_details, login_callback, public_resource_fault
-from .callback_safety import (CLIENT_FAILURES, NATIVE_FATAL, SAVE_CONFLICTS, CallbackBarrier, client_failure,
-                              offline_stop, reclamation_conflict, require_native_bool, resource_fault)
+from .callback_safety import (CLIENT_FAILURES, NATIVE_FATAL, TASK_ISSUES, CallbackBarrier, client_failure,
+                              offline_stop, reclamation_conflict, require_native_bool, resource_fault, task_issue)
 from .connection_diagnostics import ConnectionDiagnostics, public_connection
 from .copilot_logs import (
     append_copilot_log, copilot_setup_message, missing_operators, public_copilot_error, public_copilot_file,
@@ -136,6 +136,8 @@ class OfficialMaaAdapter:
         self._queued_switches: set[int] = set()
         self._ignore_requirements_ids: set[int] = set()
         self._roguelike_themes: dict[int, str] = {}
+        self._theme_candidates: dict[int, set[str]] = {}
+        self._theme_targets: dict[int, str] = {}
         self._exhibitions: set[int] = set()
         self._recruit_confirms = 0
         self._refresh_prompt_seen = False
@@ -235,8 +237,8 @@ class OfficialMaaAdapter:
         return self._receipts.completed_with_errors
 
     @property
-    def reclamation_issue(self) -> str:
-        return next(iter(self._receipts.save_conflicts.values()), "")
+    def task_issue(self) -> str:
+        return next(iter(self._receipts.task_issues.values()), "")
 
     @property
     def is_connected(self) -> bool:
@@ -292,6 +294,8 @@ class OfficialMaaAdapter:
             self._queued_switches.clear()
             self._ignore_requirements_ids.clear()
             self._roguelike_themes.clear()
+            self._theme_candidates.clear()
+            self._theme_targets.clear()
             self._exhibitions.clear()
             self._report_options.clear()
             self._last_task_id = 0
@@ -349,8 +353,15 @@ class OfficialMaaAdapter:
         if not self._queued_ids:
             self._ignore_requirements_ids.clear()
             self._roguelike_themes.clear()
+            self._theme_candidates.clear()
+            self._theme_targets.clear()
             self._exhibitions.clear()
             self._report_options.clear()
+        if call.type == "SwitchTheme" and isinstance(call.params.get("themes"), list):
+            self._theme_candidates[task_id] = {
+                name.strip() for name in call.params["themes"] if isinstance(name, str)
+                and 0 < len(name.strip()) <= 64 and name.strip().isprintable()
+            }
         if call.type == "Custom" and call.params.get("task_names") == ["MiniGame@InteractiveExhibition@Begin"]:
             self._exhibitions.add(task_id)
         options = ReportOptions.from_task(call.type, call.params, self._connection_diagnostics.client_type)
@@ -723,7 +734,8 @@ class OfficialMaaAdapter:
                 return
             if key != active[0]:
                 return
-        if message == 20001 and reclamation_conflict(decoded_details) and (not self._has_started or not batch.active_task):
+        if (isinstance(decoded_details, dict) and task_issue(message, decoded_details)
+                and (not self._has_started or not batch.active_task)):
             return
         accepted = self._receipts.accept(message, decoded_details)
         if self.uncertain_reason:
@@ -732,6 +744,8 @@ class OfficialMaaAdapter:
             self._capture_result_changed.set()
         if not accepted:
             return
+        if isinstance(decoded_details, dict) and decoded_details.get("taskchain") == "SwitchTheme":
+            decoded_details = self._theme_receipt(message, decoded_details, batch.active_task)
         if message == 20001 and batch.reason in ("battle_offline", "game_offline"):
             # Keep only the admitted cause. Do not expose match data, OCR or previous nodes.
             node = "OfflineConfirmAfterBattle" if batch.reason == "battle_offline" else "OfflineConfirm"
@@ -757,6 +771,33 @@ class OfficialMaaAdapter:
             self._publish_callback_event(semantic_event)
         if message == 4 and isinstance(decoded_details, dict) and decoded_details.get("what") == "Screencap":
             self._accept_capture_result(decoded_details)
+
+    def _theme_receipt(self, message: int, data: dict, active: tuple[int, str] | None) -> dict:
+        """Only a name from this task's submitted candidates can label the outcome."""
+        key = data.get("taskid")
+        inner = _sub_details(data)
+        node = inner.get("task")
+        missing = message == 20003 and data.get("what") == "SwitchThemeNotFound"
+        theme_node = isinstance(node, str) and (node == "SwitchThemeByNameSelectTheme" or node in SWITCH_THEME_RESULT_LOGS)
+        if not missing and not (message in (20000, 20001, 20002) and theme_node):
+            return data
+        public = {k: data[k] for k in ("taskid", "taskchain", "subtask", "what") if k in data}
+        public["details"] = {} if missing else {"task": node}
+        if not missing and inner.get("action") in ("DoNothing", "ClickSelf"):
+            public["details"]["action"] = inner["action"]
+        if type(key) is not int or active != (key, "SwitchTheme"):
+            return public
+        selected = (message == 20002 and node == "SwitchThemeByNameSelectTheme" and
+                    data.get("subtask") == "ProcessTask" and inner.get("action") == "ClickSelf")
+        if missing or selected:
+            self._theme_targets.pop(key, None)
+            result = inner.get("result")
+            name = inner.get("theme") if missing else (result.get("text") if isinstance(result, dict) else None)
+            if isinstance(name, str) and name in self._theme_candidates.get(key, ()):
+                self._theme_targets[key] = name
+        if (missing or message == 20002 and node in SWITCH_THEME_RESULT_LOGS) and key in self._theme_targets:
+            public["details"]["theme"] = self._theme_targets.pop(key)
+        return public
 
     def _queue_report(self, batch: CallbackBarrier, data: dict) -> None:
         active = batch.active_task
@@ -819,7 +860,7 @@ class OfficialMaaAdapter:
 
         if message == 20001 and isinstance(details, dict) and details.get("subtask") == "ProcessTask":
             if issue := reclamation_conflict(details):
-                text = "生息演算未执行。" + SAVE_CONFLICTS[issue] + "。"
+                text = "生息演算未执行。" + TASK_ISSUES[issue] + "。"
                 if self._log_service is not None:
                     self._log_service.append(text, color_key="ErrorLogBrush", weight="Bold", raw=detail)
                 return [EventRecord.now("maa.sub_task.error", text, level="error", detail=detail)]
@@ -894,8 +935,9 @@ class OfficialMaaAdapter:
                     self._log_service.append(text, color_key='WarningLogBrush', raw=detail)
                 return [EventRecord.now('maa.task_chain.error', text, level='warning', detail=detail)]
             if (message == 10002 and isinstance(details, dict) and type(details.get("taskid")) is int
-                    and details["taskid"] in self._receipts.save_conflicts):
-                return [EventRecord.now("maa.task_chain.error", "生息演算因存档与策略不符而结束。", level="error", detail=detail)]
+                    and details["taskid"] in self._receipts.task_issues):
+                issue = self._receipts.task_issues[details["taskid"]]
+                return [EventRecord.now("maa.task_chain.error", TASK_ISSUES[issue] + "。", level="error", detail=detail)]
             if self._log_service is not None:
                 self._append_task_chain_log(msg_name, details, detail)
             event_type, text, level = TASK_CHAIN_EVENTS[msg_name]
@@ -1014,6 +1056,8 @@ class OfficialMaaAdapter:
             result = SWITCH_THEME_RESULT_LOGS.get(str(_sub_details(details).get("task", "")))
             if result is not None:
                 text, color = result
+                if name := _sub_details(details).get("theme"):
+                    text += f" · {name}"
                 self._log_service.append(text, color_key=color, raw=raw_detail)
             return
         if what == "SubTaskError":
@@ -1067,7 +1111,7 @@ class OfficialMaaAdapter:
             ls.append("未填写候选主题，跳过更换主题", color_key="InfoLogBrush", raw=raw_detail)
             return
         if extra_what == "SwitchThemeNotFound":
-            ls.append(f"未找到主题: {d.get('theme', '')}", color_key="ErrorLogBrush", raw=raw_detail)
+            ls.append("未找到主题" + (f" · {d['theme']}" if d.get("theme") else ""), color_key="ErrorLogBrush", raw=raw_detail)
             return
 
         # ── 作战 ──────────────────────────────────────────────────────────────

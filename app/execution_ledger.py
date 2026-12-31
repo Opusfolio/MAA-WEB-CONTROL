@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from .award_policy import MONTHLY_EXCHANGES, monthly_groups
 from .batch_receipts import BatchReceipts
-from .callback_safety import reclamation_conflict, subtask_abort
+from .callback_safety import subtask_abort, task_issue
 from .depot_receipts import depot_counts
 from .events import EventBus
 from .fight_attempts import medicine_count
@@ -89,7 +89,7 @@ class ExecutionLedger:
         self._bindings: dict[int, AppendCall] = {}
         self._started: set[int] = set()
         self._succeeded: dict[str, bool] = {}
-        self._save_conflicts: set[int] = set()
+        self._task_issues: set[int] = set()
         self._growth: dict[str, set[tuple[str, str, str]]] = {}
         self._publication_errors: set[str] = set()
         self._roster_payloads: set[str] = set()
@@ -122,7 +122,7 @@ class ExecutionLedger:
         self._bindings.clear()
         self._started.clear()
         self._succeeded.clear()
-        self._save_conflicts.clear()
+        self._task_issues.clear()
         self._shift_warnings.clear()
         self._growth.clear()
         self._publication_errors.clear()
@@ -178,7 +178,7 @@ class ExecutionLedger:
             self._bindings.pop(core_id, None)
             return
         self._bindings[core_id] = call.model_copy(deep=True)
-        self._save_conflicts.discard(core_id)
+        self._task_issues.discard(core_id)
         if call.type != "StartUp" or self._switch_task is None:
             self._batch.bind(core_id, call.params.get("enable", True) is not False)
         if (call.params.get("enable", True) is not False
@@ -663,11 +663,11 @@ class ExecutionLedger:
         elif self._switch_task is not None and not self.account_verified:
             return
         admitted = self._batch.admit(core_id, message, matches)
-        if call.type == "Reclamation":
+        if call.type in ("Reclamation", "SwitchTheme"):
             if not admitted:
                 return
-            if message == 20001 and reclamation_conflict(outer):
-                self._save_conflicts.add(core_id)
+            if task_issue(message, outer):
+                self._task_issues.add(core_id)
         if (admitted and message == 10001 and self._recognition and self._recognition.ended
                 and self._recognition.key == "operbox" and self._pending_rosters
                 and (self._tools_root is None or self._recognition.finish(True))):
@@ -828,7 +828,7 @@ class ExecutionLedger:
                     changed = True
             plan = self._rotations.pop(core_id, None)
             verified = call.type != "Infrast" or call.task_id not in self._shift_warnings
-            if core_id in self._save_conflicts:
+            if core_id in self._task_issues:
                 verified = False
             if call.type == "Award" and self.missing_evidence(call):
                 verified = False

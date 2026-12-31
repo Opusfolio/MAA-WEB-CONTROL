@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections import Counter
 from datetime import date, datetime, time, timedelta, timezone
 
-from .callback_safety import CLIENT_FAILURES, NATIVE_FATAL, SAVE_CONFLICTS
+from .callback_safety import CLIENT_FAILURES, NATIVE_FATAL, TASK_ISSUES
 from .options import CLIENT_TIMEZONE_OFFSETS, YJ_DAY_START_HOUR
 from .resource_paths import normalize_client_type
 from .schedule_forecast import _host_offset, forecast
@@ -18,7 +18,7 @@ from .schedule_policy import plan_week
 _DISPATCH = {'pending', 'busy', 'cancelled', 'error', 'conflict', 'expired', 'review', 'launch_failed',
              'missing_profile', 'policy_rejected', 'interrupted', 'dispatched'}
 _RUN = {'running', 'completed', 'partial', 'failed', 'stopped', 'interrupted', 'review', 'unconfirmed', 'skipped'}
-_REASONS = {*NATIVE_FATAL, *CLIENT_FAILURES, *SAVE_CONFLICTS, 'interrupted', 'disconnected', 'stop_failed', 'timeout',
+_REASONS = {*NATIVE_FATAL, *CLIENT_FAILURES, *TASK_ISSUES, 'interrupted', 'disconnected', 'stop_failed', 'timeout',
             'storage_error', 'missing_receipt',
             'cancelled', 'connect', 'append', 'post_action', 'task_error', 'dispatch', 'insufficient', 'stopped'}
 _LIMIT = 192

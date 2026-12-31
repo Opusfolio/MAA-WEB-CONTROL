@@ -9,6 +9,27 @@ from app.callback_safety import CallbackBarrier
 
 
 class CallbackSafetyTest(unittest.TestCase):
+    def test_theme_lock_requires_completed_native_node_and_live_owner(self):
+        batch = CallbackBarrier([1, 2])
+        chain = dict(taskid=1, taskchain='SwitchTheme')
+        node = dict(task='SwitchThemeByNameLockedTheme', action='DoNothing')
+        data = dict(chain, subtask='ProcessTask', details=node)
+        self.assertFalse(batch.accept(20002, data))
+        batch.accept(10001, chain)
+        batch.accept(20001, data)
+        batch.accept(20002, dict(data, taskid=2))
+        batch.accept(20002, dict(data, taskchain='Fight'))
+        batch.accept(20002, dict(data, subtask='OtherTask'))
+        batch.accept(20002, dict(data, details=dict(node, action='ClickSelf')))
+        batch.accept(20002, dict(data, details=dict(node, task='SwitchThemeByNameAlreadySet')))
+        self.assertFalse(batch.task_issues)
+        self.assertTrue(batch.accept(20002, data))
+        self.assertFalse(batch.accept(20002, data))
+        self.assertEqual(batch.task_issues, {1:'theme_locked'})
+        self.assertIsNone(batch.status)
+        self.assertTrue(batch.accept(10004, chain))
+        self.assertEqual(batch.status, 'Stopped')
+
     def test_save_mismatch_requires_active_exact_node_and_does_not_replace_native_receipts(self):
         batch = CallbackBarrier([1,2])
         chain = {'taskid':1,'taskchain':'Reclamation'}
@@ -22,7 +43,7 @@ class CallbackSafetyTest(unittest.TestCase):
                       {'details':{'action':'DoNothing','task':'PIS-Resume'}}):
             batch.accept(20001,{**data,**extra})
         batch.accept(20002,data)
-        self.assertEqual(batch.save_conflicts,{})
+        self.assertEqual(batch.task_issues,{})
         self.assertTrue(batch.accept(20001,data))
         self.assertFalse(batch.accept(20001,data))
         self.assertIsNone(batch.status)

@@ -752,7 +752,7 @@ class OfficialMaaAdapterTest(unittest.IsolatedAsyncioTestCase):
             [
                 ("开始任务: 更换主题", "MessageLogBrush"),
                 ("未填写候选主题，跳过更换主题", "InfoLogBrush"),
-                ("未找到主题: 银凇", "ErrorLogBrush"),
+                ("未找到主题", "ErrorLogBrush"),
                 ("目标主题尚未解锁，未更换", "ErrorLogBrush"),
                 ("已是目标主题，无需更换", "InfoLogBrush"),
                 ("已更换主题", "SuccessLogBrush"),

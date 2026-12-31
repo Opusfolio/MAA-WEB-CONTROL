@@ -13,7 +13,7 @@ from . import yituliu_queue
 from .adb_connection import connection_target
 from .copilot_operbox import check_operbox_core, operbox_call
 from .copilot_receipts import CopilotReceipts, numbered_jobs
-from .callback_safety import SAVE_CONFLICTS
+from .callback_safety import TASK_ISSUES
 from .custom_policy import RED_MODULES, YELLOW_MODULES
 from .events import EventBus
 from .execution_ledger import ExecutionLedger, profile_identity
@@ -1077,9 +1077,9 @@ class MaaRunnerService:
                 and not (login and login.interrupted) and (self._appended_work or not needs_work)
                 and allow_post_action(calls, status, stopped=self._stop_requested, errors=self._run_had_errors))
 
-    def _reclamation_warning(self) -> str:
-        issue = getattr(self._adapter, "reclamation_issue", "")
-        return SAVE_CONFLICTS.get(issue, "") if isinstance(issue, str) else ""
+    def _task_issue_warning(self) -> str:
+        issue = getattr(self._adapter, "task_issue", "")
+        return TASK_ISSUES.get(issue, "") if isinstance(issue, str) else ""
 
     async def _execute_native(self, *, started: Callable[[], None] | None = None,
                               require_task: int | None = None, monitor: ChainReceipt | None = None) -> str:
@@ -1121,7 +1121,7 @@ class MaaRunnerService:
                                              before_battle=monitor.core_id if before_battle else None)
         if monitor and self.ledger:
             self.guard.check_receipts(self.ledger.check)
-        if status == "Failed" and (warning := self._reclamation_warning()):
+        if status == "Failed" and (warning := self._task_issue_warning()):
             self._partial_warning = warning
             self._run_had_errors = True
         if battle and battle.requested:
@@ -1349,7 +1349,7 @@ class MaaRunnerService:
             if final and failed and succeeded:
                 self._run_had_errors = True
             elif failed:
-                if warning := self._reclamation_warning():
+                if warning := self._task_issue_warning():
                     raise RuntimeError(warning + "。")
                 raise RuntimeError("任务队列执行失败，未启动后续动态任务。")
 
@@ -1854,7 +1854,7 @@ class MaaRunnerService:
             self._run_had_errors = True
             final_status = "Completed"
         if final_status == "Failed":
-            warning = self._reclamation_warning()
+            warning = self._task_issue_warning()
             message = warning + "。" if warning else "MaaCore task chain failed."
             self._fail(message)
             await self._fire_run_event("error", message)

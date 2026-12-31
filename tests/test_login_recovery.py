@@ -646,6 +646,66 @@ class ScheduledLoginTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.adapter._thumbnail_epoch)
         self.assertEqual(RunGuard(self.ledger.path.parent/'guard.json').review(idle=True)['reason'],'battle_offline')
 
+    def theme_flow(self, name, outcome):
+        selected = process('SwitchThemeByNameSelectTheme', first='SwitchThemeByNameSelectTheme')
+        selected['details']['result'] = {'text':name, 'extra':'private-ocr'}
+        action = 'ClickSelf' if outcome == 'ConfirmTheme' else 'DoNothing'
+        result = process('SwitchThemeByName'+outcome, action=action, first='SwitchThemeByNameLockedTheme')
+        return [(10001,{}),(20001,selected),(20002,selected),(20001,result),(20002,result),(10002,{})]
+
+    async def test_locked_theme_with_successful_cleanup_cannot_finish_or_exit_game(self):
+        from app.daily_schedule import run_cause
+        from app.report_text import anomaly_text
+        self.profile.tasks = [TaskDefinition(id='theme',type='SwitchTheme',params={'themes':['夜间','银凇']})]
+        self.runner.set_post_action(PostAction(type='exit_game'))
+        self.native.scripts = {1:self.theme_flow('银凇','LockedTheme')}
+        result = await self.execute(schedule=None)
+        self.assertEqual(result.state, 'Failed', result.last_error)
+        self.assertIn('尚未解锁', result.last_error)
+        self.assertFalse(self.adapter.task_completed(1))
+        self.assertFalse(self.ledger.task_succeeded('theme'))
+        self.post.assert_not_awaited()
+        row = self.history()
+        self.assertEqual(run_cause(row),'theme_locked')
+        self.assertIn('未解锁',anomaly_text(row,None))
+        self.assertNotIn('银凇',str(row))
+        self.assertIn('尚未解锁，未更换 · 银凇',str(self.logs.cards()))
+        self.assertNotIn('完成任务: 更换主题',str(self.logs.cards()))
+        self.assertFalse(any(e.type in ('runner.completed','maa.task_chain.completed') for e in self.events.recent()))
+
+    async def test_queued_themes_keep_labels_scoped_and_retain_confirmed_results(self):
+        self.profile.tasks = [TaskDefinition(id='t'+str(i),type='SwitchTheme',params={'themes':[name]})
+                              for i,name in enumerate(['夜间','银凇','日间'])]
+        self.runner.set_post_action(PostAction(type='stop_redroid'))
+        self.native.scripts = {1:self.theme_flow('夜间','ConfirmTheme'),
+                               2:self.theme_flow('private-address','AlreadySet'),
+                               3:self.theme_flow('银凇','LockedTheme')}
+        result = await self.execute(schedule=None)
+        self.assertEqual(result.state,'Partial',result.last_error)
+        self.assertEqual([(s['status'],s['reason']) for s in self.history()['steps']],
+                         [('completed',''),('completed',''),('failed','theme_locked')])
+        self.assertTrue(self.ledger.task_succeeded('t1'))
+        self.assertFalse(self.ledger.task_succeeded('t2'))
+        self.post.assert_not_awaited()
+        logs = str(self.logs.cards())
+        self.assertIn('已更换主题 · 夜间',logs)
+        self.assertIn('已是目标主题，无需更换',logs)
+        self.assertNotIn('无需更换 ·',logs)
+        self.assertNotIn('未更换 ·',logs)
+        for token in ('private-ocr','private-address'):
+            self.assertNotIn(token,str((logs,self.events.recent(),self.adapter.callback_events)))
+
+    async def test_missing_theme_survives_scheduled_failure_and_redacts_details(self):
+        self.profile.tasks = [self.wake, TaskDefinition(id='theme',type='SwitchTheme',params={'themes':['夜间']}), self.award]
+        self.native.scripts = {2:[(10001,{}),(20003,dict(subtask='SwitchThemeTask',what='SwitchThemeNotFound',
+                                      details={'theme':'夜间','extra':'private-ocr'})),(10000,{})]}
+        result = await self.execute()
+        self.assertEqual(result.state,'Partial',result.last_error)
+        self.assertEqual([s['reason'] for s in self.history()['steps']],['','theme_missing',''])
+        self.assertNotIn('private-ocr',str(self.events.recent()))
+        self.assertIn('未找到主题 · 夜间',str(self.logs.cards()))
+        self.assertEqual(self.kinds(),['StartUp','SwitchTheme','Award'])
+
     async def test_reclamation_wrong_save_never_completes_or_exits_game(self):
         from app.daily_schedule import run_cause
         from app.report_text import anomaly_text
