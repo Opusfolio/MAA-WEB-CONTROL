@@ -27,10 +27,10 @@ const pending = new Map(), errors = [], requests = new Set();
 let previewPosts = 0, monitorReads = 0;
 let activeReview = null, acknowledged = 0;
 let seq = 0, remaining = '', sessionId;
-function send(method, params = {}, session = sessionId) {
+function send(method, params = {}, session = sessionId, timeoutMs = 15000) {
   const id = ++seq;
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { pending.delete(id); reject(Error('Timeout: ' + method)); }, 15000);
+    const timer = setTimeout(() => { pending.delete(id); reject(Error('Timeout: ' + method)); }, timeoutMs);
     pending.set(id, response => {
       clearTimeout(timer);
       if (response.error) reject(Error(method + ': ' + response.error.message));
@@ -638,8 +638,8 @@ browser.stdio[4].setEncoding('utf8').on('data', chunk => {
     if (msg.method === 'Log.entryAdded' && p.entry.level === 'error') errors.push(p.entry.text);
   }
 });
-async function evaluate(expression) {
-  const result = await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
+async function evaluate(expression, timeoutMs) {
+  const result = await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true},sessionId,timeoutMs);
   if (result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
   return result.result.value;
 }
@@ -2617,6 +2617,30 @@ async function exercise() {
   };
   const fake = 'private-login-<img src="unexpected">';
   const wakeTouch=()=>document.querySelector('#paramTouchMode');
+  {
+    const input = document.querySelector('#paramAdbAddress'), original = input.value;
+    const history = '[data-startup-history] ', rows = JSON.stringify(state.profile.tasks);
+    const ready = () => !profileSession.pending && profileSession.savedVersion===profileEditVersion && toolsReady();
+    setValue(input, 'lab.invalid：5556');
+    await until(ready);
+    if(input.value!=='lab.invalid:5556' || original===input.value || SETTINGS_STATE.adbAddress!==input.value ||
+       state.profile.adb.address!==input.value || collectTaskForm()) throw Error('Startup address is not shared');
+    click(history+'summary');
+    await inspect('startup connection address history');
+    if(!state.profile.adb_address_history.includes(original)) {
+      // Explicitly deleted suggestions should stay deleted in the other editor.
+      setValue(input, original);
+      await until(ready);
+      click(history+'[data-adb-choice="lab.invalid:5556"]:not([data-adb-remove])');
+      await until(ready);
+    }
+    click(history+'[data-adb-choice="'+original+'"]:not([data-adb-remove])');
+    await until(ready);
+    click(history+'[data-adb-choice="lab.invalid:5556"][data-adb-remove]');
+    await until(ready);
+    if(input.value!==original || state.profile.adb.address!==original || state.profile.adb_address_history.includes('lab.invalid:5556') ||
+       JSON.stringify(state.profile.tasks)!==rows || collectTaskForm()) throw Error('Startup history changed account or task defaults');
+  }
   try {
     const savedProfile=JSON.stringify(state.profile), version=profileEditVersion;
     let warnings=0;
@@ -3519,15 +3543,15 @@ async function exercise() {
     if(input().value!=='local.invalid:5678') throw Error('Address normalization');
     click('[data-adb-history] summary');
     await inspect('recent addresses for this profile');
-    click('[data-adb-choice="'+original+'"]:not([data-adb-remove])');
+    click('[data-adb-history] [data-adb-choice="'+original+'"]:not([data-adb-remove])');
     await until(settled);
     if(input().value!==original || state.profile.adb_address_history[0]!==original) throw Error('Address reuse');
-    click('[data-adb-choice="'+original+'"][data-adb-remove]');
+    click('[data-adb-history] [data-adb-choice="'+original+'"][data-adb-remove]');
     await until(settled);
-    click('[data-adb-choice="local.invalid:5678"][data-adb-remove]');
+    click('[data-adb-history] [data-adb-choice="local.invalid:5678"][data-adb-remove]');
     await until(settled);
     renderSettingsView();
-    if(input().value!==original || document.querySelector('[data-adb-choice]') ||
+    if(input().value!==original || document.querySelector('[data-adb-history] [data-adb-choice]') ||
        state.profile.adb_address_history.length) throw Error('Removed current device or restored deleted history');
   }
   const pauseSelector='[data-settings-field="deploymentWithPause"]';
@@ -3607,7 +3631,9 @@ async function run() {
       })`);
     }
     activeReview = {id:width.toString(16).padStart(32,'0'),reason:'interrupted',since:'2026-12-23T16:22:00+00:00',can_acknowledge:true};
-    const result = await evaluate(`(${exercise.toString()})()`);
+    // One CDP call covers the entire viewport, including 245+ double-frame
+    // layout checks. Keep each individual action's wait and assertions intact.
+    const result = await evaluate(`(${exercise.toString()})()`,30000);
     assert.deepEqual(result.viewport,[width,height]);
     console.log(JSON.stringify(result));
     if (result.issues.length) process.exitCode=1;

@@ -10,7 +10,7 @@ function canLeaveTaskEditor() {
 }
 function taskFormValues() {
   const controls = $("taskEditor")?.querySelectorAll?.("input,select,textarea");
-  return controls ? JSON.stringify(Array.from(controls).filter(c => c.id !== "fightStageDraft" && !c.hasAttribute?.("data-stock-total")
+  return controls ? JSON.stringify(Array.from(controls).filter(c => c.id !== "fightStageDraft" && c.id !== "paramAdbAddress" && !c.hasAttribute?.("data-stock-total")
     && !c.hasAttribute?.("data-theme-name") && !c.closest?.("[data-progress-draft], [data-inventory-draft]"))
     .map(c => c.dataset?.fightStages !== undefined ? [c.id, c.value, c.checked, c.readOnly] : [c.id || c.name, c.value, c.checked])) : null;
 }
@@ -98,6 +98,9 @@ function onTaskEditorChange(event) {
     return;
   }
   if (selectedTask()?.type === "DepotMaintain" && handleInventoryDraft(event.target)) return;
+  if (event.target.id === "paramAdbAddress" && selectedTask()?.type === "StartUp") {
+    return commitAdbAddress(event.target.value, event.target, "basement");
+  }
   if (event.target.id === "paramTouchMode" && !confirmTouchMode(event.target,
       touchModeLabel(state.profile?.adb?.touch_mode || selectedTask()?.params?.touch_mode))) return;
   if (selectedTask()?.type === "SwitchTheme") syncSwitchThemeForm(event.target);
@@ -225,6 +228,8 @@ function onTaskEditorClick(event) {
     return;
   }
   const accountAction = event.target.closest("[data-startup-account]");
+  const address = event.target.closest("[data-adb-choice]");
+  if (address && selectedTask()?.type === "StartUp") return chooseAdbAddress(address, "basement");
   const theme = event.target.closest("[data-theme-edit]");
   if (theme && selectedTask()?.type === "SwitchTheme") return editSwitchTheme(theme);
   if (accountAction && selectedTask()?.type === "StartUp") return editStartUpAccount(accountAction);

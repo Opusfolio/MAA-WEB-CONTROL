@@ -150,7 +150,7 @@ run(`
   assert.deepEqual(p.adb_address_history,['five','four','one','three','two']);
   assert.deepEqual(p.adb,{address:'five',adb_path:'/custom',client_type:'YoStarJP'});
   assert.deepEqual(p.tasks[0].params,{account_name:'unchanged'});
-  const choice={dataset:{adbChoice:'one',adbRevision:String(adbHistoryRevision)},hasAttribute:()=>false};
+  const choice={dataset:{adbChoice:'one',adbRevision:String(adbHistoryViews.settings.revision)},hasAttribute:()=>false};
   busy=true; chooseAdbAddress(choice); busy=false;
   profileSession.conflict=true; commitAdbAddress('other'); profileSession.conflict=false;
   renderAdbHistory(); chooseAdbAddress(choice);

@@ -11,11 +11,17 @@ function recentAdbAddresses(profile) {
   return Array.isArray(rows) ? [...new Set(rows.filter(isRecentAdbAddress))].slice(0, 5) : [];
 }
 
-let adbHistorySession, adbHistoryRevision = 0;
+// Both editors can be mounted. A hidden editor must not invalidate the other
+// editor's controls or carry an old session into the active profile.
+const adbHistoryViews = {
+  settings: { input: '[data-settings-field="adbAddress"]', root: "[data-adb-history]", revision: 0 },
+  basement: { input: "#paramAdbAddress", root: "[data-startup-history]", revision: 0 }
+};
 
-function renderAdbHistory() {
-  adbHistorySession = typeof profileSession !== "undefined" && profileSession;
-  const revision = ++adbHistoryRevision;
+function renderAdbHistory(view = "settings") {
+  const editor = adbHistoryViews[view];
+  editor.session = typeof profileSession !== "undefined" && profileSession;
+  const revision = ++editor.revision;
   const rows = recentAdbAddresses(state.profile);
   if (!rows.length) return "";
   return `<details class="adbHistory"><summary>最近连接地址（${rows.length}）</summary>
@@ -27,22 +33,25 @@ function renderAdbHistory() {
     }).join("")}</details>`;
 }
 
-function canChangeAdbAddress() {
-  return Boolean(state.profile && profileSession && profileSession === adbHistorySession &&
+function canChangeAdbAddress(view = "settings") {
+  return Boolean(state.currentView === view && state.profile && profileSession && profileSession === adbHistoryViews[view].session &&
     profileSession.name === state.profile.name && !profileSession.conflict && !isSettingsEditingLocked());
 }
 
-function refreshAdbHistory() {
-  const root = document.querySelector("[data-adb-history]");
+function refreshAdbHistory(view) {
+  const root = document.querySelector(adbHistoryViews[view].root);
   if (!root) return;
   const open = root.querySelector("details")?.open;
-  root.innerHTML = renderAdbHistory();
+  root.innerHTML = renderAdbHistory(view);
   const details = root.querySelector("details");
   if (open && details) details.open = true;
 }
 
-function commitAdbAddress(raw, input) {
-  if (!canChangeAdbAddress()) return false;
+function commitAdbAddress(raw, input, view = "settings") {
+  if (!canChangeAdbAddress(view)) {
+    if (input) input.value = state.profile?.adb?.address ?? "";
+    return false;
+  }
   const normalized = raw.trim().replaceAll(" ", "").replace(/[：；;]/g, ":");
   const address = isRecentAdbAddress(normalized) ? normalized : raw;
   if (input) input.value = address;
@@ -55,23 +64,24 @@ function commitAdbAddress(raw, input) {
   SETTINGS_STATE.adbDetectResult = "";
   document.querySelector("[data-adb-detection]")?.remove();
   saveSettingsProfile({ immediate: true, field: "adbAddress" });
-  refreshAdbHistory();
+  refreshAdbHistory(view);
   return true;
 }
 
-function chooseAdbAddress(button) {
+function chooseAdbAddress(button, view = "settings") {
   const {adbChoice, adbRevision} = button.dataset;
+  const editor = adbHistoryViews[view];
   const rows = recentAdbAddresses(state.profile);
-  if (!canChangeAdbAddress() || adbRevision !== String(adbHistoryRevision) || !rows.includes(adbChoice)) return;
-  const input = document.querySelector('[data-settings-field="adbAddress"]');
+  if (!canChangeAdbAddress(view) || adbRevision !== String(editor.revision) || !rows.includes(adbChoice)) return;
+  const input = document.querySelector(editor.input);
   if (button.hasAttribute("data-adb-remove")) {
     state.profile.adb_address_history = rows.filter(value => value !== adbChoice);
     saveSettingsProfile({ immediate: true, field: "adbAddressHistory" });
-    refreshAdbHistory();
-    const summary = document.querySelector("[data-adb-history] summary");
+    refreshAdbHistory(view);
+    const summary = document.querySelector(editor.root + " summary");
     if (summary) return summary.focus();
   } else {
-    commitAdbAddress(adbChoice, input);
+    commitAdbAddress(adbChoice, input, view);
   }
   input?.focus();
 }

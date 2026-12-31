@@ -943,6 +943,9 @@ input[type="checkbox"] {
 .startupSwitchHelp { color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
 .startupSwitchHelp summary { color: var(--info-fg); cursor: pointer; }
 .startupSwitchHelp p { margin-top: 6px; }
+[data-startup-history] { grid-column: 1 / -1; min-width: 0; }
+[data-startup-history]:empty { display: none; }
+[data-startup-history] .adbHistory { margin-inline: auto; }
 
 .timeRow {
   display: grid;

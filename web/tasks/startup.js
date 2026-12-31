@@ -108,6 +108,10 @@ function renderStartUpGeneral(p, escapeHtml) {
       <span>连接配置</span><select id="paramConnection">${selectOptions(CONNECTION_PRESETS.map(value =>
         value === "通用模式" ? {value, label:"通用ADB"} : value === "ModifiedADB" ? {value, label:"快速ADB"} : value
       ), selectedStartUpConnection(p.connection), escapeHtml)}</select>
+      ${typeof renderAdbHistory === "function" && typeof state !== "undefined" && state.profile ? `
+        <label for="paramAdbAddress">连接地址${hint("与连接设置共用，切换后请核对设备和账号。", escapeHtml)}</label>
+        <input id="paramAdbAddress" type="text" spellcheck="false" autocomplete="off" value="${escapeHtml(state.profile.adb?.address ?? "127.0.0.1:5555")}" />
+        <div class="startupSwitchHelp" data-startup-history>${renderAdbHistory("basement")}</div>` : ""}
       <label for="paramTouchMode">触控模式</label><select id="paramTouchMode" data-original-touch="${escapeHtml(touch)}">${selectOptions(TOUCH_MODES, touch, escapeHtml)}</select>
       ${pauseNote ? `<p class="formNote" role="status" data-pause-note>${escapeHtml(pauseNote)}</p>` : ""}
       ${legacyTouchMode(rawTouch) ? '<p class="formNote" role="status">旧实验触控模式已停用，此配置按 Minitouch 连接。</p>' : ""}
