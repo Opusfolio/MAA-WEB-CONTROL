@@ -31,6 +31,7 @@ from .login_screen import is_wake_screen, wake_template
 from .logs import MaaLogService
 from .models import AppendCall, EventRecord, InferenceConfig, Profile, retired_connection
 from .progression_logs import append_progression_log
+from .reporting import drop_notice, public_drop_error
 from .recruit_recognition import parse_recruit_combinations as _parse_recruit_combinations
 from .resource_paths import normalize_client_type, resource_incremental_roots
 from .roguelike_logs import append_roguelike_log
@@ -628,12 +629,18 @@ class OfficialMaaAdapter:
         if generation is not self._generation:
             return
         batch = self._receipts
+        # ReportRequest contains private headers, IDs and request bodies. It is
+        # never a public callback, even when malformed or from an unknown service.
+        if message == 30000:
+            return
         # This same object feeds callback history, subscribers, ledger and log cards.
         decoded_details = decode_callback_details(details)
+        if message == _MSG_SUB_TASK_EXTRA_INFO and _callback_what(decoded_details) == "PenguinId":
+            return
         if message == _MSG_CONNECTION_INFO:
             decoded_details = public_connection(decoded_details)
         elif message == 20000 and isinstance(decoded_details, dict):
-            decoded_details = public_resource_fault(public_copilot_error(decoded_details))
+            decoded_details = public_resource_fault(public_copilot_error(public_drop_error(decoded_details)))
             if (attempts := layout_failure(message, decoded_details)) is not None:
                 decoded_details = {**decoded_details, "details": {"attempts": attempts} if attempts else {}}
         elif message == _MSG_SUB_TASK_EXTRA_INFO and _callback_what(decoded_details) in (
@@ -759,6 +766,12 @@ class OfficialMaaAdapter:
             event_type, text, level = SUB_TASK_EVENTS[msg_name]
             setup = ""
             if message == 20000 and isinstance(details, dict):
+                if notice := drop_notice(details):
+                    text, level = notice
+                    if self._log_service is not None:
+                        color = "WarningLogBrush" if level == "warning" else "ErrorLogBrush"
+                        self._log_service.append(text, color_key=color, raw=detail)
+                    return [EventRecord.now(event_type, text, level=level, detail=detail)]
                 field = resource_fault(details)
                 if (attempts := layout_failure(message, details)) is not None:
                     setup = layout_warning(attempts) + "。请检查基建总览是否被遮挡、缩放是否正常，以及截图是否完整。"
@@ -960,8 +973,8 @@ class OfficialMaaAdapter:
                       color_key="InfoLogBrush", raw=raw_detail)
             return
 
-        if extra_what in {"SanityBeforeStage", "FightTimes", "UseMedicine", "PenguinId"}:
-            return  # FightLog handles these measurements. Never display PenguinId.
+        if extra_what in {"SanityBeforeStage", "FightTimes", "UseMedicine"}:
+            return  # FightLog handles these measurements.
 
         if extra_what in {"DepotInfo", "Depot"}:
             items = _parse_depot_items(d)

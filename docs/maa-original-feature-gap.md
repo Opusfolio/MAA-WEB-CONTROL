@@ -8,6 +8,7 @@
 
 | 能力 | Web 行为 | 兼容与授权 |
 |---|---|---|
+| [掉落与上报诊断](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Task/Fight/StageDropsTaskPlugin.cpp#L347-L413) | 区分识别失败、无常规奖励和两家服务的五类跳过原因 | 私有上报请求和旧版企鹅 ID 不进入公开回调。跳过上报不改作战结果 |
 | [基建布局识别](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Task/Infrast/InfrastInfoTask.cpp#L425-L574) | 未进房也保留布局识别失败及核心报告的尝试次数。运行日志、摘要、逐轮战报和异常文本分别提示 | 只处理明确的布局错误，不推测房间，不追加重试或生成换班成功回执。旧战报不补算 |
 | [任务节点与仓库模板错误](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Main/AsstProxy.cs#L1945-L1999) | 当前任务明确报告节点未定义或仓库模板加载失败时，请求停止队列并保留复核原因。日志最多列 8 个受限标识，登录阶段隐藏名称 | 核验启动回执、任务编号与任务链，不用普通识别失败触发。复核后由用户检查自定义任务名及资源，不自动更新或重试 |
 | [访问好友失败](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Main/AsstProxy.cs#L1969-L1983) | 最外层访友流程失败时写入警告，在信用收支回执中独立标明访友异常。并存的完成节点也会保留 | 按本次实际下发选项、任务编号与身份记账。错误不消耗每日次数，不发起重试 |
