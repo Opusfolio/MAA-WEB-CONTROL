@@ -80,7 +80,7 @@ from .models import (
     UpdateRequest,
 )
 from .notifications import NotificationService
-from .options import CLIENT_TIMEZONE_OFFSETS, _load_stage_tips, build_ui_options, reviewed_activity_game
+from .options import CLIENT_TIMEZONE_OFFSETS, _load_stage_tips, build_ui_options, reviewed_activity_game, selectable_supplies
 from .profile_import import ImportChanged, check_new_target, check_unbound, stage_import
 from .profile_portable import PortableError, export_template
 from .progress_service import ProgressService
@@ -497,6 +497,8 @@ def create_api_router(
             if stages:
                 root = resolve_maa_root(adapter=runner.adapter, project_root=project_root)
                 try:
+                    version = read_core_version(runner.adapter, load_if_missing=False)
+                    supplies = await asyncio.to_thread(selectable_supplies, root, version)
                     calendar = await asyncio.to_thread(stage_data, root, profile.adb.client_type)
                 except (OSError, ValueError, TypeError, RecursionError, OverflowError):
                     pass  # Optional guidance must not replace a valid stock reading.
@@ -510,7 +512,8 @@ def create_api_router(
             if calendar is not None:
                 receipts = runner.ledger.daily_receipts(identity) if runner.ledger else None
                 result['advice'] = stage_advice(profile.adb.client_type, now, items, calendar,
-                                                runner.reports.retained(identity), receipts)
+                                                runner.reports.retained(identity), receipts,
+                                                supplies=supplies, core_version=version)
             return result
         except ProfileConflict as exc:
             raise HTTPException(412, "配置版本已变化，请重新载入。") from exc
@@ -676,7 +679,8 @@ def create_api_router(
         response.headers["Cache-Control"] = "no-store"
         root = resolve_maa_root(adapter=runner.adapter, project_root=project_root)
         try:
-            return await asyncio.to_thread(activity_inventory_presets, root, client_type)
+            version = read_core_version(runner.adapter, load_if_missing=False)
+            return await asyncio.to_thread(activity_inventory_presets, root, client_type, core_version=version)
         except ValueError as exc:
             raise HTTPException(400, "请核对当前区服及活动资源。") from exc
 

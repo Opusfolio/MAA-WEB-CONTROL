@@ -67,6 +67,12 @@ class ActivityResourceTest(unittest.TestCase):
         self.assertIn("EX-1: 需要 MaaCore 6.24.0", tips)
         self.assertIn("EX-2: 30011", tips)
         self.assertIn("EX-3: 最低核心版本格式无效", tips)
+        self.write("resource/item_index.json", {"30011":{"name":"源岩"}})
+        for version, expected in (("", []), ("6.23.5", ["EX-2"]), ("v6.24.0", ["EX-1","EX-2"])):
+            result = activity_inventory_presets(self.root, "Official", core_version=version,
+                                                now_utc=datetime(2026,11,9,tzinfo=timezone.utc))
+            self.assertEqual([t["stage"] for p in result["presets"] for t in p["targets"]], expected)
+            self.assertEqual(result["version_skipped"], 3-len(expected))
         for value in (True, "NaN", -1, {}, "1e999999999", "1e-999999999", "1.2.3", "+3"):
             self.assertIsNone(orundum_rate({"OrundumEfficiency":value}))
         self.assertEqual(orundum_rate({"OrundumEfficiency":10.00}),"10")

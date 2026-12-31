@@ -8,6 +8,7 @@
 
 | 能力 | Web 行为 | 兼容与授权 |
 |---|---|---|
+| [指定资源关和活动版本要求](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Services/StageManager.cs#L525-L553) | 材料建议纳入可导航的全部资源关编号。自动选关按实际结算编号统计。今日提示、材料建议、库存活动预设共用最低核心版本判断 | 低编号需要正确的导航资源与 v6.24.0。未知版本不推荐有版本要求的活动关。仅影响建议和预设，不改保存的目标与消耗授权 |
 | [小游戏名称和提示](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/ViewModels/UI/ToolboxViewModel.cs#L3182-L3222) | 本地解析 24 个名称键，按指定提示键、日历说明和名称对应提示的顺序显示操作说明 | 未收录的名称保留原文或内部节点名。仍按原始节点名执行，版本和活动范围限制不变 |
 | [会客室线索](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Task/Infrast/InfrastReceptionTask.cpp#L310-L333) / [宿舍调动](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/resource/tasks/tasks.json#L3654-L3667) | 日志和战报分别显示线索交流、赠送步骤和调动在岗干员的二次确认 | 仅按进房范围归档已完成的操作，不推断线索送达。二次确认不计入换班确认，保留原有宿舍缺失复核规则 |
 | [公招刷新和识别异常](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Task/Miscellaneous/AutoRecruitTask.cpp#L636-L664) | 日志按任务提示确认操作序号。回执保留识别失败或刷新达到上限的明确原因、次数和阈值 | 不从次数推断异常、招募成功或消耗许可。只归档已知原因和有效整数，旧回执仍可读取 |

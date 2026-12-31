@@ -12,7 +12,7 @@ from .fight_targets import read_inventory, valid_item
 from .inventory_presets import inventory_quantity_limit
 from .options import (
     _activity_is_open, _load_activity_stages, _load_drop_options, _read_json, _stage_client_data,
-    activity_expiry_window, activity_group_stages, orundum_rate, stage_availability,
+    activity_expiry_window, activity_group_stages, activity_stage_warning, orundum_rate, stage_availability,
 )
 from .resource_paths import CLIENT_OPTIONS, normalize_client_type, resource_client_type
 
@@ -20,7 +20,8 @@ from .resource_paths import CLIENT_OPTIONS, normalize_client_type, resource_clie
 CORE_UNLIMITED_TIMES = 2147483647
 
 
-def activity_inventory_presets(source: Path, client: str, *, now_utc: datetime | None = None) -> dict:
+def activity_inventory_presets(source: Path, client: str, *, now_utc: datetime | None = None,
+                               core_version: str = "") -> dict:
     """Read the current local calendar and item list, without starting any tasks."""
     client = normalize_client_type(client)
     if client not in {option["value"] for option in CLIENT_OPTIONS}:
@@ -48,6 +49,9 @@ def activity_inventory_presets(source: Path, client: str, *, now_utc: datetime |
             if drop not in known or not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+", value):
                 continue
             if value.casefold().startswith("ssreopen"):
+                continue
+            if activity_stage_warning(group, stage, core_version):
+                result["version_skipped"] = result.get("version_skipped", 0) + 1
                 continue
             targets.append({"item_id": drop, "stage": value, "quantity": 200})
         if targets:

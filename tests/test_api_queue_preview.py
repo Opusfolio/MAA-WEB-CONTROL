@@ -536,6 +536,38 @@ class PreviewEndpointTest(unittest.TestCase):
             self.assertNotIn(secret,response.text)
         self.assertEqual(before,(self.files(),repr(ledger._data),repr(self.runner.reports._rows),self.runner.guard.start_token))
 
+    def test_material_advice_and_presets_recheck_loaded_core_and_exact_navigation_resource(self):
+        from test_stage_advice import NOW, ITEM, CALENDAR, fixture
+        self.open_app()
+        _, tag = self.store.load_versioned('daily')
+        identity = profile_identity(self.profile)
+        run, report = fixture(1, "CE-5")
+        self.runner.reports._rows = [dict(run, identity=identity)]
+        self.runner.ledger._data['profiles'][identity] = dict(reports=[report])
+        root = self.root / "resource"
+        (root/"tasks/Stages").mkdir(parents=True)
+        (root/"gui").mkdir()
+        (root/"item_index.json").write_text(json.dumps({ITEM: {"name":"rock"}}))
+        data = json.loads(json.dumps(CALENDAR))
+        data['sideStoryStage']['a']['MinimumRequired'] = '6.24.0'
+        (root/"gui/StageActivityV2.json").write_text(json.dumps({"Official":data}))
+        with patch('app.api.datetime') as clock, patch('app.inventory.datetime') as inv_clock, \
+                patch('app.api.read_core_version') as read:
+            clock.now.return_value = inv_clock.now.return_value = NOW
+            for version, prefix, expected in (("—","CE",[]), ("6.23.5","CE",[]),
+                                               ("v6.24.0","LS",["XX-10"]), ("6.24.0","CE",["CE-5","XX-10"])):
+                read.return_value = version
+                (root/"tasks/Stages/Supplies.json").write_text(json.dumps({"Resource-"+prefix:{"baseTask":"ResourceStages"}}))
+                trial = self.client.post('/api/profiles/daily/material-stock?stages=1', headers={'If-Match':tag},
+                                         json=dict(identity=identity,items=[ITEM]))
+                stages = trial.json()["advice"]["rows"][0]["stages"]
+                self.assertEqual([row["code"] for row in stages], expected)
+                options = self.client.get('/api/options/inventory-activities').json()
+                self.assertEqual(bool(options['presets']), "XX-10" in expected)
+            self.assertEqual(read.call_count, 8)
+            for call in read.call_args_list:
+                self.assertEqual(call.kwargs, {"load_if_missing":False})
+
     def test_material_calendar_read_rechecks_profile_and_execution_before_snapshot(self):
         self.open_app()
         path = '/api/profiles/daily/material-stock?stages=1'

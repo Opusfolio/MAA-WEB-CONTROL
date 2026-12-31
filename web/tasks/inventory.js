@@ -128,6 +128,9 @@ function displayInventoryActivities(host, data) {
   host.innerHTML = data.presets.length ? `<div class="inventoryActions">${data.presets.map((p, i) =>
     `<button type="button" data-inventory-action="preset" data-activity="true" data-preset-index="${i}">${escapeHtmlFallback(p.label)}</button>`
   ).join("")}</div>` : "<small>当前区服没有可用的活动材料预设，请核对本地活动日历和物品资源。</small>";
+  if (Number.isSafeInteger(data.version_skipped) && data.version_skipped > 0) {
+    host.innerHTML += `<small>有 ${data.version_skipped} 关未通过核心版本核对，已略过。请查看今日关卡提示。</small>`;
+  }
 }
 
 function reviewInventoryPreset(host, index, preset, params, changes) {

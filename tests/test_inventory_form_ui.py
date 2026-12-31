@@ -151,8 +151,9 @@ class InventoryFormTests(unittest.TestCase):
         assert.equal(activities.snapshot,undefined);
         work=go('activities');lock=true;finish(data);await work;lock=false;
         assert.equal(activities.snapshot,undefined);
-        work=go('activities');finish(data);await work;
+        work=go('activities');finish({...data,version_skipped:2});await work;
         assert.match(activities.innerHTML,/&lt;img&gt;/);
+        assert.match(activities.innerHTML,/2 关未通过核心版本核对/);
         await go('preset');
         assert.match(review.innerHTML,/EA-7/);
         work=go('applyPreset');

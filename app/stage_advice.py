@@ -12,9 +12,11 @@ from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 import re
 
+from .fight_stages import SUPPLIES, SUPPLY_CALENDAR, SUPPLY_LEVELS
 from .options import (CLIENT_TIMEZONE_OFFSETS, PERMANENT_STAGES, YJ_DAY_START_HOUR,
                       _activity_is_open, _maa_day_of_week, _parse_activity_time,
-                      _permanent_stage_is_open, _stage_client_data, activity_stage_records, orundum_rate)
+                      _permanent_stage_is_open, _stage_client_data, activity_stage_records,
+                      activity_stage_warning, orundum_rate)
 from .queue_rules import game_day
 from .resource_paths import normalize_client_type
 
@@ -31,11 +33,11 @@ class Window:
 
 
 def stage_data(root: Path, client: str) -> dict:
-    """The only file access; evaluate the calendar *after* this read."""
+    """Evaluate the calendar after reading the local navigation and stage files."""
     return _stage_client_data(root, client)
 
 
-def open_stages(data: dict, client: str, now: datetime) -> dict[str, Window]:
+def open_stages(data: dict, client: str, now: datetime, *, supplies=(), core_version="") -> dict[str, Window]:
     offset = CLIENT_TIMEZONE_OFFSETS.get(normalize_client_type(client))
     if offset is None:
         return {}
@@ -53,14 +55,21 @@ def open_stages(data: dict, client: str, now: datetime) -> dict[str, Window]:
         until = reset if stage.get('days') else None
         if not _permanent_stage_is_open(stage, weekday, False):
             until = min(reset, _parse_activity_time(resource, 'UtcExpireTime'))
-        stages[code] = Window(until=until)
+        prefix = SUPPLIES.get(code)
+        levels = SUPPLY_LEVELS[prefix] if prefix and prefix in supplies else (code,)
+        for level in levels:
+            stages[level] = Window(until=until)
     # Never combine two editions of an event, or an activity and a permanent
     # stage with a reused code. No implicit current/last or free-text stages.
     conflicts = set()
-    for code, stage, activity in activity_stage_records(data):
+    for code, stage, activity, group in activity_stage_records(data):
         if not isinstance(code, str) or not _CODE.fullmatch(code) or not _activity_is_open(activity, now):
             continue
-        drop = stage.get('Drop') if orundum_rate(stage) == "" else None
+        if (code.partition('-')[0] in SUPPLY_CALENDAR or orundum_rate(stage) != ""
+                or activity_stage_warning(group, stage, core_version)):
+            conflicts.add(code)
+            continue
+        drop = stage.get('Drop')
         window = Window(_parse_activity_time(activity, 'UtcStartTime'), _parse_activity_time(activity, 'UtcExpireTime'),
                         str(drop) if type(drop) in (int, str) else '')
         if code in stages and stages[code] != window:
@@ -152,11 +161,11 @@ def _drops(row):
     return counts or None
 
 
-def stage_advice(client, now, items, data, runs, receipts):
+def stage_advice(client, now, items, data, runs, receipts, *, supplies=(), core_version=""):
     """Input histories already scoped to the saved identity by the caller."""
     if normalize_client_type(client) not in CLIENT_TIMEZONE_OFFSETS:
         return None
-    opened = open_stages(data, client, now)
+    opened = open_stages(data, client, now, supplies=supplies, core_version=core_version)
     reports = receipts.get('reports') if isinstance(receipts, dict) else None
     history = isinstance(runs, list) and isinstance(reports, list)
     requested = set(items)

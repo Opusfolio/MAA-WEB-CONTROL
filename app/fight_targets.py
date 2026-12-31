@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Callable
 
 from .fight_attempts import FightAttempts
+from .fight_stages import SUPPLY_LEVELS
 from .options import EXCLUDED_DROP_IDS
 
 if TYPE_CHECKING:
@@ -156,7 +157,10 @@ def settled_unit(pending: dict, detail: dict, requested: object) -> int:
     code = stage.get('stageCode') if isinstance(stage, dict) else None
     series, cost = pending.get('series'), pending.get('sanity_cost')
     actual = detail.get('cur_times', 1 if series == 1 else None)
-    if (not isinstance(code, str) or not code or requested not in ('', None, code)
+    # Auto-navigation dispatches a bare category. Attribute the sample to the
+    # actual numbered stage only. Explicitly numbered requests stay exact.
+    automatic = isinstance(requested, str) and code in SUPPLY_LEVELS.get(requested, ())
+    if (not isinstance(code, str) or not code or (not automatic and requested not in ('', None, code))
             or type(detail.get('stars')) is not int or detail['stars'] != 3
             or type(actual) is not int or actual != series or not 1 <= actual <= 10
             or type(cost) is not int or not 1 <= cost <= 9999 or cost % actual):

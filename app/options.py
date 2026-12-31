@@ -461,6 +461,10 @@ def auto_supply_entries(source: Path) -> set[str]:
             and data[f"Resource-{code}"].get("baseTask") == "ResourceStages"}
 
 
+def selectable_supplies(source: Path, core_version: str) -> set[str]:
+    return auto_supply_entries(source) if supports_core_624(core_version) else set()
+
+
 def _load_stage_options(
     source: Path, client_type: str, *, now_utc: datetime | None = None, core_version: str = "",
 ) -> dict[str, Any]:
@@ -470,7 +474,7 @@ def _load_stage_options(
     resource_collection_open = _activity_is_open(client_data.get("resourceCollection"), now)
     opened = [dict(DEFAULT_STAGE_OPTION), *_load_activity_stages(client_data, now)]
     closed = []
-    automatic = auto_supply_entries(source) if supports_core_624(core_version) else set()
+    automatic = selectable_supplies(source, core_version)
     for stage in PERMANENT_STAGES:
         if stage.get("hidden"):
             continue
@@ -497,7 +501,7 @@ def _expired_activity_codes(client_data: dict[str, Any], now: datetime) -> list[
     # window or permanent stage with the same ID also vetoes the reset offer.
     expired = set()
     keep = {stage["value"] for stage in PERMANENT_STAGES} | {DEFAULT_STAGE_OPTION["value"], *LOWER_SUPPLIES}
-    for value, _, activity in activity_stage_records(client_data):
+    for value, _, activity, _ in activity_stage_records(client_data):
         if not isinstance(value, str):
             continue
         start = _parse_activity_time(activity, "UtcStartTime") if isinstance(activity, dict) else None
@@ -596,7 +600,7 @@ def _load_activity_stages(client_data: dict[str, Any], now: datetime) -> list[di
 
 
 def _activity_stage_entries(client_data: dict[str, Any], now: datetime) -> Iterator[tuple[dict[str, str], bool]]:
-    for value, stage, activity in activity_stage_records(client_data):
+    for value, stage, activity, _ in activity_stage_records(client_data):
         label = stage.get("Display") or value
         yield {"label": str(label), "value": str(value)}, _activity_is_open(activity, now)
 
@@ -606,7 +610,21 @@ def activity_group_stages(group: dict) -> list:
     return rows if isinstance(rows, list) else []
 
 
-def activity_stage_records(client_data: dict[str, Any]) -> Iterator[tuple[Any, dict, Any]]:
+def activity_stage_warning(group: dict, stage: dict, version: str) -> str:
+    """Keep the calendar visible, but do not suggest drops the core cannot verify."""
+    required = stage.get("MinimumRequired")
+    if required is None:
+        required = group.get("MinimumRequired", group.get("minimumRequired"))
+    if required is None or required == "":
+        return ""
+    need = _game_version(required) if isinstance(required, str) else None
+    if not need:
+        return "最低核心版本格式无效"
+    current = _game_version(version)
+    return "" if current and current >= need else f"需要 MaaCore {required} 或以上"
+
+
+def activity_stage_records(client_data: dict[str, Any]) -> Iterator[tuple[Any, dict, Any, dict]]:
     """Resolve stage overrides once for both the normal selector and read-only advice."""
     side_story = client_data.get("sideStoryStage")
     if not isinstance(side_story, dict):
@@ -622,7 +640,7 @@ def activity_stage_records(client_data: dict[str, Any]) -> Iterator[tuple[Any, d
             activity = stage.get("Activity") or stage.get("activity") or group_activity
             value = stage.get("Value") or stage.get("Display")
             if value:
-                yield value, stage, activity
+                yield value, stage, activity, group
 
 
 def _permanent_stage_is_open(stage: dict[str, Any], day_of_week: int, resource_collection_open: bool) -> bool:
@@ -694,12 +712,10 @@ def _activity_tip_lines(source: Path, client_data: dict[str, Any], now: datetime
     lines: list[str] = []
     shown_activities: set[str] = set()
     games = _calendar_games(client_data, now)
-    current = _game_version(version)
     for group in groups.values():
         if not isinstance(group, dict):
             continue
         window = group.get("Activity") or group.get("activity")
-        minimum = group.get("MinimumRequired", group.get("minimumRequired"))
         stages = activity_group_stages(group)
         # Keep a heading for activities with games but no named stages.
         for stage in stages or [{}]:
@@ -717,15 +733,10 @@ def _activity_tip_lines(source: Path, client_data: dict[str, Any], now: datetime
             code = stage.get("Value") or stage.get("Display")
             if not isinstance(code, str) or not code.strip():
                 continue
-            required = stage.get("MinimumRequired", minimum)
-            if required:
-                need = _game_version(required) if isinstance(required, str) else None
-                if not need:
-                    lines.append(f"{code}: 最低核心版本格式无效")
-                    continue
-                if not current or current < need:
-                    lines.append(f"{code}: 需要 MaaCore {required} 或以上")
-                    continue
+            warning = activity_stage_warning(group, stage, version)
+            if warning:
+                lines.append(f"{code}: {warning}")
+                continue
             rate = orundum_rate(stage)
             drop = stage.get("Drop")
             if rate is None:

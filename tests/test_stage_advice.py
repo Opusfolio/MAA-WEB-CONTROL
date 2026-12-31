@@ -49,6 +49,45 @@ class StageAdviceTest(unittest.TestCase):
             data = deepcopy(CALENDAR)
             data["sideStoryStage"]["a"]["Stages"][0]["orundumEfficiency"] = value
             self.assertEqual(candidates(calendar=data), [])
+            self.assertEqual(candidates(fixture(1, "XX-10"), calendar=data), [])
+
+    def test_supply_samples_use_the_actual_level_and_same_open_window_as_the_selector(self):
+        week = {"CE": "2467", "LS": "1234567", "CA": "2357", "AP": "1467", "SK": "1356"}
+        for h in range(7):
+            now = NOW + timedelta(days=h)
+            opened = open_stages({}, 'Official', now, supplies=set(week))
+            for prefix, days in week.items():
+                top = 6 if prefix in ('LS', 'CE') else 5
+                for n in range(1, top+1):
+                    code = f"{prefix}-{n}"
+                    self.assertEqual(code in opened, str(game_day('Official', now).isoweekday()) in days)
+                    if code in opened:
+                        self.assertEqual(opened[code], opened[f"{prefix}-{top}"])
+                self.assertNotIn(prefix, opened)
+                self.assertNotIn(f"{prefix}-{top+1}", opened)
+        data = dict(resourceCollection={**CALENDAR['sideStoryStage']['a']['Activity'],
+                                        'UtcExpireTime':'2026/12/24 18:00:00'})
+        opened = open_stages(data, 'Official', NOW, supplies={'CA'})
+        self.assertEqual(opened['CA-2'].until, NOW+timedelta(hours=1))
+        self.assertNotIn('CE-5', opened)
+        self.assertNotIn('CA-2', open_stages(data, 'Official', NOW+timedelta(hours=1), supplies={'CA'}))
+        runs, reports = zip(fixture(1, "CE-5"), fixture(2, "CE-6"), fixture(3, "CE-5"))
+        rows = stage_advice('Official', NOW, [ITEM], {}, runs=list(runs),
+                            receipts={'reports':list(reports)}, supplies={'CE'})['rows'][0]['stages']
+        self.assertEqual({row["code"]:row["amount"] for row in rows}, {"CE-5":6, "CE-6":3})
+
+    def test_only_supported_activity_rows_can_guide_material_farming(self):
+        data = deepcopy(CALENDAR)
+        group = data["sideStoryStage"]["a"]
+        group["minimumRequired"] = "v6.24.0"
+        for version in ("", "—", "6.23.5", "v6.24.0-rc.2"):
+            self.assertNotIn('XX-10', open_stages(data,'Official',NOW,core_version=version))
+        self.assertIn('XX-10', open_stages(data,'Official',NOW,core_version="6.24.0"))
+        group['Stages'][0]["MinimumRequired"] = "6.23.5"
+        self.assertIn('XX-10', open_stages(data,'Official',NOW,core_version="6.23.5"))
+        group['Stages'][0]["MinimumRequired"] = "bad"
+        self.assertNotIn('XX-10', open_stages(data,'Official',NOW,core_version="6.24.0"))
+        self.assertEqual(candidates(fixture(1,'XX-10'),calendar=data), [])
 
     def test_calendar_matches_selector_and_exact_window_boundaries(self):
         with TemporaryDirectory() as folder:
@@ -186,13 +225,13 @@ class StageAdviceTest(unittest.TestCase):
         fight = ('FightTimes',{'series':2,'sanity_cost':12})
         drop = dict(stage={'stageCode':'1-7'},stars=3,cur_times=2,drops=[{'itemId':ITEM,'quantity':3}],
                     stats=[{'itemId':ITEM,'addQuantity':3,'quantity':777}])
-        def replay(*events, terminal=10002):
+        def replay(*events, terminal=10002, requested='1-7'):
             with TemporaryDirectory() as folder:
                 path = Path(folder)/'ledger.json'
                 bus, p = EventBus(), profile()
                 ledger = ExecutionLedger(path,bus,now=lambda:NOW)
                 ledger.begin(p)
-                ledger.bind(1,Row(type='Fight',task_id='f',params={'stage':'1-7'}))
+                ledger.bind(1,Row(type='Fight',task_id='f',params={'stage':requested}))
                 ledger.dispatch_batch()
                 def send(msg, **fields):
                     bus.publish(Row(type='maa.callback',detail={'message':msg,'details':dict(taskid=1,taskchain='Fight',**fields)}))
@@ -206,6 +245,11 @@ class StageAdviceTest(unittest.TestCase):
                 self.assertEqual(saved,ledger.snapshot(p)['reports'][-1])
                 return saved.get('yield_unit'), ledger.earlier_fights_confirmed
         valid = ('StageDrops',drop)
+        for requested, actual, expected in [('CE','CE-5',6),('AP','AP-1',6),('CA','CA-5',6),('LS','LS-6',6),
+                                             ('SK','SK-2',6),('CE','CE-7',None),('CE','LS-5',None),
+                                             ('CE-6','CE-5',None),('XX','XX-1',None),('CA','CA-01',None)]:
+            stage = ('StageDrops', {**drop, 'stage':{'stageCode':actual}})
+            self.assertEqual(replay(fight, stage, requested=requested),(expected, True))
         self.assertEqual(replay(fight,valid,fight,valid),(6,True))
         self.assertEqual(replay(fight,valid,terminal=10004),(None,False))
         self.assertEqual(replay(fight,valid,fight),(None,False))
