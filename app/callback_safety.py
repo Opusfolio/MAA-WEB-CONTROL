@@ -8,12 +8,13 @@ from typing import Any, Literal
 
 
 Uncertainty = Literal["disconnected", "missing_receipt", "stop_failed", "gpu_device_removed", "out_of_memory",
-                      "resource_mismatch", "battle_offline"]
+                      "resource_mismatch", "battle_offline", "game_offline"]
 NATIVE_FATAL = {
     "gpu_device_removed": "MaaCore 的 GPU 推理设备已失效，剩余任务已中止。请检查驱动并重启 Web 服务后复核。",
     "out_of_memory": "MaaCore 内存不足，剩余任务已中止。请检查主机或容器内存限制，释放内存后复核。",
     "resource_mismatch": "MaaCore 资源缺失或版本不匹配，请核对任务和资源后再运行。",
     "battle_offline": "战斗后检测到掉线，结算未确认。请核对游戏内掉落、理智和药石消耗，避免重复作战。",
+    "game_offline": "游戏掉线，当前任务未确认完成。请核对登录状态、任务进度和消耗。",
 }
 _ERRORS = {
     **NATIVE_FATAL,
@@ -43,20 +44,24 @@ def resource_fault(data: dict) -> str:
     return ""
 
 
-def battle_offline(message: int, data: dict) -> bool:
-    """An actual post-battle Stop, never a candidate, a login click or an OCR message."""
+def offline_stop(message: int, data: dict, node: str = "OfflineConfirm") -> bool:
+    """An actual Stop, never a candidate, a login click or an OCR message."""
     if message != 20001 or data.get("subtask") != "ProcessTask" or data.get("taskchain") == "StartUp":
         return False
     detail = data.get("details")
     task = detail.get("task") if isinstance(detail, dict) else None
-    return (isinstance(task, str) and task.rsplit("@", 1)[-1] == "OfflineConfirmAfterBattle"
+    return (isinstance(task, str) and task.rsplit("@", 1)[-1] == node
             and detail.get("action") == "Stop")
 
 
-def subtask_abort(message: int, data: dict) -> Uncertainty | None:
+def subtask_abort(message: int, data: dict, *, monitored: bool) -> Uncertainty | None:
     if message == 20000 and resource_fault(data):
         return "resource_mismatch"
-    return "battle_offline" if battle_offline(message, data) else None
+    if offline_stop(message, data, "OfflineConfirmAfterBattle"):
+        return "battle_offline"
+    if not monitored and offline_stop(message, data):
+        return "game_offline"
+    return None
 
 
 def require_native_bool(value: Any) -> bool:
@@ -68,9 +73,11 @@ def require_native_bool(value: Any) -> bool:
 
 
 class CallbackBarrier:
-    def __init__(self, ids: Iterable[int] = (), *, switch_ids: Iterable[int] = ()) -> None:
+    def __init__(self, ids: Iterable[int] = (), *, switch_ids: Iterable[int] = (),
+                 login_monitor: int | None = None) -> None:
         self.ids = frozenset(ids)
         self._switch_ids = frozenset(switch_ids)
+        self._monitored = type(login_monitor) is int and self.ids == {login_monitor} and not self._switch_ids
         self._switch_started: set[int] = set()
         self._active_chain: tuple[int, str] | None = None
         self.reason: Uncertainty | None = None
@@ -176,7 +183,7 @@ class CallbackBarrier:
         if (message == 10001 and type(task_id) is int
                 and task_id not in self._succeeded and task_id not in self._failed):
             self._active_chain = (task_id, chain) if isinstance(chain, str) and chain else None
-        elif reason := subtask_abort(message, data):
+        elif reason := subtask_abort(message, data, monitored=self._monitored):
             if self._active_chain != (task_id, chain):
                 return False
             self.invalidate(reason)

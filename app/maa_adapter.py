@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import ctypes
+from contextlib import contextmanager
 from copy import deepcopy
 import json
 import os
@@ -11,8 +12,8 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from .adb_connection import MODIFIED_ADB, connection_preset, connection_target, normalize_touch_mode
-from .callback_privacy import decode_callback_details, login_callback, offline_stop, public_resource_fault
-from .callback_safety import NATIVE_FATAL, CallbackBarrier, battle_offline, require_native_bool, resource_fault
+from .callback_privacy import decode_callback_details, login_callback, public_resource_fault
+from .callback_safety import NATIVE_FATAL, CallbackBarrier, offline_stop, require_native_bool, resource_fault
 from .connection_diagnostics import ConnectionDiagnostics, public_connection
 from .copilot_logs import (
     append_copilot_log, copilot_setup_message, missing_operators, public_copilot_error, public_copilot_file,
@@ -130,6 +131,7 @@ class OfficialMaaAdapter:
         self._inference_library: Any = None
         self._inference_prepared = False
         self._queued_ids: set[int] = set()
+        self._login_monitor: int | None = None
         self._queued_switches: set[int] = set()
         self._ignore_requirements_ids: set[int] = set()
         self._roguelike_themes: dict[int, str] = {}
@@ -169,6 +171,18 @@ class OfficialMaaAdapter:
         # Never schedule a detached stop that could hit the next run.
         if self._has_started:
             self._receipts.request_interrupt(task_id)
+
+    @contextmanager
+    def monitor_login(self, task_id: int):
+        """Only the runner's scheduled listener can own this one queued chain."""
+        if (self._has_started or self._login_monitor is not None or type(task_id) is not int
+                or self._queued_ids != {task_id} or self._queued_switches):
+            raise RuntimeError("定时登录恢复与当前任务不匹配。")
+        self._login_monitor = task_id
+        try:
+            yield
+        finally:
+            self._login_monitor = None
 
     def request_login_stop(self, task_id: int) -> None:
         # Called synchronously while publishing the admitted dialog on our loop.
@@ -372,7 +386,9 @@ class OfficialMaaAdapter:
             self._loop = asyncio.get_running_loop()
             if self._queued_switches and (self._queued_switches != self._queued_ids or len(self._queued_ids) != 1):
                 raise RuntimeError("切换账号必须单独执行开始唤醒。")
-            self._receipts = CallbackBarrier(self._queued_ids, switch_ids=self._queued_switches)
+            self._receipts = CallbackBarrier(self._queued_ids, switch_ids=self._queued_switches,
+                                             login_monitor=self._login_monitor)
+            self._login_monitor = None
             self._queued_ids.clear()
             self._queued_switches.clear()
             self._has_started = True  # a throwing wrapper may already have started the worker
@@ -653,10 +669,6 @@ class OfficialMaaAdapter:
             return
         if message == _MSG_CONNECTION_INFO:
             decoded_details = public_connection(decoded_details)
-        elif battle_offline(message, decoded_details):
-            # Do not publish the match result, OCR text or previous login nodes.
-            decoded_details = {k: decoded_details[k] for k in ("taskid", "taskchain", "subtask") if k in decoded_details}
-            decoded_details["details"] = {"task": "OfflineConfirmAfterBattle", "action": "Stop"}
         elif message == 20000 and isinstance(decoded_details, dict):
             decoded_details = public_recruit_error(decoded_details)
             decoded_details = public_resource_fault(public_copilot_error(public_drop_error(decoded_details)))
@@ -694,11 +706,16 @@ class OfficialMaaAdapter:
             self._capture_result_changed.set()
         if not accepted:
             return
+        if message == 20001 and batch.reason in ("battle_offline", "game_offline"):
+            # Keep only the admitted cause. Do not expose match data, OCR or previous nodes.
+            node = "OfflineConfirmAfterBattle" if batch.reason == "battle_offline" else "OfflineConfirm"
+            decoded_details = {k: decoded_details[k] for k in ("taskid", "taskchain", "subtask")}
+            decoded_details["details"] = {"task": node, "action": "Stop"}
         if self._has_started or self.uncertain_reason:
             self._capture_hint(message, decoded_details)
         # Error thumbnails run after a delay. Do not let a failed daily chain
         # photograph the subsequent login screen, even on this same handle.
-        if (offline_stop(message, decoded_details) or battle_offline(message, decoded_details)
+        if (offline_stop(message, decoded_details) or offline_stop(message, decoded_details, "OfflineConfirmAfterBattle")
                 or message == 10001 and login_callback(decoded_details)):
             self._thumbnail_epoch = None
         elif message == 10001 and self._thumbnail_epoch is None:
@@ -775,8 +792,8 @@ class OfficialMaaAdapter:
             return []
 
         if message == 20001 and isinstance(details, dict) and details.get("subtask") == "ProcessTask":
-            if battle_offline(message, details) and self.uncertain_reason == "battle_offline":
-                text = NATIVE_FATAL["battle_offline"]
+            if self.uncertain_reason in ("game_offline", "battle_offline"):
+                text = NATIVE_FATAL[self.uncertain_reason]
                 if self._log_service is not None:
                     self._log_service.append(text, color_key="ErrorLogBrush", weight="Bold", split_mode="Both")
                 return [EventRecord.now("maa.task_chain.error", text, level="error", detail=detail)]

@@ -1503,7 +1503,9 @@ class MaaRunnerService:
                         request(receipt.core_id)
                     self._logs.append('检测到登录失效，暂停下发后续任务，等待核心确认。', color_key='WarningLogBrush')
 
-            with self._events.listening(observe):
+            owner = getattr(self._adapter, "monitor_login", None)
+            scope = owner(receipt.core_id) if monitor and callable(owner) else nullcontext()
+            with self._events.listening(observe), scope:
                 status = await self._execute_native(require_task=receipt.core_id, monitor=monitor)
         if status == 'Stopped' and not (receipt and receipt.interrupt_confirmed):
             raise RunStopped('Run stopped.')

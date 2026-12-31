@@ -17,7 +17,7 @@ from app.logs import MaaLogService
 from app.maa_adapter import OfficialMaaAdapter
 from app.models import AppendCall, EventRecord, Profile, SchedulerConfig, TaskDefinition, TimerSlot
 from app.queue_preview import require_unattended_queue
-from app.run_guard import RunGuard
+from app.run_guard import ReviewRequired, RunGuard
 from app.run_reports import read_run_history
 from app.runner import MaaRunnerService
 from app.scheduler import SchedulerService
@@ -661,9 +661,57 @@ class ScheduledLoginTest(unittest.IsolatedAsyncioTestCase):
     async def test_no_wake_for_manual_or_remote_entry(self):
         for kwargs in ({}, {'remote':True}):
             self.native.scripts[len(self.native.calls)+2] = recruit()
-            await self.execute(schedule=None, **kwargs)
+            result = await self.execute(schedule=None, **kwargs)
+            self.assertEqual(result.review['reason'],'game_offline')
+            self.assertEqual(result.state,'Failed')
+            self.assertEqual(self.history()['steps'][1]['reason'],'game_offline')
+            self.assertFalse(self.adapter.task_completed(len(self.native.calls)))
+            self.assertIsNone(self.runner.guard.start_token)
+            self.post.assert_not_awaited()
             self.assertEqual(self.native.batches[-1], ['StartUp', 'Recruit', 'Award'])
+            self.runner.guard.acknowledge(result.review['id'],idle=True)
         self.assertEqual(self.kinds().count('StartUp'), 2)
+
+    async def test_ordinary_stop_cannot_reuse_a_scheduled_monitor_in_a_manual_run(self):
+        self.assertEqual((await self.execute()).state,'Completed')
+        self.profile.tasks = [TaskDefinition(id='fight',type='Fight',params={'stage':'1-7','times':1})]
+        self.post.reset_mock()
+        hit = process('OfflineConfirm', first='FightBegin', action='Stop', previous='PRIVATE')
+        self.native.scripts[len(self.native.calls)+1] = [(10001, {}),
+            (20003,{'what':'UseMedicine','details':{'count':1}}),(20001, hit),(10002, {})]
+        result = await self.execute(schedule=None)
+        self.assertEqual(result.review['reason'],'game_offline')
+        self.assertEqual(self.history()['steps'][0]['reason'],'game_offline')
+        row, = self.ledger.snapshot(self.profile)['reports']
+        self.assertEqual((row['status'],row['medicine']),('failed',1))
+        self.assertNotIn('PRIVATE',repr((self.logs.cards(),self.events.recent(),self.adapter.callback_events)))
+        self.post.assert_not_awaited()
+
+    async def test_tool_disconnect_cannot_commit_a_depot_scan_or_automatic_relogin(self):
+        self.native.scripts[1] = [(10001, {}),
+            (20001, process('Depot@OfflineConfirm', first='DepotBegin', action='Stop')), (10002,{})]
+        try:
+            await self.runner.run_external(self.profile, AppendCall(task_id='tool-depot',type='Depot',params={}))
+        except ReviewRequired:
+            pass  # Stop can arrive before the nonblocking start handshake.
+        status = await self.runner.wait_for_completion()
+        self.assertEqual((status.state,status.review['reason']), ('Failed','game_offline'))
+        self.assertEqual(self.kinds(), ['Depot'])
+        self.assertFalse(self.ledger.task_succeeded('tool-depot'))
+        self.assertEqual(self.history()['steps'][0]['reason'], 'game_offline')
+        self.post.assert_not_awaited()
+
+    async def test_login_monitor_scope_does_not_survive_cancellation_before_start(self):
+        self.adapter._queued_ids = {42}
+        with self.assertRaises(asyncio.CancelledError):
+            with self.adapter.monitor_login(42):
+                raise asyncio.CancelledError()
+        self.assertIsNone(self.adapter._login_monitor)
+        self.adapter._queued_ids.add(43)
+        with self.assertRaises(RuntimeError):
+            with self.adapter.monitor_login(42):
+                self.fail("A group must not qualify for scheduled login handling")
+        self.assertIsNone(self.adapter._login_monitor)
 
     async def test_does_not_insert_unrequested_wake_or_repeat_switch(self):
         self.wake.params['account_name'] = 'private-account'

@@ -8,6 +8,7 @@
 
 | 能力 | Web 行为 | 兼容与授权 |
 |---|---|---|
+| [普通掉线提醒](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Main/AsstProxy.cs#L2246-L2259) | 手动、远程和工具的当前任务遇到明确的掉线停止节点，也请求停止并进入待复核，不采信后续完成回执 | 仅本次定时任务中有监听的单条任务链交由原恢复流程处理。唤醒中的确认不触发保护，战后掉线始终不重打 |
 | [战后掉线](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Main/AsstProxy.cs#L2246-L2259) | 已开始的任务命中战后掉线并执行 Stop 时，立即中止本批、显示复核提示，拒收后到的成功回执 | 排除唤醒流程，不自动重登、重打或执行后置动作。保存已观测的药石消耗，缺失结算不估算 |
 | [指定资源关和活动版本要求](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Services/StageManager.cs#L525-L553) | 材料建议纳入可导航的全部资源关编号。自动选关按实际结算编号统计。今日提示、材料建议、库存活动预设共用最低核心版本判断 | 低编号需要正确的导航资源与 v6.24.0。未知版本不推荐有版本要求的活动关。仅影响建议和预设，不改保存的目标与消耗授权 |
 | [小游戏名称和提示](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/ViewModels/UI/ToolboxViewModel.cs#L3182-L3222) | 本地解析 24 个名称键，按指定提示键、日历说明和名称对应提示的顺序显示操作说明 | 未收录的名称保留原文或内部节点名。仍按原始节点名执行，版本和活动范围限制不变 |

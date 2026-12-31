@@ -30,6 +30,10 @@ class BatchReceipts:
         self._hold = monitored and len(self._queue) == 1
         return tuple(self._queue)
 
+    @property
+    def monitored(self) -> bool:
+        return self._hold
+
     def defer_terminal(self, event) -> bool:
         """Hold only the terminal of a monitored singleton until native idle.
 

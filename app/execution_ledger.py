@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from .award_policy import MONTHLY_EXCHANGES, monthly_groups
 from .batch_receipts import BatchReceipts
-from .callback_safety import battle_offline
+from .callback_safety import subtask_abort
 from .depot_receipts import depot_counts
 from .events import EventBus
 from .fight_attempts import medicine_count
@@ -870,7 +870,7 @@ class ExecutionLedger:
         if message == 10001:
             pending["chain_start"] = self._now() if "chain_start" not in pending else None
             return False
-        if battle_offline(message, outer):
+        if subtask_abort(message, outer, monitored=self._batch.monitored) in ("battle_offline", "game_offline"):
             # The barrier will not admit a later terminal. Preserve observed
             # consumables now, without fabricating a round, sanity cost or drop.
             session = self._sessions.get(core_id)

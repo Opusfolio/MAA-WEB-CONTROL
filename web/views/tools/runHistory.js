@@ -13,6 +13,7 @@ const runReasons = {
   gpu_device_removed: "GPU 推理设备失效", out_of_memory: "核心内存不足",
   resource_mismatch: "资源缺失或与核心不匹配",
   battle_offline: "战斗后掉线，结算待核",
+  game_offline: "游戏掉线，任务进度待核",
   timeout: "执行超时", storage_error: "存储异常", cancelled: "已取消", unknown: "原因未知",
   connect: "连接失败", append: "添加任务失败", dispatch: "下发失败", post_action: "结束动作异常",
   task_error: "任务错误", disabled: "未启用", conditions: "条件不满足", not_due: "未到执行时间",

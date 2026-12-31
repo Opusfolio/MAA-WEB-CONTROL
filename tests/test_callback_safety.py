@@ -20,7 +20,7 @@ class CallbackSafetyTest(unittest.TestCase):
             batch.accept(10001, {**chain, "taskchain":kind})
             for patch in ({"taskid":2}, {"taskid":True}, {"taskid":None}, {"taskchain":"wrong"},
                           {"subtask":"other"}, {"details":None}, {"details":{**stop, "action":"ClickSelf"}},
-                          {"details":{**stop, "task":"OfflineConfirm"}}, {"details":{**stop, "task":"XOfflineConfirmAfterBattle"}},
+                          {"details":{**stop, "task":"XOfflineConfirmAfterBattle"}},
                           {"first":[stop["task"]], "details":{"task":"Other","action":"Stop"}}):
                 batch.accept(20001, {**data, **patch})
             for msg in (20000, 20002, 20003):
@@ -39,6 +39,29 @@ class CallbackSafetyTest(unittest.TestCase):
         batch.accept(10001, chain)
         batch.accept(10002, chain)
         self.assertFalse(batch.accept(20001, event))
+        self.assertIsNone(batch.reason)
+
+    def test_only_a_bound_scheduled_singleton_can_defer_an_ordinary_dialog(self):
+        chain = {"taskid":1, "taskchain":"Recruit"}
+        dialog = {**chain,"subtask":"ProcessTask","details":{"task":"Recruit@OfflineConfirm","action":"Stop"}}
+        for ids, owner, handled in [([1],1,True), ([1],None,False), ([1],2,False),
+                                    ([1],True,False), ([1,2],1,False)]:
+            batch = CallbackBarrier(ids, login_monitor=owner)
+            # The scheduled observer must also see out-of-order stops so it
+            # can veto an apparent success (and can never authorize replay).
+            self.assertEqual(batch.accept(20001,dialog),handled)
+            self.assertIsNone(batch.reason)
+            batch.accept(10001,chain)
+            self.assertTrue(batch.accept(20001,dialog))
+            self.assertEqual(batch.reason, None if handled else "game_offline")
+            self.assertEqual(batch.accept(10002,chain),handled)
+        batch = CallbackBarrier([1],login_monitor=1)
+        batch.accept(10001,chain)
+        batch.accept(20001,{**dialog,"details":{"task":"OfflineConfirmAfterBattle","action":"Stop"}})
+        self.assertEqual(batch.reason,"battle_offline")
+        batch = CallbackBarrier([1])
+        batch.accept(10001,{"taskid":1,"taskchain":"StartUp"})
+        batch.accept(20001,{**dialog,"taskchain":"StartUp"})
         self.assertIsNone(batch.reason)
 
     def test_structured_resource_error_requires_live_matching_chain_and_task(self):

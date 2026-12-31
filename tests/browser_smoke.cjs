@@ -872,6 +872,11 @@ async function exercise() {
   if (!guard.textContent.includes('战斗后掉线') || !guard.textContent.includes('药石消耗') ||
       !start.disabled) throw Error('Missing post-battle review or start unlocked');
   await inspect('post-battle disconnect');
+  state.runReview={...originalReview,reason:'game_offline',can_acknowledge:true};
+  renderRunReview();
+  if (!guard.textContent.includes('游戏掉线') || !guard.textContent.includes('检查游戏登录状态') ||
+      !start.disabled) throw Error('Missing game disconnect review or start unlocked');
+  await inspect('game disconnect review');
   state.runReview=originalReview;
   renderRunReview();
   click('#runReviewRefresh');

@@ -22,6 +22,7 @@ class AdapterCallbackPrivacyTest(unittest.IsolatedAsyncioTestCase):
         epoch = adapter._thumbnail_epoch
         adapter._receipts = CallbackBarrier([17, 18])
         chain = {'taskid':17, 'taskchain':'Recruit'}
+        adapter._handle_callback(10001, chain)
         adapter._handle_callback(20001, {**chain, 'subtask':'ProcessTask', 'details':{
             'task':'Recruit@OfflineConfirm','action':'Stop'}})
         adapter._handle_callback(10001, {'taskid':18, 'taskchain':'Award'})

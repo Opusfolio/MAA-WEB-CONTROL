@@ -13,6 +13,7 @@ _REASONS = {'disconnected': '连接中断', 'connect': '连接阶段出错', 'ti
             'gpu_device_removed': 'GPU 推理设备失效，请重启 Web 服务后复核', 'out_of_memory': '核心内存不足',
             'resource_mismatch': '资源缺失或与核心不匹配，请核对任务和资源版本',
             'battle_offline': '战斗后掉线，请核对结算和药石消耗',
+            'game_offline': '游戏掉线，请核对登录、进度和消耗',
             'stop_failed': '停止失败', 'storage_error': '存储出错', 'append': '添加任务出错',
             'dispatch': '派发阶段出错', 'post_action': '后置操作出错', 'insufficient': '库存目标未达标'}
 _ISSUES = {'staff': '人手不足', 'product': '产物待核', 'group': '分组匹配失败'}

@@ -489,7 +489,7 @@ class RunReports:
             if attempts.data:
                 step['fight'] = attempts.data
         if msg >= 20000:
-            if abort := subtask_abort(msg, outer):
+            if abort := subtask_abort(msg, outer, monitored=self._queue.monitored):
                 # The barrier rejects any later success for this batch. Retain
                 # the cause on the affected attempt without storing task names.
                 step.update(status='unconfirmed', reason=abort, ended_at=self._stamp())

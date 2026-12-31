@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Iterator
 
-from .callback_privacy import offline_stop
+from .callback_safety import offline_stop
 from .login_navigation import NavigationProof
 from .models import AppendCall, EventRecord, Profile
 from .queue_rules import game_day
