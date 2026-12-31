@@ -538,7 +538,11 @@ function mockApi(url, request) {
          schedule:{slot:6,time:'22:05',once:false,mode:'follow',force:false},status:'completed',reason:'',steps:recovered,post_action:'none',omitted:0},
         {id:'d'.repeat(32),day:'2026-12-23',started_at:earlier(wake.started_at),ended_at:earlier(login.ended_at),simulated:false,source:'scheduled',
           schedule:{slot:5,time:'18:05',once:false,mode:'follow',force:false},status:'failed',reason:'task_error',post_action:'none',omitted:0,
-          steps:priorSteps}],
+          steps:priorSteps},
+        {id:'f'.repeat(32),day:'2026-12-23',started_at:earlier(wake.started_at),ended_at:earlier(login.ended_at),simulated:false,
+          source:'copilot',schedule:null,status:'partial',reason:'task_error',post_action:'none',omitted:0,
+          steps:[{order:1,kind:'Copilot',attempt:1,status:'unconfirmed',reason:'missing_receipt',
+            started_at:earlier(wake.started_at),ended_at:earlier(login.ended_at),copilot:{total:64,cleared:[1,3,64]}}]}],
       reports:[{id:'s',run_id,day:'2026-12-24',stage:'1-7',battles:2,rounds:2,drop_rounds:2,sanity:6,sanity_known:false,
         chain_started_at:'2026-12-23T20:12:00Z',chain_ended_at:'2026-12-23T20:17:00Z',status:'completed',
         started_at:'2026-12-23T20:15:00Z',medicine:1,expiring_medicine:0,stone:0,drops:{30011:{quantity:2,name:'源岩'}}}],routine_receipts:[
@@ -1956,7 +1960,13 @@ async function exercise() {
       filter('[data-run-filter="source"]','tool');
       if(panel().querySelector('[data-run-id]') || !panel().querySelector('[data-run-action="csv"]').disabled) throw Error('History scope');
       click('[data-run-action="reset"]');
-      if(panel().querySelector('[data-run-filter="login"]').value || panel().querySelectorAll('[data-run-id]').length!==3) throw Error('Stale login filter');
+      if(panel().querySelector('[data-run-filter="login"]').value || panel().querySelectorAll('[data-run-id]').length!==4) throw Error('Stale login filter');
+      filter('[data-run-filter="source"]','copilot');
+      click('[data-run-id] > summary');click('.runStep > summary');
+      if(!panel().textContent.includes('多作业通关 3 / 64') || !panel().textContent.includes('未确认通关 · 2、4、5'))
+        throw Error('Copilot history did not preserve the submitted positions');
+      await inspect('copilot clear history');
+      click('[data-run-action="reset"]');
       filter('[data-run-filter="status"]','review');
       if(analysis() || !panel().querySelector('.infrastInsights').textContent.includes('暂无可分析步骤')) throw Error('Review records must not yield room rankings');
       click('[data-fight-action="current"]');

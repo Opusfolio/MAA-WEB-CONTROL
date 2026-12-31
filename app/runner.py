@@ -838,7 +838,7 @@ class MaaRunnerService:
                 started.set_result(receipt)
 
             total = 0 if isinstance(self._adapter, DryRunMaaAdapter) else numbered_jobs(call)
-            receipts = CopilotReceipts(self._status, task_id, total) if total else None
+            receipts = CopilotReceipts(self._status, task_id, total, self.reports.copilot_progress) if total else None
             try:
                 async with asyncio.timeout(self._task_timeout_minutes * 60 or None):
                     with self._events.listening(receipts.observe) if receipts else nullcontext():

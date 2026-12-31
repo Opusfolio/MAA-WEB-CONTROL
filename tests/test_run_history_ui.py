@@ -69,6 +69,27 @@ for (const [kind, reason, title] of [['StartUp','start_game','启动游戏客户
 }
 """)
 
+    def test_copilot_exports_only_checked_numbers_and_shows_gaps_in_submission_order(self):
+        self.check_js(r"""
+Object.assign(sample,{source:'copilot',schedule:null});
+sample.steps=[{...step,kind:'Copilot',copilot:{total:4,cleared:[1,3],filename:'secret'}}];
+const item=sample.steps[0],html=renderRunHistory(snapshot);
+assert.match(html,/多作业通关 2 \/ 4/);assert.match(html,/未确认通关 · 2、4/);
+assert.match(html,/已确认通关 · 1、3/);assert.ok(!html.includes('secret'));
+const report=exported()[0];assert.equal(report.status,'partial');assert.equal(report.steps[0].status,'unconfirmed');
+assert.deepEqual(report.steps[0].copilot,{total:4,cleared:[1,3]});
+click('csv');const csv=downloads.pop().text;assert.ok(!csv.includes('secret') && csv.includes('cleared'));
+for(const bad of [[0],[5],[1,1],[3,1],[true],['secret'],null]){
+  item.copilot.cleared=bad;
+  assert.equal(exported()[0].status,'partial');
+  assert.ok(!('copilot' in exported()[0].steps[0]));
+}
+item.copilot.cleared=[1,2,3,4];assert.equal(exported()[0].status,'completed');
+assert.doesNotMatch(renderRunHistory(snapshot),/未确认通关/);
+delete item.copilot;assert.equal(exported()[0].status,'completed');
+assert.doesNotMatch(renderRunHistory(snapshot),/多作业通关/);
+""")
+
     def test_old_snapshot_empty_unavailable_and_unrelated_events(self):
         self.check_js(r"""
 assert.match(renderRunHistory(null),/尚未读取/);

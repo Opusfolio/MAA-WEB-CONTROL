@@ -1,4 +1,6 @@
 """Attribute ordinary multi-copilot clears to submitted positions, never filenames."""
+from collections.abc import Callable
+
 from .copilot_files import MAX_JOBS
 from .models import AppendCall, CopilotProgress, EventRecord, RunnerStatus
 
@@ -13,9 +15,19 @@ def numbered_jobs(call: AppendCall) -> int:
     return len(rows)
 
 
+def valid_clears(data: object) -> bool:
+    if type(data) is not dict or data.keys() != {"total", "cleared"}:
+        return False
+    total, cleared = data["total"], data["cleared"]
+    return (type(total) is int and 1 <= total <= MAX_JOBS and type(cleared) is list and len(cleared) <= total
+            and all(type(n) is int and 1 <= n <= total for n in cleared) and cleared == sorted(set(cleared)))
+
+
 class CopilotReceipts:
-    def __init__(self, status: RunnerStatus, task_id: int, total: int):
+    def __init__(self, status: RunnerStatus, task_id: int, total: int,
+                 record: Callable[[int, CopilotProgress], None] | None = None):
         self.status = status
+        self.record = record
         self.task_id = task_id
         self.live = self.closed = False
         status.copilot_progress = CopilotProgress(total=total)
@@ -59,6 +71,8 @@ class CopilotReceipts:
                 ):
                     self.status.copilot_progress = p.model_copy(
                         update={"phase": "settled", "cleared": [*p.cleared, p.current]})
+        if self.record and (msg == 10001 or self.status.copilot_progress is not p):
+            self.record(self.task_id, self.status.copilot_progress)
 
     def _invalidate(self, p: CopilotProgress) -> None:
         self.status.copilot_progress = p.model_copy(update={"phase": "unverified"})

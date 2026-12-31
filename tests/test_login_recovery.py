@@ -191,7 +191,9 @@ class ScheduledLoginTest(unittest.IsolatedAsyncioTestCase):
         result = await self._copilot_list(actions)
         self.assertEqual(result.state, 'Completed')
         self.assertEqual(result.copilot_progress.cleared, [1, 2])
-        self.assertEqual(self.history()['steps'][0]['status'], 'completed')
+        step = self.history()['steps'][0]
+        self.assertEqual(step['status'], 'completed')
+        self.assertEqual(step['copilot'], dict(total=2, cleared=[1, 2]))
 
     async def test_copilot_chain_end_without_second_clear_is_partial(self):
         def load(i):
@@ -205,7 +207,27 @@ class ScheduledLoginTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn('1/2', result.last_error)
         row = self.history()
         self.assertEqual(row['steps'][0]['reason'], 'missing_receipt')
-        self.assertNotEqual(row['status'], 'completed')
+        self.assertEqual(row['status'], 'partial')
+        self.assertEqual(row['steps'][0]['copilot'], dict(total=2, cleared=[1]))
+
+    async def test_copilot_history_rejects_paths_duplicates_invalid_counts_and_false_completions(self):
+        await self._copilot_list([])
+        row = self.history()
+        step = row['steps'][0]
+        self.assertEqual(step['copilot'], dict(total=2, cleared=[]))
+        def reload():
+            return read_run_history(json.dumps({'version':1,'runs':[row]}).encode())
+        for change in ({'status':'completed','reason':''},{'kind':'Fight'},
+                       *({'copilot':dict(total=2, cleared=items)} for items in ([1,1], [2,1], [0], [3], [True], ['1'])),
+                       {'copilot':dict(total=65, cleared=[])},{'copilot':dict(total=True, cleared=[])},
+                       {'copilot':dict(total=2, cleared=[], filename='private')}):
+            with patch.dict(step, change), self.assertRaises(ValueError):
+                reload()
+        for change in ({'source':'tool'}, {'simulated':True}):
+            with patch.dict(row, change), self.assertRaises(ValueError):
+                reload()
+        del step['copilot']
+        self.assertNotIn('copilot', reload()[0]['steps'][0])
 
     async def execute(self, schedule=SLOT, **kwargs):
         listeners = list(self.events._listeners)

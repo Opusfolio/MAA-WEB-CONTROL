@@ -15,8 +15,10 @@ from typing import Callable
 from .batch_receipts import BatchReceipts
 from .callback_safety import (CLIENT_FAILURES, NATIVE_FATAL, TASK_ISSUES, client_failure, fatal_reason,
                               subtask_abort, task_issue)
+from .copilot_receipts import valid_clears
 from .fight_attempts import FightAttempts, valid_fight
 from .infrast_receipts import InfrastReceipts, valid_infrast
+from .models import CopilotProgress
 from .profile_metadata import task_step_ids
 from .storage import _replace_bytes
 
@@ -82,12 +84,17 @@ def _validate(row: dict) -> None:
              and type(row['steps']) is list and len(row['steps']) <= MAX_STEPS and _number(row['omitted'], 0))
     _require(_valid_schedule(row['schedule']) if row['source'] == 'scheduled' else row['schedule'] is None)
     for step in row['steps']:
-        _require(type(step) is dict and step.keys() - {'target', 'infrast', 'fight'} == _STEP_KEYS and _number(step['order'])
+        _require(type(step) is dict and step.keys() - {'target', 'infrast', 'fight', 'copilot'} == _STEP_KEYS and _number(step['order'])
                  and step['kind'] in _KINDS and _number(step['attempt']) and step['status'] in _STEPS
                  and step['reason'] in _REASONS and (step['started_at'] is None or _time(step['started_at']))
                  and (step['ended_at'] is None or _time(step['ended_at'])))
         if 'target' in step:
             _require(step['kind'] == 'Fight' and _number(step['target']))
+        if 'copilot' in step:
+            data = step['copilot']
+            _require(row['source'] == 'copilot' and step['kind'] == 'Copilot' and not row['simulated']
+                     and step['started_at'] and step['status'] in ('running', 'completed', 'failed', 'stopped', 'unconfirmed')
+                     and valid_clears(data) and (step['status'] != 'completed' or len(data['cleared']) == data['total']))
         if 'infrast' in step:
             _require(step['kind'] == 'Infrast' and not row['simulated'] and step['started_at']
                      and step['status'] in ('running', 'completed', 'failed', 'stopped', 'unconfirmed', 'recovered')
@@ -440,6 +447,14 @@ class RunReports:
         self._queue.reset()
         _close_steps(self._active, 'simulated' if self._active['simulated'] else 'missing_receipt', final=False)
 
+    def copilot_progress(self, key: int, progress: CopilotProgress) -> None:
+        # The runner subscribes after the report listener admits the chain start.
+        # Only the normal chain boundaries write history to disk.
+        step = self._pending.get(key)
+        if (self._active and self._active['source'] == 'copilot' and not self._active['simulated']
+                and step and step['kind'] == 'Copilot' and step['status'] == 'running'):
+            step['copilot'] = {'total': progress.total, 'cleared': list(progress.cleared)}
+
     def evidence(self, task_id: str, reason: str) -> None:
         """Only an admitted terminal can be upgraded by verified evidence."""
         step = self._by_key.get(task_id)
@@ -449,6 +464,8 @@ class RunReports:
         if reason and step['status'] in ('completed', 'unconfirmed'):
             step.update(status='unconfirmed' if reason == 'missing_receipt' else 'failed', reason=reason)
         elif not reason and step['status'] == 'unconfirmed' and step['reason'] == 'missing_receipt':
+            if 'copilot' in step:
+                return  # Only item settlements can establish a list clear.
             step.update(status='completed', reason='')
         else:
             return
@@ -519,6 +536,8 @@ class RunReports:
                 reason = fatal_reason(outer) or diagnostic or reason
             elif msg == 10002 and diagnostic in TASK_ISSUES:
                 status, reason = 'failed', diagnostic
+            if msg == 10002 and (items := step.get('copilot')) and len(items['cleared']) < items['total']:
+                status, reason = 'unconfirmed', 'missing_receipt'
             if msg == 10002 and (step['kind'] in ('Depot', 'OperBox', 'OperProgress') or
                                  step['kind'] == 'Recruit' and self._external):
                 status, reason = 'unconfirmed', 'missing_receipt'

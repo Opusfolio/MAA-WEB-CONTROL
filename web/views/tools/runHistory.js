@@ -80,6 +80,20 @@ function fightReadingsText(data) {
     data.short && `理智不足，${data.short} 次单倍尝试未开战`,
     data.exhausted && "补充页达到重试上限后结束"].filter(Boolean).join(" · ");
 }
+function projectCopilotClears(data) {
+  if (!data || !Number.isInteger(data.total) || data.total < 1 || data.total > 64 ||
+      !Array.isArray(data.cleared) || data.cleared.length > data.total ||
+      data.cleared.some((n,i) => !Number.isInteger(n) || n <= (data.cleared[i-1] || 0) || n > data.total)) return null;
+  return {total:data.total, cleared:data.cleared.slice()};
+}
+
+function renderCopilotClears({total, cleared}) {
+  const pending = Array.from({length:total}, (_,i) => i + 1).filter(n => !cleared.includes(n));
+  return `<p>多作业通关 ${cleared.length} / ${total}（按本次提交顺序）</p>
+    ${cleared.length ? `<p>已确认通关 · ${cleared.join("、")}</p>` : ""}
+    ${pending.length ? `<p>未确认通关 · ${pending.join("、")}</p>` : ""}`;
+}
+
 function runSchedule(slot) {
   if (!slot || !Number.isSafeInteger(slot.slot) || slot.slot < 1 || typeof slot.time !== "string" ||
       !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(slot.time) || !["snapshot", "follow"].includes(slot.mode) ||
@@ -109,10 +123,14 @@ function projectRun(row) {
     const observed = simulated === false && started && ["running", "completed", "failed", "stopped", "unconfirmed", "recovered"].includes(step.status);
     const infrast = observed && step.kind === "Infrast" && typeof projectInfrast === "function" && projectInfrast(step.infrast);
     // Old archives only recorded the native terminal. Retain timing samples without claiming success.
-    const incomplete = infrast && step.status === "completed" && !why && ended && infrastWarnings(infrast).length > 0;
+    const listed = observed && row.source === "copilot" && step.kind === "Copilot" && Object.hasOwn(step, "copilot");
+    const copilot = listed && projectCopilotClears(step.copilot);
+    const incomplete = step.status === "completed" && !why && ended &&
+      ((infrast && infrastWarnings(infrast).length > 0) || (listed && (!copilot || copilot.cleared.length < copilot.total)));
     const fight = observed && step.kind === "Fight" && projectFightReadings(step.fight);
     steps.push({ order: step.order, kind: runEnum(step.kind, runKinds), ...target, attempt: step.attempt,
       ...(infrast ? {infrast} : {}), ...(fight && (!fight.exhausted || ended) ? {fight} : {}),
+      ...(copilot ? {copilot} : {}),
       ...(incomplete ? {chainEnded:true} : {}),
       status: incomplete ? "unconfirmed" : runOutcome(runEnum(step.status, runStepStatuses, "unconfirmed"), why || !started || !ended, simulated),
       reason: why, started_at: started, ended_at: ended });
@@ -190,6 +208,7 @@ function renderRunRow(run) {
   const why = row => row.reason ? ` · ${runReasons[row.reason]}` : "";
   const steps = run.steps.map(step => `<details class="runStep"><summary>第 ${step.order} 步${step.target ? ` · 库存目标 #${step.target}` : ""} · ${escapeHtml(runKinds[step.kind])} · 第 ${step.attempt} 次 · ${runStepStatuses[step.status]}${why(step)}</summary>
     <p>${runInterval(step)}</p>${step.fight ? `<p>${fightReadingsText(step.fight)}</p>` : ""}
+    ${step.copilot ? renderCopilotClears(step.copilot) : ""}
     ${step.infrast ? renderInfrastReview(step.infrast, step.status) : ""}</details>`).join("");
   const warning = run.linked?.uncertain_rounds ? " · 结算待核" : "";
   const login = runLoginEvidence(run);
