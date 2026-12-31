@@ -73,7 +73,9 @@ function formatConnectionMetrics(metrics) {
     lines.push(`分辨率 ${resolution.width} × ${resolution.height}`);
   }
   if (positive(fps)) lines.push(`设备帧率 ${fps} FPS${fps === 60 ? "" : "（建议 60 FPS）"}`);
-  if (cost && [cost.min, cost.avg, cost.max].every(positive) && cost.min <= cost.avg && cost.avg <= cost.max) {
+  const duration = value => Number.isSafeInteger(value) && value >= 0 && value <= 3600000;
+  if (cost && [cost.min, cost.avg, cost.max].every(duration) && cost.min <= cost.avg && cost.avg <= cost.max &&
+      (cost.fault_times === undefined || (duration(cost.fault_times) && cost.fault_times < 30))) {
     lines.push(`近期截图平均 ${cost.avg} ms（${cost.min}–${cost.max} ms）`);
     if (positive(cost.fault_times)) lines.push(`近期截图失败 ${cost.fault_times} 次`);
   }

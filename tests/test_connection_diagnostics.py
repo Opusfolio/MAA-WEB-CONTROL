@@ -67,6 +67,23 @@ class DiagnosticsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.adapter.connection_metrics["cost"]["avg"], 12)
         self.assertEqual(self.items, [])
 
+    def test_zero_ms_success_replaces_old_window_and_linux_method_is_allowlisted(self):
+        self.emit("FastestWayToScreencap", method="MaaLinuxControlUnit", cost=0)
+        self.assertEqual(self.adapter.screenshot_benchmark, {
+            "kind": "screenshot", "method": "MaaLinuxControlUnit", "cost": 0})
+        self.assertIn("0ms (MaaLinuxControlUnit)", self.items[-1]["content"])
+        self.emit("FastestWayToScreencap", method="/private/MaaLinuxControlUnit", cost=1)
+        self.assertEqual(self.adapter.screenshot_benchmark["method"], "Unknown")
+        self.emit("ScreencapCost", min=2, avg=4, max=6)
+        self.emit("ScreencapCost", min=0, avg=1, max=3, fault_times=2)
+        expected = {"min": 0, "avg": 1, "max": 3, "fault_times": 2}
+        self.assertEqual(self.adapter.connection_metrics["cost"], expected)
+        for faults in (True, -1, 30, "3", None, 4_000_000):
+            self.emit("ScreencapCost", min=0, avg=0, max=0, fault_times=faults)
+            self.assertEqual(self.adapter.connection_metrics["cost"], expected)
+        self.emit("ScreencapCost", min=0, avg=0, max=0, fault_times=29)
+        self.assertEqual(self.adapter.connection_metrics["cost"], {"min": 0, "avg": 0, "max": 0, "fault_times": 29})
+
     def test_fps_transitions_and_resolution_failures(self):
         self.adapter._connection_diagnostics = ConnectionDiagnostics("YoStarEN")
         self.emit("ResolutionInfo", width=1920, height=1080)
@@ -121,6 +138,11 @@ const api = async () => (++calls === 1 ? {ok:true, metrics:{resolution:{width:19
 (async () => {
   assert.deepEqual(formatConnectionMetrics(), []);
   assert.deepEqual(formatConnectionMetrics({fps:-1,cost:{min:12,avg:8,max:9}}), []);
+  assert.deepEqual(formatConnectionMetrics({fps:0,cost:{min:0,avg:0,max:0}}), ["近期截图平均 0 ms（0–0 ms）"]);
+  assert.deepEqual(formatConnectionMetrics({cost:{min:0,avg:1,max:3,fault_times:2}}),
+    ["近期截图平均 1 ms（0–3 ms）","近期截图失败 2 次"]);
+  for (const bad of [{min:-1},{avg:"0"},{max:3600001},{fault_times:30},{fault_times:false}])
+    assert.deepEqual(formatConnectionMetrics({cost:{min:0,avg:0,max:0,...bad}}), []);
   await Promise.all([runSettingsScreenshotTest(),runSettingsScreenshotTest()]);
   assert.equal(calls,1);
   for (let t of ["请求往返","Encode 3 ms","1920 × 1080","34 FPS","平均 4 ms","失败 1 次"])

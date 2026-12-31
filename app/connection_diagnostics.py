@@ -20,7 +20,8 @@ _FIELDS = {
     "EmulatorFPS": ("fps",),
     "Reconnecting": ("times",),
 }
-_METHODS = frozenset({"RawByNc", "RawBySocket", "RawWithGzip", "Encode", "ARPS", "ModAvdExtras", "UnknownYet"})
+_METHODS = frozenset({"RawByNc", "RawBySocket", "RawWithGzip", "Encode", "ARPS", "ModAvdExtras", "UnknownYet",
+                      "MaaLinuxControlUnit"})
 _EVENTS = set(_FAILURES) | set(_FIELDS) | {"Connected", "Reconnected", "UuidGot", "FastestWayToScreencap"}
 
 
@@ -44,6 +45,10 @@ def public_connection(data: dict) -> dict:
         inner = {}
     detail = {k: inner[k] for k in _FIELDS.get(what, ())
               if type(inner.get(k)) is int and 0 <= inner[k] <= 3_600_000}
+    # A missing fault count means no failures. A malformed one must not
+    # turn a broken measurement into a healthy window.
+    if what == "ScreencapCost" and "fault_times" in inner and "fault_times" not in detail:
+        detail = {}
     if what == "FastestWayToScreencap":
         detail = _measurement(inner)
         options = inner.get("alternatives")
@@ -87,7 +92,8 @@ class ConnectionDiagnostics:
         if what == "ScreencapCost":
             low, avg, high = (values.get(k) for k in ("min", "avg", "max"))
             faults = values.get("fault_times", 0)
-            if None not in (low, avg, high) and 0 < low <= avg <= high and faults < 30:
+            # ADB and MaaFw count sub-millisecond captures as successful 0 ms samples.
+            if None not in (low, avg, high) and 0 <= low <= avg <= high and 0 <= faults < 30:
                 self.metrics["cost"] = {"min": low, "avg": avg, "max": high, "fault_times": faults}
         if what == "EmulatorFPS":
             fps = values.get("fps", 0)
