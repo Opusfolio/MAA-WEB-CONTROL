@@ -1,3 +1,7 @@
+#userDataBinding {
+  overflow-wrap: anywhere;
+}
+
 .customCandidateSummary {
   overflow-wrap: anywhere;
   white-space: pre-wrap;

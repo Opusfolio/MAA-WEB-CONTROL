@@ -1,0 +1,213 @@
+import asyncio
+import os
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app import yituliu_queue
+from app.api import create_api_router
+from app.events import EventBus
+from app.execution_ledger import ExecutionLedger, profile_identity
+from app.models import AppendCall, PostAction, Profile, TaskDefinition
+from app.profile_portable import export_template
+from app.runner import DryRunMaaAdapter, MaaRunnerService
+from app.storage import ProfileStore
+from app.tools_state import read_tools_state, save_yituliu
+from test_tracked_runner import CallbackAdapter
+
+
+class QueueImportTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.events = EventBus()
+        self.ledger = ExecutionLedger(self.root / "ledger.json", self.events, tools_root=self.root)
+        self.adapter = CallbackAdapter(self.events)
+        self.runner = MaaRunnerService(self.adapter, self.events, ledger=self.ledger)
+        self.profile = Profile(name="daily", tasks=[TaskDefinition(id="data", type="UserDataUpdate", params={
+            "oper_box_source": "yituliu", "update_depot": False, "trigger_interval": "Daily"})])
+        self.params = self.profile.tasks[0].params
+        self.identity = profile_identity(self.profile)
+        private = self.root / "private"
+        private.mkdir()
+        self.enterContext(patch.dict(os.environ, MAA_WEB_YITULIU_DIR=str(private)))
+        self.file = private / ("yituliu-" + self.identity)
+        self.file.write_bytes(b"fixture-secret\n")
+        self.file.chmod(0o600)
+        self.enterContext(patch("app.yituliu.operator_options", return_value=[dict(id="char_a", name="A")]))
+        self.fetch = self.enterContext(patch("app.yituliu.fetch", return_value=[
+            dict(id="char_a", evolvePhase=2, level=60)]))
+
+    async def execute(self, **kwargs):
+        await self.runner.run(self.profile, **kwargs)
+        return await self.runner.wait_for_completion()
+
+    def record(self):
+        return read_tools_state(self.root, identity=self.identity).get("yituliu")
+
+    def history(self):
+        return self.runner.reports.snapshot(self.identity)["runs"][0]
+
+    async def test_host_only_scheduled_then_skip_without_adapter_post_or_device_receipt(self):
+        self.runner.set_post_action(PostAction(type="stop_redroid"))
+        self.runner._execute_post_action = AsyncMock()
+        with patch("app.yituliu_queue._token", side_effect=AssertionError) as token:
+            preview = self.runner.preview(self.profile)
+            token.assert_not_called()
+        self.assertNotIn("blocker", preview)
+        self.assertEqual(preview["post_action"], "无")
+        self.assertEqual(preview["rows"][0]["type"], "Yituliu")
+        status = await self.execute(schedule={"slot": 2, "time": "12:08", "mode": "snapshot", "force": False, "once": True})
+        self.assertEqual((status.state, status.appended_tasks), ("Completed", 0))
+        self.assertEqual(self.record()["operators"][0]["level"], 60)
+        run = self.history()
+        self.assertEqual((run["status"], run["source"], run["post_action"]), ("completed", "scheduled", "none"))
+        self.assertEqual(run["steps"][0]["kind"], "UserDataUpdate")
+        self.assertNotIn("OperBox", self.ledger.planning_state(self.profile).get("userdata_sync", {}))
+        self.assertIn("已同步一图流", self.runner.preview(self.profile)["rows"][0]["detail"])
+        self.assertEqual((await self.execute()).state, "Stopped")
+        self.assertEqual(self.history()["steps"][0]["reason"], "not_due")
+        self.fetch.assert_called_once_with("fixture-secret")
+        self.runner._execute_post_action.assert_not_awaited()
+        self.assertFalse(self.adapter.is_connected or self.adapter.calls or self.adapter.stop_calls)
+        self.assertNotIn("fixture-secret", str((self.events.recent(), preview, run, self.record())))
+
+    async def test_mixed_steps_do_not_dispatch_api_to_core_or_repeat_after_receipt(self):
+        self.params["update_depot"] = True
+        self.profile.tasks.append(TaskDefinition(id="same", type="UserDataUpdate",
+                                                 params={**self.params, "update_depot": False}))
+        self.profile.tasks.append(TaskDefinition(id="after", type="Fight", params={"stage": "1-7", "times": 1}))
+        self.assertEqual((await self.execute()).state, "Completed")
+        self.assertEqual(self.adapter.batches, [["Depot"], ["Fight"]])
+        self.fetch.assert_called_once()
+        self.assertEqual([s["status"] for s in self.history()["steps"]],
+                         ["completed", "completed", "skipped", "completed"])
+        self.profile.tasks = self.profile.tasks[:1]
+        save_yituliu(self.root, self.identity, None, self.record()["version"])
+        self.adapter.is_connected = False
+        self.assertEqual((await self.execute()).state, "Completed")
+        self.assertFalse(self.adapter.is_connected)
+        self.assertEqual(self.fetch.call_count, 2)
+        self.assertEqual(set(self.ledger.planning_state(self.profile)["userdata_sync"]), {"Depot"})
+
+    async def test_every_time_and_manual_sync_share_only_external_record(self):
+        self.params["trigger_interval"] = "EveryTime"
+        for _ in range(2):
+            self.assertEqual((await self.execute()).state, "Completed")
+        self.assertEqual(self.fetch.call_count, 2)
+        self.params.update(trigger_interval="Weekly", oper_box_source="game")
+        self.assertEqual(self.runner.preview(self.profile)["rows"][0]["status"], "ready")
+        self.params["skip_if_yituliu_synced"] = True
+        self.assertEqual(self.runner.preview(self.profile)["rows"][0]["status"], "skipped")
+
+    async def test_auto_import_rejects_partial_records_and_stops_before_later_tasks(self):
+        await self.execute()
+        first = self.record()
+        self.params["trigger_interval"] = "EveryTime"
+        self.fetch.return_value.append(dict(id="char_unknown"))
+        self.profile.tasks.append(TaskDefinition(id="after", type="Fight", params={"stage": "1-7", "times": 1}))
+        self.assertEqual((await self.execute()).state, "Failed")
+        self.assertFalse(self.adapter.calls)
+        self.assertEqual([step["status"] for step in self.history()["steps"]], ["failed", "not_run"])
+        self.assertEqual(self.record(), first)
+
+    async def test_error_never_includes_token_or_attempts_game_fallback(self):
+        self.fetch.side_effect = OSError("fixture-secret")
+        status = await self.execute()
+        self.assertEqual(status.state, "Failed")
+        self.assertEqual(self.history()["status"], "failed")
+        self.assertFalse(self.adapter.is_connected or self.adapter.calls or self.adapter.stop_calls)
+        self.assertNotIn("fixture-secret", str((status, self.events.recent(), self.history())))
+
+    async def test_concurrent_manual_import_wins(self):
+        def receive(token):
+            save_yituliu(self.root, self.identity, dict(skipped=0, operators=[
+                dict(id="char_a", elite=2, level=70)]), "")
+            return self.fetch.return_value
+        self.fetch.side_effect = receive
+        status = await self.execute()
+        self.assertEqual(status.state, "Failed")
+        self.assertIn("变化", status.last_error)
+        self.assertEqual(self.record()["operators"][0]["level"], 70)
+
+    async def test_stop_while_reading_does_not_publish_late_result(self):
+        started, release, finished = threading.Event(), threading.Event(), threading.Event()
+        def slow(token):
+            started.set()
+            release.wait(5)
+            finished.set()
+            return self.fetch.return_value
+        self.fetch.side_effect = slow
+        try:
+            await self.runner.run(self.profile)
+            self.assertTrue(await asyncio.to_thread(started.wait, 2))
+            await self.runner.stop()
+            status = await asyncio.wait_for(self.runner.wait_for_completion(), 2)
+            self.assertEqual(status.state, "Stopped")
+            self.assertEqual(self.history()["steps"][0]["status"], "stopped")
+        finally:
+            release.set()
+        self.assertTrue(await asyncio.to_thread(finished.wait, 2))
+        self.assertFalse(self.adapter.stop_calls)
+        self.assertIsNone(self.record())
+
+    async def test_binding_scope_simulation_and_external_call_guards(self):
+        self.assertTrue(self.runner.sync_available(self.identity))
+        with self.assertRaisesRegex(ValueError, "远程"):
+            await self.execute(remote=True)
+        with self.assertRaisesRegex(ValueError, "配置队列"):
+            await self.runner.run_external(self.profile, AppendCall(task_id="fake", type="Yituliu", params={}))
+        simulated = MaaRunnerService(DryRunMaaAdapter(), self.events, ledger=self.ledger)
+        with self.assertRaisesRegex(ValueError, "模拟"):
+            await simulated.run(self.profile)
+        other = self.profile.model_copy(deep=True)
+        other.adb.address = "127.0.0.1:6001"
+        with self.assertRaisesRegex(ValueError, "已变化"):
+            await self.runner.run(self.profile, context_profile=other)
+        self.assertIn("blocker", self.runner.preview(other))
+        self.file.write_bytes(b"")
+        self.assertIn("blocker", self.runner.preview(self.profile))
+        with self.assertRaisesRegex(ValueError, "凭据"):
+            await self.execute()
+        self.params["oper_box_source"] = "unknown"
+        with self.assertRaisesRegex(ValueError, "来源"):
+            await self.execute()
+        self.fetch.assert_not_called()
+        self.assertFalse(self.adapter.is_connected)
+
+    def test_host_availability_is_scoped_and_portable_profiles_do_not_grant_access(self):
+        store = ProfileStore(self.root / "data/profiles")
+        store.save(self.profile)
+        store.save(Profile(name="other"))
+        app = FastAPI()
+        app.include_router(create_api_router(store, self.runner, self.events, project_root=self.root))
+        with TestClient(app) as client, patch("app.yituliu_queue._token") as token:
+            response = client.get("/api/tools/state?profile_name=daily")
+            self.assertTrue(response.json()["yituliu_queue_available"])
+            self.assertNotIn("fixture-secret", response.text)
+            self.assertNotIn("yituliu_queue_available", client.get("/api/tools/state?profile_name=other").json())
+            token.assert_not_called()
+        self.profile.tasks.append(TaskDefinition(id="normal", type="UserDataUpdate", params={"update_depot": True}))
+        report = export_template(self.profile.model_dump())
+        self.assertEqual(len(report["rows"]), 1)
+        self.assertNotIn("oper_box_source", str(report["document"]))
+
+    def test_only_absolute_directory_and_private_regular_files(self):
+        with patch.dict(os.environ, MAA_WEB_YITULIU_DIR="relative"):
+            self.assertFalse(yituliu_queue.available(self.identity))
+        self.assertFalse(yituliu_queue.available("../anything"))
+        self.file.write_bytes(b"a" * 1027)
+        self.assertFalse(yituliu_queue.available(self.identity))
+        if os.name == "posix":
+            self.file.write_bytes(b"example")
+            self.file.chmod(0o644)
+            self.assertFalse(yituliu_queue.available(self.identity))
+            self.file.unlink()
+            self.file.symlink_to(self.root / "ledger.json")
+            self.assertFalse(yituliu_queue.available(self.identity))

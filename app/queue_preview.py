@@ -31,6 +31,12 @@ POST_ACTIONS = {
 }
 
 
+def roster_only(rows: list[dict]) -> bool:
+    return any(r["type"] == "Yituliu" for r in rows) and all(
+        r["type"] == "Yituliu" or (r["status"] == "skipped" and r["type"] in ("Depot", "OperBox", "UserDataUpdate"))
+        for r in rows)
+
+
 def require_unattended_queue(profile: Profile, preview: dict[str, Any]) -> None:
     """Before any scheduled host command, not instead of final run validation."""
     check_scheduled_profile(profile)
@@ -293,6 +299,8 @@ def _describe(call: AppendCall, state: dict, day: str, root: Path, now: datetime
             mode = f"按顺序执行 {count} 项任务" if p.get("sequential") else f"{count} 个候选，仅执行首个匹配项及其后续步骤"
             detail = mode + " · " + detail
         return "conditional", detail
+    if kind == "Yituliu":
+        return "ready", "通过主机凭据读取一图流练度，不进入游戏识别干员"
     return "ready", {"Depot": "识别仓库", "OperBox": "识别干员", "CloseDown": "关闭游戏"}.get(kind, "按所选参数执行")
 
 
@@ -363,6 +371,8 @@ def queue_preview(profile: Profile, calls: list[AppendCall], *, state: dict, sou
     if len(shops) > 1:
         warnings.append("多项信用任务共用同一身份的当日回执；只有设为每日一次的动作会跳过，购物不受日限保护。")
     action = post_action.type
+    if roster_only(rows):
+        action = "none"
     if not any(row["status"] != "skipped" for row in rows) and any(
             row["type"] in ("Roguelike", "OperProgress", "DepotMaintain", "SwitchTheme", "UserDataUpdate",
                             "Depot", "OperBox") for row in rows):

@@ -534,6 +534,10 @@ class ExecutionLedger:
         last = self._state().get("userdata", {}).get(task_id)
         return userdata_due(last, self._day(), interval)
 
+    @property
+    def tools_root(self) -> Path | None:
+        return self._tools_root
+
     def roster_sync_day(self, profile: Profile, at: datetime) -> str | None:
         if self._tools_root is None:
             return None
@@ -548,7 +552,7 @@ class ExecutionLedger:
         assert self._profile is not None
         day = game_day(self._profile.adb.client_type, now).isoformat()
         synced_day = (self.roster_sync_day(self._profile, now)
-                      if kind == "OperBox" and use_sync_for_period(task.params) else None)
+                      if kind in ("OperBox", "Yituliu") and use_sync_for_period(task.params) else None)
         return scan_skip_reason(state, task.id, kind, day, task.params.get("trigger_interval", "EveryTime"),
                                 synced_day=synced_day)
 

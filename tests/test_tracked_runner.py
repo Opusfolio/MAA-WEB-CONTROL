@@ -640,7 +640,7 @@ class TrackedRunnerTest(unittest.IsolatedAsyncioTestCase):
         profile, record = self.periodic_sync()
         rows = self.runner.preview(profile)["rows"]
         self.assertEqual([row["status"] for row in rows], ["ready", "skipped"])
-        self.assertIn("手动同步一图流", rows[1]["detail"])
+        self.assertIn("已同步一图流", rows[1]["detail"])
         self.assertNotIn("private-name", str(rows))
         self.assertNotIn(record["version"], str(rows))
         await self.runner.run(profile)

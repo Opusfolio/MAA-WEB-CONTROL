@@ -2873,7 +2873,18 @@ async function exercise() {
   renderEditor();
   if (!syncSkipOption().checked || syncSkipOption().disabled) throw Error('Lost weekly import preference');
   await inspect('opt in to recent Yituliu sync for periodic operator scans');
+  const rosterSource = () => document.querySelector('#paramOperBoxSource');
+  if (rosterSource().value !== 'game') throw Error('Legacy roster source');
+  setValue(rosterSource(), 'yituliu');
+  renderEditor();
+  if (!syncSkipOption().disabled || syncSkipOption().checked || scanTask.params.oper_box_source !== 'yituliu' ||
+      rosterSource().value !== 'yituliu' || !scanSummary().includes('一图流练度') ||
+      document.querySelector('#userDataBinding').hidden) throw Error('Automatic roster source');
+  await inspect('host-bound Yituliu update without a browser token');
+  setValue(rosterSource(), 'game');
+  if (syncSkipOption().disabled || !document.querySelector('#userDataBinding').hidden) throw Error('Restore game scans');
   click('#update_oper_box');
+  if (!rosterSource().disabled) throw Error('Operator update is not selected');
   if (syncSkipOption().checked || !syncSkipOption().disabled || scanTask.params.skip_if_yituliu_synced) throw Error('Disabled operator sync');
   if (!scanSummary().includes('跳过') || scanTask.params.update_oper_box || scanTask.params.update_depot) throw Error('Empty scan task');
   click('#update_depot');

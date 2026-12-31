@@ -9,7 +9,7 @@
 | 能力 | Web 行为 | 兼容与授权 |
 |---|---|---|
 | [资源关、周计划和活动](user-guide.md#理智作战与剩余理智) | 27 个明确编号与同系列日历共用开放判断。七天预览和库存保持也遵守轮休。当期 SideStory 支持有导航依据的一期普通关 | 编辑器新填简称选最高可代理关，旧档和 API 保留固定编号。不会因同前缀放行已过期活动 |
-| [练度与编队](user-guide.md#浏览干员识别结果) | 一图流令牌只用于当次读取。按配置保存练度，支持只读试排及核心辅助编队。指定职业时按本区服干员 ID 匹配 | 辅助默认关，普通作业确认时绑定配置、练度与作业内容。旧核心、练度变更或预检失败时不启动 |
+| [练度与编队](user-guide.md#浏览干员识别结果) | 一图流手动令牌只用于当次读取，队列可选主机凭据。按配置保存练度，支持只读试排及核心辅助编队。指定职业时按本区服干员 ID 匹配 | 辅助默认关，普通作业确认时绑定配置、练度与作业内容。旧核心、练度变更或预检失败时不启动 |
 | [练度导出与公招](user-guide.md#浏览干员识别结果) | 一图流记录支持搜索、筛选及跨页导出 CSV 和 Markdown。公招识别和离线计算可单独选用本次同步的潜能 | 未收录按未知显示，不和游戏识别记录拼接。试排和助战建议排除超出已核实形态技能数量的候选 |
 | [任务排查](user-guide.md#本轮摘要) | 本轮摘要可显示当前配置里匹配的自定义名称。截图测速接受 ADB 和 Linux 控制器的 0 ms 成功样本 | 任务名称不写入战报。重启后或任务不再匹配时只显示原类型 |
 | [触控兼容](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Configuration/Converter/Specific/TouchModeMigrationConverter.cs) | 两种 Web ADB 预设都按原版普通连接处理，旧 MaaFwAdb 实验模式映射为 Minitouch。开始唤醒与连接设置切换 ADB Input 前均会提示 | 读取旧配置不会批量改写文件，保留显式 MaaTouch 和 ADB Input。仅改变截图入口时不改变触控选择 |
@@ -25,7 +25,7 @@
 - [官方桌面端的黑流树海标注](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/RoguelikeTaskUserControlModel.cs#L411-L412) 仍将官服和 B 服以外的客户端标为未适配。韩服已有资源更新，开放前还需核对本地化、地图导航和结束回执。
 - 核心根据实际游戏界面和可代理状态选关，Web 无法预先确认最终层数。试排只核对已有字段，未模拟游戏助战列表、实际借人或全部编队限制。
 - 定时启动容器和完成后自定义命令各有启用开关。停用后置命令存为「无动作」并保留内容和超时。旧配置中已启用的命令保持启用。沿用宿主机命令策略，不扩展到任意脚本、Windows 专用连接与系统管理。
-- [原版更新数据](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/UserDataUpdateTaskUserControlModel.cs) 可在队列内请求一图流。Web 保留单次读取授权，不保存令牌。每日或每周任务可单独启用「本周期已同步一图流时跳过干员箱识别」。仅参考同一身份、无未匹配条目的手动同步，不记作游戏识别成功。仓库与每次执行的任务不受影响。
+- [原版更新数据](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/UserDataUpdateTaskUserControlModel.cs) 支持队列内请求一图流。Web 可选同一身份的 Linux 主机凭据自动读取，仓库单独判断周期。仅同步练度时跳过容器启动和后置动作。游戏识别仍为默认来源，可按周期引用完整同步记录免扫。自动同步不生成游戏识别回执。
 
 ## 既有能力与历史核对点（2026-12-29，MaaCore v6.23.5）
 

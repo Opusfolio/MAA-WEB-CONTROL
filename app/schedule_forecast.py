@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
 from .host_commands import validate_command
-from .queue_preview import require_unattended_queue
+from .queue_preview import require_unattended_queue, roster_only
 from .schedule_policy import plan_week
 from .slot_binding import SchedulerConflict, scheduled_summary
 
@@ -89,6 +89,8 @@ def inspect_queue(profile: Profile, instant: datetime, launch: EmulatorLaunchCon
     result = _inspect(profile, instant, preview)
     if result["status"] != "eligible" or not launch or not launch.enabled or not launch.command.strip():
         return result
+    if roster_only(result["summary"]["rows"]):
+        return {**result, "skip_launch": True}
     try:
         validate_command(launch.command)
     except ValueError:

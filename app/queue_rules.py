@@ -48,11 +48,11 @@ def validate_compiled_calls(profile: Profile, calls: list[AppendCall], *, has_le
     for index, call in enumerate(calls):
         p = call.params
         if not has_ledger and (
-            call.type == "DepotMaintain"
+            call.type in ("DepotMaintain", "Yituliu")
             or (call.type == "Infrast" and p.get("mode") == 10000)
             or (call.type == "Mall" and has_daily_limit(p))
         ):
-            raise ValueError("执行记录不可用，无法安全处理库存保持、自定义排班或每日限次。")
+            raise ValueError("执行记录不可用，无法安全处理库存保持、自定义排班、自动同步或每日限次。")
         if call.type == "Infrast" and p.get("enable", True) and not p.get("facility"):
             raise ValueError("基建换班至少要选一项设施；不需换班请取消勾选该任务。")
         if call.type == "Fight":
@@ -131,7 +131,8 @@ def empty_scan_reason(params: dict) -> str | None:
 
 
 def use_sync_for_period(params: dict) -> bool:
-    return (params.get("skip_if_yituliu_synced") is True and params.get("update_oper_box", True) is True
+    return ((params.get("skip_if_yituliu_synced") is True or params.get("oper_box_source") == "yituliu")
+            and params.get("update_oper_box", True) is True
             and params.get("trigger_interval") in ("Daily", "Weekly"))
 
 
@@ -139,10 +140,10 @@ def scan_skip_reason(state: dict, task_id: str, kind: str, day: str, interval: s
                      *, synced_day: str | None = None) -> str | None:
     """Use the same server game day for the decision and its displayed boundary."""
     record = "（沿用旧任务记录）" if "userdata_sync" not in state else ""
-    if scan_due(state, task_id, kind, day, interval):
-        if kind != "OperBox" or not synced_day or synced_day > day or userdata_due(synced_day, day, interval):
+    if kind == "Yituliu" or scan_due(state, task_id, kind, day, interval):
+        if kind not in ("OperBox", "Yituliu") or not synced_day or synced_day > day or userdata_due(synced_day, day, interval):
             return None
-        record = "（已手动同步一图流练度，跳过游戏识别）"
+        record = "（已同步一图流练度）" if kind == "Yituliu" else "（已同步一图流练度，跳过游戏识别）"
     current = date.fromisoformat(day)
     weekly = interval == "Weekly"
     following = current + timedelta(days=7 - current.weekday() if weekly else 1)

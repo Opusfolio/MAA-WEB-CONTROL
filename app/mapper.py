@@ -144,7 +144,12 @@ def _userdata_update_calls(task: TaskDefinition) -> list[AppendCall]:
     if bool(params.get("update_depot", True)):
         calls.append(AppendCall(task_id=f"{task.id}:depot", type="Depot", params={"enable": True}))
     if bool(params.get("update_oper_box", True)):
-        calls.append(AppendCall(task_id=f"{task.id}:operbox", type="OperBox", params={"enable": True}))
+        source = params.get("oper_box_source", "game")
+        if source not in ("game", "yituliu"):
+            raise TaskMappingError("干员箱更新来源无效，请重新选择。")
+        # This step is consumed by the Web runner, never appended to MaaCore.
+        kind = "Yituliu" if source == "yituliu" else "OperBox"
+        calls.append(AppendCall(task_id=f"{task.id}:operbox", type=kind, params={"enable": True}))
     return calls
 
 

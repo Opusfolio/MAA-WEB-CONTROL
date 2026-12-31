@@ -1116,6 +1116,8 @@ def create_api_router(
             gains = runner.ledger.depot_gains(identity, result["depot"])
             if gains is not None:
                 result["depot_gains"] = gains
+        if identity and runner.sync_available(identity):
+            result["yituliu_queue_available"] = True
         return {**result, "identity": identity} if identity else result
 
     @router.post("/tools/yituliu")

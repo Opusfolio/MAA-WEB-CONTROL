@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Lock
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 from uuid import UUID, uuid4
 
 from .mini_preferences import PreferenceConflict, public_preferences, read_preference, validate_preference
@@ -126,7 +126,8 @@ def roster_sync_time(project_root: Path, identity: str) -> datetime | None:
         return None
 
 
-def save_yituliu(project_root: Path | None, identity: str, record: dict | None, expected: str) -> dict | None:
+def save_yituliu(project_root: Path | None, identity: str, record: dict | None, expected: str,
+                 *, cancelled: Callable[[], bool] | None = None) -> dict | None:
     """External data must never qualify as a completed device scan."""
     if not identity:
         raise ValueError("缺少配置身份。")
@@ -136,6 +137,8 @@ def save_yituliu(project_root: Path | None, identity: str, record: dict | None, 
         state = _scope(data, identity)
         if state.get("_yituliu", {}).get("version", "") != expected:
             raise PreferenceConflict("一图流记录已变化，请刷新后重新核对。")
+        if cancelled and cancelled():
+            return None
         if record is None:
             state.pop("_yituliu", None)
         else:

@@ -21,7 +21,7 @@ from .models import Profile
 from .notice_claims import NoticeClaims
 from .notifications import NotificationService
 from .progress_service import ProgressService
-from .queue_preview import require_unattended_queue
+from .queue_preview import require_unattended_queue, roster_only
 from .report_delivery import ReportDelivery
 from .runner import MaaRunnerService
 from .run_guard import RunGuard
@@ -82,8 +82,10 @@ runner = MaaRunnerService(
 )
 
 
-def _scheduler_preflight(profile: Profile) -> None:
-    require_unattended_queue(profile, runner.preview(profile))
+def _scheduler_preflight(profile: Profile) -> bool:
+    preview = runner.preview(profile)
+    require_unattended_queue(profile, preview)
+    return not roster_only(preview["rows"])
 
 
 async def _scheduler_run_callback(profile: Profile, *, force_start: bool = False,

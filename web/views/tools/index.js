@@ -875,6 +875,8 @@ async function loadToolsStateFromServer() {
     if (typeof resetExecutionRecords === "function") resetExecutionRecords();
     toolsScope = scope;
     toolsIdentity = "";
+    TOOLS_STATE.yituliuQueueAvailable = false;
+    if (typeof refreshUserDataBinding === "function") refreshUserDataBinding();
     TOOLS_STATE.yituliu = null;
     TOOLS_STATE.yituliuReview = "";
     TOOLS_STATE.yituliuAssist = "";
@@ -905,6 +907,8 @@ async function loadToolsStateFromServer() {
       TOOLS_STATE.yituliuAssist = "";
     }
     toolsIdentity = data.identity;
+    TOOLS_STATE.yituliuQueueAvailable = data.yituliu_queue_available === true;
+    if (typeof refreshUserDataBinding === "function") refreshUserDataBinding();
     TOOLS_STATE.yituliu = data.yituliu || null;
     if (typeof refreshCopilotTraining === "function") refreshCopilotTraining();
     if (typeof initMiniPreferences==="function") initMiniPreferences(data);
@@ -950,7 +954,7 @@ function toolSnapshotDate(value) {
 function handleToolEvent(event) {
   if (!event || !event.type) return;
   if (event.detail?.identity && (event.detail.identity !== toolsIdentity || currentToolsScope() !== toolsScope)) return;
-  if (event.type === "maa.tools.depot_saved") {
+  if (event.type === "maa.tools.depot_saved" || (event.type === "maa.tools.yituliu" && event.detail?.identity)) {
     loadToolsStateFromServer();
     return;
   }

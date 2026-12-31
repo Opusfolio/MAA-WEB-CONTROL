@@ -136,6 +136,17 @@ class QueueCheckTest(unittest.TestCase):
         self.assertEqual(inspect_queue(self.profile, self.now, self.launch, Mock(return_value=self.view))["status"],
                          "policy")
 
+    def test_only_external_roster_does_not_predict_device_launch_or_wait(self):
+        self.view["rows"] = [dict(type="Depot", status="skipped", detail="done"),
+                             dict(type="Yituliu", status="ready", detail="sync")]
+        preview = Mock(return_value=self.view)
+        result = inspect_queue(self.profile, self.now, self.launch, preview)
+        self.assertTrue(result["skip_launch"])
+        self.assertNotIn("after_wait", result)
+        preview.assert_called_once()
+        self.view["rows"][0]["status"] = "ready"
+        self.assertIn("after_wait", inspect_queue(self.profile, self.now, self.launch, preview))
+
     def test_legacy_wait_outside_editor_range_is_not_silently_clamped(self):
         for seconds in (-1, 0, 301, 10**40):
             self.launch.wait_seconds = seconds

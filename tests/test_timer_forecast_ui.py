@@ -129,6 +129,16 @@ class TimerForecastUITest(unittest.TestCase):
           assert.equal(call.redirect,'error');assert.doesNotMatch(JSON.stringify(call),/never-send|private-|X-MAA|b{32}/)}
         """)
 
+    def test_host_only_forecast_explains_skipped_container_launch(self):
+        self.js(r"""
+        await open();
+        const summary={...safe,rows:[{type:'Yituliu',status:'ready',detail:'同步练度'}]};
+        transport=()=>response({...detail,summary,skip_launch:true,after_wait:undefined});
+        await check(0);
+        assert.match(output.innerHTML,/跳过容器启动命令和等待/);
+        assert.doesNotMatch(output.innerHTML,/等待 60 秒后/);
+        """)
+
     def test_refresh_back_close_and_old_responses_cannot_restore_a_stale_queue(self):
         self.js(r"""
         const old=pending();transport=()=>old.promise;const opening=open();await Promise.resolve();

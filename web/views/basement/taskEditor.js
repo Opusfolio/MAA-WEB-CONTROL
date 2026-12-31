@@ -150,6 +150,8 @@ function onTaskEditorChange(event) {
     if (selectedTask()?.type === "UserDataUpdate" && $("userDataSummary")) {
       const params = selectedTask().params;
       const option = $("skip_if_yituliu_synced");
+      $("paramOperBoxSource").disabled = !(params.update_oper_box ?? true);
+      refreshUserDataBinding();
       option.disabled = !canUseSyncedRoster(params);
       option.checked = !option.disabled && params.skip_if_yituliu_synced === true;
       $("userDataSummary").textContent = userDataSummary(params);

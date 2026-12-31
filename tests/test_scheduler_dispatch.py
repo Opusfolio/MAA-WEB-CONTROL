@@ -278,6 +278,12 @@ class SchedulerDispatchTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.scheduler.history[-1]["status"], "dispatched")
         self.assertEqual(self.run_profile.await_count, 5)
 
+    async def test_host_only_preflight_skips_launch_but_still_dispatches(self):
+        service = self.service(preflight=lambda profile: False)
+        await self.run_in_separate_minutes(service, ["sync"], launch=True)
+        self.spawn.assert_not_awaited()
+        self.run_profile.assert_awaited_once_with("sync", force_start=False)
+
     async def test_preflight_rejection_precedes_any_host_side_effect(self):
         preflight = Mock(side_effect=[FileNotFoundError(), ValueError()])
         scheduler = self.service(preflight=preflight)

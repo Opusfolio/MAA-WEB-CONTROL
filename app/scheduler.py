@@ -76,7 +76,7 @@ class SchedulerService:
         events: EventBus,
         config_path: Path,
         run_callback: Any = None,
-        preflight: Callable[..., None] | None = None,
+        preflight: Callable[..., bool | None] | None = None,
         guard: RunGuard | None = None,
         profile_store: ProfileStore | None = None,
         include_run_origin: bool = False,
@@ -426,9 +426,9 @@ class SchedulerService:
                 target, etag = self.resolve(slot, self._load_source, generation=generation)
             elif slot.snapshot_id:
                 raise SchedulerConflict()
-            if self._preflight is not None:
-                self._preflight(target)
-            if slot.start_emulator and launch.enabled and launch.command.strip():
+            # Legacy preflight callbacks return None. False explicitly requests a host-only run.
+            needs_device = self._preflight is None or self._preflight(target) is not False
+            if needs_device and slot.start_emulator and launch.enabled and launch.command.strip():
                 try:
                     await self._launch_emulator(launch)
                 except ValueError:

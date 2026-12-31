@@ -268,6 +268,9 @@ def _old_fight(p: dict, fields: dict) -> None:
 
 
 def _legacy_params(kind: str, p: dict) -> dict:
+    if kind == "UserDataUpdate" and p.get("update_oper_box", True):
+        # Do not convert a host-authorized read into a game scan on another host.
+        _require(p.get("oper_box_source", "game") == "game")
     fields = {key: p[key] for key in _SCHEMA[kind] if key in p}
     if kind == "Fight":
         _old_fight(p, fields)

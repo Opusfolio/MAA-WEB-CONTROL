@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import nullcontext, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from inspect import isawaitable
 from pathlib import Path
+from threading import Event
 from typing import Any, Awaitable, Callable, Protocol
 
+from . import yituliu_queue
 from .adb_connection import connection_target
 from .copilot_operbox import check_operbox_core, operbox_call
 from .custom_policy import RED_MODULES, YELLOW_MODULES
@@ -225,6 +227,7 @@ class MaaRunnerService:
         self._profile: Profile | None = None
         self._task: asyncio.Task[None] | None = None
         self._stop_requested = False
+        self._host_only = False
         self._post_action: PostAction = PostAction()
         self._userdata_state_path = userdata_state_path
         self._run_event_callback = run_event_callback
@@ -340,6 +343,7 @@ class MaaRunnerService:
             self._announce_review()
 
     def _execution_done(self, task: asyncio.Task[None]) -> None:
+        self._host_only = False
         if task.cancelled() or task.exception() is not None:
             self.guard.protect("cancelled" if task.cancelled() else "unknown")
             self._external_reserved = False
@@ -375,6 +379,8 @@ class MaaRunnerService:
         self._settle_execution()
 
     async def _stop_adapter(self) -> None:
+        if self._host_only:
+            return
         task = asyncio.create_task(self._issue_stop())
         self._stop_tasks.add(task)
         task.add_done_callback(self._stop_done)
@@ -453,6 +459,11 @@ class MaaRunnerService:
                 if not goal.gap:
                     messages.append(goal.describe())
         validate_compiled_calls(profile, calls, has_ledger=self.ledger is not None)
+        if any(c.type == "Yituliu" for c in calls):
+            original = (Profile.model_validate(manual.request["profile"])
+                        if manual and "profile" in manual.request else context)
+            if original and profile_identity(original) != profile_identity(profile):
+                raise ValueError("自动同步的配置、设备、区服或账号已变化，请核实后重新保存。")
         if any(c.type == "Award" and monthly_groups(c.params) for c in calls):
             bind_monthly_reviews(calls, self.ledger.planning_state(profile) if self.ledger else {},
                                  game_day(profile.adb.client_type, now).isoformat()[:7], messages,
@@ -489,6 +500,18 @@ class MaaRunnerService:
             return "当前适配器不能确认换号回执（含模拟模式），仅可预检。"
         return ""
 
+    def sync_available(self, identity: str) -> bool:
+        return bool(self.ledger and self.ledger.tools_root is not None
+                    and not isinstance(self._adapter, DryRunMaaAdapter) and yituliu_queue.available(identity))
+
+    def _queue_blocker(self, profile: Profile, calls: list[AppendCall]) -> str:
+        if any(c.type == "Yituliu" for c in calls):
+            if isinstance(self._adapter, DryRunMaaAdapter):
+                return "模拟模式不会请求一图流，请切回游戏识别或仅预检。"
+            if not self.sync_available(profile_identity(profile)):
+                return yituliu_queue.UNAVAILABLE
+        return self._switch_blocker(calls)
+
     def _describe_queue(self, profile: Profile, plan: CompiledQueue, action: PostAction,
                         manual: ManualReview | None) -> dict[str, Any]:
         # In particular, do not prepare on the live ledger or touch pending approvals.
@@ -500,7 +523,7 @@ class MaaRunnerService:
         preview = queue_preview(profile, plan.calls, state=state, source_dir=plan.source_dir,
                                 now=plan.now, messages=plan.messages, post_action=action, stock_goals=plan.stock_goals,
                                 synced_day=synced_day)
-        if blocker := self._switch_blocker(plan.calls):
+        if blocker := self._queue_blocker(profile, plan.calls):
             preview["blocker"] = blocker
             preview["warnings"].append(blocker)
         if manual:
@@ -526,7 +549,9 @@ class MaaRunnerService:
         calls = plan.calls
         if (remote or schedule is not None) and any(c.type == "Award" and monthly_groups(c.params) for c in calls):
             raise ValueError("月度兑换仅限手动确认，不能定时或远程执行。")
-        if blocker := self._switch_blocker(calls):
+        if remote and any(c.type == "Yituliu" for c in calls):
+            raise ValueError("远程任务不能触发一图流自动同步。")
+        if blocker := self._queue_blocker(profile, calls):
             raise ValueError(blocker)
         reviewed_action = self.post_action
         if manual:
@@ -553,6 +578,8 @@ class MaaRunnerService:
                 # advanced a daily limit, a shift, or the current game day.
                 plan = self._compile_queue(profile, context=context)
                 calls = plan.calls
+                if blocker := self._queue_blocker(profile, calls):
+                    raise ValueError(blocker)
                 self._approvals.check(profile, calls, "", interactive=False)
                 if not calls:
                     raise ValueError("停止旧任务后已无可执行项，未启动。")
@@ -563,6 +590,7 @@ class MaaRunnerService:
             self._stop_wakeup.clear()
             self._timed_out = False
             self._profile = context
+            self._host_only = bool(calls) and all(c.type == "Yituliu" for c in calls)
             self._run_had_errors = False
             self._partial_warning = ""
             self._appended_work = False
@@ -580,7 +608,7 @@ class MaaRunnerService:
                                 else {})
             self.reports.begin(run_id, profile_identity(context), game_day(context.adb.client_type, datetime.now(timezone.utc)).isoformat(),
                                calls, tasks=profile.tasks, source=source, schedule=schedule,
-                               post_action=reviewed_action.type != "none",
+                               post_action=not self._host_only and reviewed_action.type != "none",
                                simulated=isinstance(self._adapter, DryRunMaaAdapter))
             login = None
             if (schedule is not None and not remote and manual is None and context_profile is None
@@ -589,6 +617,7 @@ class MaaRunnerService:
                 login = ScheduledLogin.for_queue(profile, calls, plan.now)
             self._task = asyncio.create_task(self._run_profile(profile, plan, reviewed_action, login=login))
         except BaseException:
+            self._host_only = False
             self._ownership.release()
             self._settle_execution()
             raise
@@ -651,6 +680,8 @@ class MaaRunnerService:
         context = profile or self._profile
         if context is not None:
             validate_switch_context(None, context)
+        if call.type in ("Yituliu", "UserDataUpdate"):
+            raise ValueError("更新用户数据必须通过配置队列执行。")
         if call.type == "StartUp":
             raise ValueError("开始唤醒必须通过配置队列执行。")
         if call.type == "Copilot" and ("operbox_data_path" in call.params or "operbox_version" in call.params):
@@ -808,8 +839,8 @@ class MaaRunnerService:
 
     def _skip_scan(self, call: AppendCall, reason: str) -> None:
         self.reports.skip(call.task_id, "not_due")
-        target = "仓库" if call.type == "Depot" else "干员箱"
-        self._logs.append(f"跳过{target}识别：{reason}。")
+        target = {"Depot": "仓库识别", "Yituliu": "一图流同步"}.get(call.type, "干员箱识别")
+        self._logs.append(f"跳过{target}：{reason}。")
 
     async def _run_profile(self, profile: Profile, plan: CompiledQueue,
                            reviewed_action: PostAction, *, login: ScheduledLogin | None = None) -> None:
@@ -833,6 +864,15 @@ class MaaRunnerService:
                         self._stop("所选数据在本周期内均已更新。")
                         await self._fire_run_event("stopped", "所选数据在本周期内均已更新。")
                         return
+                    if all(reason or c.type == "Yituliu" for c, reason in zip(calls, reasons)):
+                        # A completed depot scan must not turn an API read into a device session.
+                        self._host_only = True
+                        run_post_action = False
+                        for call, reason in zip(calls, reasons):
+                            if reason and call.type != "Yituliu":
+                                self._skip_scan(call, reason)
+                        calls = [c for c in calls if c.type == "Yituliu"]
+                        plan = replace(plan, calls=calls)
             if (not any(c.params.get("enable") is not False for c in calls)
                     and any(task.enabled and task.type in ("Fight", "Infrast", "Mall", "Award", "Roguelike",
                                                            "OperProgress", "DepotMaintain", "SwitchTheme", "UserDataUpdate")
@@ -843,7 +883,8 @@ class MaaRunnerService:
                 return
             await self._fire_run_event("start", "任务即将开始。")
             update_game = bool(calls and calls[0].type == "StartUp" and calls[0].params.get("auto_update_game") is True)
-            await self._connect(profile, update_game=update_game)
+            if not self._host_only:
+                await self._connect(profile, update_game=update_game)
             try:
                 _check_core_features(calls, self._adapter, source=plan.source_dir, connected=True)
                 if self._adjustable:
@@ -893,7 +934,7 @@ class MaaRunnerService:
     def _may_run_post(self, plan: CompiledQueue, login: ScheduledLogin | None, status: str) -> bool:
         calls = plan.calls
         needs_work = (switching(calls) or plan.stock_goals or any(c.type == "DepotMaintain" for c in calls)
-                      or (bool(calls) and all(c.type in ("Depot", "OperBox") for c in calls)))
+                      or (bool(calls) and all(c.type in ("Depot", "OperBox", "Yituliu") for c in calls)))
         return (not self.guard.blocked and not self._switching and not self._stop_tasks
                 and not (login and login.interrupted) and (self._appended_work or not needs_work)
                 and allow_post_action(calls, status, stopped=self._stop_requested, errors=self._run_had_errors))
@@ -1025,6 +1066,53 @@ class MaaRunnerService:
         self._events.publish(EventRecord.now("runner.running", "MaaCore start requested."))
         return await self._execute_native()
 
+    async def _sync_roster(self, call: AppendCall) -> None:
+        assert self.ledger and self._profile and self.ledger.tools_root is not None
+        if self._stop_requested:
+            raise RunStopped("一图流同步已停止。")
+        if not self.ledger.account_verified:
+            raise ValueError("尚未确认切换账号，未请求一图流。")
+        identity, root = profile_identity(self._profile), self.ledger.tools_root
+        client = self._profile.adb.client_type
+        source = resolve_maa_root(adapter=self._adapter)
+        self._status.state, self._status.current_task = "Running", call.task_id
+        self.reports.roster_sync(call.task_id, "running")
+        self._logs.append("正在同步一图流练度……")
+        # The network worker only reads. A stop can return promptly even if the socket is slow.
+        abandoned = Event()
+        fetch = asyncio.create_task(asyncio.to_thread(yituliu_queue.fetch_update, root, source, identity, client))
+        stop = asyncio.create_task(self._stop_wakeup.wait())
+        try:
+            done, _ = await asyncio.wait((fetch, stop), timeout=30, return_when=asyncio.FIRST_COMPLETED)
+            if self._stop_requested:
+                raise RunStopped("一图流同步已停止。")
+            if fetch not in done:
+                raise yituliu_queue.SyncError("一图流请求超时，未更改练度。")
+            expected, record = fetch.result()
+            saved = await asyncio.to_thread(yituliu_queue.publish_update, root, identity, expected, record,
+                                            lambda: abandoned.is_set() or self._stop_requested)
+            if not saved:
+                raise RunStopped("一图流同步已停止。")
+        except (RunStopped, asyncio.CancelledError):
+            self.reports.roster_sync(call.task_id, "stopped")
+            raise
+        except Exception as exc:
+            self.reports.roster_sync(call.task_id, "failed")
+            if isinstance(exc, yituliu_queue.SyncError):
+                raise
+            raise ValueError("一图流自动同步失败，请检查主机配置和网络。") from None
+        finally:
+            abandoned.set()
+            fetch.cancel()
+            stop.cancel()
+            await asyncio.gather(fetch, stop, return_exceptions=True)
+        self.reports.roster_sync(call.task_id, "completed")
+        message = f"一图流已同步 {len(record['operators'])} 名干员的练度。"
+        self._logs.append(message)
+        self._events.emit("maa.tools.yituliu", message, detail={"identity": identity})
+        if self._stop_requested:
+            raise RunStopped("同步后已停止后续任务。")
+
     async def _run_tracked_calls(self, profile: Profile, calls: list[AppendCall],
                                  goals: dict[str, StockGoal], login: ScheduledLogin | None) -> None:
         assert self.ledger is not None
@@ -1071,11 +1159,14 @@ class MaaRunnerService:
                 interval = str(source.params.get("trigger_interval", "EveryTime"))
                 # Resolve a previous scan of this kind before checking its
                 # period. The other half of a combined scan is independent.
-                if interval in ("Daily", "Weekly") and any(c.type == call.type for c in batch):
+                if call.type == "Yituliu" or (interval in ("Daily", "Weekly") and any(c.type == call.type for c in batch)):
                     await flush()
                 reason = self.ledger.scan_skip_reason(source, call.type)
                 if reason:
                     self._skip_scan(call, reason)
+                    continue
+                if call.type == "Yituliu":
+                    await self._sync_roster(call)
                     continue
             if call.type == "DepotMaintain":
                 await flush()
@@ -1402,6 +1493,8 @@ class MaaRunnerService:
 
     async def _append_call(self, call: AppendCall, *, receipt: ChainReceipt | None = None,
                            operbox: bytes | None = None) -> int:
+        if call.type == "Yituliu":
+            raise ValueError("一图流同步不能提交给 MaaCore。")
         self.guard.check_adapter(self._adapter)
         self.reports.appending(call)
         target = call

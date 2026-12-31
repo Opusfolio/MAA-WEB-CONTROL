@@ -133,11 +133,16 @@ function forecastCard(item, title) {
 
 function forecastQueueView(data, slot, at, revision) {
   const { status, after_wait: after } = data;
+  const skipLaunch = data.skip_launch === true;
+  if (skipLaunch) checkForecast(slot.launch && status === "eligible" &&
+    data.summary?.rows?.some(row => row.type === "Yituliu" && row.status !== "skipped") &&
+    data.summary.rows.every(row => row.type === "Yituliu" || row.status === "skipped"));
   checkForecast(data.at === at && data.revision === revision && typeof data.blocked === "boolean"
     && data.slot_index === slot.slot_index && data.profile_name === slot.profile_name && data.mode === slot.mode
     && (slot.launch || !["launch", "wait"].includes(status))
-    && (after !== undefined) === (slot.launch && status === "eligible" && SETTINGS_STATE.emulatorLaunchWait > 0));
+    && (after !== undefined) === (slot.launch && !skipLaunch && status === "eligible" && SETTINGS_STATE.emulatorLaunchWait > 0));
   let cards = forecastCard(data, "预计触发时"), wait = "";
+  if (skipLaunch) wait = '<p class="forecastCheck">仅同步一图流练度，跳过容器启动命令和等待。</p>';
   if (after !== undefined) {
     checkForecast(Number.isInteger(after.seconds) && after.seconds > 0 && after.seconds <= 300
       && after.seconds === SETTINGS_STATE.emulatorLaunchWait && typeof after.at === "string"

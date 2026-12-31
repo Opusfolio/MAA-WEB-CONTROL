@@ -321,7 +321,8 @@ class RunReports:
             for i, _ in enumerate(call.params.get('targets', [])):
                 self._step(f'{call.task_id}:fight-{i}', 'Fight', order, target=i+1)
         else:
-            self._step(call.task_id, call.type, order)
+            # Keep the existing archive vocabulary. A host sync is not an OperBox receipt.
+            self._step(call.task_id, 'UserDataUpdate' if call.type == 'Yituliu' else call.type, order)
 
     def _step(self, key, kind, order, *, skip='', attempt=1, target=None) -> dict | None:
         steps = self._active['steps']
@@ -341,6 +342,20 @@ class RunReports:
         step = self._by_key.get(key)
         if step and step['status'] == 'not_run':
             step.update(status='skipped', reason=reason)
+
+    def roster_sync(self, key: str, status: str) -> None:
+        step = self._by_key.get(key)
+        if not step or step['kind'] != 'UserDataUpdate':
+            return
+        if status == 'running' and step['status'] == 'not_run':
+            self._stage = 'task_error'
+            step.update(status=status, started_at=self._stamp())
+        elif step['status'] == 'running' and status in ('completed', 'failed', 'stopped'):
+            reason = {'failed': 'task_error', 'stopped': 'stopped'}.get(status, '')
+            step.update(status=status, ended_at=self._stamp(), reason=reason)
+        else:
+            return
+        self._save()
 
     def skip_inventory(self, key: str, reason: str) -> None:
         self.skip(key + ':depot', reason)
