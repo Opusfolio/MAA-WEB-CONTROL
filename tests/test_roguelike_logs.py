@@ -31,17 +31,23 @@ class RogueLogTest(unittest.IsolatedAsyncioTestCase):
         self.adapter._handle_callback(20003, dict(taskid=task_id, taskchain="Roguelike", what=what, details=values))
 
     def test_blackflow_rewards_and_strategy_are_not_a_second_settlement(self):
+        self.adapter._has_started = True
+        self.adapter._roguelike_themes[1] = "BlackFlow"
+        self.adapter._receipts = CallbackBarrier([1])
+        self.adapter._handle_callback(10001, dict(taskid=1, taskchain="Roguelike"))
+        before = len(self.items)
         self.data("BlackFlowStrategyStarted", profile="start_run_animals")
         self.data("BlackFlowStartRun", status="reward_missed", rewards=["甲", None, "乙"])
         self.data("BlackFlowStartRun", status="reward_unrecognized", rewards=[])
         self.data("BlackFlowStrategyResult", outcome="start_run_prepared",
                   termination_reason="start_run_prepared", succeeded=True)
-        self.assertEqual(len(self.items),4)
-        self.assertIn("准备局", self.items[0]["content"])
-        self.assertIn("未命中", self.items[1]["content"])
-        self.assertIn("支援页识别：甲、乙", self.items[1]["content"])
-        self.assertEqual(self.items[2]["color_key"],"ErrorLogBrush")
-        self.assertIn("下一局将使用目标难度和分队", self.items[3]["content"])
+        items = self.items[before:]
+        self.assertEqual(len(items),4)
+        self.assertIn("准备局", items[0]["content"])
+        self.assertIn("未命中", items[1]["content"])
+        self.assertIn("支援页识别：甲、乙", items[1]["content"])
+        self.assertEqual(items[2]["color_key"],"ErrorLogBrush")
+        self.assertIn("下一局将使用目标难度和分队", items[3]["content"])
         self.assertNotIn("通关", repr(self.items))
         self.data("BlackFlowStrategyResult", outcome="scrap_trade_aborted",
                   termination_reason="scrap_trade_purchase_failed", succeeded=False)

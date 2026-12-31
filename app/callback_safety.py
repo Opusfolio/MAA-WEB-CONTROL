@@ -18,6 +18,8 @@ NATIVE_FATAL = {
 }
 CLIENT_FAILURES = {"start_game": "启动游戏客户端失败", "stop_game": "退出游戏失败"}
 TASK_ISSUES = {
+    "blackflow_stopped": "黑流树海策略失败并停止，请核对当前游戏画面",
+    "blackflow_reward": "黑流树海开局奖励识别失败，已停止探索",
     "theme_locked": "目标主题尚未解锁，未更换",
     "theme_missing": "未找到目标主题，请核对游戏内名称",
     "save_exists": "无存档策略遇到现有存档，请保留存档并核对策略",
@@ -69,6 +71,18 @@ def task_issue(message: int, data: dict) -> str:
     """Known failed operations, even if the native cleanup itself succeeds."""
     if message == 20001:
         return reclamation_conflict(data)
+    if message == 20003 and data.get("taskchain") == "Roguelike":
+        inner = data.get("details")
+        if not isinstance(inner, dict):
+            return ""
+        # A failed run may be an intentional restart. Only an explicit
+        # failure stop disables the native process and leaves it in place.
+        if (data.get("what") == "BlackFlowStrategyResult" and inner.get("succeeded") is False
+                and inner.get("next_action") == "stop_run"):
+            return "blackflow_stopped"
+        if data.get("what") == "BlackFlowStartRun" and inner.get("status") in (
+                "reward_page_missing", "reward_unrecognized", "reward_recognition_failed"):
+            return "blackflow_reward"
     if data.get("taskchain") == "SwitchTheme":
         inner = data.get("details")
         if (message == 20002 and data.get("subtask") == "ProcessTask" and isinstance(inner, dict)

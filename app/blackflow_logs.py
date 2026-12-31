@@ -113,6 +113,25 @@ def _label(data: dict, key: str) -> str:
     return " ".join(value.split())[:80] if isinstance(value, str) else ""
 
 
+def public_strategy_result(outer: dict) -> dict:
+    # Native diagnostics can include filesystem paths and inference errors.
+    clean = {key: outer[key] for key in ("taskid", "taskchain", "what") if key in outer}
+    raw = outer.get("details")
+    result = {}
+    if isinstance(raw, dict):
+        for key, allowed in (("profile", _PROFILES), ("outcome", _RESULTS), ("termination_reason", _REASONS)):
+            if isinstance(raw.get(key), str) and raw[key] in allowed:
+                result[key] = raw[key]
+        if type(raw.get("succeeded")) is bool:
+            result["succeeded"] = raw["succeeded"]
+        if raw.get("next_action") in ("stop_run", "restart_current_run"):
+            result["next_action"] = raw["next_action"]
+        for key in ("cultivated_animals", "cultivation_target"):
+            if type(raw.get(key)) is int and 0 <= raw[key] <= 3:
+                result[key] = raw[key]
+    return {**clean, "details": result}
+
+
 def _route(data: dict) -> tuple[str, dict]:
     node = _label(data, "node_name") or _NODES.get(_label(data, "node_type"), "未知节点")
     movement = _label(data, "movement")
@@ -154,7 +173,13 @@ def append_blackflow_log(log: MaaLogService, what: str, data: dict, raw: dict) -
         succeeded = data.get("succeeded")
         status = "" if succeeded is True else "未成功 · " if succeeded is False else "状态待核对 · "
         text = "黑流策略结束 · " + status + result + (f"（{reason}）" if reason else "")
-        if succeeded is not True:
+        if data.get("next_action") == "stop_run" and succeeded is False:
+            text += " · 策略失败并停止，请核对游戏画面"
+            color = _ERROR
+        elif data.get("next_action") == "restart_current_run":
+            text += " · 策略要求重开本局"
+            color = _WARN if succeeded is not True else _INFO
+        elif succeeded is not True:
             color = _WARN
     elif what == "BlackFlowInventoryCleanup":
         name = _label(data, "name")

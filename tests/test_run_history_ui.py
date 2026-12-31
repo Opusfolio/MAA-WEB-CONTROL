@@ -62,6 +62,7 @@ class RunHistoryUiTest(unittest.TestCase):
         self.check_js(r"""
 for (const [kind, reason, title] of [['StartUp','start_game','启动游戏客户端失败'],['CloseDown','stop_game','退出游戏失败'],
     ['SwitchTheme','theme_locked','目标主题尚未解锁'],['SwitchTheme','theme_missing','未找到目标主题'],
+    ['Roguelike','blackflow_stopped','策略失败并停止'],['Roguelike','blackflow_reward','开局奖励识别失败'],
     ['Reclamation','save_exists','无存档策略遇到现有存档'],['Reclamation','save_missing','有存档策略未找到可继续的演算']]) {
   sample.status = 'failed'; sample.steps = [{...step, kind, status:'failed', reason}];
   assert.ok(renderRunHistory(snapshot).includes(title));

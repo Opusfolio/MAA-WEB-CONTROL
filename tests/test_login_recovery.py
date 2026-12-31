@@ -675,6 +675,47 @@ class ScheduledLoginTest(unittest.IsolatedAsyncioTestCase):
         result = process('SwitchThemeByName'+outcome, action=action, first='SwitchThemeByNameLockedTheme')
         return [(10001,{}),(20001,selected),(20002,selected),(20001,result),(20002,result),(10002,{})]
 
+    async def test_blackflow_failure_stop_cannot_finish_or_exit_game(self):
+        from app.daily_schedule import run_cause
+        from app.report_text import anomaly_text
+        self.profile.tasks = [TaskDefinition(id='rogue',type='Roguelike',params={'theme':'BlackFlow'})]
+        self.runner.set_post_action(PostAction(type='exit_game'))
+        failed = dict(what='BlackFlowStrategyResult', details=dict(succeeded=False, next_action='stop_run',
+                      outcome='planning_failed', termination_reason='/private/path', extra='private-data'))
+        self.native.scripts = {1:[(10001,{}),(20003,failed),(10002,{})]}
+        result = await self.execute(schedule=None)
+        self.assertEqual(result.state, 'Failed', result.last_error)
+        self.assertIn('策略失败并停止', result.last_error)
+        self.assertFalse(self.adapter.task_completed(1))
+        self.assertFalse(self.ledger.task_succeeded('rogue'))
+        self.post.assert_not_awaited()
+        row = self.history()
+        self.assertEqual(run_cause(row),'blackflow_stopped')
+        self.assertIn('策略失败并停止',anomaly_text(row,None))
+        self.assertIn('策略失败并停止',str(self.logs.cards()))
+        for text in ('/private/path', 'private-data'):
+            self.assertNotIn(text,repr((self.logs.cards(), self.events.recent(), self.adapter.callback_events)))
+
+    async def test_blackflow_restarts_and_stops_are_per_attempt_and_theme(self):
+        self.profile.tasks = [TaskDefinition(id='r'+str(i), type='Roguelike', params={'theme':theme})
+                              for i,theme in enumerate(('BlackFlow','Mizuki','BlackFlow'))]
+        self.runner.set_post_action(PostAction(type='stop_redroid'))
+        restart = dict(what='BlackFlowStrategyResult',details=dict(succeeded=False,next_action='restart_current_run'))
+        success = dict(what='BlackFlowStrategyResult',details=dict(succeeded=True,next_action='stop_run'))
+        failed = dict(what='BlackFlowStartRun',details=dict(status='reward_unrecognized'))
+        self.native.scripts = {1:[(10001,{}),(20003,restart),(20003,success),(10002,{})],
+                               2:[(10001,{}),(20003,failed),(10002,{})],
+                               3:[(10001,{}),(20003,failed),(10002,{})]}
+        result = await self.execute(schedule=None)
+        self.assertEqual(result.state, 'Partial', result.last_error)
+        self.assertEqual([(s['status'],s['reason']) for s in self.history()['steps']],
+                         [('completed',''),('completed',''),('failed','blackflow_reward')])
+        self.assertTrue(self.ledger.task_succeeded('r0'))
+        self.assertTrue(self.ledger.task_succeeded('r1'))
+        self.assertFalse(self.ledger.task_succeeded('r2'))
+        self.assertIn('策略要求重开本局',str(self.logs.cards()))
+        self.post.assert_not_awaited()
+
     async def test_locked_theme_with_successful_cleanup_cannot_finish_or_exit_game(self):
         from app.daily_schedule import run_cause
         from app.report_text import anomaly_text

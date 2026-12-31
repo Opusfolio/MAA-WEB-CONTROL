@@ -9,6 +9,38 @@ from app.callback_safety import CallbackBarrier
 
 
 class CallbackSafetyTest(unittest.TestCase):
+    def test_blackflow_explicit_failure_stop_needs_active_chain_and_exact_result(self):
+        chain = dict(taskid=1, taskchain="Roguelike")
+        info = dict(chain, what="BlackFlowStrategyResult", details={"succeeded":False, "next_action":"stop_run"})
+        batch = CallbackBarrier([1, 2])
+        self.assertFalse(batch.accept(20003, info))
+        batch.accept(10001, chain)
+        for data in (None, [], {}, {"succeeded":False}, {"succeeded":0,"next_action":"stop_run"},
+                     {"succeeded":False,"next_action":"restart_current_run"},
+                     {"succeeded":True,"next_action":"stop_run"}):
+            batch.accept(20003, dict(info, details=data))
+        batch.accept(20002, info)
+        batch.accept(20003, dict(info, taskid=2))
+        batch.accept(20003, dict(info, taskchain="Fight"))
+        self.assertFalse(batch.task_issues)
+        self.assertTrue(batch.accept(20003, info))
+        self.assertEqual(batch.task_issues, {1:"blackflow_stopped"})
+        self.assertFalse(batch.accept(20003, info))
+        self.assertIsNone(batch.status)
+        batch.accept(10004, chain)
+        self.assertEqual(batch.status, "Stopped")
+
+    def test_blackflow_reward_miss_is_not_a_failed_recognition(self):
+        chain = dict(taskid=1, taskchain="Roguelike")
+        for status in ("reward_page_missing", "reward_recognition_failed", "reward_unrecognized"):
+            batch = CallbackBarrier([1])
+            batch.accept(10001, chain)
+            for value in ("reward_missed", "reward_picked", "completed", None, []):
+                batch.accept(20003, dict(chain, what="BlackFlowStartRun", details={"status":value}))
+            self.assertFalse(batch.task_issues)
+            batch.accept(20003, dict(chain, what="BlackFlowStartRun", details={"status":status}))
+            self.assertEqual(batch.task_issues, {1:"blackflow_reward"})
+
     def test_theme_lock_requires_completed_native_node_and_live_owner(self):
         batch = CallbackBarrier([1, 2])
         chain = dict(taskid=1, taskchain='SwitchTheme')

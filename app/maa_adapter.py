@@ -38,6 +38,7 @@ from .reporting import REPORT_TARGETS, drop_notice, public_drop_error
 from .recruit_recognition import parse_recruit_combinations as _parse_recruit_combinations
 from .recruit_receipts import public_recruit_error, recruit_error_message, refresh_message, refresh_prompt
 from .resource_paths import normalize_client_type, resource_incremental_roots
+from .blackflow_logs import public_strategy_result
 from .roguelike_logs import append_roguelike_log, routing_restart
 from .routine_receipts import visit_failed
 from .runner import DryRunMaaAdapter, MaaAdapter
@@ -689,6 +690,8 @@ class OfficialMaaAdapter:
         elif message == _MSG_SUB_TASK_EXTRA_INFO and _callback_what(decoded_details) == "FastestWayToScreencap":
             decoded_details = public_connection({**decoded_details, "what": "FastestWayToScreencap"},
                                                 legacy_screenshot=True)
+        elif message == 20003 and decoded_details.get("what") == "BlackFlowStrategyResult":
+            decoded_details = public_strategy_result(decoded_details)
         elif message in (20001, 20002) and reclamation_conflict(decoded_details):
             node = decoded_details["details"]["task"]
             decoded_details = {k: decoded_details.get(k) for k in ("taskid", "taskchain", "subtask")}
@@ -737,9 +740,12 @@ class OfficialMaaAdapter:
                 return
             if key != active[0]:
                 return
-        if (isinstance(decoded_details, dict) and task_issue(message, decoded_details)
-                and (not self._has_started or not batch.active_task)):
-            return
+        if isinstance(decoded_details, dict) and task_issue(message, decoded_details):
+            if not self._has_started or not batch.active_task:
+                return
+            if (decoded_details.get("taskchain") == "Roguelike"
+                    and self._roguelike_themes.get(batch.active_task[0]) != "BlackFlow"):
+                return
         accepted = self._receipts.accept(message, decoded_details)
         if self.uncertain_reason:
             self._connected = False

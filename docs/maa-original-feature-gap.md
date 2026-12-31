@@ -8,6 +8,7 @@
 
 | 能力 | Web 行为 | 兼容与授权 |
 |---|---|---|
+| [黑流树海策略终止](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Task/Roguelike/BlackFlow/BlackFlowLifecycleTaskPlugin.cpp#L332-L397) | 明确失败且要求停止、开局奖励页缺失或识别失败均记入任务、战报和通知。 | 当前任务与主题须匹配。奖励未命中与允许重开不视为整项失败，不采信原始错误路径。 |
 | [韩服切换账号](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/StartUpTaskUserControlModel.cs#L107-L120) | 开始唤醒支持 YoStarKR。派发前检查[韩服资源](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/resource/global/YoStarKR/resource/tasks/tasks.json)的识别区域与登录分支。 | 原有片段须核对启用，区服一致、首项唤醒和失败中止规则不变。仅离线核对，未实测韩服设备。 |
 | [远控命令日志与回报](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Services/RemoteControl/RemoteControlService.cs#L300-L435) | 标记操作指令开始及结果。远控设置可刷新队列、最近五条非心跳指令和汇报重试数，区分执行与汇报。 | 页面和操作日志只显示固定指令名，原任务 ID 仍由协议心跳返回。消费操作仍需本地确认。 |
 | [远控即时任务与顺序任务](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Services/RemoteControl/RemoteControlService.cs#L250-L298) | 轮询按新任务 ID 计数。普通队列满时仍处理心跳、停止和即时截图。两类各按原顺序接收。 | 同 ID 只取首次出现的指令。保留响应大小、队列容量、执行保护和落盘去重。 |

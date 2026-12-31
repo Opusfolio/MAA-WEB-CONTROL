@@ -663,7 +663,8 @@ class ExecutionLedger:
         elif self._switch_task is not None and not self.account_verified:
             return
         admitted = self._batch.admit(core_id, message, matches)
-        if call.type in ("Reclamation", "SwitchTheme"):
+        if call.type in ("Reclamation", "SwitchTheme") or (
+                call.type == "Roguelike" and call.params.get("theme") == "BlackFlow"):
             if not admitted:
                 return
             if task_issue(message, outer):
