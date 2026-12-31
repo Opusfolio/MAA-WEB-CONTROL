@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .award_policy import MONTHLY_COMPLETED, MONTHLY_NODES
-from .custom_policy import YELLOW_MODULES, YELLOW_PERMITS
+from .custom_policy import RED_MODULES, YELLOW_MODULES, YELLOW_PERMITS
 from .event_shop import event_shop_options
 from .fight_stages import LOWER_SUPPLIES, ORDINARY_STAGE, SUPPLIES, SUPPLY_CALENDAR, SUPPLY_LEVELS
 from .infrast_plans import list_resources
@@ -120,6 +120,7 @@ def build_ui_options(
         "custom": {
             "sequential": supports_core_624(core_version),
             "yellow_ticket_modules": supports_core_624(core_version) and has_yellow_module_entry(source),
+            "red_ticket_modules": supports_core_624(core_version) and has_red_module_entry(source),
         },
         "inventory_presets": inventory_presets(),
         "resource": {
@@ -294,7 +295,7 @@ def reviewed_activity_game(source: Path, params: dict, adapter: Any, *, now_utc:
         raise ValueError("小游戏已关闭、资源已变化或核心版本不满足要求，请重新载入后核对。")
     if reviewed["value"] in {
         "Reclamation", "StrongholdProtocol@Farm@Begin", "MiniGame@SecretFront", "SS@Store@Begin",
-        YELLOW_PERMITS, YELLOW_MODULES,
+        YELLOW_PERMITS, YELLOW_MODULES, RED_MODULES,
         "MiniGame@PixelPaint", "MiniGame@PixelPaint@Begin", "MiniGame@MaterialSynthesis@Begin",
         "MiniGame@AutoRaisePotential@Begin", "MiniGame@CursedRelic@Begin",
     }:
@@ -415,6 +416,29 @@ def has_yellow_module_entry(source: Path) -> bool:
     target = "MonthlyYellowTicketFindModuleDataBlock"
     return (isinstance(choice, dict) and isinstance(choice.get("next"), list)
             and target in choice["next"] and isinstance(tasks.get(target), dict) and bool(tasks[target]))
+
+
+def has_red_module_entry(source: Path) -> bool:
+    """A shared Store@Begin alone can reach a different ticket shop on old packs."""
+    tasks = _read_json(source / "resource/tasks/tasks.json")
+    if not isinstance(tasks, dict):
+        return False
+    choose = "Monthly@RedTicket@Store@ChooseTicketType"
+    first = "Monthly@RedTicket@Store@EnterTicketStore@FirstGood"
+    guard = "MonthlyRedTicketYellowSelected"
+    find = "MonthlyRedTicketFindModuleDataBlock"
+    click = "MonthlyRedTicketClickModuleDataBlock"
+    completed = "MonthlyRedTicketCompleted"
+    if not all(isinstance(tasks.get(node), dict) and tasks[node]
+               for node in (choose, first, guard, find, click, completed)):
+        return False
+    # The yellow-tab check must run before the shared first-good match.
+    candidates = tasks[choose].get("next")
+    actions = tasks[find].get("next")
+    return (isinstance(candidates, list) and candidates[:2] == [guard, first]
+            and tasks[guard].get("next") == [choose] and tasks[first].get("next") == [find]
+            and isinstance(actions, list) and click in actions and completed in actions
+            and tasks[click].get("template") == "items/mod_unlock_token.png")
 
 
 def auto_supply_entries(source: Path) -> set[str]:

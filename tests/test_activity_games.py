@@ -98,6 +98,7 @@ class ActivityGamesTest(unittest.TestCase):
     def test_calendar_cannot_bypass_parameterized_tools(self):
         for name in ("Reclamation", "StrongholdProtocol@Farm@Begin", "MiniGame@PixelPaint@Begin",
                      "YellowTicket@Store@Begin", "YellowTicketModuleDataBlock@Store@Begin",
+                     "Monthly@RedTicket@Store@Begin",
                      "MiniGame@AutoRaisePotential@Begin", "SS@Store@Begin", "MiniGame@PixelPaint",
                      "MiniGame@SecretFront", "MiniGame@MaterialSynthesis@Begin", "MiniGame@CursedRelic@Begin"):
             self.write(name)
@@ -224,6 +225,19 @@ class ActivityGamesTest(unittest.TestCase):
         submit();
         assert.match(errors.pop(),/配置已变化/);
         assert.equal(requests.length,0);
+        TOOLS_STATE.miniGame=RED_MODULES;
+        toolsIdentity=form.dataset.redStore='first';
+        submit();
+        assert.match(errors.pop(),/红票/);
+        UI_OPTIONS.custom.red_ticket_modules=true;
+        submit();
+        const red=requests.pop();
+        assert.equal(red.headers['X-MAA-Tools-Identity'],'first');
+        assert.deepEqual(JSON.parse(red.body),{profile_name:'daily',tool:'custom',
+          params:{task_names:['Monthly@RedTicket@Store@Begin']}});
+        red.beforeStart();
+        TOOLS_STATE.miniGame=YELLOW_PERMITS;
+        assert.throws(()=>red.beforeStart(),/取消/);
         """
         result = subprocess.run(["node","-"], input=code, capture_output=True, cwd=Path(__file__).resolve().parents[1],
                                 encoding="utf8", timeout=25)

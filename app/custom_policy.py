@@ -6,6 +6,7 @@ from typing import Any
 
 YELLOW_PERMITS = "YellowTicket@Store@Begin"
 YELLOW_MODULES = "YellowTicketModuleDataBlock@Store@Begin"
+RED_MODULES = "Monthly@RedTicket@Store@Begin"
 
 
 def check_custom_mode(params: dict[str, Any]) -> None:

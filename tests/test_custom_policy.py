@@ -234,6 +234,45 @@ class SequenceDispatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(call.params, {**self.task.params, "enable": True})
         self.assertEqual(self.tool.params, self.task.params)
 
+    async def test_red_modules_require_guarded_shop_resources_and_manual_approval(self):
+        name = "Monthly@RedTicket@Store@Begin"
+        params = {"task_names": [name]}
+        call = tool_append_call(ToolRequest(tool="custom", params=params))
+        path = self.adapter._core_dir / "resource/tasks/tasks.json"
+        path.parent.mkdir(parents=True)
+        choose = "Monthly@RedTicket@Store@ChooseTicketType"
+        first = "Monthly@RedTicket@Store@EnterTicketStore@FirstGood"
+        guard = "MonthlyRedTicketYellowSelected"
+        find, click = "MonthlyRedTicketFindModuleDataBlock", "MonthlyRedTicketClickModuleDataBlock"
+        done = "MonthlyRedTicketCompleted"
+        resources = {choose: {"next": [guard, first, choose]}, guard: {"next": [choose]},
+                     first: {"next": [find]}, find: {"next": [click, done]}, done: {"roi": [1]},
+                     click: {"template": "items/mod_unlock_token.png"}}
+        path.write_text(json.dumps(resources))
+        self.version.return_value = "v6.23.5"
+        with self.assertRaisesRegex(TaskMappingError, "v6.24.0"):
+            await self.runner.run_external(self.profile, call, confirmation="")
+        self.version.return_value = "v6.24.0"
+        self.assertTrue(build_ui_options(self.adapter._core_dir, adapter=self.adapter)["custom"]["red_ticket_modules"])
+        with self.assertRaisesRegex(ValueError, "票据商店"):
+            check_scheduled_profile(Profile(name="demo", tasks=[custom(**params)]))
+        with self.assertRaisesRegex(ValueError, "仅允许手动"):
+            await self.runner.run_external(self.profile, call, remote=True)
+        with self.assertRaises(ConfirmationRequired) as challenge:
+            await self.runner.run_external(self.profile, call, confirmation="")
+        self.assertRegex(str(challenge.exception), "红票商店.*采购凭证.*模组数据块")
+        for unsafe in ({}, {**resources, choose: {"next": [first, guard]}},
+                       {**resources, click: {"template": "items/32001.png"}}):
+            path.write_text(json.dumps(unsafe))
+            with self.assertRaisesRegex(TaskMappingError, "防误购"):
+                await self.runner.run_external(self.profile, call, confirmation=challenge.exception.token)
+        self.adapter.append_task.assert_not_awaited()
+        path.write_text(json.dumps(resources))
+        await self.runner.run_external(self.profile, call, confirmation=challenge.exception.token)
+        await self.runner.wait_for_completion()
+        self.adapter.append_task.assert_awaited_once()
+        self.assertEqual(self.adapter.append_task.await_args.args[0].params, params)
+
     async def test_yellow_store_checks_resources_and_approval_even_after_preview(self):
         permits = "YellowTicket@Store@Begin"
         modules = "YellowTicketModuleDataBlock@Store@Begin"

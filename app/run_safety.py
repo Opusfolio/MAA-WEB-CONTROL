@@ -8,7 +8,7 @@ import time
 from typing import TYPE_CHECKING
 
 from .award_policy import award_params, monthly_groups, monthly_risks
-from .custom_policy import YELLOW_MODULES, YELLOW_PERMITS, check_custom_mode, custom_params
+from .custom_policy import RED_MODULES, YELLOW_MODULES, YELLOW_PERMITS, check_custom_mode, custom_params
 from .inventory import normalize_inventory_params
 from .progression import compile_progression
 from .queue_rules import inventory_allowance
@@ -107,6 +107,9 @@ def risk_reasons(calls: list[AppendCall]) -> list[str]:
                     continue
                 if name == YELLOW_MODULES:
                     reasons.append("黄票商店将尽量兑换模组数据块，每个 20 张黄票，每月最多 4 个。")
+                    continue
+                if name == RED_MODULES:
+                    reasons.append("红票商店将消耗采购凭证尽量兑换模组数据块，每月最多 4 个。请核对账号和余额，本次不写入领取奖励的月度记录。")
                     continue
                 for key, label in (*_STORE_NODES.items(), ("gacha", "干员寻访")):
                     if key in folded:

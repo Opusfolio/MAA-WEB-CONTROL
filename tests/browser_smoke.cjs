@@ -1157,6 +1157,18 @@ async function exercise() {
       storeItem('module').click();
       if (!ticketStart().disabled) throw Error('Empty ticket exchange enabled');
       miniCatalog.pop();
+      miniCatalog.push({value:'Monthly@RedTicket@Store@Begin',label:'duplicate',enabled:true});
+      click('[data-tools-action="toggleMiniDropdown"]');
+      const redButton='[data-mini-value="Monthly@RedTicket@Store@Begin"]';
+      if (document.querySelectorAll(redButton).length!==1) throw Error('Duplicate red shop');
+      click(redButton);
+      if (!ticketStart().disabled || !document.querySelector('[data-red-store]').textContent.includes('v6.24.0')) throw Error('Legacy red shop enabled');
+      UI_OPTIONS.custom.red_ticket_modules=true;
+      renderToolsView();
+      if (ticketStart().disabled || redTicketRequest().task_names.join()!=='Monthly@RedTicket@Store@Begin' ||
+          !document.querySelector('[data-red-store]').textContent.includes('采购凭证')) throw Error('Invalid red shop target');
+      await inspect('red ticket module exchange');
+      miniCatalog.pop();
       if (ticketOptions === undefined) delete UI_OPTIONS.custom;
       else UI_OPTIONS.custom=ticketOptions;
       UI_OPTIONS.by_client[client].tools.stronghold = {status:'ok',custom:true,squad:['甲'],

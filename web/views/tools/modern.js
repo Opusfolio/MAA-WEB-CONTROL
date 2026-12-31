@@ -17,7 +17,7 @@ const MINI_LINKS = [
 ];
 
 function availableMiniGames() {
-  const permanent = new Set(["SS@Store@Begin","GreenTicket@Store@Begin",YELLOW_PERMITS,"RA@Store@Begin","MiniGame@SecretFront",STRONGHOLD_GAME]);
+  const permanent = new Set(["SS@Store@Begin","GreenTicket@Store@Begin",YELLOW_PERMITS,RED_MODULES,"RA@Store@Begin","MiniGame@SecretFront",STRONGHOLD_GAME]);
   const base = MINI_GAMES.filter(item => permanent.has(item.value)).map(item => ({
     ...item, category: item.value.includes("@Store@") ? "常驻功能" : "常驻玩法"
   })).concat(MINI_LINKS.map(item=>({...item})));
@@ -104,6 +104,25 @@ function eventShopSettings() {
   }
   const saved = MINI_PREFS.shop || TOOLS_STATE.eventShopByClient[client] || {presets:[], other:true, text:""};
   return {client, options, saved};
+}
+
+function canExchangeRedModules() {
+  return UI_OPTIONS?.custom?.red_ticket_modules === true &&
+    !activeClientOptions()?.tools?.mini_games?.some(item => item?.value === RED_MODULES && item.enabled === false);
+}
+
+function renderRedTicketTip(selected) {
+  const tip = !canExchangeRedModules() ? "红票商店需要 MaaCore v6.24.0 及对应资源，请核对区服并更新。" :
+    !toolsReady() || toolsReloadAfterSave ? "请先保存并载入当前配置。" : selected.tip;
+  return `<p class="miniTip" data-red-store="${escapeHtml(toolsIdentity)}">${escapeHtml(tip)}</p>`;
+}
+
+function redTicketRequest() {
+  if (!toolsReady() || toolsReloadAfterSave || !canExchangeRedModules() || TOOLS_STATE.miniGame !== RED_MODULES ||
+      document.querySelector("[data-red-store]")?.dataset.redStore !== toolsIdentity) {
+    throw Error("红票商店配置已变化，请重新核对。");
+  }
+  return {task_names:[RED_MODULES]};
 }
 
 function canExchangeYellowModules() {

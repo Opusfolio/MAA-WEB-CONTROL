@@ -34,6 +34,7 @@ const GACHA_TIPS = [
 const STRONGHOLD_GAME = "StrongholdProtocol@Farm@Begin";
 const YELLOW_PERMITS = "YellowTicket@Store@Begin";
 const YELLOW_MODULES = "YellowTicketModuleDataBlock@Store@Begin";
+const RED_MODULES = "Monthly@RedTicket@Store@Begin";
 const LEGACY_STRONGHOLD_GAMES = ["MiniGame@SPA", "MiniGame@SPA@Begin"];
 const MINI_GAMES = [
   { label: "争锋频道：绿藤城", value: "MiniGame@ALL@IvyVine", tip: "手动跳过教程对话，然后可以直接退出。\n在活动主界面（右下角有 ｢加入赛事｣ 处）开始任务。\n\n跟着鸭总喝口汤。" },
@@ -48,6 +49,7 @@ const MINI_GAMES = [
   { label: "活动商店", value: "SS@Store@Begin", tip: "请在活动商店页面开始。\n不买无限池。" },
   { label: "绿票商店", value: "GreenTicket@Store@Begin", tip: "1层全买。\n2层买寻访凭证和招聘许可。" },
   { label: "黄票商店", value: YELLOW_PERMITS, tip: "选择要兑换的寻访凭证或模组数据块。" },
+  { label: "红票商店", value: RED_MODULES, tip: "使用采购凭证尽量兑换模组数据块，每月最多 4 个。请核对账号及余额。本次不写入领取奖励的月度记录。" },
   { label: "生息演算商店", value: "RA@Store@Begin", tip: "请在活动商店页面开始。" },
   { label: "隐秘战线", value: "MiniGame@SecretFront", tip: "在选小队界面开始，如有存档须手动删除。\n第一次打自己看完把教程关了。\n推荐勾选游戏内 ｢继承上一支队伍发回的数据｣" }
 ];
@@ -380,7 +382,9 @@ function renderMiniGameTool() {
   const destination=selected?.destination || "";
   const secret = TOOLS_STATE.miniGame === "MiniGame@SecretFront";
   const yellow = selected?.value === YELLOW_PERMITS && selected.enabled !== false;
-  const blocked = !selected || selected.enabled === false || yellow || (secret && !validSecretFront());
+  const red = selected?.value === RED_MODULES;
+  const blocked = !selected || selected.enabled === false || yellow || (secret && !validSecretFront()) ||
+    (red && (!canExchangeRedModules() || !toolsReady() || toolsReloadAfterSave));
   const link=destination && !TOOLS_STATE.miniRunning;
   const label=destination==="reclamation" ? "打开任务" : destination==="pixel_paint" ? "打开像素画" : "打开工具";
   return `
@@ -392,7 +396,7 @@ function renderMiniGameTool() {
         </button>
         ${TOOLS_STATE.miniDropdownOpen ? renderMiniDropdown() : ""}
       </div>
-      ${yellow ? renderYellowTicketOptions() : secret ? renderSecretFrontOptions(miniGameTip(selected)) : destination ? miniLinkPanel(selected) : TOOLS_STATE.miniGame === "SS@Store@Begin" ? renderEventShopOptions(selected?.tip) :
+      ${red ? renderRedTicketTip(selected) : yellow ? renderYellowTicketOptions() : secret ? renderSecretFrontOptions(miniGameTip(selected)) : destination ? miniLinkPanel(selected) : TOOLS_STATE.miniGame === "SS@Store@Begin" ? renderEventShopOptions(selected?.tip) :
         TOOLS_STATE.miniGame === STRONGHOLD_GAME ? renderStrongholdOptions() : `<p class="miniTip">${escapeHtml(miniGameTip(selected))}</p>`}
       ${link ? `<button class="miniStart" type="button" data-mini-open="editor" ${selected.enabled===false ? "disabled" : ""}>${label}</button>` :
       `<button class="miniStart" type="button" data-tools-action="startMini"${!TOOLS_STATE.miniRunning && blocked ? " disabled" : unavailableAttr("tools")}>${TOOLS_STATE.miniRunning ? "Stop!" : "Link Start!"}</button>`}
@@ -1100,6 +1104,8 @@ function manageMiniGameTask() {
       request = {tool:"activity_game", params:{client_type:client, game:selected.calendar}};
     } else if (selected.value === YELLOW_PERMITS) {
       request = {tool:"custom", params:yellowTicketRequest()};
+    } else if (selected.value === RED_MODULES) {
+      request = {tool:"custom", params:redTicketRequest()};
     } else if (TOOLS_STATE.miniGame === "SS@Store@Begin") {
       if (!toolsReady()) throw Error("请等待当前配置载入后再核对活动商店黑名单。");
       request = {tool:"event_shop", params:eventShopRequest()};
@@ -1119,17 +1125,18 @@ function manageMiniGameTask() {
     showError(error);
     return;
   }
-  const yellow = TOOLS_STATE.miniGame === YELLOW_PERMITS;
-  const scoped = yellow || ["event_shop","activity_game","stronghold_protocol"].includes(request.tool);
+  const ticket = [YELLOW_PERMITS, RED_MODULES].includes(TOOLS_STATE.miniGame) ? TOOLS_STATE.miniGame : "";
+  const scoped = ticket || ["event_shop","activity_game","stronghold_protocol"].includes(request.tool);
   const identity = toolsIdentity;
   api("/api/tools/run", {
     method: "POST",
     headers: scoped ? {"X-MAA-Tools-Identity":identity} : {},
     beforeStart: ()=>{
       if (scoped && (!toolsReady() || identity!==toolsIdentity)) throw Error("小游戏配置已变化，请重新核对。");
-      if (yellow && (!TOOLS_STATE.miniRunning || TOOLS_STATE.miniGame !== YELLOW_PERMITS)) {
-        throw Error("黄票兑换已取消，请重新核对商品。");
+      if (ticket && (!TOOLS_STATE.miniRunning || TOOLS_STATE.miniGame !== ticket || toolsReloadAfterSave)) {
+        throw Error("票据兑换已取消，请重新核对商品。");
       }
+      if (ticket === RED_MODULES) redTicketRequest();
     },
     body: JSON.stringify({ ...request, profile_name: state.profile?.name || "" })
   }).then((result) => {
