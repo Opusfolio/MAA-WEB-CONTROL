@@ -194,6 +194,37 @@ class QueuePreviewUiTest(unittest.TestCase):
           assert.equal(calls.length,3);
         """)
 
+    def test_mapping_error_locates_original_draft_row_only_on_fresh_explicit_click(self):
+        self.check_js(r"""
+          let selected, locate, focused, locked=false;
+          state.profile.tasks[1].name = '<img src=x>';
+          globalThis.isProfileEditingLocked=()=>locked;
+          globalThis.selectTaskIndex=index=>{ selected=index; };
+          elements.taskList={querySelector:s=>({focus(){focused=s;},scrollIntoView(){}})};
+          document.createElement=tag=>({tag,addEventListener(k,fn){this[k]=fn;}});
+          output.replaceChildren=child=>{locate=child;};
+          async function fail(position) {
+            const pending=button.click();
+            calls.at(-1).respond({detail:'检查倍率',task_position:position},400);
+            await pending;
+          }
+          for (const bad of [0, 3, 1.5, '2']) {
+            await fail(bad); assert.equal(locate,undefined); dialog.close();
+          }
+          await fail(2);
+          assert.equal(message(),'第 2 项「<img src=x>」：检查倍率');
+          assert.equal(locate.tag,'button');
+          assert.equal(selected,undefined);
+          bumpProfileEditVersion(); locate.click();
+          assert.match(message(),/重新校验/); assert.equal(selected,undefined);
+          dialog.close(); await fail(2);
+          locked=true; locate.click(); assert.equal(selected,undefined);
+          locked=false; locate.click();
+          assert.equal(selected,1); assert.equal(dialog.open,false);
+          assert.equal(focused,'[data-task-select="1"]');
+          assert.equal(state.saveTimer,42);
+        """)
+
     def test_discard_closed_superseded_and_changed_profile_results(self):
         self.check_js(r"""
           const old = button.click();

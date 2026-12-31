@@ -772,6 +772,53 @@ class ManualQueueApiTests(unittest.TestCase):
         return self.client.post("/api/queue/manual/run", headers={**self.headers, **headers},
                                 json={**self.body, "plan_id": plan_id})
 
+    def test_invalid_task_points_to_source_row_in_both_previews_without_running(self):
+        draft = self.body["profile"]
+        draft["tasks"][1]["params"]["dr_grandet"] = "private-value"
+        draft["tasks"][1]["name"] = "private-name"
+        for path, payload in (("preview", {"profile": draft}), ("manual/preview", self.body)):
+            with self.subTest(path=path):
+                result = self.client.post("/api/queue/" + path, headers=self.headers, json=payload)
+                self.assertEqual(result.status_code, 400, result.text)
+                self.assertEqual(result.headers["cache-control"], "no-store")
+                self.assertEqual(result.json()["task_position"], 2)
+                self.assertIsInstance(result.json()["detail"], str)
+                self.assertNotIn("private", result.text)
+        self.assertEqual(self.store.load("manual"), self.profile)
+        self.assertFalse(self.runner._approvals._pending)
+        self.runner.adapter.connect.assert_not_awaited()
+        self.runner._run_profile.assert_not_awaited()
+
+    def test_mapping_position_ignores_expansion_and_skips_and_redacts_conversion_errors(self):
+        draft = self.body["profile"]
+        draft["tasks"][1:1] = [dict(id="data", type="UserDataUpdate"),
+                               dict(id="theme", type="SwitchTheme")]
+        with patch("app.mapper._map_fight_resources", side_effect=ValueError("private-value")):
+            result = self.client.post("/api/queue/preview", json={"profile": draft})
+        self.assertEqual(result.status_code, 400, result.text)
+        self.assertEqual(result.json()["task_position"], 4)
+        self.assertIn("任务参数格式", result.json()["detail"])
+        self.assertNotIn("private-value", result.text)
+        draft["tasks"].append(draft["tasks"][-1])
+        duplicate = self.client.post("/api/queue/preview", json={"profile": draft})
+        self.assertEqual(duplicate.status_code, 400)
+        self.assertNotIn("task_position", duplicate.json())
+
+    def test_manual_adjustment_errors_locate_only_a_known_row_and_only_in_preview(self):
+        for edit, position in (({"id": "fight", "series": 12}, 2),
+                               ({"id": "fight", "natural": True, "stone": 1}, 2),
+                               ({"id": "removed", "times": 1}, None)):
+            with self.subTest(edit=edit):
+                self.body["overrides"] = [edit]
+                result = self.client.post("/api/queue/manual/preview", headers=self.headers, json=self.body)
+                self.assertEqual(result.status_code, 400, result.text)
+                self.assertEqual(result.json().get("task_position"), position)
+                refused = self.start("e" * 64)
+                self.assertEqual(refused.status_code, 400, refused.text)
+                self.assertNotIn("task_position", refused.json())
+        self.assertFalse(self.runner._approvals._pending)
+        self.runner._run_profile.assert_not_awaited()
+
     def test_unknown_stock_cannot_start_and_fixed_targets_are_one_shot(self):
         change = self.body['overrides'][0]
         change['target_stock'] = {'30011':50}

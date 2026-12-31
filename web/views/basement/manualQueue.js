@@ -43,6 +43,8 @@ function invalidateManual(panel) {
   panel.request?.abort();
   panel.request = null;
   panel.review = null;
+  panel.invalidRow?.classList.remove("manualInvalid");
+  panel.invalidRow = null;
   $("manualResult").replaceChildren();
   manualMessage("调整只影响手动执行，请先校验本次队列。");
 }
@@ -166,13 +168,18 @@ function manualBody(panel) {
   return JSON.stringify({ profile: panel.profile, ...readManualForm($("manualForm")) });
 }
 
-function manualError(error) {
+function manualProblem(error) {
   if (error.status === 400 || error.status === 409) {
     try {
-      const detail = JSON.parse(error.message).detail;
-      if (typeof detail === "string") return detail;
+      const data = JSON.parse(error.message);
+      if (typeof data?.detail === "string") return data;
     } catch { /* no raw response text */ }
   }
+}
+
+function manualError(error) {
+  const problem = manualProblem(error);
+  if (problem) return problem.detail;
   if (error.status === 404) return "服务端不支持手动队列，请先更新服务。";
   if (error.status) return `手动队列请求失败（HTTP ${error.status}），请先核实状态。`;
   return error.message || "操作未完成，请重新核对。";
@@ -197,13 +204,33 @@ async function previewManual() {
     const body = manualBody(panel);
     const tag = panel.session.tag;
     const generation = runnerStartGeneration;
-    const result = await profileRequest(panel.session, "/api/queue/manual/preview", {
-      method: "POST", redirect: "error", cache: "no-store", signal: request.signal, body
-    });
-    if (panel.request !== request) return;
-    if (manualBody(panel) !== body || tag !== panel.session.tag || generation !== runnerStartGeneration) {
-      throw new Error("校验期间配置或状态已变化，请重新校验。");
+    function current() {
+      if (panel.request !== request) return false;
+      if (manualBody(panel) !== body || tag !== panel.session.tag || generation !== runnerStartGeneration) {
+        throw new Error("校验期间配置或状态已变化，请重新校验。");
+      }
+      return true;
     }
+    let result;
+    try {
+      result = await profileRequest(panel.session, "/api/queue/manual/preview", {
+        method: "POST", redirect: "error", cache: "no-store", signal: request.signal, body
+      });
+    } catch (error) {
+      const problem = error.status === 400 && manualProblem(error);
+      if (!problem || !current()) throw error;
+      const row = queueProblemRow(panel.profile, problem.task_position);
+      if (!row) throw error;
+      const section = $("manualForm").querySelector(`[data-manual-row="${row.index}"]`);
+      if (!section || section.dataset.manualId !== row.id) throw error;
+      panel.invalidRow = section;
+      section.classList.add("manualInvalid");
+      manualMessage(`${row.title}：${problem.detail}`, true);
+      section.querySelector('[data-manual-field="enabled"]').focus({ preventScroll: true });
+      section.scrollIntoView({ block: "start" });
+      return;
+    }
+    if (!current()) return;
     if (!/^[a-f0-9]{64}$/.test(result?.plan_id) || typeof result.can_run !== "boolean"
         || !Array.isArray(result.changes) || !result.changes.every(line => typeof line === "string")) {
       throw new Error("校验结果不完整，请重新核对。");

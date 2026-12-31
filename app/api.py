@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Header, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 
@@ -36,7 +37,7 @@ from .inventory import (
     review_chip_totals,
 )
 from .logs import MaaLogService
-from .mapper import TaskMappingError, task_to_append_call
+from .mapper import QueueTaskError, TaskMappingError, task_to_append_call
 from .manual_queue import ManualQueueError, ManualSourceChanged, prepare_manual
 from .manual_review import ManualPlanChanged, ManualReview
 from .material_plan import inventory_scan_time, material_items, material_stock
@@ -815,6 +816,10 @@ def create_api_router(
 
     # ── Run & Stop ─────────────────────────────────────────────────
 
+    def queue_task_problem(position: int, detail: str) -> JSONResponse:
+        return JSONResponse({"detail": detail, "task_position": position},
+                            status_code=400, headers={"Cache-Control": "no-store"})
+
     @router.post("/queue/preview")
     async def preview_queue(request: RunRequest, response: Response):
         response.headers["Cache-Control"] = "no-store"
@@ -829,6 +834,8 @@ def create_api_router(
         try:
             validate_switch_context(profile, context)
             return runner.preview(profile, context_profile=context)
+        except QueueTaskError as exc:
+            return queue_task_problem(exc.position, str(exc))
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except (TypeError, AttributeError, KeyError, OverflowError, OSError) as exc:
@@ -853,7 +860,10 @@ def create_api_router(
             profile = Profile.model_validate(effective)
             review = ManualReview(if_match, inputs, changes, request.plan_id if execute else None)
             if not execute:
-                return runner.preview(profile, manual=review)
+                try:
+                    return runner.preview(profile, manual=review)
+                except QueueTaskError as exc:
+                    return queue_task_problem(exc.position, "请检查该项参数、倍率和本次临时调整，再重新校验。")
             return await runner.run(profile, manual=review, confirmation=confirmation)
         except ProfileConflict as exc:
             raise HTTPException(status_code=412, detail=str(exc)) from exc
@@ -862,6 +872,8 @@ def create_api_router(
         except ConfirmationRequired as exc:
             raise _confirmation_response(exc) from exc
         except ManualQueueError as exc:
+            if not execute and exc.position is not None:
+                return queue_task_problem(exc.position, str(exc))
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except RuntimeError as exc:
             raise HTTPException(status_code=409, detail="执行器不可用，请核对状态。") from exc

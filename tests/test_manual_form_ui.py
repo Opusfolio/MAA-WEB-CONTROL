@@ -307,6 +307,38 @@ class ManualFormUiTest(unittest.TestCase):
             assert.equal(JSON.stringify(source),before);
         """, "web/tasks/fightSeries.js")
 
+    def test_error_stays_on_current_manual_row_and_keeps_overrides_without_authorizing(self):
+        self.check_js(r"""
+          (async()=>{
+            const form=build({...initial,overrides:[{id:'remaining-sanity',enabled:true,times:3}]}),
+              elements={manualForm:form}, pending=[];
+            let marked=false,focused=false;
+            const row=form.rows[2], query=form.querySelector;
+            form.querySelector=s=>s==='[data-manual-row="2"]'?row:query(s);
+            row.classList={add:()=>{marked=true;},remove:()=>{marked=false;}};
+            row.scrollIntoView=()=>{};
+            form.field(2,'enabled').focus=()=>{focused=true;};
+            globalThis.document={getElementById:id=>elements[id]??={open:true,
+              classList:{toggle(){}},replaceChildren(){this.innerHTML=''}}};
+            Object.assign(globalThis,{profileSession:{name:'test',tag:'old'},profileEditVersion:1,
+              runnerStartGeneration:0,runRequestPending:false,isRunnerBusy:()=>false,runnerStartBlocked:()=>false,
+              profileRequest:()=>new Promise((resolve,reject)=>pending.push(reject))});
+            manualPanel={session:profileSession,profile,fixed:profile,version:1,saving:false};
+            const failure={status:400,message:JSON.stringify({task_position:3,detail:'检查参数'})};
+            const stale=previewManual(); profileSession.tag='new'; pending.shift()(failure); await stale;
+            assert.match($('manualStatus').textContent,/重新校验/);
+            assert.ok(!marked && !focused);
+            const fresh=previewManual(); pending.shift()(failure); await fresh;
+            assert.equal($('manualStatus').textContent,'第 3 项「剩余理智」：检查参数');
+            assert.ok(marked && focused && $('manualStart').disabled);
+            assert.equal(manualPanel.review,null);
+            invalidateManual(manualPanel);
+            assert.ok(!marked);
+            assert.equal(form.field(2,'times').value,'3');
+            assert.equal(JSON.stringify(profile),original);
+          })()
+        """, "web/views/basement/queuePreview.js", "web/views/basement/manualQueue.js")
+
     def test_pinned_series_buttons_preserve_resources_and_invalidate_inflight_preview(self):
         self.check_js(r"""
           (async()=>{

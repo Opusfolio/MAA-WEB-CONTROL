@@ -32,10 +32,22 @@ async function requestQueuePreview(profile, signal) {
   if (response.status === 401) throw new Error("登录已过期，请刷新页面后重试。");
   const data = await response.json().catch(() => null);
   if (!response.ok) {
-    if (response.status === 400 && typeof data?.detail === "string") throw new Error(data.detail);
+    if (response.status === 400 && typeof data?.detail === "string") {
+      const error = new Error(data.detail);
+      error.taskPosition = data.task_position;
+      throw error;
+    }
     throw new Error(`校验请求失败（HTTP ${response.status}）。`);
   }
   return data;
+}
+
+function queueProblemRow(profile, position) {
+  if (!Number.isSafeInteger(position) || position < 1) return null;
+  const task = profile?.tasks?.[position - 1];
+  if (!task) return null;
+  const name = String(task.name || task.type || "").replace(/\s+/g, " ").trim().slice(0, 60);
+  return { index: position - 1, id: task.id, title: `第 ${position} 项${name ? "「" + name + "」" : ""}` };
 }
 
 function queuePreviewMarkup(data) {
@@ -130,8 +142,9 @@ function wireQueuePreview() {
       return false;
     }
 
+    let profile;
     try {
-      const profile = queuePreviewProfile();
+      profile = queuePreviewProfile();
       const data = await requestQueuePreview(profile, request.signal);
       if (!current()) return;
       result.innerHTML = queuePreviewMarkup(data);
@@ -140,6 +153,25 @@ function wireQueuePreview() {
       if (!current()) return;
       status.className = "err";
       status.textContent = error instanceof SyntaxError ? "请检查任务参数和策略 JSON 的格式。" : `无法校验队列：${error.message}`;
+      const row = queueProblemRow(profile, error.taskPosition);
+      if (!row || profile.tasks[row.index].enabled === false) return;
+      status.textContent = `${row.title}：${error.message}`;
+      const locate = document.createElement("button");
+      locate.type = "button";
+      locate.textContent = `定位第 ${error.taskPosition} 项`;
+      locate.addEventListener("click", () => {
+        if (!current()) return;
+        if (isProfileEditingLocked()) {
+          status.textContent = "当前配置不可编辑，请稍后重新校验。";
+          return;
+        }
+        selectTaskIndex(row.index);
+        dialog.close();
+        const target = $("taskList").querySelector(`[data-task-select="${row.index}"]`);
+        target?.focus({ preventScroll: true });
+        target?.scrollIntoView({ block: "nearest" });
+      });
+      result.replaceChildren(locate);
     }
   });
 }

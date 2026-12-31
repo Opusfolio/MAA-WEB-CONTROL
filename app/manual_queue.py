@@ -18,6 +18,8 @@ from .startup_policy import validate_switch
 class ManualQueueError(ValueError):
     """A fixed, public explanation of a manual selection error."""
 
+    position: int | None = None
+
 
 class ManualSourceChanged(ManualQueueError):
     """The manual copy no longer identifies the saved profile's target."""
@@ -45,6 +47,31 @@ _LIMITS = {
 }
 
 
+def _check_edit(edit: dict, kind: str, *, duplicate: bool) -> None:
+    if duplicate:
+        raise ManualQueueError("同一任务不能重复提交本次调整。")
+    if edit.keys() - {"id", "enabled"} - _FIELDS.get(kind, set()):
+        raise ManualQueueError("任务含有不支持的本次调整字段。")
+    for flag in _SKIPS.get(kind, {}):
+        if flag in edit and edit[flag] is not True:
+            raise ManualQueueError("分项只能临时跳过，未勾选请沿用配置。")
+    for flag in ("enabled", "natural"):
+        if flag in edit and type(edit[flag]) is not bool:
+            raise ManualQueueError("临时勾选和仅用自然理智必须为布尔值。")
+    for field, (low, high, label) in _LIMITS.items():
+        if field in edit and (type(edit[field]) is not int or not low <= edit[field] <= high):
+            raise ManualQueueError(f"{label}须为 {low}–{high} 的整数。")
+    if edit.get("natural") and {"medicine", "stone", "expire_days"}.intersection(edit):
+        raise ManualQueueError("仅用自然理智不能同时设置理智药、临期药或源石。")
+    if edit.get("skip_investment") and "investments_count" in edit:
+        raise ManualQueueError("跳过投资时不能同时设置投资次数。")
+    if "drop_targets" in edit and "target_stock" in edit:
+        raise ManualQueueError("本次掉落与目标库存不能同时设置。")
+    for field in ("drop_targets", "target_stock"):
+        if field in edit and not valid_targets(edit[field], stock=field == "target_stock"):
+            raise ManualQueueError("请填写有效材料 ID 和 1–999999 的整数数量；目标库存仅限一种材料。")
+
+
 def _validated_edits(overrides: list[dict], tasks: dict[str, dict]) -> dict[str, dict]:
     if type(overrides) is not list:
         raise ManualQueueError("本次调整须为列表。")
@@ -53,28 +80,11 @@ def _validated_edits(overrides: list[dict], tasks: dict[str, dict]) -> dict[str,
         if type(edit) is not dict or type(edit.get("id")) is not str or edit["id"] not in tasks:
             raise ManualQueueError("本次调整的任务编号缺失或不存在。")
         key = edit["id"]
-        if key in edits:
-            raise ManualQueueError("同一任务不能重复提交本次调整。")
-        if edit.keys() - {"id", "enabled"} - _FIELDS.get(tasks[key]["type"], set()):
-            raise ManualQueueError("任务含有不支持的本次调整字段。")
-        for flag in _SKIPS.get(tasks[key]["type"], {}):
-            if flag in edit and edit[flag] is not True:
-                raise ManualQueueError("分项只能临时跳过，未勾选请沿用配置。")
-        for flag in ("enabled", "natural"):
-            if flag in edit and type(edit[flag]) is not bool:
-                raise ManualQueueError("临时勾选和仅用自然理智必须为布尔值。")
-        for field, (low, high, label) in _LIMITS.items():
-            if field in edit and (type(edit[field]) is not int or not low <= edit[field] <= high):
-                raise ManualQueueError(f"{label}须为 {low}–{high} 的整数。")
-        if edit.get("natural") and {"medicine", "stone", "expire_days"}.intersection(edit):
-            raise ManualQueueError("仅用自然理智不能同时设置理智药、临期药或源石。")
-        if edit.get("skip_investment") and "investments_count" in edit:
-            raise ManualQueueError("跳过投资时不能同时设置投资次数。")
-        if "drop_targets" in edit and "target_stock" in edit:
-            raise ManualQueueError("本次掉落与目标库存不能同时设置。")
-        for field in ("drop_targets", "target_stock"):
-            if field in edit and not valid_targets(edit[field], stock=field == "target_stock"):
-                raise ManualQueueError("请填写有效材料 ID 和 1–999999 的整数数量；目标库存仅限一种材料。")
+        try:
+            _check_edit(edit, tasks[key]["type"], duplicate=key in edits)
+        except ManualQueueError as exc:
+            exc.position = list(tasks).index(key) + 1
+            raise
         edits[key] = edit
     return edits
 
@@ -223,7 +233,11 @@ def prepare_manual(source: dict, baseline: dict, scope: str, anchor: str | None,
         if task["enabled"]:
             if first_selected is None:
                 first_selected = task
-            _parameters(task, edit, notes)
+            try:
+                _parameters(task, edit, notes)
+            except ManualQueueError as exc:
+                exc.position = index + 1
+                raise
         if notes:
             changes.append(f"第 {index + 1} 项：{'，'.join(notes)}。")
     if first_selected is None:

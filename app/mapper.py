@@ -122,6 +122,14 @@ class TaskMappingError(ValueError):
     """Raised when a web task cannot be translated to a MaaCore append call."""
 
 
+class QueueTaskError(TaskMappingError):
+    """One-based position in the original queue, before filtering and expansion."""
+
+    def __init__(self, position: int, message: str):
+        super().__init__(message)
+        self.position = position
+
+
 def task_to_append_call(task: TaskDefinition) -> AppendCall | None:
     calls = task_to_append_calls(task)
     return calls[0] if calls else None
@@ -163,7 +171,7 @@ def _single_append_call(
     now: datetime | None = None,
 ) -> AppendCall | None:
     if task.type not in SUPPORTED_TASK_TYPES:
-        raise TaskMappingError(f"Unsupported task type: {task.type}")
+        raise TaskMappingError("不支持此任务类型，请检查任务设置。")
 
     params = deepcopy(task.params)
     _normalize_common_fields(params)
@@ -293,7 +301,9 @@ def profile_to_append_calls(
         return availability
 
     state_changed = False
-    for task in profile.tasks:
+
+    def append_row(task: TaskDefinition) -> None:
+        nonlocal state_changed
         if task.enabled and task.type == "StartUp" and "client_type" not in task.params:
             # The integration protocol requires a client; never let a partial
             # profile silently select a different default on the core side.
@@ -312,7 +322,7 @@ def profile_to_append_calls(
             if days is not None and weekday not in days:
                 if report_stage:
                     report_stage("今日不在基建周计划内，跳过本项换班。")
-                continue
+                return
         if task.enabled and task.type == "Fight" and task.params.get("weekly_schedule"):
             try:
                 selected = fight_for_day(task.params, weekday)
@@ -321,7 +331,7 @@ def profile_to_append_calls(
             if selected is None:
                 if report_stage:
                     report_stage("周计划未安排，跳过本项作战。")
-                continue
+                return
             task = task.model_copy(deep=True)
             task.params = selected
         if task.enabled and task.type in ("Fight", "Roguelike", "OperProgress", "DepotMaintain"):
@@ -329,7 +339,7 @@ def profile_to_append_calls(
                                        source_dir=source_dir, client_type=client, now=now)
             if call is not None:
                 calls.append(call)
-            continue
+            return
         if task.enabled and task.type == "SwitchTheme":
             # The desktop queue omits empty candidate lists. Keep the raw
             # task mapper compatible with the Core's explicit skip callback.
@@ -338,18 +348,28 @@ def profile_to_append_calls(
                 calls.append(call)
             elif report_stage:
                 report_stage("更换主题已跳过，未填写有效候选或任务内开关已关闭。")
-            continue
+            return
         if task.enabled and task.type == "UserDataUpdate":
             interval = _userdata_interval(task.params)
             if state_path is not None and _interval_already_satisfied(state.get(task.id), interval, today):
-                continue
+                return
             expanded = task_to_append_calls(task)
             if expanded and state_path is not None:
                 state[task.id] = today.isoformat()
                 state_changed = True
             calls.extend(expanded)
-            continue
+            return
         calls.extend(task_to_append_calls(task))
+
+    for position, task in enumerate(profile.tasks, 1):
+        try:
+            append_row(task)
+        except TaskMappingError as exc:
+            raise QueueTaskError(position, str(exc)) from exc
+        except (TypeError, AttributeError, ValueError, KeyError, OverflowError) as exc:
+            # Conversion exceptions may include the original private parameter.
+            raise QueueTaskError(position, "任务参数格式无效，请检查数值、列表和开关。") from exc
+
     included = {task.id for task in profile.tasks if task.enabled and task.type == "Fight"}
     excluded = [t.params for t in (credit_context.tasks if credit_context else ())
                 if t.enabled and t.type == "Fight" and t.id not in included]
