@@ -497,7 +497,7 @@ class RunReports:
             if key in self._infrast:
                 receipts = self._infrast[key]
                 receipts.observe(msg, outer, self._now)
-                if receipts.data['rooms'] or receipts.data['process']:
+                if receipts.data['rooms'] or receipts.data['process'] or 'layout_failed_attempts' in receipts.data:
                     step['infrast'] = receipts.data
             return  # Only persist at the usual chain boundaries.
         if msg == 10001:

@@ -15,12 +15,16 @@ function projectInfrast(value) {
     keys.every(key => Object.hasOwn(v, key)) && Object.keys(v).every(key => keys.includes(key) || optional.includes(key));
   const count = (v, min = 0, max = 9999) => Number.isSafeInteger(v) && v >= min && v <= max;
   const known = v => typeof v === "string" && Object.hasOwn(infrastReviewNames, v);
-  if (!shape(value, ["plan_index", "rooms", "process", "truncated"], ["planned", "assistant"])) return null;
+  if (!shape(value, ["plan_index", "rooms", "process", "truncated"], ["planned", "assistant", "layout_failed_attempts"])) return null;
   const { plan_index, rooms, process, truncated } = value;
   if (!(plan_index === null || count(plan_index, 0, 2147483647)) || typeof truncated !== "boolean" ||
       !Array.isArray(rooms) || rooms.length > 32 || !Array.isArray(process) ||
       process.length > Object.keys(infrastReviewNames).length + 1) return null;
   const data = { plan_index, rooms: [], process: [], truncated };
+  if (Object.hasOwn(value, "layout_failed_attempts")) {
+    if (!count(value.layout_failed_attempts, 0, 99)) return null;
+    data.layout_failed_attempts = value.layout_failed_attempts;
+  }
   if (Object.hasOwn(value, "assistant")) {
     if (!["failed", "unconfirmed"].includes(value.assistant)) return null;
     data.assistant = value.assistant;
@@ -36,7 +40,7 @@ function projectInfrast(value) {
       data.planned[facility] = [...entries];
     }
   }
-  if (!(rooms.length || process.length || data.planned || data.assistant)) return null;
+  if (!(rooms.length || process.length || data.planned || data.assistant || Object.hasOwn(data, "layout_failed_attempts"))) return null;
   for (const room of rooms) {
     if (!shape(room, ["facility", "index", "visits", "elapsed_ms", "operators", "confirms", "issues"],
                ["swipes", "kept", "assistant_visits", "assistant_confirms"])) return null;
@@ -96,6 +100,10 @@ function infrastWarnings(data) {
   const warnings = infrastShiftSignals(data).shifts
     .filter(r => r.facility === "Dorm" && !r.observed?.confirms && !r.observed?.kept)
     .map(r => `宿舍 ${r.index + 1} 未见换班确认`);
+  if (Object.hasOwn(data, "layout_failed_attempts")) {
+    const tries = data.layout_failed_attempts;
+    warnings.unshift("基建设施布局识别失败" + (tries ? `（尝试 ${tries} 次）` : ""));
+  }
   if (data.assistant === "failed") warnings.push("更换助理失败");
   if (data.assistant === "unconfirmed") warnings.push("更换助理未见确认");
   return warnings;
@@ -145,6 +153,7 @@ function renderInfrastReview(value, status) {
   }).join("");
   return `<section class="infrastReview" aria-label="基建房间回执">
     <strong>${infrastSummary(data, status)}</strong>${signals}
+    ${Object.hasOwn(data, "layout_failed_attempts") ? "<div>请检查基建总览是否被遮挡、缩放是否正常，以及截图是否完整。</div>" : ""}
     ${unvisited ? `<div>排班中未见进房回执：${unvisited}。可能尚未到达、跳过或未上报。</div>` : ""}
     ${longest ? `<div>已计时房间中累计耗时最长：${slow.map(name).join("、")} · ${time(longest)}</div>` : ""}
     ${cards ? `<ul>${cards}</ul>` : ""}

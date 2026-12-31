@@ -42,6 +42,44 @@ class InfrastTests(unittest.TestCase):
     def step(self):
         return self.history.snapshot(self.identity)['runs'][0]['steps'][0]
 
+    def test_layout_failure_before_first_room_survives_final_error_and_archiving(self):
+        from app.report_text import anomaly_text
+        task = Row(type='Infrast', task_id='test', params={'mode': 0})
+        self.history.begin('4'*32, self.identity, '2026-01-01', [task], source='queue', simulated=False)
+        self.history.appending(task)
+        self.history.bound(1, task)
+        self.history.dispatch()
+        self.emit(10001)
+        failure = dict(subtask='InfrastInfoTask', what='FacilityLayoutRecognitionFailed',
+                       details={'attempts': 3, 'filename': 'private'})
+        self.emit(20003, **failure)
+        self.emit(20000, key=2, **failure)
+        self.emit(20000, chain='Fight', **failure)
+        self.emit(20000, **{**failure, 'subtask': 'InfrastOtherTask'})
+        self.assertNotIn('infrast', self.step())
+        self.emit(20000, **failure)
+        self.emit(20000, **{**failure, 'details': {}})
+        self.emit(10000)
+        self.history.finish('Failed', None)
+        run = read_run_history(self.path.read_bytes())[0]
+        step, = run['steps']
+        self.assertEqual(step['status'], 'failed')
+        self.assertEqual(step['infrast']['layout_failed_attempts'], 3)
+        self.assertFalse(step['infrast']['rooms'])
+        self.assertIn('布局识别失败（尝试 3 次）', anomaly_text(run, None))
+        self.assertNotIn('private', repr(run))
+
+    def test_layout_failure_alone_never_confirms_a_shift_and_rejects_corrupt_counts(self):
+        from app.infrast_receipts import InfrastReceipts, valid_infrast
+        receipt = InfrastReceipts({'mode': 0})
+        receipt.observe(20000, dict(taskchain='Infrast', subtask='InfrastInfoTask',
+                        what='FacilityLayoutRecognitionFailed', details={'attempts': '3'}), lambda: self.now)
+        self.assertEqual(receipt.conclude(), 'task_error')
+        self.assertEqual(receipt.data['layout_failed_attempts'], 0)
+        self.assertTrue(valid_infrast(receipt.data))
+        for invalid in [True, -1, 100, None, '3', 1.5]:
+            self.assertFalse(valid_infrast({**receipt.data, 'layout_failed_attempts': invalid}))
+
     def test_native_shaped_trace_only_writes_at_boundaries(self):
         self.start()
         self.emit(10001)

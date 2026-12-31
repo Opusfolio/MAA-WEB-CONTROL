@@ -18,6 +18,19 @@ const data = {plan_index:0, rooms:[room, {...room,facility:'Dorm',issues:[],elap
         result = subprocess.run(['node', '-'], input=script + body, encoding='utf-8', capture_output=True, cwd=root, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_layout_diagnosis_without_rooms_is_bounded_and_separate_from_shift_receipts(self):
+        self.check('''
+const failed = {plan_index:null, rooms:[], process:[], truncated:false, layout_failed_attempts:3};
+const html = renderInfrastReview(failed, 'failed');
+assert(html.includes('基建设施布局识别失败（尝试 3 次）'));
+assert(html.includes('缩放是否正常'));
+assert(!html.includes('宿舍') && !html.includes('更换助理'));
+assert(!infrastBrief({...failed,layout_failed_attempts:0}).includes('尝试'));
+for (const bad of [true, -1, 100, 1.5, null, '3','<img>']) {
+  assert.equal(projectInfrast({...failed, layout_failed_attempts:bad}),null);
+}
+''')
+
     def test_missing_dorm_and_assistant_error_are_distinct(self):
         self.check('''
 data.planned = {Dorm:['keep','skip','auto','roster']};

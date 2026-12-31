@@ -18,13 +18,13 @@ from .copilot_logs import (
     append_copilot_log, copilot_setup_message, missing_operators, public_copilot_error, public_copilot_file,
 )
 from .depot_receipts import depot_log_counts
-from .routine_receipts import visit_failed
 from .events import EventBus
 from .execution_ledger import profile_identity
 from .fight_logs import FightLog
 from .game_update import load_game_update
 from .image_codec import encode_log_preview
 from .inference import prepare_inference, read_inference_config
+from .infrast_receipts import layout_failure, layout_warning
 from .infrast_capture import InfrastCapture
 from .infrast_logs import append_assignment_log
 from .login_screen import is_wake_screen, wake_template
@@ -34,6 +34,7 @@ from .progression_logs import append_progression_log
 from .recruit_recognition import parse_recruit_combinations as _parse_recruit_combinations
 from .resource_paths import normalize_client_type, resource_incremental_roots
 from .roguelike_logs import append_roguelike_log
+from .routine_receipts import visit_failed
 from .runner import DryRunMaaAdapter, MaaAdapter
 from .stronghold import stronghold_progress
 from .workshop_logs import append_workshop_log
@@ -633,6 +634,8 @@ class OfficialMaaAdapter:
             decoded_details = public_connection(decoded_details)
         elif message == 20000 and isinstance(decoded_details, dict):
             decoded_details = public_resource_fault(public_copilot_error(decoded_details))
+            if (attempts := layout_failure(message, decoded_details)) is not None:
+                decoded_details = {**decoded_details, "details": {"attempts": attempts} if attempts else {}}
         elif message == _MSG_SUB_TASK_EXTRA_INFO and _callback_what(decoded_details) in (
                 "CopilotPrecheckFile", "CopilotListLoadTaskFileSuccess"):
             decoded_details = public_copilot_file(decoded_details)
@@ -757,7 +760,9 @@ class OfficialMaaAdapter:
             setup = ""
             if message == 20000 and isinstance(details, dict):
                 field = resource_fault(details)
-                if field:
+                if (attempts := layout_failure(message, details)) is not None:
+                    setup = layout_warning(attempts) + "。请检查基建总览是否被遮挡、缩放是否正常，以及截图是否完整。"
+                elif field:
                     public = public_resource_fault(details)
                     names = "、".join(public["details"][field])
                     label = "仓库物品模板加载失败" if field == "item_ids" else "匹配流程引用了未定义的任务"

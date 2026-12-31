@@ -37,8 +37,24 @@ def missing_dorms(data: dict) -> list[int]:
     return [i + 1 for i, intent in enumerate(dorms) if intent not in ('skip', 'keep') and i not in settled]
 
 
+def layout_failure(msg: int, outer: dict) -> int | None:
+    """A failed layout can precede the first room. Zero means count unavailable."""
+    if (msg != 20000 or outer.get('taskchain') != 'Infrast' or outer.get('subtask') != 'InfrastInfoTask'
+            or outer.get('what') != 'FacilityLayoutRecognitionFailed'):
+        return None
+    detail = outer.get('details')
+    attempts = detail.get('attempts') if isinstance(detail, dict) else None
+    return attempts if _number(attempts, 1, 99) else 0
+
+
+def layout_warning(attempts: int) -> str:
+    return '基建设施布局识别失败' + (f'（尝试 {attempts} 次）' if attempts else '')
+
+
 def infrast_warning(data: dict) -> str:
     notes = [f"宿舍 {i} 缺少换班确认" for i in missing_dorms(data)]
+    if 'layout_failed_attempts' in data:
+        notes.insert(0, layout_warning(data['layout_failed_attempts']))
     if data.get('assistant') == 'failed':
         notes.append('更换助理失败')
     elif data.get('assistant') == 'unconfirmed':
@@ -47,13 +63,16 @@ def infrast_warning(data: dict) -> str:
 
 
 def valid_infrast(data) -> bool:
-    if not (type(data) is dict and data.keys() - {'planned', 'assistant'} == {'plan_index', 'rooms', 'process', 'truncated'}
+    if not (type(data) is dict and data.keys() - {'planned', 'assistant', 'layout_failed_attempts'}
+            == {'plan_index', 'rooms', 'process', 'truncated'}
             and (data['plan_index'] is None or _number(data['plan_index'], 0, 2147483647))
             and ('planned' not in data or _number(data['plan_index'], 0, 31) and valid_intents(data['planned']))
             and type(data['truncated']) is bool and type(data['rooms']) is list and len(data['rooms']) <= _LIMIT
             and type(data['process']) is list and len(data['process']) <= len(_FACILITIES) + 1
             and ('assistant' not in data or data['assistant'] in ('failed', 'unconfirmed'))
-            and (data['rooms'] or data['process'] or data.get('planned') or data.get('assistant'))):
+            and ('layout_failed_attempts' not in data or _number(data['layout_failed_attempts'], 0, 99))
+            and (data['rooms'] or data['process'] or data.get('planned') or data.get('assistant')
+                 or 'layout_failed_attempts' in data)):
         return False
     seen = set()
     for room in data['rooms']:
@@ -109,6 +128,7 @@ class InfrastReceipts:
         """Only on an admitted, non-interrupted TaskChainCompleted, never on login recovery."""
         if self._assistant_failed:
             self.data['assistant'] = 'failed'
+        if 'layout_failed_attempts' in self.data or self._assistant_failed:
             return 'task_error'
         if self._assistant_expected and not self._assistant_confirmed:
             self.data['assistant'] = 'unconfirmed'
@@ -168,6 +188,9 @@ class InfrastReceipts:
             self._pending_errors = 0
 
     def observe(self, msg: int, outer: dict, now: Callable[[], datetime]) -> None:
+        if (attempts := layout_failure(msg, outer)) is not None:
+            self.data['layout_failed_attempts'] = max(attempts, self.data.get('layout_failed_attempts', 0))
+            return
         sub = outer.get('subtask')
         facility = _SUBTASKS.get(sub) if type(sub) is str else None
         if facility == 'AssistantChange':

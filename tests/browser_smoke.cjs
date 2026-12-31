@@ -757,6 +757,11 @@ async function exercise() {
     if(document.activeElement.dataset.monitorStep!=='1' || !document.activeElement.querySelector('details[open]'))
       throw Error('Issue link did not open matching room details');
     await inspect('jump to missing room and assistant receipts');
+    step.infrast={plan_index:null,rooms:[],process:[],truncated:false,layout_failed_attempts:3};
+    showMonitorRun(runMonitor,projectRun(run),{run,as_of:stamp,task_positions:[1]});
+    if(!monitor.querySelector('[data-monitor-jump="1"]')?.textContent.includes('基建设施布局识别失败（尝试 3 次）') ||
+       !monitor.querySelector('.infrastReview')?.textContent.includes('缩放是否正常')) throw Error('Layout failure lost before first room');
+    await inspect('infrastructure layout failure before room entry');
   }
   click('#runMonitorClose');
   if(monitor.open || runMonitor || !start.disabled || document.activeElement.id!=='runMonitorButton') throw Error('Monitor changed protection or focus');

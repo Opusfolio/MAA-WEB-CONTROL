@@ -8,6 +8,7 @@
 
 | 能力 | Web 行为 | 兼容与授权 |
 |---|---|---|
+| [基建布局识别](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Task/Infrast/InfrastInfoTask.cpp#L425-L574) | 未进房也保留布局识别失败及核心报告的尝试次数。运行日志、摘要、逐轮战报和异常文本分别提示 | 只处理明确的布局错误，不推测房间，不追加重试或生成换班成功回执。旧战报不补算 |
 | [任务节点与仓库模板错误](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Main/AsstProxy.cs#L1945-L1999) | 当前任务明确报告节点未定义或仓库模板加载失败时，请求停止队列并保留复核原因。日志最多列 8 个受限标识，登录阶段隐藏名称 | 核验启动回执、任务编号与任务链，不用普通识别失败触发。复核后由用户检查自定义任务名及资源，不自动更新或重试 |
 | [访问好友失败](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Main/AsstProxy.cs#L1969-L1983) | 最外层访友流程失败时写入警告，在信用收支回执中独立标明访友异常。并存的完成节点也会保留 | 按本次实际下发选项、任务编号与身份记账。错误不消耗每日次数，不发起重试 |
 | [作业启动错误](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Main/AsstProxy.cs#L2060-L2083) | 日志和事件区分追加干员无效、文件读取或解析失败、关卡不支持和练度读取失败 | 仅按核心明确的子任务错误提示。限制名称和关卡文本，过滤路径与无关字段，保留任务编号校验 |

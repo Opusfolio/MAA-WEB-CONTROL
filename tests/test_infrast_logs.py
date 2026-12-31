@@ -24,6 +24,18 @@ class AssignmentLogTest(unittest.TestCase):
         self.assertEqual([e.message for e in events], [what])
         return self.logs.cards()[-1]["items"][-1]
 
+    def test_layout_failure_does_not_log_untrusted_detail_or_guess_attempt_count(self):
+        base = dict(taskchain="Infrast", subtask="InfrastInfoTask", what="FacilityLayoutRecognitionFailed")
+        for value in (3, -1, True, 100, ["private"], None):
+            self.adapter._handle_callback(20000, {**base, "details": {"attempts": value, "path": "private"}})
+            item = self.logs.cards()[-1]["items"][-1]
+            self.assertEqual(item["color_key"], "ErrorLogBrush")
+            self.assertIn("基建设施布局识别失败", item["content"])
+            self.assertEqual("尝试" in item["content"], value == 3)
+            self.assertNotIn("private", repr((item, self.adapter.callback_events)))
+        self.adapter._handle_callback(20000, {**base, "taskchain": "Award"})
+        self.assertNotIn("布局", self.logs.cards()[-1]["items"][-1]["content"])
+
     def test_existing_room_and_missing_enter_do_not_confuse_facilities(self):
         room = dict(facility="Mfg", index=0)
         self.emit("EnterFacility", **room)
