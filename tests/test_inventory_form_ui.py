@@ -186,6 +186,14 @@ class InventoryFormTests(unittest.TestCase):
           assert.throws(()=>inventoryPresetTargets({targets:[{...source.targets[0],...delta}]},[]));
         }
         assert.equal(collectInventoryRow(makeRow({item_id:'4001',quantity:5000000,stage:'CE'})).quantity,5000000);
+        const old={item_id:'4001',quantity:5000000,stage:'CE'};
+        const edited=collectInventoryRow(makeRow(old));
+        assert.equal(edited.stage,'CE-AUTO');
+        const html=inventoryRow({targets:[old]},old,0,new Map(),escapeHtmlFallback);
+        assert.match(html,/旧简称 CE 仍指 CE-6/);
+        assert.match(html,/data-stock-field="stage" value="CE-6"/);
+        assert.equal(collectInventoryRow(makeRow({...old,stage:'CE-6'}),old).stage,'CE-6');
+        assert.equal(old.stage,'CE');
         assert.throws(()=>collectInventoryRow(makeRow({item_id:'4001',quantity:5000001})),/5000000/);
         ''')
 

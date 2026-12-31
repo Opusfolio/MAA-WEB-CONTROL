@@ -178,8 +178,9 @@ function inventoryRowLabel(name, stage, quantity) {
 function inventoryRow(p, row, index, names, escape, stages = inventoryStageChoices()) {
   const draft = index === null;
   const item = typeof row.item_id === "string" || Number.isSafeInteger(row.item_id) ? String(row.item_id).trim() : "";
-  const stage = typeof row.stage === "string" && !/[\r\n]/.test(row.stage) ? row.stage : "";
-  const stageNote = `<small class="inventoryConflict" data-inventory-stage-note>${escape(inventoryStageNote(stage, stages))}</small>`;
+  const stage = typeof row.stage === "string" && !/[\r\n]/.test(row.stage) ? savedSupplyDisplay(row.stage) : "";
+  const legacy = supplyAbbreviation(row.stage) ? `旧简称 ${row.stage.trim()} 仍指 ${stage}。` : "";
+  const stageNote = `<small class="inventoryConflict" data-inventory-stage-note>${escape(legacy + inventoryStageNote(stage, stages))}</small>`;
   const action = (key, label, disabled = false) => `<button type="button" data-inventory-action="${key}" ${draft ? "" : `data-row-index="${index}"`} ${disabled ? "disabled" : ""}>${label}</button>`;
   const heading = draft ? '<fieldset data-inventory-draft><legend>新目标 · 确认后加入末尾</legend>' :
     `<details data-inventory-row="${index}" open>
@@ -192,7 +193,7 @@ function inventoryRow(p, row, index, names, escape, stages = inventoryStageChoic
     <div class="inventoryGrid">
       <label>材料 <span data-inventory-name>${escape(names.get(item) || "")}</span><input type="text" list="inventoryItems" data-stock-field="item_id" value="${escape(item)}" placeholder="名称或材料 ID" autocomplete="off" /></label>
       <label>保持数量<input type="text" inputmode="numeric" data-stock-field="quantity" value="${inventoryNumber(row.quantity, "")}" placeholder="1–${inventoryQuantityLimit(item)}" /></label>
-      <label>关卡<input type="text" list="inventoryStages" data-stock-field="stage" value="${escape(stage)}" placeholder="筛选或输入代码" autocomplete="off" /></label>
+      <label>关卡<input type="text" list="inventoryStages" data-stock-field="stage" value="${escape(stage)}" placeholder="如 CE 自动、CE-5 固定" autocomplete="off" /></label>
     </div>
     <div class="inventoryGrid">${inventoryResources.map(([key, label]) => `<div class="inventoryCap">
       ${inventoryCheck(`use_${key}`, `本项用${label}`, row[`use_${key}`])}
@@ -256,7 +257,7 @@ function collectInventoryRow(row, previous = {}) {
   const field = key => row.querySelector(`[data-stock-field="${key}"]`);
   const item = normalizeDropValue(field("item_id").value.trim());
   if (!inventoryItem(item)) throw new Error("请选择可作战掉落的材料或填写正确的材料 ID。");
-  const target = {...previous, item_id: item, stage: inventoryStage(field("stage").value),
+  const target = {...previous, item_id: item, stage: inventoryStage(newSupplyCode(field("stage").value)),
     quantity: inventoryInteger(field("quantity"), 1, inventoryQuantityLimit(item), "保持数量")};
   for (const [key, label] of inventoryResources) {
     target[key] = inventoryInteger(field(key), 0, 999, `${label}上限`);
@@ -298,7 +299,8 @@ function syncInventoryBudget(row, p, stages = inventoryStageChoices()) {
   const name = row.querySelector("[data-inventory-name]");
   const summary = row.querySelector("[data-inventory-label]");
   const stage = row.querySelector('[data-stock-field="stage"]').value;
-  row.querySelector("[data-inventory-stage-note]").textContent = inventoryStageNote(stage, stages);
+  const meaning = supplyAbbreviation(stage) ? `${newSupplyCode(stage)} · 最高可代理关 ` : "";
+  row.querySelector("[data-inventory-stage-note]").textContent = meaning + inventoryStageNote(newSupplyCode(stage), stages);
   name.textContent = "";
   try {
     const target = collectInventoryRow(row);

@@ -571,6 +571,20 @@ function stagePlanOf(params) {
   return params?.use_alternate_stage === false ? candidates.slice(0, 1) : candidates;
 }
 
+// Bare codes on disk predate automatic navigation. Convert only newly typed
+// abbreviations, leaving imported JSON and dormant candidates unambiguous.
+function supplyAbbreviation(text) {
+  return typeof text === "string" && /^ *(CE|LS|AP|CA|SK) *$/.test(text);
+}
+
+function newSupplyCode(text) {
+  return supplyAbbreviation(text) ? text.trim() + "-AUTO" : text;
+}
+
+function savedSupplyDisplay(text) {
+  return supplyAbbreviation(text) ? STAGE_VALUE_ALIASES[text.trim()] : text;
+}
+
 function fightStageInputValue(text) {
   if (text.trim() === FOLLOW_REGULAR) throw new Error("请用「跟随常规」按钮，不能把跟随标记填作关卡。");
   if (!text.trim()) throw new Error("关卡名不能为空。请明确填写「当前/上次」或移除该项。");
@@ -584,7 +598,7 @@ function collectFightStageValues(previous, values) {
   if (!values.length) return []; // 高级面板没有常规候选，保留原始字段。
   const stored = storedFightStages(previous);
   const edited = values.map((text, index) => {
-    const value = fightStageInputValue(text);
+    const value = fightStageInputValue(newSupplyCode(text));
     if (index < stored.length && normalizeStageValue(stored[index]) === value) return stored[index];
     return value === "CurrentStage" ? "" : value;
   });
@@ -601,6 +615,10 @@ function autoSupplyStage(value) {
 function fightStageAdvice(p) {
   const plan = stagePlanOf(p);
   const tips = [];
+  const legacy = [...new Set(storedFightStages(p).filter(supplyAbbreviation).map(s=>s.trim()))];
+  if (legacy.length) tips.push("旧配置沿用固定编号：" + legacy.map(code=>`${code} → ${savedSupplyDisplay(code)}`).join("、") +
+    `。如需自动选关，改选「最高可代理关」或输入 ${newSupplyCode(legacy[0])}。`);
+  if (p.custom_stage_code) tips.push("新输入 CE、LS、AP、CA、SK 会自动选最高可代理关。固定难度请带编号，如 CE-5。");
   const auto = plan.filter(autoSupplyStage);
   if (auto.length) {
     const options = fightStageOptions({...p, hide_unavailable_stage:false});

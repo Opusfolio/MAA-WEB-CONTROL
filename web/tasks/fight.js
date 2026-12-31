@@ -178,7 +178,7 @@ function renderFightGeneral(p, escapeHtml) {
 }
 
 function fightWeekText(stages) {
-  return Array.isArray(stages) ? stages.map(stage => stage === "" ? "当前/上次" : stage).join(";") : "";
+  return Array.isArray(stages) ? stages.map(stage => stage === "" ? "当前/上次" : savedSupplyDisplay(stage)).join(";") : "";
 }
 
 function regularWeekText(p) {
@@ -203,7 +203,7 @@ function syncFightWeek(p) {
 function renderFightWeek(p, escapeHtml) {
   return `${checkRow("weekly_schedule", "启用本任务周计划", p.weekly_schedule)}
     <p class="formNote">区服每日 04:00 换日。未勾选或留空则跳过。用分号分隔固定候选，按顺序取首个开放关卡。填「当前/上次」使用当前关卡。</p>
-    <p class="formNote">可指定 CE、LS 的 1–6 关或 AP、CA、SK 的 1–5 关，如 CE-5。填 CE-AUTO 等可选最高可代理关，旧简称 CE 仍指 CE-6。新导航需要 MaaCore v6.24.0 及对应资源。</p>
+    <p class="formNote">可指定 CE、LS 的 1–6 关或 AP、CA、SK 的 1–5 关，如 CE-5。新填 CE 与 CE-AUTO 都选最高可代理关。旧简称按原编号显示，如 CE-6。新导航需要 MaaCore v6.24.0 及对应资源。</p>
     <p class="formNote">「跟随常规」会随常规候选和备选开关变化，常规列表为空则跳过。「转为固定」和「全周套用」只复制当前内容。</p>
     <button type="button" data-fight-week="apply">全周套用常规关卡</button>
     ${FIGHT_WEEKDAYS.map((day, i) => {
@@ -250,7 +250,7 @@ function updateFightWeek(target) {
   }
 }
 
-function collectFightWeek() {
+function collectFightWeek(previous) {
   return Object.fromEntries(FIGHT_WEEKDAYS.map((_, i) => {
     if ($(`fightDay${i}`)?.checked === false) return [i, []];
     if ($(`fightWeek${i}`)?.readOnly) return [i, FOLLOW_REGULAR];
@@ -258,7 +258,12 @@ function collectFightWeek() {
     const stages = text.split(/[;；\n]/).map(value => value.trim()).filter(Boolean);
     if (text && !stages.length) throw new Error(`${FIGHT_WEEKDAYS[i]}请用分号分隔关卡，留空跳过。`);
     stages.forEach(fightStageInputValue);
-    return [i, stages.map(stage => stage === "当前/上次" ? "" : stage)];
+    const saved = previous?.weekly_plan?.[i];
+    return [i, stages.map((stage, j) => {
+      const old = Array.isArray(saved) ? saved[j] : undefined;
+      if (supplyAbbreviation(old) && savedSupplyDisplay(old) === stage) return old;
+      return stage === "当前/上次" ? "" : newSupplyCode(stage);
+    })];
   }));
 }
 
@@ -367,7 +372,7 @@ function collectFightParams(previous) {
   addBool(params, "use_alternate_stage", "use_alternate_stage");
   addBool(params, "auto_restart", "auto_restart");
   addBool(params, "weekly_schedule", "weekly_schedule");
-  if ($("fightWeek0")) params.weekly_plan = collectFightWeek();
+  if ($("fightWeek0")) params.weekly_plan = collectFightWeek(previous);
   addValue(params, "server", "paramFightServer", "CN");
   // MaaCore 用 Fight.client_type 是否为空来开关「掉线自动重连」（integration.md:176）。
   if ($("auto_restart")) params.client_type = boolOf("auto_restart") ? activeClientType() : "";

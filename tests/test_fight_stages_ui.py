@@ -193,6 +193,33 @@ class FightStagesUITest(unittest.TestCase):
           assert.deepEqual(apply()[0], ['', 'CE-6']);
         """)
 
+    def test_new_supply_codes_do_not_reinterpret_legacy_slots_or_copied_week(self):
+        self.check_js(r"""
+          const codes=['CE','LS','CA','AP','SK'];
+          const fixed=['CE-6','LS-6','CA-5','AP-5','SK-5'];
+          const auto=codes.map(code=>code+'-AUTO');
+          const task=mount({custom_stage_code:true,stage_plan:codes,weekly_schedule:true,
+            weekly_plan:{0:codes,1:'@regular'}});
+          assert.match(html,/CE → CE-6/);
+          assert.deepEqual(fightStageCandidates(task.params),fixed);
+          assert.deepEqual(collectFightStageValues(task.params,fixed),codes);
+          assert.deepEqual(collectFightStageValues(task.params,codes),auto);
+          assert.match(renderFightWeek(task.params,escapeHtmlFallback),/CE-6;LS-6;CA-5;AP-5;SK-5/);
+          FIGHT_WEEKDAYS.forEach((_,i)=>{
+            elements['fightDay'+i]={checked:true};
+            elements['fightWeek'+i]={value: i===0 ? fixed.join(';') : codes.join('；'),readOnly:i===1};
+          });
+          const week=collectFightWeek(task.params);
+          assert.deepEqual(week[0],codes);
+          assert.equal(week[1],'@regular');
+          assert.deepEqual(week[2],auto);
+          elements.fightWeek0.value='CE;LS-6;CA-5;AP-5;SK-5';
+          assert.deepEqual(collectFightWeek(task.params)[0],['CE-AUTO',...codes.slice(1)]);
+          assert.equal(saves,0);
+          click('add'); elements.fightStageDraft.value='SK'; click('confirm');
+          assert.deepEqual(task.params.stage_plan,[...codes,'SK-AUTO']);
+        """)
+
     def test_both_fights_reorder_without_losing_dormant_or_legacy_fields(self):
         self.check_js(r"""
           for (const id of ['fight','remaining-sanity']) {
@@ -203,13 +230,13 @@ class FightStagesUITest(unittest.TestCase):
             assert.match(html, /备选已停用/);
             fields[2].value = ' CA ';
             click('first', 2);
-            assert.deepEqual(task.params.stage_plan, ['CA-5','龙门币','CurrentStage']);
+            assert.deepEqual(task.params.stage_plan, ['CA-AUTO','龙门币','CurrentStage']);
             assert.equal(focus, 0);
             click('down', 0);
-            assert.deepEqual(task.params.stage_plan, ['龙门币','CA-5','CurrentStage']);
+            assert.deepEqual(task.params.stage_plan, ['龙门币','CA-AUTO','CurrentStage']);
             assert.equal(focus, 1);
             click('up', 2);
-            assert.deepEqual(task.params.stage_plan, ['龙门币','CurrentStage','CA-5']);
+            assert.deepEqual(task.params.stage_plan, ['龙门币','CurrentStage','CA-AUTO']);
             click('remove', 2);
             assert.equal(focus, 1);
             click('remove', 0);
@@ -243,7 +270,8 @@ class FightStagesUITest(unittest.TestCase):
         self.check_js(r"""
           const original = {stage_plan:['CE','上次','1-7'], custom_stage_code:true, use_alternate_stage:false};
           const task = mount({...original});
-          assert.deepEqual(collectFightStageValues(original, ['AP']), ['AP-5','上次','1-7']);
+          assert.deepEqual(collectFightStageValues(original, ['AP']), ['AP-AUTO','上次','1-7']);
+          assert.throws(() => collectFightStageValues(original, ['CE\n']), /控制字符/);
           fields = [];
           elements.use_alternate_stage = {checked:true};
           collectTaskForm();

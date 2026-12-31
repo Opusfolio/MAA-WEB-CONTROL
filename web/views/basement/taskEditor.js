@@ -318,7 +318,7 @@ function updateStagePlan(button) {
   if (!adding && (!["first", "up", "down", "remove"].includes(action) || !/^(0|[1-9]\d*)$/.test(stageIndex))) return;
   let value;
   try {
-    if (adding) value = action === "fallback" ? "CurrentStage" : fightStageInputValue(draft.value);
+    if (adding) value = action === "fallback" ? "CurrentStage" : fightStageInputValue(newSupplyCode(draft.value));
     collectTaskForm();
   } catch (error) {
     if (action === "confirm") draft.focus();
