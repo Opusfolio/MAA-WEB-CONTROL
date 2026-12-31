@@ -147,6 +147,39 @@ class RunMonitorTest(unittest.TestCase):
         assert.equal(monitorTaskTitle(step,[2]),' · <bdi>'+'🐮'.repeat(64)+'…</bdi>');
         """)
 
+    def test_issue_links_use_positions_not_shared_order_and_exclude_recovered_or_simulated_steps(self):
+        self.js(r"""
+        const end={...step,status:'completed',ended_at:as_of};
+        const unknown={...end,kind:'Fight',status:'unconfirmed',reason:'missing_receipt'};
+        const bad={...end,kind:'Fight',status:'failed',attempt:2,reason:'task_error'};
+        const done={...run,source:'queue',status:'partial',steps:[end,unknown,bad,unknown,bad],ended_at:as_of};
+        state.profile.tasks=[{name:'<b>日常队列</b>'}];
+        const html=monitorContent(projectRun(done),as_of,null,[],null,[1]);
+        const nav=html.split('</nav>')[0];
+        assert.match(nav,/需核对的步骤 · 4 项/);
+        assert.match(nav,/另有 1 项/);
+        assert.match(nav,/未确认 · 缺少核心回执/);
+        assert.match(nav,/第 2 次[\s\S]*失败 · 任务错误/);
+        assert.match(nav,/&lt;b&gt;日常队列&lt;\/b&gt;/);
+        assert.deepEqual([...nav.matchAll(/data-monitor-jump="(\d+)"/g)].map(m=>m[1]),['1','2','3','4']);
+        for(const other of [{...done,simulated:true},{...done,status:'running'},
+              {...done,steps:[end,{...end,status:'skipped'}]}]) {
+          assert.doesNotMatch(monitorContent(projectRun(other),as_of,null),/data-monitor-jump/);
+        }
+        """)
+
+    def test_monitor_points_to_incomplete_legacy_room_and_assistant_evidence(self):
+        self.js(r"""
+        const legacy={...step,status:'completed',ended_at:as_of,infrast:{...step.infrast,
+          planned:{Dorm:['skip','auto','skip','roster']},assistant:'failed'}};
+        const old=projectRun({...run,status:'completed',ended_at:as_of,steps:[legacy]});
+        const nav=monitorContent(old,as_of,null).split('</nav>')[0];
+        assert.match(nav,/需核对的步骤 · 1 项/);
+        assert.match(nav,/未确认/);
+        assert.match(nav,/宿舍 4 未见换班确认 · 更换助理失败/);
+        assert.doesNotMatch(nav,/宿舍 [123] 未见换班确认/);
+        """)
+
     def test_close_hide_disconnect_and_late_same_name_sessions(self):
         self.js(r"""
         const first=refreshRunMonitor();closeRunMonitor();assert.ok(calls[0].options.signal.aborted);

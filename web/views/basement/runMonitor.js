@@ -64,11 +64,19 @@ function monitorContent(run, asOf, linked, rawSteps = [], watch = null, position
   const why = row => row.reason ? ` · ${runReasons[row.reason]}` : "";
   const slot = run.schedule;
   const schedule = slot ? ` #${slot.slot} · ${slot.time} · ${slot.mode === "snapshot" ? "快照" : "跟随配置"}` : "";
+  const issues = [];
   const steps = run.steps.map((s, i) => {
     const title = `${s.order}. ${escapeHtml(runKinds[s.kind])}${monitorTaskTitle(s, positions)}${s.target ? ` · 库存目标 #${s.target}` : ""}${s.attempt > 1 ? ` · 第 ${s.attempt} 次` : ""}`;
+    // A running queue can still recover from a failed login. Use terminal, projected receipts only.
+    if (real && run.status !== "running" && ["failed", "unconfirmed"].includes(s.status)) {
+      const warnings = s.infrast ? infrastWarnings(s.infrast) : [];
+      issues.push(`<button type="button" data-monitor-jump="${i}"><span>${title}</span>
+        <strong>${runStepStatuses[s.status]}${why(s)} ›</strong>
+        ${warnings.length ? `<span class="monitorWarn">${escapeHtml(warnings.join(" · "))}</span>` : ""}</button>`);
+    }
     const hint = Array.isArray(rawSteps) && rawSteps.length === run.steps.length ? rawSteps[i]?.recent_room : null;
     const recent = run.status === "running" && s.status === "running" && fightCount(hint) && s.infrast?.rooms[hint];
-    return `<section class="monitorStep" data-outcome="${s.status}">
+    return `<section class="monitorStep" data-outcome="${s.status}" data-monitor-step="${i}" tabindex="-1">
       <div><h3>${title}</h3><b>${runStepStatuses[s.status]}${why(s)}</b><span>${runDuration(s, asOf)}</span></div>
       ${s.fight ? `<p>${fightReadingsText(s.fight)}</p>` : ""}
       ${recent ? `<p>最近进房：${infrastReviewNames[recent.facility]} ${String(recent.index+1).padStart(2, "0")}</p>` : ""}
@@ -79,6 +87,10 @@ function monitorContent(run, asOf, linked, rawSteps = [], watch = null, position
     <span>游戏日 ${run.day} · ${runSources[run.source] || "未知来源"}${schedule}</span></div>
     <small>轮次 ${run.id.slice(0, 8)} · ${run.started_at ? `开始 ${run.started_at.slice(11, 19)} UTC` : "未记录开始时间"}</small>
     ${monitorQuiet(run, watch)}
+    ${issues.length ? `<nav class="monitorIssues" aria-label="需核对的步骤">
+      <h3>需核对的步骤 · ${issues.length} 项</h3>${issues.slice(0,3).join("")}
+      ${issues.length > 3 ? `<details data-monitor-room="other-issues"><summary>另有 ${issues.length - 3} 项</summary>${issues.slice(3).join("")}</details>` : ""}
+    </nav>` : ""}
     ${renderRunLogin(runLoginEvidence(run), run.status === "running" ? asOf : null)}
     ${steps || "<p>暂无任务步骤。</p>"}${run.omitted ? `<p>另有 ${run.omitted} 步未列出。</p>` : ""}
     ${evidence || `<p>${!real ? "不展示真实消耗或公招回执。" : receipts ? "暂无已关联的作战或公招回执。" : "执行账本不可用，不能据此判断消耗。"}</p>`}
@@ -341,6 +353,18 @@ function wireRunMonitor() {
     refreshRunMonitor();
   });
   $("runMonitorRefresh").addEventListener("click", refreshRunMonitor);
+  $("runMonitorContent").addEventListener("click", event => {
+    const jump = event.target.closest("[data-monitor-jump]");
+    if (!jump || !runMonitor || runMonitor.session !== profileSession || !monitorScope()) return;
+    const index = jump.dataset.monitorJump;
+    if (!/^\d+$/.test(index)) return;
+    const step = event.currentTarget.querySelector(`[data-monitor-step="${index}"]`);
+    if (!step) return;
+    const details = step.querySelector("[data-monitor-room]");
+    if (details) details.open = true;
+    step.focus({preventScroll:true});
+    step.scrollIntoView({block:"start",behavior:"instant"});
+  });
   $("runLimitApply").addEventListener("click", lowerRunLimit);
   $("runMonitorNext").addEventListener("click", requestMonitorForecast);
   $("runMonitorClose").addEventListener("click", closeRunMonitor);

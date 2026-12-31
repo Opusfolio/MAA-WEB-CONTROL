@@ -16,6 +16,25 @@
 .monitorHeading, .monitorStep > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
 .monitorHeading { margin: 12px 0 8px; }
 .monitorHeading strong { color: var(--info-fg); }
+.monitorIssues { margin-block: 10px; }
+.monitorIssues h3, .monitorIssues strong { color: var(--warning-fg); }
+.monitorIssues button {
+  width: 100%;
+  min-height: 36px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  margin-block-start: 5px;
+  padding: 6px 10px;
+}
+.monitorIssues strong { margin-inline-start: auto; }
+.monitorIssues .monitorWarn { flex-basis: 100%; font-size: var(--fs-sm); }
+.monitorStep:focus { outline: 2px solid var(--info-fg); outline-offset: -2px; }
+.monitorStep { scroll-margin-top: 8px; }
 .monitorStep, .monitorEvidence {
   min-width: 0;
   margin: 8px 0;

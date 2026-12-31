@@ -707,6 +707,10 @@ async function exercise() {
   await until(()=>!monitor.querySelector('#runMonitorNext').disabled);
   if(!monitor.textContent.includes('03:59') || !monitor.textContent.includes('执行保护')) throw Error('Unverified forecast: '+monitor.querySelector('#runMonitorForecast').textContent);
   await inspect('monitor terminal with protection');
+  const pendingSteps=monitor.querySelectorAll('[data-monitor-jump]');
+  if (pendingSteps.length!==1 || pendingSteps[0].dataset.monitorJump!=='2' ||
+      !pendingSteps[0].textContent.includes('宿舍 1 未见换班确认'))
+    throw Error('Expected only the unconfirmed dorm, not the recovered login');
   const limitSection = monitor.querySelector('#runLimit');
   if (!limitSection.hidden) throw Error('Unexpected limit offer outside a running fight');
   displayRunLimit(runMonitor,{id:runMonitor.id,source:'queue',status:'running',simulated:false,
@@ -721,6 +725,21 @@ async function exercise() {
   monitorBody.scrollTop = monitorBody.scrollHeight;
   await frame();
   if(getComputedStyle(monitorBody).overflowY!=='auto' || Math.abs(monitorBody.scrollHeight-monitorBody.clientHeight-monitorBody.scrollTop)>2) issues.push('Monitor end unreachable');
+  {
+    const stamp='2026-12-24T00:02:00Z';
+    const step={order:1,attempt:1,kind:'Infrast',status:'failed',reason:'task_error',started_at:stamp,ended_at:stamp,
+      infrast:{rooms:[],planned:{Dorm:['skip','skip','skip','roster']},plan_index:0,assistant:'failed',process:[],truncated:false}};
+    const run={id:runMonitor.id,day:'2026-12-24',source:'queue',status:'failed',started_at:stamp,ended_at:stamp,
+      simulated:false,steps:[{...step,kind:'Fight',status:'completed',reason:'',infrast:undefined},step]};
+    showMonitorRun(runMonitor,projectRun(run),{run,as_of:stamp,task_positions:[1]});
+    const jump=monitor.querySelector('[data-monitor-jump="1"]');
+    if(!jump?.textContent.includes('宿舍 4 未见换班确认') || !jump.textContent.includes('更换助理失败'))
+      throw Error('Incomplete shift evidence not surfaced');
+    click('[data-monitor-jump="1"]');
+    if(document.activeElement.dataset.monitorStep!=='1' || !document.activeElement.querySelector('details[open]'))
+      throw Error('Issue link did not open matching room details');
+    await inspect('jump to missing room and assistant receipts');
+  }
   click('#runMonitorClose');
   if(monitor.open || runMonitor || !start.disabled || document.activeElement.id!=='runMonitorButton') throw Error('Monitor changed protection or focus');
   const daily = document.querySelector('#dailyDialog'), dailyBody=document.querySelector('#dailyBody');
