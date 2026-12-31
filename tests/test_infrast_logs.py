@@ -24,6 +24,19 @@ class AssignmentLogTest(unittest.TestCase):
         self.assertEqual([e.message for e in events], [what])
         return self.logs.cards()[-1]["items"][-1]
 
+    def test_clue_and_dorm_actions_only_after_bound_process_completion(self):
+        def send(msg, name, chain="Infrast"):
+            self.adapter._handle_callback(msg, dict(taskchain=chain, subtask="ProcessTask", details=dict(task=name)))
+        send(20001, "UnlockClues")
+        send(20002, "UnlockClues", "Custom")
+        self.assertFalse(self.logs.cards())
+        send(20002, "UnlockClues")
+        send(20002, "UnlockCluesIsFake")
+        self.assertEqual(self.logs.cards()[-1]["items"][-1]["color_key"], "WarningLogBrush")
+        self.assertIn("点击开启线索交流", repr(self.logs.cards()))
+        send(20002, "InfrastDormDoubleConfirmButton")
+        self.assertIn("二次确认", self.logs.cards()[-1]["items"][-1]["content"])
+
     def test_layout_failure_does_not_log_untrusted_detail_or_guess_attempt_count(self):
         base = dict(taskchain="Infrast", subtask="InfrastInfoTask", what="FacilityLayoutRecognitionFailed")
         for value in (3, -1, True, 100, ["private"], None):

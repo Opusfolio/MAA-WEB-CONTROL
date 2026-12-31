@@ -496,7 +496,8 @@ function mockApi(url, request) {
     }
     const base = {order:2,kind:'Infrast',attempt:1,status:'completed',reason:'',started_at:'2026-12-24T00:01:20Z',ended_at:stamp,
       infrast:{plan_index:5,planned:{Reception:['roster'],Dorm:['auto','skip']},
-        rooms:[{facility:'Reception',index:0,visits:2,elapsed_ms:34111,operators:1,confirms:2,issues:['staff'],swipes:4}],
+        rooms:[{facility:'Reception',index:0,visits:2,elapsed_ms:34111,operators:1,confirms:2,issues:['staff'],swipes:4,
+          actions:{exchange:1,send:2,send_confirm:1,quick_send:1,recheck:1}}],
         process:[{facility:'Reception',errors:5,recovered:5}],truncated:false}};
     const fight = {order:3,kind:'Fight',attempt:1,status:'completed',reason:'',started_at:stamp,ended_at:'2026-12-24T00:15:25Z',
       fight:{first:15,last:3,from:10,to:2,short:3,exhausted:true}};
@@ -1887,6 +1888,7 @@ async function exercise() {
       click('[data-run-id] > summary');click('.runStep > summary');
       click('.runStep:nth-of-type(2) > summary');
       if(!panel().querySelector('.infrastReview')?.textContent.includes('会客室 01')) throw Error('Missing archived room');
+      if(!panel().querySelector('.infrastReview')?.textContent.includes('赠送确认操作 1 次')) throw Error('Missing clue activity');
       await inspect('trends and room evidence');
       for(const label of ['定时 #2','快照','连接断开','缺少核心回执','部分未知']) {
         if(!panel().textContent.includes(label)) throw Error('Missing history detail: '+label);

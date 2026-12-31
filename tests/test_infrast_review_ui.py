@@ -63,6 +63,23 @@ for (const term of ['累计耗时最长：制造站 01','3.4 秒','宿舍 01 · 
 assert(infrastBrief({...p, truncated:true}).includes('部分回执未计入'));
 ''')
 
+    def test_room_actions_are_bounded_and_are_not_staffing_signals(self):
+        self.check('''
+data.rooms[1].confirms=0;
+data.rooms[1].actions={transfer:1};
+data.rooms.push({...room, facility:"Reception", actions:{send:1, exchange:1, recheck:1, quick_send:1, send_confirm:2}});
+const projected=projectInfrast(data);
+data.rooms[1].actions.transfer=5;
+const html=renderInfrastReview(projected);
+for (const name of ["赠送确认操作 2 次","二次确认 1 次","仍见开启按钮，需复核","线索已送达","快捷传递重复线索操作 1 次"])
+  assert(html.includes(name),html);
+assert.equal(projected.rooms[1].confirms,0);
+for(const actions of [[],{},null,{transfer:1},{send:0},{send:true},{send:10000},{constructor:1}]) {
+  data.rooms[2].actions=actions;
+  assert.equal(projectInfrast(data),null);
+}
+''')
+
     def test_dispatch_plan_vs_distinct_rooms_not_visits_or_confirm_clicks(self):
         self.check('''
 data.planned = {Mfg:['group', 'auto', 'skip'], Dorm:['roster','keep']};

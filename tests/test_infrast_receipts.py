@@ -313,6 +313,37 @@ class InfrastTests(unittest.TestCase):
         room, = read_run_history(raw)[0]['steps'][0]['infrast']['rooms']
         self.assertEqual((room['swipes'], room['kept']), (2, 'candidates_low_mood'))
 
+    def test_room_actions_need_completed_process_inside_matching_room(self):
+        from app.infrast_receipts import missing_dorms, valid_infrast
+        self.start()
+        self.emit(10001)
+        def action(name, code=20002, **fields):
+            self.emit(code, subtask='ProcessTask', details={'task':name, 'name':'private'}, **fields)
+        action('UnlockClues')
+        self.extra(facility='Reception')
+        action('UnlockClues', 20001)
+        action('UnlockClues', key=2)
+        action('InfrastDormDoubleConfirmButton')
+        for name in ('UnlockClues', 'UnlockCluesIsFake', 'Infrast@SendClues', 'InfrastClueQuickSendDuplicates',
+                     'ClueGiveTo1stConfirm', 'ClueGiveTo3rdConfirm', 'ClueGiveTo4th', 'Unknown@SendClues'):
+            action(name)
+        self.emit(20002, subtask='InfrastReceptionTask')
+        action('UnlockClues')
+        self.extra(facility='Dorm')
+        action('InfrastDormDoubleConfirmButton')
+        action('SendClues')
+        self.emit(10002)
+        raw = self.path.read_bytes()
+        self.assertNotIn(b'private', raw)
+        data = read_run_history(raw)[0]['steps'][0]['infrast']
+        reception, dorm = data['rooms']
+        self.assertEqual(reception['actions'], dict(exchange=1, recheck=1, send=1, quick_send=1, send_confirm=2))
+        self.assertEqual(dorm['actions'], dict(transfer=1))
+        self.assertEqual(dorm['confirms'], 0)
+        self.assertEqual(missing_dorms(dict(data, planned={'Dorm':['roster']})), [1])
+        for bad in ({}, {'send':1}, {'transfer':0}, {'transfer':True}, {'transfer':10000}, {'other':1}, []):
+            self.assertFalse(valid_infrast(dict(data, rooms=[dict(dorm, actions=bad)])))
+
     def test_repeated_subchains_and_stopping_are_separate_boundaries(self):
         self.start()
         self.emit(10001)
@@ -353,6 +384,15 @@ class InfrastTests(unittest.TestCase):
         data['process'] = [dict(facility=name, errors=9999, recovered=9999) for name in INFRAST_FACILITY_VALUES.values()]
         data['process'].append(dict(facility='unknown', errors=9999, recovered=0))
         doc['runs'][0]['steps'] = [step] * MAX_STEPS
+        raw = json.dumps(doc, separators=(',', ':')).encode()
+        self.assertLess(len(raw), MAX_BYTES)
+        self.assertEqual(len(read_run_history(raw)[0]['steps']), MAX_STEPS)
+        for item in data['rooms']:
+            if item['index'] == 0:
+                item.update(facility='Reception', actions=dict(exchange=9999, recheck=9999, send=9999,
+                                                               send_confirm=9999, quick_send=9999))
+            else:
+                item.update(facility='Dorm', actions={'transfer': 9999})
         raw = json.dumps(doc, separators=(',', ':')).encode()
         self.assertLess(len(raw), MAX_BYTES)
         self.assertEqual(len(read_run_history(raw)[0]['steps']), MAX_STEPS)

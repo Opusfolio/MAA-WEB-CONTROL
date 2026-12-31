@@ -24,7 +24,7 @@ from .fight_logs import FightLog
 from .game_update import load_game_update
 from .image_codec import encode_log_preview
 from .inference import prepare_inference, read_inference_config
-from .infrast_receipts import layout_failure, layout_warning
+from .infrast_receipts import layout_failure, layout_warning, room_action
 from .infrast_capture import InfrastCapture
 from .infrast_logs import append_assignment_log
 from .login_screen import is_wake_screen, wake_template
@@ -934,6 +934,11 @@ class OfficialMaaAdapter:
             return
 
     def _append_sub_task_log(self, what: str, details: Any, raw_detail: dict[str, Any]) -> None:
+        if what == "SubTaskCompleted" and isinstance(details, dict) and details.get("taskchain") == "Infrast":
+            if action := room_action(details):
+                color = "WarningLogBrush" if action[1] == "recheck" else "MessageLogBrush"
+                self._log_service.append(action[2], color_key=color, raw=raw_detail)
+            return
         if what == "SubTaskCompleted" and isinstance(details, dict) and details.get("taskchain") == "SwitchTheme":
             result = SWITCH_THEME_RESULT_LOGS.get(str(_sub_details(details).get("task", "")))
             if result is not None:

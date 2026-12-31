@@ -15,6 +15,31 @@ _ISSUES = {'NotEnoughStaff': 'staff', 'ProductIncorrect': 'product', 'ProductUnk
 _SIGNALS = {'CustomInfrastRoomOperators': 'operators', 'InfrastConfirmButton': 'confirms'}
 _KEPT = ('facility_empty', 'room_no_intent', 'candidates_working', 'candidates_low_mood', 'candidates_unavailable')
 _SWIPES = ('InfrastOperListSlowlySwipeToTheRight', 'InfrastOperListSwipeToTheLeft')
+_ROOM_ACTIONS = {
+    'InfrastDormDoubleConfirmButton': ('Dorm', 'transfer', '宿舍已执行调动在岗干员的二次确认操作。'),
+    'UnlockClues': ('Reception', 'exchange', '会客室已点击开启线索交流。'),
+    'UnlockCluesIsFake': ('Reception', 'recheck', '仍检测到开启交流按钮，请核对线索交流状态。'),
+    'SendClues': ('Reception', 'send', '会客室已点击赠送线索入口。'),
+    'InfrastClueQuickSendDuplicates': ('Reception', 'quick_send', '已点击快捷传递重复线索。'),
+    **{f'ClueGiveTo{rank}Confirm': ('Reception', 'send_confirm', '已执行赠送线索确认操作。')
+       for rank in ('1st', '2nd', '3rd', '4th')},
+}
+_ACTION_ROOMS = {key: facility for facility, key, _ in _ROOM_ACTIONS.values()}
+
+
+def _action_room(room: dict) -> bool:
+    # InfrastReceptionTask only enters the single reception room at index 0.
+    return room['facility'] == 'Dorm' or (room['facility'] == 'Reception' and room['index'] == 0)
+
+
+def room_action(data: dict) -> tuple[str, str, str] | None:
+    if data.get('subtask') != 'ProcessTask':
+        return None
+    detail = data.get('details')
+    task = detail.get('task') if type(detail) is dict else None
+    return _ROOM_ACTIONS.get(task.removeprefix('Infrast@')) if type(task) is str else None
+
+
 # Limit both signal counts and room cardinality; a full run must still fit the archive.
 _LIMIT, _COUNT, _DAY_MS = 32, 9999, 86400000
 
@@ -76,7 +101,7 @@ def valid_infrast(data) -> bool:
         return False
     seen = set()
     for room in data['rooms']:
-        if not (type(room) is dict and room.keys() - {'swipes', 'kept'} - _ASSISTANT_COUNTS == {
+        if not (type(room) is dict and room.keys() - {'swipes', 'kept', 'actions'} - _ASSISTANT_COUNTS == {
                     'facility', 'index', 'visits', 'elapsed_ms', 'operators', 'confirms', 'issues'}
                 and ('swipes' not in room or _number(room['swipes'], 1))
                 and ('kept' not in room or room['kept'] in _KEPT)
@@ -86,6 +111,11 @@ def valid_infrast(data) -> bool:
                 and len(room['issues']) <= 3 and all(i in _ISSUES.values() for i in room['issues'])
                 and len(set(room['issues'])) == len(room['issues'])):
             return False
+        if 'actions' in room:
+            actions = room['actions']
+            if (not _action_room(room) or type(actions) is not dict or not actions
+                    or any(_ACTION_ROOMS.get(k) != room['facility'] or not _number(n, 1) for k, n in actions.items())):
+                return False
         if room.keys() & _ASSISTANT_COUNTS:
             if not (_room_key(room) == _ASSISTANT_ROOM
                     and _number(room.get('assistant_visits'), 1, room['visits'])
@@ -201,13 +231,17 @@ class InfrastReceipts:
                 # Entry can fail before a Control room or a ProcessTask is ever reported.
                 self._assistant_failed = True
         if msg == 20002 and sub == 'ProcessTask' and self._in_room and self._room:
-            # Only completed list operations inside this visit, never generic swipes,
-            # retry limits, UI transitions or OCR results.
+            # Completed UI actions are not evidence of successful staffing or a transfer of clues.
             detail = outer.get('details')
             task = detail.get('task') if type(detail) is dict else None
             if type(task) is str and task.removeprefix('Infrast@') in _SWIPES:
                 self._room.setdefault('swipes', 0)
                 self._increment(self._room, 'swipes')
+            elif (_action_room(self._room) and (action := room_action(outer))
+                    and action[0] == self._room['facility'] == self._facility):
+                counts = self._room.setdefault('actions', {})
+                counts.setdefault(action[1], 0)
+                self._increment(counts, action[1])
         elif msg == 20000 and sub == 'ProcessTask':
             name = self._facility or 'unknown'
             if name not in self._process:

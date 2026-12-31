@@ -10,6 +10,12 @@ const infrastKept = {
   candidates_low_mood:"候选心情不符", candidates_unavailable:"未选到可用候选，请核对名单"
 };
 
+const infrastActions = {
+  Dorm: {transfer: "调动在岗干员二次确认"},
+  Reception: {exchange: "点击开启交流", recheck: "仍见开启按钮，需复核", send: "进入赠送流程",
+    send_confirm: "赠送确认操作", quick_send: "快捷传递重复线索操作"}
+};
+
 function projectInfrast(value) {
   const shape = (v, keys, optional = []) => v && typeof v === "object" && !Array.isArray(v) &&
     keys.every(key => Object.hasOwn(v, key)) && Object.keys(v).every(key => keys.includes(key) || optional.includes(key));
@@ -43,13 +49,20 @@ function projectInfrast(value) {
   if (!(rooms.length || process.length || data.planned || data.assistant || Object.hasOwn(data, "layout_failed_attempts"))) return null;
   for (const room of rooms) {
     if (!shape(room, ["facility", "index", "visits", "elapsed_ms", "operators", "confirms", "issues"],
-               ["swipes", "kept", "assistant_visits", "assistant_confirms"])) return null;
+               ["swipes", "kept", "actions", "assistant_visits", "assistant_confirms"])) return null;
     const { facility, index, visits, elapsed_ms, operators, confirms, issues } = room;
     if (!known(facility) || !count(index, 0, 31) || !count(visits, 1) || !count(operators) || !count(confirms) ||
         !(elapsed_ms === null || count(elapsed_ms, 1, 86400000)) || !Array.isArray(issues) || issues.length > 3 ||
         new Set(issues).size !== issues.length || ![...issues].every(i => typeof i === "string" && Object.hasOwn(infrastReviewIssues, i)) ||
         data.rooms.some(r => r.facility === facility && r.index === index)) return null;
     const row = { facility, index, visits, elapsed_ms, operators, confirms, issues: [...issues] };
+    if (Object.hasOwn(room, "actions")) {
+      if (facility === "Reception" && index !== 0) return null;
+      const allowed = Object.keys(infrastActions[facility] || {});
+      if (!shape(room.actions, [], allowed) || !Object.keys(room.actions).length ||
+          !Object.values(room.actions).every(n => count(n, 1))) return null;
+      row.actions = {...room.actions};
+    }
     const hasVisits = Object.hasOwn(room, "assistant_visits"), hasConfirms = Object.hasOwn(room, "assistant_confirms");
     if (hasVisits !== hasConfirms) return null;
     if (hasVisits) {
@@ -138,11 +151,19 @@ function renderInfrastReview(value, status) {
   const unvisited = plannedInfrastRooms(data).filter(r => !r.observed)
     .map(r => `${name(r)}（${infrastIntents[r.intent]}）`).join("、");
   const plan = r => infrastIntents[data.planned?.[r.facility]?.[r.index]] || "所选设施排班中未列出";
+  function actions(room) {
+    if (!room.actions) return "";
+    const summary = Object.entries(room.actions)
+      .map(([key,n]) => `${infrastActions[room.facility][key]} ${n} 次`).join(" · ");
+    const note = room.facility === "Dorm" ? "二次确认不计入排班确认信号。" : "操作次数不能证明交流已开启或线索已送达。";
+    return `<div>${summary}</div><div>${note}</div>`;
+  }
   const cards = data.rooms.map(r => `<li><div><strong>${name(r)}</strong> · ${time(r.elapsed_ms)}</div>
     ${data.planned ? `<div>计划：${plan(r)}</div>` : ""}
     <div>进房 ${r.visits} 次 · 排班 ${r.operators} 次 · 确认信号 ${r.confirms} 次</div>
     ${r.assistant_visits ? `<div>其中更换助理：进房 ${r.assistant_visits} 次 · 确认信号 ${r.assistant_confirms} 次（不计入计划换人）</div>` : ""}
     ${r.swipes ? `<div>干员列表滑动回执 ${r.swipes} 次</div>` : ""}
+    ${actions(r)}
     ${r.kept ? `<div>曾保持原样：${infrastKept[r.kept]}</div>` : ""}
     ${r.issues.length ? `<strong>需核对：${r.issues.map(i => infrastReviewIssues[i]).join("、")}</strong>` : ""}</li>`).join("");
   const signals = data.process.map(p => {
