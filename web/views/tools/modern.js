@@ -16,6 +16,21 @@ const MINI_LINKS = [
     tip:"从傀影肉鸽主菜单可见「探索」时开始。未找到目标时会放弃本次探索并重试。"}
 ];
 
+const PIXEL_GAMES = ["MiniGame@PixelPaint","MiniGame@PixelPaint@Begin"];
+
+function modernToolWarning(tool, calendar=activeClientOptions()?.tools?.mini_games) {
+  if (!Array.isArray(calendar)) return "";
+  const names = tool==="pixel_paint" ? PIXEL_GAMES : MINI_LINKS.filter(item=>item.destination===tool).map(item=>item.value);
+  const blocked = calendar.find(item=>item?.enabled===false && names.includes(item.value));
+  return blocked ? blocked.tip || "当前核心版本不支持此工具。" : "";
+}
+
+function modernStartButton(tool, label, ready=true) {
+  const warning=modernToolWarning(tool);
+  return `<button type="button" data-modern-tool="${tool}"${warning || !ready ? " disabled" : ""}>${label}</button>
+    ${warning ? `<p class="miniTip" data-tool-version="${tool}">${escapeHtml(warning)}</p>` : ""}`;
+}
+
 function availableMiniGames() {
   const permanent = new Set(["SS@Store@Begin","GreenTicket@Store@Begin",YELLOW_PERMITS,RED_MODULES,"RA@Store@Begin","MiniGame@SecretFront",STRONGHOLD_GAME]);
   const base = MINI_GAMES.filter(item => permanent.has(item.value)).map(item => ({
@@ -30,8 +45,10 @@ function availableMiniGames() {
       if (item.enabled === false) Object.assign(fixed, {enabled:false,tip:item.tip});
       continue;
     }
-    const pixel = ["MiniGame@PixelPaint","MiniGame@PixelPaint@Begin"].includes(item.value);
-    games.set(item.value, {...item, calendar:item,destination:pixel ? "pixel_paint" : ""});
+    const pixel = PIXEL_GAMES.includes(item.value);
+    const warning = pixel && modernToolWarning("pixel_paint",calendar);
+    games.set(item.value, {...item, calendar:item,destination:pixel ? "pixel_paint" : "",
+      ...(warning ? {enabled:false,tip:warning} : {})});
   }
   return [...games.values(), ...base];
 }
@@ -303,12 +320,12 @@ function buildStrongholdParams(settings=STRONGHOLD_STATE) {
 function renderModernTools() {
   return `<div class="toolsScroll">
     <h3>材料合成</h3><p>先从培养缺料弹窗进入加工站合成页面。会递归合成所需材料，原料不足即停止；会消耗游戏内材料。</p>
-    <button type="button" data-modern-tool="material_synthesis">开始合成</button>
+    ${modernStartButton("material_synthesis","开始合成")}
     <h3>自动升潜</h3><p>手动进入干员列表后运行。默认不使用普通信物补足中坚信物。日志会逐位报告是否发现可提升的潜能，实际消耗请在游戏中核实。</p>
     <label><input id="potentialNormalToken" type="checkbox"/>允许消耗普通信物</label>
-    <button type="button" data-modern-tool="auto_potential">开始升潜</button>
+    ${modernStartButton("auto_potential","开始升潜")}
     <h3>诅咒藏品</h3><p>请在傀影肉鸽主菜单可见「探索」时开始。将尝试获取「维多利亚王冠」，未命中时会放弃本次探索并重试。请先核对存档。</p>
-    <button type="button" data-modern-tool="cursed_relic">开始任务</button>
+    ${modernStartButton("cursed_relic","开始任务")}
     <button type="button" data-modern-tool="stop">停止当前任务</button>
   </div>`;
 }
@@ -351,7 +368,7 @@ function renderPixelPaint() {
       <img class="pixelPreview" src="${escapeHtml(PIXEL_STATE.preview)}" width="288" height="288" alt="24×24 游戏色板预览"/></div>` : ""}
     <label><input data-pixel-field="swipe" type="checkbox" ${checked(PIXEL_STATE.swipe)}/>连续滑动绘制</label>
     <label>每格额外等待（毫秒）<input data-pixel-field="grid_delay" type="number" min="0" max="5000" value="${PIXEL_STATE.grid_delay}"/></label>
-    <button type="button" data-modern-tool="pixel_paint" ${count ? "" : "disabled"}>按预览绘制</button>
+    ${modernStartButton("pixel_paint","按预览绘制",count>0)}
     <button type="button" data-modern-tool="stop">停止当前任务</button>
   </div>`;
 }
@@ -458,11 +475,17 @@ async function runModernTool(tool) {
     cursed_relic:"确认从傀影肉鸽主菜单尝试获取维多利亚王冠？未命中时会放弃当次探索并重试。"
   };
   if (!Object.hasOwn(prompts,tool)) throw new Error("无法识别的小工具。");
+  const checkVersion=()=>{
+    const warning=modernToolWarning(tool);
+    if (warning) throw Error(warning);
+  };
+  checkVersion();
   if (!window.confirm(prompts[tool])) return;
   const identity=toolsIdentity, generation=PIXEL_STATE.generation;
   const beforeStart=()=>{
     if (!toolsReady() || toolsIdentity!==identity || !state.profile?.name) throw Error("当前配置已变化，请重新载入后核对。");
     if (tool==="pixel_paint" && generation!==PIXEL_STATE.generation) throw Error("像素画预览已变化，请重新核对。");
+    checkVersion();
   };
   beforeStart();
   const result = await api("/api/tools/run",{method:"POST",headers:{"X-MAA-Tools-Identity":identity},beforeStart,

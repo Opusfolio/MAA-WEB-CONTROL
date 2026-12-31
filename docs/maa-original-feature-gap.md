@@ -8,6 +8,7 @@
 
 | 能力 | Web 行为 | 兼容与授权 |
 |---|---|---|
+| [小游戏最低核心版本](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Services/StageManager.cs#L565-L642) | 合成、升潜、诅咒藏品和像素画直接入口也显示日历版本限制。工具接口按所选区服复查当前有效的版本要求，包括商店、隐秘战线和卫戍协议 | 像素画兼容两种节点名。无要求的旧日历保留原行为，版本不足不影响本地预览或停止任务。保留原消费确认 |
 | [启动与退出客户端失败](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Main/AsstProxy.cs#L1926-L1933) | 区分启动客户端和退出游戏失败，提示核对区服、安装情况和 ADB。当前步骤收到对应子任务错误且任务链最终失败时，战报和异常摘要会显示原因 | 启动插件返回编号 0 时仅提示。保留原登录恢复、停止和后置动作判定，不记录账号、命令或原始错误 |
 | [普通掉线提醒](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Main/AsstProxy.cs#L2246-L2259) | 手动、远程和工具的当前任务遇到明确的掉线停止节点，也请求停止并进入待复核，不采信后续完成回执 | 仅本次定时任务中有监听的单条任务链交由原恢复流程处理。唤醒中的确认不触发保护，战后掉线始终不重打 |
 | [战后掉线](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Main/AsstProxy.cs#L2246-L2259) | 已开始的任务命中战后掉线并执行 Stop 时，立即中止本批、显示复核提示，拒收后到的成功回执 | 排除唤醒流程，不自动重登、重打或执行后置动作。保存已观测的药石消耗，缺失结算不估算 |

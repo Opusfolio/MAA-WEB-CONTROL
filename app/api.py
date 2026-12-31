@@ -80,7 +80,8 @@ from .models import (
     UpdateRequest,
 )
 from .notifications import NotificationService
-from .options import CLIENT_TIMEZONE_OFFSETS, _load_stage_tips, build_ui_options, reviewed_activity_game, selectable_supplies
+from .options import (CLIENT_TIMEZONE_OFFSETS, _load_stage_tips, build_ui_options, check_tool_game_versions,
+                      reviewed_activity_game, selectable_supplies)
 from .profile_import import ImportChanged, check_new_target, check_unbound, stage_import
 from .profile_portable import PortableError, export_template
 from .progress_service import ProgressService
@@ -1078,6 +1079,9 @@ def create_api_router(
                 raise HTTPException(status_code=409, detail="小游戏配置或区服已变化，请重新核对。")
             if x_maa_tools_identity is not None and (not profile or x_maa_tools_identity != profile_identity(profile)):
                 raise HTTPException(status_code=409, detail="识别配置已变化，请重新载入后再启动。")
+            if profile and tool != "activity_game" and call.type in {"Custom", "StrongholdProtocol"}:
+                root = resolve_maa_root(adapter=runner.adapter, project_root=project_root)
+                await asyncio.to_thread(check_tool_game_versions, root, profile.adb.client_type, call, runner.adapter)
             result = await runner.run_external(profile, call, confirmation=x_maa_confirmation)
             return {**result, "tool": tool}
         except ReviewRequired as exc:

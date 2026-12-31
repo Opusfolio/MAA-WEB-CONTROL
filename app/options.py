@@ -16,6 +16,7 @@ from .infrast_plans import list_resources
 from .inventory_presets import inventory_presets
 from .mall_policy import MALL_OPERATORS
 from .mini_game_text import game_text
+from .models import AppendCall
 from .recruit_calc import recruit_tags
 from .resource_paths import (
     CLIENT_OPTIONS,
@@ -292,6 +293,41 @@ def _load_mini_games(source: Path, client: str, now: datetime | None) -> list[di
     return _calendar_games(_stage_client_data(source, client), _aware_utc(now))
 
 
+_PIXEL_GAMES = {"MiniGame@PixelPaint", "MiniGame@PixelPaint@Begin"}
+_DEDICATED_GAMES = {
+    "Reclamation", "StrongholdProtocol@Farm@Begin", "MiniGame@SecretFront", "SS@Store@Begin",
+    YELLOW_PERMITS, YELLOW_MODULES, RED_MODULES, *_PIXEL_GAMES,
+    "MiniGame@MaterialSynthesis@Begin", "MiniGame@AutoRaisePotential@Begin", "MiniGame@CursedRelic@Begin",
+}
+
+
+def check_tool_game_versions(source: Path, client: str, call: AppendCall, adapter: Any, *,
+                             now_utc: datetime | None = None) -> None:
+    """Check the compiled tool against active calendar overrides, including direct tool tabs."""
+    if call.type == "StrongholdProtocol":
+        names = {"StrongholdProtocol@Farm@Begin"}
+    elif call.type == "Custom":
+        names = set(call.params["task_names"])
+        if any(name.startswith("MiniGame@SecretFront@Begin") for name in names):
+            names.add("MiniGame@SecretFront")
+        if names & _PIXEL_GAMES:
+            names.update(_PIXEL_GAMES)
+        names.intersection_update(_DEDICATED_GAMES | {"GreenTicket@Store@Begin", "RA@Store@Begin"})
+    else:
+        return
+    if not names:
+        return
+    games = [game for game in _load_mini_games(source, client, now_utc)
+             if game["value"] in names and game["minimum_required"]]
+    if not games:
+        return  # Legacy calendars do not require a core load.
+    from .maa_versions import read_core_version
+    _check_game_versions(games, read_core_version(adapter))
+    for game in games:
+        if not game["enabled"]:
+            raise ValueError(game["tip"])
+
+
 def reviewed_activity_game(source: Path, params: dict, adapter: Any, *, now_utc: datetime | None = None) -> str:
     client, reviewed = params.get("client_type"), params.get("game")
     if (set(params) != {"client_type", "game"} or client not in [c["value"] for c in CLIENT_OPTIONS]
@@ -303,12 +339,7 @@ def reviewed_activity_game(source: Path, params: dict, adapter: Any, *, now_utc:
     _check_game_versions(games, version)
     if reviewed not in games:
         raise ValueError("小游戏已关闭、资源已变化或核心版本不满足要求，请重新载入后核对。")
-    if reviewed["value"] in {
-        "Reclamation", "StrongholdProtocol@Farm@Begin", "MiniGame@SecretFront", "SS@Store@Begin",
-        YELLOW_PERMITS, YELLOW_MODULES, RED_MODULES,
-        "MiniGame@PixelPaint", "MiniGame@PixelPaint@Begin", "MiniGame@MaterialSynthesis@Begin",
-        "MiniGame@AutoRaisePotential@Begin", "MiniGame@CursedRelic@Begin",
-    }:
+    if reviewed["value"] in _DEDICATED_GAMES:
         raise ValueError("该小游戏需要在对应工具中核对参数，不能作为普通活动节点启动。")
     return reviewed["value"]
 

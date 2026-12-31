@@ -1608,12 +1608,36 @@ async function exercise() {
       click('[data-mini-value="MiniGame@AutoRaisePotential@Begin"]');
       click('[data-mini-open="editor"]');
       if (TOOLS_STATE.tab!==7 || document.activeElement?.dataset.modernTool!=='auto_potential') throw Error('Wrong potential tool destination');
+      const versionGate = value=>({value,enabled:false,tip:'需要 MaaCore v7.0.0 或以上 <img>'});
+      miniCatalog.push(...['AutoRaisePotential','MaterialSynthesis','CursedRelic'].map(name=>versionGate('MiniGame@'+name+'@Begin')));
+      renderToolsView();
+      for (const tool of ['auto_potential','material_synthesis','cursed_relic']) {
+        const tip=document.querySelector('[data-tool-version="'+tool+'"]');
+        if (!document.querySelector('[data-modern-tool="'+tool+'"]').disabled ||
+            !tip?.textContent.includes('v7.0.0') || tip.querySelector('img') ||
+            document.querySelector('[data-modern-tool="stop"]').disabled) throw Error('Direct tool version check '+tool);
+      }
+      await inspect('direct tool minimum versions');
+      miniCatalog.splice(-3);
       click('[data-tools-tab="5"]');
       miniCatalog.unshift({value:'MiniGame@PixelPaint',label:'测试像素画',enabled:true});
       click('[data-tools-action="toggleMiniDropdown"]');
       click('[data-mini-value="MiniGame@PixelPaint"]');
       click('[data-mini-open="editor"]');
       if (TOOLS_STATE.tab!==8 || document.activeElement?.id!=='pixelSource') throw Error('Pixel shortcut bypassed import');
+      miniCatalog.push(versionGate('MiniGame@PixelPaint@Begin'));
+      Object.assign(PIXEL_STATE,{preview:document.createElement('canvas').toDataURL(),groups:[{color:1,points:[[0,0]]}]});
+      renderToolsView();
+      if (!document.querySelector('[data-modern-tool="pixel_paint"]').disabled ||
+          !document.querySelector('[data-tool-version="pixel_paint"]') || !document.querySelector('[data-pixel-preview]') ||
+          availableMiniGames().some(item=>item.destination==='pixel_paint' && item.enabled!==false)) {
+        throw Error('Pixel aliases disagree on minimum version');
+      }
+      await inspect('pixel preview with gated paint button');
+      miniCatalog.pop();
+      renderToolsView();
+      if (document.querySelector('[data-modern-tool="pixel_paint"]').disabled) throw Error('Pixel gate outlived calendar entry');
+      click('[data-pixel-reset]');
       click('[data-tools-tab="5"]');
       TOOLS_STATE.miniGame='SS@Store@Begin';
       UI_OPTIONS.by_client = original;

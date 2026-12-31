@@ -14,8 +14,9 @@ from fastapi.testclient import TestClient
 from app.api import create_api_router
 from app.events import EventBus
 from app.execution_ledger import profile_identity
-from app.models import Profile
-from app.options import build_ui_options, reviewed_activity_game
+from app.models import Profile, ToolRequest
+from app.options import build_ui_options, check_tool_game_versions, reviewed_activity_game
+from app.tool_tasks import tool_append_call
 from app.runner import DryRunMaaAdapter, MaaRunnerService
 from app.scheduler import SchedulerService
 from app.storage import ProfileStore
@@ -140,6 +141,62 @@ class ActivityGamesTest(unittest.TestCase):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "对应工具"):
                 reviewed_activity_game(self.source, {"client_type":"Official", "game":game}, object(), now_utc=NOW)
 
+    def test_only_active_requirements_for_the_selected_tools_and_region_apply(self):
+        auto = tool_append_call(ToolRequest(tool="auto_potential"))
+        node = auto.params["task_names"][0]
+        self.write([{**TIME, "Value":node, "MinimumRequired":"v6.24.0"},
+                    {"Value":"MiniGame@CursedRelic@Begin", "MinimumRequired":"bad"}])
+        with patch("app.maa_versions.read_core_version", return_value="v6.24.0-rc.10") as version:
+            for client, when in [("Official",START), ("Official",NOW+timedelta(days=1)), ("YoStarEN",NOW)]:
+                check_tool_game_versions(self.source, client, auto, object(), now_utc=when)
+            version.assert_not_called()
+            with self.assertRaisesRegex(ValueError,"v6.24.0"):
+                check_tool_game_versions(self.source, "Bilibili", auto, object(), now_utc=NOW)
+            version.return_value = "v6.24.0"
+            check_tool_game_versions(self.source, "Official", auto, object(), now_utc=NOW)
+            with self.assertRaisesRegex(ValueError,"格式无效"):
+                check_tool_game_versions(self.source, "Official", tool_append_call(ToolRequest(tool="cursed_relic")),
+                                         object(), now_utc=NOW)
+            version.reset_mock()
+            self.write(node)
+            check_tool_game_versions(self.source, "Official", auto, object(), now_utc=NOW)
+            version.assert_not_called()
+
+    def test_tool_version_rechecked_from_server_calendar_before_dispatch(self):
+        store, events = ProfileStore(self.source/"profiles"), EventBus()
+        profile = Profile(name="demo")
+        store.save(profile)
+        runner = MaaRunnerService(DryRunMaaAdapter(), events)
+        runner.run_external = AsyncMock(return_value={"ok":True})
+        app = FastAPI()
+        app.include_router(create_api_router(store, runner, events, scheduler=SchedulerService(events, self.source/"timer.json")))
+        yellow = "YellowTicketModuleDataBlock@Store@Begin"
+        table = [
+            ("MiniGame@MaterialSynthesis@Begin","material_synthesis",{"task_names":["unrelated"]}),
+            ("MiniGame@AutoRaisePotential@Begin","auto_potential",{"use_normal_token":True}),
+            ("MiniGame@CursedRelic@Begin","cursed_relic",{}),
+            ("MiniGame@PixelPaint","pixel_paint",{"groups":[{"color":1,"points":[[0,0]]}]}),
+            ("MiniGame@PixelPaint@Begin","pixel_paint",{"groups":[{"color":1,"points":[[0,0]]}]}),
+            ("StrongholdProtocol@Farm@Begin","stronghold_protocol",{"mode":"score"}),
+            ("MiniGame@SecretFront","custom",{"task_names":["MiniGame@SecretFront@Begin@EndingC"]}),
+            (yellow,"custom",{"task_names":["YellowTicket@Store@Begin",yellow],"sequential":True}),
+            ("SS@Store@Begin","event_shop",{"client_type":"Official","presets":[],"custom":[],"reviewed":[]}),
+        ]
+        with patch("app.api.resolve_maa_root", return_value=self.source), TestClient(app) as client, \
+                patch("app.maa_versions.read_core_version",return_value="v6.23.5") as version:
+            for name, tool, params in table:
+                with self.subTest(name=name):
+                    self.write({"Value":name,"MinimumRequired":"v6.24.0"})
+                    body = {"profile_name":"demo","tool":tool,"params":params}
+                    headers = {"X-MAA-Tools-Identity":profile_identity(profile)}
+                    result = client.post("/api/tools/run",json=body,headers=headers)
+                    self.assertEqual(result.status_code,400)
+                    self.assertIn("v6.24.0",result.json()["detail"])
+                    runner.run_external.assert_not_awaited()
+            version.return_value = "v6.24.0"
+            self.assertEqual(client.post("/api/tools/run",json=body,headers=headers).status_code,200)
+            runner.run_external.assert_awaited_once()
+
     def test_tool_route_revalidates_before_submitting_a_single_custom_node(self):
         self.write("MiniGame@Example")
         game = self.options()["Official"]["tools"]["mini_games"][0]
@@ -210,6 +267,13 @@ class ActivityGamesTest(unittest.TestCase):
             const request=requests.pop();
             assert.equal(request.opts.headers['X-MAA-Tools-Identity'],'first');
             assert.deepEqual(JSON.parse(request.opts.body).params,{use_normal_token:true});
+            const initial=activeClientOptions;
+            activeClientOptions=()=>({tools:{mini_games:[{value:'MiniGame@AutoRaisePotential@Begin',enabled:false,tip:'需要 MaaCore v7'}]}});
+            assert.throws(()=>request.opts.beforeStart(),/需要 MaaCore/);
+            await assert.rejects(runModernTool('auto_potential'),/需要 MaaCore/);
+            assert.equal(confirmed.length,0);
+            assert.equal(requests.length,0);
+            activeClientOptions=initial;
             toolsIdentity='next';
             assert.throws(()=>request.opts.beforeStart(),/已变化/);
             state.profile.name='other';

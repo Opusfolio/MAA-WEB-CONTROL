@@ -201,7 +201,7 @@ class PixelPaintTest(unittest.TestCase):
         script = r"""
         const fs=require("fs"),vm=require("vm"),assert=require("node:assert/strict");
         let response, request, confirms=0;
-        const context={assert,renderToolsView:()=>{},window:{confirm:()=>{confirms++;return false;}},
+        const context={assert,renderToolsView:()=>{},activeClientOptions:()=>null,window:{confirm:()=>{confirms++;return false;}},
           api:async(path,opts)=>{
             assert.equal(path,"/api/tools/pixel/preview");
             request=JSON.parse(opts.body);
