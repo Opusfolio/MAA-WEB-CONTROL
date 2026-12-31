@@ -8,6 +8,7 @@
 
 | 能力 | Web 行为 | 兼容与授权 |
 |---|---|---|
+| [远控命令日志与回报](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Services/RemoteControl/RemoteControlService.cs#L300-L435) | 标记操作指令开始及结果。远控设置可刷新队列、最近五条非心跳指令和汇报重试数，区分执行与汇报。 | 页面和操作日志只显示固定指令名，原任务 ID 仍由协议心跳返回。消费操作仍需本地确认。 |
 | [远控即时任务与顺序任务](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Services/RemoteControl/RemoteControlService.cs#L250-L298) | 轮询按新任务 ID 计数。普通队列满时仍处理心跳、停止和即时截图。两类各按原顺序接收。 | 同 ID 只取首次出现的指令。保留响应大小、队列容量、执行保护和落盘去重。 |
 | [远控改关卡和连接地址](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Services/RemoteControl/RemoteControlService.cs#L403-L417) | 改关卡只替换常规候选。可以核对所选配置的跟随、固定和跳过日。改地址与手动切换共用最近五条记录。 | 预览不轮询、不写配置。保留旧资源别名和周计划。拒绝把周计划标记用作关卡、越界资源关和非法端口。 |
 | [截图测速提示](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Main/AsstProxy.cs#L1188-L1224) | 两种测速回调统一处理。核心最快方式超过 400 ms 时日志告警，设置页标为「截图偏慢」。 | 0 ms 有效。未返回有效值时标记测速不可用，不借用候选方式耗时，不改变任务结果或重试。 |
@@ -361,7 +362,7 @@ Web 已支持按场等待停止。对照 `RoguelikeBattleTaskPlugin.cpp` 和 `Ta
 | 连接与实例选项 | 部分覆盖 | TouchMode/DeploymentWithPause/AdbLite/KillAdbOnExit/ClientType/ADB 重启均已实现。连接设置提供「通用ADB」和由宿主机配置的「快速ADB」。按 dev-v2 的 AsstProxy 与 v6.23.5 连接回调提示重连、错误和帧率异常。截图测试按连接展示测速和滚动统计，取决于核心回报，仅离线回放验证 |
 | 定时执行 / 后置动作 | 已覆盖 | 8 个槽位 + `run_command` 后置命令（`docker stop redroid` 场景） |
 | 外部通知 | 部分覆盖 | 通用 Webhook（POST/PUT + 自定义头）已实现；SMTP/ServerChan/Bark 等专用渠道未接入 |
-| 远程控制协议 | 暂未接入 | 只有占位 UI，无轮询/汇报执行器 |
+| 远程控制协议 | 已接入 | 出站轮询、即时和顺序指令、任务去重、汇报与重试，详见页首 |
 | 更新 | 部分覆盖 | 核心与资源更新可用；Mirror酱 CDK、更新渠道已接入配置 |
 | 界面/背景/热键/托盘/成就 | Web 不适用 / 暂未接入 | 详见下方清单 |
 

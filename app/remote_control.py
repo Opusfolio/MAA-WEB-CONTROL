@@ -30,6 +30,19 @@ MAX_REMOTE_QUEUE = 100
 MAX_ACKNOWLEDGED_READ_ONLY_RECORDS = 1000
 MAX_REPORT_BATCH = 8
 READ_ONLY_COMMANDS = {"HeartBeat", "CaptureImage", "CaptureImageNow"}
+_COMMAND_LABELS = {
+    "LinkStart": "一键长草", "LinkStart-Base": "基建", "LinkStart-WakeUp": "开始唤醒",
+    "LinkStart-Combat": "理智作战", "LinkStart-Recruiting": "自动公招", "LinkStart-Mall": "信用购物",
+    "LinkStart-Mission": "领取奖励", "LinkStart-AutoRoguelike": "自动肉鸽",
+    "LinkStart-Reclamation": "生息演算", "Toolbox-Reclamation": "生息演算",
+    "Toolbox-GachaOnce": "单次寻访", "Toolbox-GachaTenTimes": "十次寻访",
+    "Settings-ConnectAddress": "更换连接地址", "Settings-Stage1": "修改常规关卡",
+    "CaptureImage": "排队截图", "CaptureImageNow": "即时截图", "StopTask": "请求停止",
+}
+
+
+def _command_label(kind: object) -> str:
+    return _COMMAND_LABELS.get(kind, "其他指令") if isinstance(kind, str) else "其他指令"
 
 
 def _remote_task(profile: Profile, task_type: str) -> TaskDefinition:
@@ -107,6 +120,7 @@ class RemoteControlService:
         self._stop_requests: set[asyncio.Task[Any]] = set()
         self._loop: asyncio.Task[None] | None = None
         self._active_id = ""
+        self._active_kind = ""
 
     @property
     def config(self) -> RemoteControlConfig:
@@ -115,6 +129,27 @@ class RemoteControlService:
     @property
     def state(self) -> dict[str, Any]:
         return {"active_task": self._active_id, "queued": len(self._queue), "last_error": self._last_error}
+
+    def public_state(self) -> dict[str, Any]:
+        # Only the protocol heartbeat needs the original operator-provided ID.
+        # Keep this scan out of the frequent restart/busy check.
+        recent = []
+        pending = retrying = 0
+        for record in reversed(self._records.values()):
+            if record["status"] == "PENDING":
+                report = "waiting"
+            elif record.get("reported"):
+                report = "sent"
+            else:
+                pending += 1
+                retrying += int(bool(record.get("attempts")))
+                report = "retry" if record.get("attempts") else "pending"
+            kind = record.get("kind")
+            if kind != "HeartBeat" and len(recent) < 5:
+                recent.append({"command": _command_label(kind), "status": record["status"], "report": report})
+        return {"active_task": _command_label(self._active_kind) if self._active_id else "",
+                "queued": len(self._queue), "last_error": self._last_error,
+                "pending_reports": pending, "retrying_reports": retrying, "recent": recent}
 
     def public_config(self) -> dict[str, Any]:
         result = self._config.model_dump()
@@ -264,6 +299,7 @@ class RemoteControlService:
         while self._queue and self._config.enabled:
             task = self._queue.popleft()
             self._active_id = task["id"]
+            self._active_kind = task["type"]
             try:
                 while (self.runner.is_running() and task["_generation"] == self._generation
                        and not self.runner.guard.blocked and self.runner.guard.epoch == task["_guard_epoch"]):
@@ -275,10 +311,15 @@ class RemoteControlService:
                     await self._execute(task)
             finally:
                 self._active_id = ""
+                self._active_kind = ""
 
     async def _execute(self, task: dict[str, Any]) -> None:
         record = self._records[task["_record_key"]]
+        label = _command_label(task["type"])
+        log = task["type"] not in READ_ONLY_COMMANDS
         try:
+            if log:
+                self.events.emit("remote.command.start", f"远控开始处理「{label}」。")
             if task["type"] not in {"HeartBeat", "StopTask"}:
                 self.runner.guard.check(task["_guard_epoch"])
             payload = await self._command(task["type"], task.get("params") or "", task["_config"])
@@ -287,6 +328,12 @@ class RemoteControlService:
             record.update(status="FAILED", payload=str(exc)[:500])
         finally:
             await self._persist()
+        if log:
+            if record["status"] == "FAILED":
+                self.events.emit("remote.command.failed", f"远控「{label}」未完成。", level="warning")
+            else:
+                message = "远控已发出停止请求，请核对运行状态。" if task["type"] == "StopTask" else f"远控「{label}」已完成。"
+                self.events.emit("remote.command.completed", message)
 
     async def _command(self, kind: str, value: str, config: RemoteControlConfig | None = None) -> str:
         config = config or self.config

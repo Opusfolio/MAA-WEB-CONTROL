@@ -337,10 +337,11 @@ def create_api_router(
         return {"ok": True, "config": config, "restart_required": True}
 
     @router.get("/remote")
-    async def get_remote():
+    async def get_remote(response: Response):
+        response.headers["Cache-Control"] = "no-store"
         if remote is None:
             raise HTTPException(status_code=501, detail="远控服务未启用")
-        return {"config": remote.public_config(), "state": remote.state}
+        return {"config": remote.public_config(), "state": remote.public_state()}
 
     @router.get("/remote/stage-preview")
     async def preview_remote_stage(profile_name: str, response: Response):
@@ -362,7 +363,7 @@ def create_api_router(
             raise HTTPException(status_code=501, detail="远控服务未启用")
         try:
             remote.update_config(config)
-            return {"config": remote.public_config(), "state": remote.state}
+            return {"config": remote.public_config(), "state": remote.public_state()}
         except (ValueError, FileNotFoundError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except RuntimeError as exc:

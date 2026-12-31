@@ -65,7 +65,7 @@ const SETTINGS_SEARCH_GROUPS = {
     ["backgroundFit", "填充模式", "裁剪 平铺 拉伸"]
   ],
   remote: [
-    ["", "远控 设备标识符"],
+    ["", "远控 设备标识符", "刷新远控状态 最近指令 汇报重试"],
     ["remote.enabled", "启用远程控制"],
     ["remote.profile_name", "使用配置", "核对选关范围 周计划 Settings-Stage1"],
     ["remote.poll_url", "获取任务端点", "轮询地址"],

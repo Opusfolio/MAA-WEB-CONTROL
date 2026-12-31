@@ -55,7 +55,8 @@ _GROUPS = {
                      "notification.pattern_timeout"),
     "update": ("update.error", "update.core.failed", "update.core.started", "update.core.updated",
                "update.core.restart_failed", "update.resource.updated", "update.resource.failed"),
-    "remote": ("remote.error", "remote.config_error", "remote.report_failed", "remote.stop_failed"),
+    "remote": ("remote.error", "remote.config_error", "remote.report_failed", "remote.stop_failed",
+               "remote.command.start", "remote.command.completed", "remote.command.failed"),
     "other": (),
 }
 _EVENT_GROUP = {kind: group for group, kinds in _GROUPS.items() for kind in kinds}

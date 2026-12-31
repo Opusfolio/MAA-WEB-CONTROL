@@ -40,6 +40,7 @@ function onSettingsClick(event) {
   }
   const probe = event.target.closest("[data-settings-action]")?.dataset.settingsAction;
   if (probe === "previewRemoteStage") return previewRemoteStage();
+  if (probe === "refreshRemoteStatus") return loadRemoteConfig(true);
   if (["detectDevices","checkOcr","copyOcr"].includes(probe)) return runInferenceProbe(probe);
   if (event.target.closest("[data-settings-action='saveInference']")) {
     return saveInferenceConfig();

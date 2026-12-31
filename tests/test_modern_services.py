@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from app.api import create_api_router
-from app.diagnostics import build_log_archive
+from app.diagnostics import build_log_archive, build_support_preview
 from app.events import EventBus
 from app.image_tools import background_image, pixel_paint
 from app.inference import inference_config_error, prepare_inference, read_inference_config
@@ -331,6 +331,58 @@ class RemoteContractTest(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(records["one"]["retry_at"], 0)
         await self.poll([{"id": "two", "type": "CaptureImageNow"}])
         self.runner.capture_image.assert_awaited_once()
+
+    async def test_remote_status_separates_execution_from_retry_and_masks_identifiers(self):
+        commands = [{"id": "private-job", "type": "LinkStart"},
+                    {"id": "private-image", "type": "CaptureImage"},
+                    {"id": "private-unknown", "type": "private-command", "params": "private-arg"}]
+        await self.poll(commands)
+        pending = self.service.public_state()
+        self.assertEqual(pending["pending_reports"], 3)
+        self.assertEqual(pending["retrying_reports"], 0)
+        self.assertEqual(pending["recent"][0], {"command": "其他指令", "status": "FAILED", "report": "pending"})
+        self.service._active_id, self.service._active_kind = "private-job", "LinkStart"
+        self.assertEqual(await self.service._command("HeartBeat", ""), "private-job")
+        with patch("app.remote_control._report", side_effect=URLError("private-error")):
+            await self.service._report_pending(self.service.config)
+        app = FastAPI()
+        app.include_router(create_api_router(self.store, self.runner, self.events, remote=self.service))
+        with TestClient(app) as client:
+            response = client.get("/api/remote")
+            self.assertEqual(response.headers["cache-control"], "no-store")
+            info = response.json()["state"]
+            self.assertEqual(info["active_task"], "一键长草")
+            self.assertEqual(info["retrying_reports"], 3)
+            self.assertEqual(info["recent"][-1], {"command": "一键长草", "status": "SUCCESS", "report": "retry"})
+            for private in ["private", "poll.test", "report.test", base64.b64encode(b"png").decode()]:
+                self.assertNotIn(private, response.text)
+        self.service._active_id, self.service._active_kind = "", ""
+        with patch("app.remote_control.time.time", return_value=10**11), patch("app.remote_control._report"):
+            await self.service._report_pending(self.service.config)
+        await self.poll(commands)
+        self.runner.run.assert_awaited_once()
+        self.runner.capture_image.assert_awaited_once()
+        final = self.service.public_state()
+        self.assertEqual(final["pending_reports"], 0)
+        self.assertTrue(all(row["report"] == "sent" for row in final["recent"]))
+        events = [e.model_dump() for e in self.events.recent() if e.type.startswith("remote.command.")]
+        self.assertEqual([e["type"] for e in events], ["remote.command.start", "remote.command.completed",
+                                                       "remote.command.start", "remote.command.failed"])
+        self.assertNotIn("private", json.dumps(events))
+        self.assertEqual(build_support_preview([], events)["categories"]["remote"], 4)
+
+    async def test_public_recent_excludes_heartbeats_and_remote_cannot_authorize_draws(self):
+        self.service.runner = MaaRunnerService(DryRunMaaAdapter(), self.events)
+        for kind in ("Toolbox-GachaOnce", "Toolbox-GachaTenTimes"):
+            with self.assertRaisesRegex(ValueError, "手动确认"):
+                await self.service._command(kind, "")
+        self.assertFalse(self.service.runner.is_running())
+        await self.poll([{"id": str(i), "type": "Settings-ConnectAddress", "params": "device" + str(i)}
+                         for i in range(6)] + [{"id": "ping", "type": "HeartBeat"}])
+        snapshot = self.service.public_state()
+        self.assertEqual(len(snapshot["recent"]), 5)
+        self.assertTrue(all(row["command"] == "更换连接地址" for row in snapshot["recent"]))
+        self.assertEqual(snapshot["pending_reports"], 7)
 
     async def test_fixed_allowlist_rejects_arbitrary_command_and_masks_config(self):
         await self.poll([{"id": "evil", "type": "Custom", "params": "rm -rf /"}])

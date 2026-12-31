@@ -3,7 +3,7 @@ function renderRemoteSection() {
   return settingsColumn(`
     <p class="settingsGlobalTip">MAA 出站轮询协议；默认关闭。不开放匿名入站执行接口，不接受远端脚本和任意核心参数。</p>
     <p class="settingsLineText">注意：随意填入未知来源的地址可能会导致您的账户受到损失。</p>
-    ${checkLine("启用远程控制",config.enabled,"启用后仅接受所填服务的固定指令；包含抽卡指令，务必信任该服务。","remote.enabled")}
+    ${checkLine("启用远程控制",config.enabled,"仅允许可信服务下发固定指令。寻访等需要手动确认的操作无法通过远控授权。","remote.enabled")}
     ${fieldRow("使用配置",selectBox([{label:"请选择配置",value:""},...(state.profiles || []).map((name)=>({label:name,value:name}))],config.profile_name,"remote.profile_name"))}
     <p class="formNote">远控选关会把常规候选替换为一关。固定周计划和跳过日保持原样。</p>
     <button class="settingsButtonSmall" type="button" data-settings-action="previewRemoteStage">核对选关范围</button>
@@ -15,7 +15,8 @@ function renderRemoteSection() {
     ${fieldRow("用户标识符", textBox(config.user,"settingsControlL","remote.user"))}
     ${fieldRow("设备标识符（只读）", textBox(config.device,"settingsControlL",""," readonly"))}
     <button class="settingsButtonSmall" type="button" data-settings-action="saveRemote">保存远控配置</button>
-    <p class="settingsLineText">${escapeHtml(SETTINGS_STATE.remoteStatus || "")}</p>
+    <button class="settingsButtonSmall" type="button" data-settings-action="refreshRemoteStatus">刷新远控状态</button>
+    <div role="status" data-remote-state class="settingsLineText">${remoteStateMarkup()}</div>
     <a class="settingsLink" href="https://maa.plus/docs/开发文档/远程控制协议.html" target="_blank" rel="noreferrer">远程控制功能开发者文档</a>
   `);
 }
@@ -61,19 +62,55 @@ async function previewRemoteStage() {
   }
 }
 
-async function loadRemoteConfig() {
+let remoteStateRevision = 0;
+
+function remoteStateMarkup() {
+  const info = SETTINGS_STATE.remoteSnapshot;
+  const status = escapeHtml(SETTINGS_STATE.remoteStatus || "");
+  if (!info || !Array.isArray(info.recent)) return status;
+  const outcomes = {PENDING:"待处理或运行中", SUCCESS:"成功", FAILED:"失败"};
+  const reports = {waiting:"待结果", sent:"已汇报", pending:"待汇报", retry:"汇报重试中"};
+  const items = info.recent.slice(0,5).map(row => {
+    const fail = row.status === "FAILED", retry = row.report === "retry";
+    const result = escapeHtml(outcomes[row.status] || "未知");
+    const report = escapeHtml(reports[row.report] || "未知");
+    return `<div class="settingsLineText ${fail ? "err" : retry ? "slow" : ""}">${escapeHtml(row.command)} · ${result} · ${report}</div>`;
+  }).join("");
+  return `${status}
+    <div>顺序任务${info.active_task ? "处理中" : "空闲"} · 排队 ${Number(info.queued)} 条</div>
+    <div>待汇报 ${Number(info.pending_reports)} 条，其中重试 ${Number(info.retrying_reports)} 条</div>
+    ${items ? `<details><summary>最近指令（不含心跳）</summary>${items}
+      <p class="formNote">按接收顺序显示最近五条。汇报重试不会重新执行指令。停止请求请结合运行状态核实。</p></details>` : ""}`;
+}
+
+function setRemoteSnapshot(result, saved = false) {
+  SETTINGS_STATE.remoteSnapshot = result.state;
+  SETTINGS_STATE.remoteStatus = result.state.last_error || (saved ? "已保存 · " : "") +
+    (result.config.enabled ? "远控已启用" : "远控已关闭");
+}
+
+async function loadRemoteConfig(statusOnly = false) {
+  const revision = ++remoteStateRevision;
   try {
     const result = await api("/api/remote");
-    SETTINGS_STATE.remote = result.config;
-    SETTINGS_STATE.remoteStatus = result.state.last_error || (result.config.enabled ? "已启用" : "已关闭");
-  } catch (error) { SETTINGS_STATE.remoteStatus = "读取失败"; }
+    if (revision !== remoteStateRevision) return;
+    setRemoteSnapshot(result);
+    if (!statusOnly) SETTINGS_STATE.remote = result.config;
+  } catch (error) {
+    if (revision !== remoteStateRevision) return;
+    SETTINGS_STATE.remoteSnapshot = null;
+    SETTINGS_STATE.remoteStatus = "远控状态读取失败，请重试。";
+  }
+  const target = document.querySelector("[data-remote-state]");
+  if (target) target.innerHTML = remoteStateMarkup();
 }
 
 async function saveRemoteConfig() {
   try {
     const result = await api("/api/remote",{method:"PUT",body:JSON.stringify(SETTINGS_STATE.remote)});
+    remoteStateRevision++;
     SETTINGS_STATE.remote = result.config;
-    SETTINGS_STATE.remoteStatus = result.config.enabled ? "已保存并启用" : "已保存，远控关闭";
+    setRemoteSnapshot(result, true);
   } catch (error) { showError(error); }
   renderSettingsView();
 }

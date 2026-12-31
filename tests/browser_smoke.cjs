@@ -614,7 +614,11 @@ function mockApi(url, request) {
         {label:'维护窗口',ok:false,message:'临近定时派发。'}],budget_minutes:10,next_dispatch:'2026-12-25 07:00',allowed:false},
       config:{startup:false,scheduled:false,channel:'stable',auto_install:false},revision:'a'.repeat(32),reason:'未托管',
       snapshot:null,checking:false,phase:'idle',message:'',can_install:false,checked_reason:''},
-    capabilities:{}, 'update/config':{}, adapter:{}, inference:{}, remote:{}, notifications:{report_revision:'demo-revision'}
+    capabilities:{}, 'update/config':{}, adapter:{}, inference:{},
+    remote:{config:{enabled:false,profile_name:'',user:'',poll_url:'',report_url:'',interval_ms:1000,device:'demo'},
+      state:{active_task:'',queued:2,last_error:'',pending_reports:3,retrying_reports:1,
+        recent:[{command:'理智作战',status:'SUCCESS',report:'retry'},{command:'其他指令',status:'FAILED',report:'sent'}]}},
+    notifications:{report_revision:'demo-revision'}
   };
   if (!(query in data)) throw Error('Unmocked API: ' + query);
   return data[query];
@@ -3517,6 +3521,18 @@ async function exercise() {
     await until(() => scope().includes('跟随常规 · 周一、周三'));
     if (!scope().includes('固定不变 · 周二、周五') || !scope().includes('跳过 · 周四、周六、周日')) throw Error('Remote plan scope');
     await inspect('remote fight scope');
+    const remoteStatus = () => document.querySelector('[data-remote-state]');
+    const remoteUser = document.querySelector('[data-settings-field="remote.user"]');
+    setValue(remoteUser,'unsaved-remote-user');
+    remoteStatus().textContent = '';
+    click('[data-settings-action="refreshRemoteStatus"]');
+    await until(() => remoteStatus().textContent.includes('待汇报 3 条，其中重试 1 条'));
+    if (selected().value!=='offline' || SETTINGS_STATE.remote.user!=='unsaved-remote-user' || !scope()) throw Error('Remote draft changed');
+    click('[data-remote-state] summary');
+    if (!remoteStatus().textContent.includes('理智作战 · 成功 · 汇报重试中') ||
+        !remoteStatus().textContent.includes('其他指令 · 失败 · 已汇报')) throw Error('Remote result mismatch');
+    await inspect('remote reports and queue');
+    setValue(remoteUser,'');
     setValue(selected(), '');
     if (scope()) throw Error('Stale remote preview');
     setValue(selected(), original);
