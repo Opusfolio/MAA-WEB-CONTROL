@@ -300,6 +300,12 @@ class InventoryFormTests(unittest.TestCase):
         const big={...task.params.targets[0],item_id:'4001',quantity:5000000};
         const result=inventoryProjection(change({...big,current:4999999,raw:4999999,deficit:1}),[big]);
         assert.match(result.readings[0].label,/99\.9%/);
+        const automatic = [{...task.params.targets[0],stage:'LS-AUTO'}];
+        assert.match(inventorySummary(change({stage:'LS'}), automatic), /LS（最高可代理关）/);
+        for (const stage of ['LS-6','CE','LS-AUTO']) {
+          assert.throws(() => inventorySummary(change({stage}), automatic), /不符/);
+        }
+        assert.throws(() => inventorySummary(change({stage:'LS'}), [{...automatic[0],stage:'LS-6'}]), /不符/);
         assert.equal(saves,0);assert.equal(original,JSON.stringify(task.params));
         ''')
 

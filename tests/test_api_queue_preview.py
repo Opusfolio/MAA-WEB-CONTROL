@@ -297,6 +297,18 @@ class PreviewEndpointTest(unittest.TestCase):
         with patch("app.api.inventory_context", side_effect=concurrent_edit):
             self.assertEqual(self.client.post(url, headers=headers, json=body).status_code, 412)
 
+    def test_inventory_preview_keeps_automatic_and_fixed_supply_stages_distinct(self):
+        targets = [dict(item_id="2001", quantity=5, stage="LS-AUTO"), dict(item_id="2002", quantity=6, stage="LS")]
+        self.profile.tasks = [TaskDefinition(id="stock", type="DepotMaintain", params={"targets": targets})]
+        self.store.save(self.profile)
+        self.open_app(tracked=False)
+        _, tag = self.store.load_versioned("daily")
+        result = self.client.post("/api/profiles/daily/inventory-preview", headers={"If-Match": tag},
+                                  json={"task_id": "stock"})
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual([r["stage"] for r in result.json()["rows"]], ["LS", "LS-6"])
+        self.assertEqual(self.store.load("daily").tasks[0].params["targets"], targets)
+
     def test_inventory_preview_without_ledger_keeps_unknown_and_invalid_is_not_zero(self):
         task = TaskDefinition(id="stock", type="DepotMaintain", params={
             "targets": [dict(item_id="30011", quantity=5, stage="1-7")], "update_depot": False})

@@ -339,7 +339,11 @@ function inventoryProjection(data, targets) {
   const readings = [];
   const rows = data.rows.map((row, i) => {
     const target = targets[i];
-    if (row?.index !== i || row.item_id !== target.item_id || row.stage !== target.stage || row.quantity !== target.quantity) mismatch();
+    // The preview returns the compiled native stage. Only an explicit AUTO
+    // target can match that unnumbered stage, never its numbered counterpart.
+    const automatic = autoSupplyStage(target.stage);
+    const expectedStage = automatic ? target.stage.split("-", 1)[0] : target.stage;
+    if (row?.index !== i || row.item_id !== target.item_id || row.stage !== expectedStage || row.quantity !== target.quantity) mismatch();
     const running = row.status === "run";
     if (running ? !Number.isInteger(row.priority) || row.priority < 1 || !(row.deficit > 0) : !Object.hasOwn(labels, row.status)) mismatch();
     const status = running ? `优先级 ${row.priority}` : labels[row.status];
@@ -359,7 +363,8 @@ function inventoryProjection(data, targets) {
       value:row.current, max:row.quantity, name:names.get(row.item_id) || row.item_id});
     const days = row.medicine_expire_days ?? 0;
     if (!Number.isInteger(days) || days < 0 || days > 7) mismatch();
-    return `#${i + 1} ${names.get(row.item_id) || row.item_id} · ${row.stage} · ${status}\n${stock} · 药剂 ${row.medicine} / 源石 ${row.stone}${days ? ` + 临期药 ${days} 天` : " · 不用临期药"}`;
+    const stage = automatic ? `${row.stage}（最高可代理关）` : row.stage;
+    return `#${i + 1} ${names.get(row.item_id) || row.item_id} · ${stage} · ${status}\n${stock} · 药剂 ${row.medicine} / 源石 ${row.stone}${days ? ` + 临期药 ${days} 天` : " · 不用临期药"}`;
   });
   const date = scanned ?
     `仓库识别：${new Date(data.scanned_at).toLocaleString()}` : "无可信仓库记录，请先识别";
