@@ -2,7 +2,7 @@
 import json
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
@@ -45,6 +45,74 @@ class SupplyNavigationTest(unittest.IsolatedAsyncioTestCase):
     def options(self):
         result = build_ui_options(self.root, adapter=self.adapter, now_utc=MONDAY)
         return {key: {row["value"] for row in result[key]} for key in ("stages", "closed_stages")}
+
+    def calendar(self, **data):
+        path = self.root / "resource/gui/StageActivityV2.json"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps({"Official": data}))
+
+    def check_selection(self, stage, now, expected):
+        calls = profile_to_append_calls(fight(stage, "1-7"), source_dir=self.root, now_utc=now)
+        calendar = stage_availability(self.root, "Official", now)
+        context = {"known_stages": set(calendar), "open_stages": {s for s, ok in calendar.items() if ok}}
+        task = TaskDefinition(id="goals", type="DepotMaintain", params={
+            "targets": [{"stage": stage, "item_id": "4001", "quantity": 99}]})
+        row, = inventory_plan(task_to_append_call(task).params, {"4001": 0}, context)
+        self.assertEqual((calls[0].params["stage"], row["status"]),
+                         (expected or "1-7", "run" if expected else "closed"))
+
+    def test_all_27_numbered_stages_follow_the_same_game_week_in_all_three_paths(self):
+        days = {"CE": "2467", "LS": "1234567", "CA": "2357", "AP": "1467", "SK": "1356"}
+        for prefix, maximum in LEVELS.items():
+            for n in range(1, maximum + 1):
+                stage = f"{prefix}-{n}"
+                rows = preview_fight_plan(FightPlanRequest(client_type="Official", stage_plan=[stage, "1-7"]),
+                                          self.root, now=MONDAY)["rows"]
+                self.assertEqual(len(rows), 7)
+                for i, row in enumerate(rows):
+                    with self.subTest(stage=stage, day=i):
+                        expected = stage if str(i + 1) in days[prefix] else None
+                        self.check_selection(stage, MONDAY + timedelta(days=i), expected)
+                        self.assertEqual(row["stage"], expected or "1-7")
+
+    def test_all_open_lower_levels_and_exact_number_validation(self):
+        self.calendar(resourceCollection={"UtcStartTime": "2026/11/01 00:00:00",
+                                          "UtcExpireTime": "2026/11/10 00:00:00"})
+        options = self.options()
+        for prefix, maximum in LEVELS.items():
+            for n in range(1, maximum + 1):
+                stage = f"{prefix}-{n}"
+                self.assertIn(stage, options["stages"])
+                self.assertNotIn(stage, options["closed_stages"])
+                self.check_selection(stage.lower(), MONDAY, stage)
+        for bad in ("AP-6", "CE-0", "LS-07", "CA-99", "SK-12"):
+            self.check_selection(bad, MONDAY, None)
+        self.version.return_value = "6.23.5"
+        self.assertNotIn("LS-5", self.options()["stages"])
+        with self.assertRaisesRegex(TaskMappingError, "v6.24.0"):
+            self.runner.preview(fight("LS-5"))
+
+    def test_first_phase_requires_live_window_and_navigation_and_respects_explicit_dates(self):
+        active = {"UtcStartTime": "2026/11/01 00:00:00", "UtcExpireTime": "2026/11/10 00:00:00"}
+        future = dict(active, UtcStartTime="2026/11/09 00:00:00")
+        self.calendar(sideStoryStage={"event": {"Activity": active, "Stages": [
+            {"Value": "XY-8"}, {"Value": "XY-4", "Activity": future}, {"Value": "ZY-EX-1"}]}})
+        path = self.data.with_name("XY.json")
+        self.check_selection("XY-3", MONDAY, None)
+        nav = {"XY-OpenOpt": {"next": ["XY-Open"]}}
+        path.write_text(json.dumps(nav))
+        self.check_selection("xy-3", MONDAY, "XY-3")
+        for bad in ("XY-0", "XY-01", "XY-4", "XY-9", "XY-100", "ZY-1", "ZZ-1"):
+            self.check_selection(bad, MONDAY, None)
+        self.check_selection("XY-3", MONDAY + timedelta(days=2), None)
+        rows = preview_fight_plan(FightPlanRequest(client_type="Official", stage_plan=["XY-3", "XY-8"]),
+                                  self.root, now=MONDAY)["rows"]
+        self.assertEqual([r["stage"] for r in rows], ["XY-3", "XY-3"] + [None] * 5)
+        path.write_text(json.dumps({**nav, "XY-CustomStageNavFlag": {}}))
+        self.check_selection("XY-3", MONDAY, None)
+        self.check_selection("XY-8", MONDAY, "XY-8")
+        path.write_text(json.dumps({**nav, "XY-CustomStageNavFlag": {}, "XY-3": {"action": "ClickSelf"}}))
+        self.check_selection("XY-3", MONDAY, "XY-3")
 
     def test_options_require_core_and_individual_resource_entries(self):
         for version in ("v6.23.5", "v6.24.0-beta.2", "unknown"):

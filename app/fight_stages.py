@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 
 
 UNLIMITED_TASK_TIMES = 99999
@@ -13,6 +13,22 @@ FOLLOW_REGULAR = "@regular"  # A whole weekday value, never a stage inside a lis
 SUPPLIES = {"CE-6": "CE", "LS-6": "LS", "CA-5": "CA", "AP-5": "AP", "SK-5": "SK"}
 SUPPLY_CALENDAR = {prefix: numbered for numbered, prefix in SUPPLIES.items()}
 AUTO_SUPPLIES = {f"{prefix}-AUTO": prefix for prefix in SUPPLY_CALENDAR}
+SUPPLY_LEVELS = {prefix: tuple(f"{prefix}-{n}" for n in range(int(top[-1]), 0, -1))
+                 for prefix, top in SUPPLY_CALENDAR.items()}
+LOWER_SUPPLIES = {stage: prefix for prefix, levels in SUPPLY_LEVELS.items() for stage in levels[1:]}
+ORDINARY_STAGE = re.compile(r"([A-Z]{2})-([1-9][0-9]?)")
+
+
+def calendar_key(stage: str, known: Collection[str]) -> str | None:
+    """None means no valid calendar entry for a numbered event or supply stage."""
+    if stage in LOWER_SUPPLIES:
+        return SUPPLY_CALENDAR[LOWER_SUPPLIES[stage]]
+    if stage in SUPPLY_CALENDAR:
+        return SUPPLY_CALENDAR[stage]
+    if re.fullmatch(r"[A-Z]{2}-[0-9]+", stage) and stage != "OF-1":
+        if stage not in SUPPLIES and (stage[:2] in SUPPLY_CALENDAR or stage not in known):
+            return None
+    return stage
 
 
 def supply_label(stage: str) -> str:
@@ -60,12 +76,8 @@ def select_stage(params: dict, availability: dict[str, bool], normalize: Callabl
     if "stage_plan" in params:
         params["stage_plan"] = candidates
     for index, stage in enumerate(candidates):
-        calendar_key = SUPPLY_CALENDAR.get(stage, stage)
-        if calendar_key in availability:
-            if not availability[calendar_key]:
-                continue
-        elif re.fullmatch(r"[a-zA-Z]{2}-[0-9]+", stage) and stage != "OF-1":
-            # Expired two-letter activities can disappear from the calendar.
+        key = calendar_key(stage, availability)
+        if key is None or not availability.get(key, True):
             continue
         params["stage"] = stage
         if index and report:

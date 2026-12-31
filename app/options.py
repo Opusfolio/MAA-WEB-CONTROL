@@ -11,7 +11,7 @@ from typing import Any
 from .award_policy import MONTHLY_COMPLETED, MONTHLY_NODES
 from .custom_policy import YELLOW_MODULES, YELLOW_PERMITS
 from .event_shop import event_shop_options
-from .fight_stages import SUPPLIES
+from .fight_stages import LOWER_SUPPLIES, ORDINARY_STAGE, SUPPLIES, SUPPLY_CALENDAR, SUPPLY_LEVELS
 from .infrast_plans import list_resources
 from .inventory_presets import inventory_presets
 from .mall_policy import MALL_OPERATORS
@@ -445,7 +445,7 @@ def _load_stage_options(
         if prefix in automatic:
             name = stage["label"].split("-", 1)[0]
             target.append({"label": f"{name} · 最高可代理关", "value": f"{prefix}-AUTO"})
-            target.append({"label": f"{name} · {stage['value']}", "value": stage["value"]})
+            target.extend({"label": f"{name} · {code}", "value": code} for code in SUPPLY_LEVELS[prefix])
         else:
             target.append(_stage_option(stage))
     # 只补充按周轮换的常驻关。活动可能临时开放同名关卡，开放状态优先。
@@ -462,7 +462,7 @@ def _expired_activity_codes(client_data: dict[str, Any], now: datetime) -> list[
     # A removed calendar record is not evidence of expiry. A rerun, missing
     # window or permanent stage with the same ID also vetoes the reset offer.
     expired = set()
-    keep = {stage["value"] for stage in PERMANENT_STAGES} | {DEFAULT_STAGE_OPTION["value"]}
+    keep = {stage["value"] for stage in PERMANENT_STAGES} | {DEFAULT_STAGE_OPTION["value"], *LOWER_SUPPLIES}
     for value, _, activity in activity_stage_records(client_data):
         if not isinstance(value, str):
             continue
@@ -530,7 +530,31 @@ def stage_availability(source: Path, client_type: str, now: datetime) -> dict[st
     for option, is_open in _activity_stage_entries(client_data, now):
         value = option["value"]
         result[value] = result.get(value, False) or is_open
+    # A live farm list may only name the last few normal maps. Never infer
+    # beyond a confirmed open number or override a stage-specific window.
+    bounds = {}
+    for code, opened in result.items():
+        match = ORDINARY_STAGE.fullmatch(code)
+        if opened and match and match[1] not in SUPPLY_CALENDAR:
+            bounds[match[1]] = max(bounds.get(match[1], 0), int(match[2]))
+    for prefix, limit in bounds.items():
+        tasks = story_navigation(source, prefix)
+        generic = generic_story_navigation(tasks, prefix)
+        for n in range(1, limit):
+            code = f"{prefix}-{n}"
+            if generic or isinstance(tasks.get(code), dict):
+                result.setdefault(code, True)
     return result
+
+
+def story_navigation(source: Path, prefix: str) -> dict:
+    tasks = _read_json(source / "resource/tasks/Stages" / f"{prefix}.json")
+    return tasks if isinstance(tasks, dict) else {}
+
+
+def generic_story_navigation(tasks: dict, prefix: str) -> bool:
+    return (f"{prefix}-CustomStageNavFlag" not in tasks and
+            isinstance(tasks.get(f"{prefix}-OpenOpt"), dict) and bool(tasks[f"{prefix}-OpenOpt"]))
 
 
 def _load_activity_stages(client_data: dict[str, Any], now: datetime) -> list[dict[str, str]]:

@@ -12,7 +12,7 @@ from .adb_connection import connection_target
 from .custom_policy import YELLOW_MODULES
 from .events import EventBus
 from .execution_ledger import ExecutionLedger, profile_identity
-from .fight_stages import SUPPLY_CALENDAR
+from .fight_stages import LOWER_SUPPLIES, ORDINARY_STAGE, SUPPLY_CALENDAR
 from .fight_targets import StockGoal, bind_stock_goals
 from .host_commands import spawn_command, stop_redroid, validate_command
 from .inventory import (
@@ -27,7 +27,8 @@ from .mall_policy import bind_mall_reviews, has_daily_limit, mall_params
 from .manual_review import ManualReview
 from .mapper import TaskMappingError, profile_to_append_calls
 from .models import AppendCall, EventRecord, PostAction, Profile, RunnerStatus, TaskDefinition
-from .options import auto_supply_entries, has_yellow_module_entry, monthly_stores, supports_core_624
+from .options import (auto_supply_entries, generic_story_navigation, has_yellow_module_entry, monthly_stores,
+                      story_navigation, supports_core_624)
 from .queue_preview import queue_preview
 from .queue_rules import bind_shift_reviews, empty_scan_reason, game_day, validate_compiled_calls, validate_queue_source
 from .recruit_calc import recruit_tags
@@ -90,11 +91,28 @@ def _check_core_features(calls: list[AppendCall], adapter: Any, *, connected: bo
             names = call.params.get("task_names")
             modules |= isinstance(names, list) and YELLOW_MODULES in names
     required = stages.intersection(SUPPLY_CALENDAR)
-    if not required and not sequential and not modules and not stores:
+    numbered = {LOWER_SUPPLIES[s] for s in stages.intersection(LOWER_SUPPLIES)}
+    story = False
+    if source:
+        for stage in stages:
+            match = ORDINARY_STAGE.fullmatch(stage or "")
+            if match and match[1] not in SUPPLY_CALENDAR:
+                tasks = story_navigation(source, match[1])
+                if stage not in tasks and generic_story_navigation(tasks, match[1]):
+                    story = True
+                    break
+    if not required and not numbered and not story and not sequential and not modules and not stores:
         return ""
-    if required and (source is None or not required <= auto_supply_entries(source)):
+    entries = auto_supply_entries(source) if source and (required or numbered) else set()
+    if not required <= entries:
         raise TaskMappingError("资源关自动选关缺少对应的导航资源，请先更新资源，或改选带编号的关卡。")
+    if not numbered <= entries:
+        raise TaskMappingError("指定编号资源关缺少对应的导航资源，请更新资源后重试。")
     features = []
+    if numbered:
+        features.append("指定编号资源关")
+    if story:
+        features.append("活动普通关通用导航")
     if stores:
         if not stores <= monthly_stores(source or resolve_maa_root(adapter=adapter)):
             raise TaskMappingError("所选月度兑换缺少专用商店资源或完成节点，请更新资源后重试。")
@@ -115,7 +133,7 @@ def _check_core_features(calls: list[AppendCall], adapter: Any, *, connected: bo
     if version == MISSING_VERSION and not connected:
         return message + "，连接后将再次检查版本。"
     if not supports_core_624(version):
-        hint = "请更新核心后重试。" if sequential or modules or stores else "请更新核心或改选带编号的关卡。"
+        hint = "请更新核心后重试。" if sequential or modules or stores or numbered or story else "请更新核心或改选带编号的关卡。"
         raise TaskMappingError(message + "，" + hint)
     return ""
 

@@ -556,6 +556,8 @@ def _userdata_interval(params: dict[str, Any]) -> str:
 
 
 def _normalize_stage_str(stage: str) -> str:
+    if re.fullmatch(r"[a-zA-Z]{2}-[0-9]+", stage):
+        return stage.upper()
     return STAGE_VALUE_ALIASES.get(stage, stage)
 
 
