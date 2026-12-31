@@ -44,7 +44,20 @@ function monitorQuiet(run, watch) {
   return `<p class="monitorWarn">第 ${step.order} 步已连续 ${Math.floor(watch.quiet_seconds/60)} 分钟未见新进展（提示阈值 ${watch.threshold_seconds} 秒${baseline}）。不代表卡死，请核对画面；不会自动停止或重试。</p>`;
 }
 
-function monitorContent(run, asOf, linked, rawSteps = [], watch = null) {
+// The projection only contains positions matched by the server. A task may
+// have moved since the run, or several steps may belong to a single task.
+function monitorTaskTitle(step, positions) {
+  if (!Array.isArray(positions) || !Number.isSafeInteger(step.order) || step.order < 1) return "";
+  const position = positions[step.order - 1];
+  if (!Number.isSafeInteger(position) || position < 1) return "";
+  const name = state.profile?.tasks?.[position - 1]?.name;
+  if (typeof name !== "string" || !name.trim() || name.trim() === runKinds[step.kind] ||
+      /[\p{Cc}\p{Cf}\p{Cs}]/u.test(name)) return "";
+  const label = [...name.trim().slice(0,130)];
+  return ` · <bdi>${escapeHtml(label.slice(0,64).join(""))}${label.length>64 ? "…" : ""}</bdi>`;
+}
+
+function monitorContent(run, asOf, linked, rawSteps = [], watch = null, positions = null) {
   const real = run.simulated === false;
   const receipts = real && linked?.run_id === run.id ? linked : null;
   const label = real ? runStatuses[run.status] : run.simulated ? "模拟执行" : "未确认";
@@ -52,7 +65,7 @@ function monitorContent(run, asOf, linked, rawSteps = [], watch = null) {
   const slot = run.schedule;
   const schedule = slot ? ` #${slot.slot} · ${slot.time} · ${slot.mode === "snapshot" ? "快照" : "跟随配置"}` : "";
   const steps = run.steps.map((s, i) => {
-    const title = `${s.order}. ${escapeHtml(runKinds[s.kind])}${s.target ? ` · 库存目标 #${s.target}` : ""}${s.attempt > 1 ? ` · 第 ${s.attempt} 次` : ""}`;
+    const title = `${s.order}. ${escapeHtml(runKinds[s.kind])}${monitorTaskTitle(s, positions)}${s.target ? ` · 库存目标 #${s.target}` : ""}${s.attempt > 1 ? ` · 第 ${s.attempt} 次` : ""}`;
     const hint = Array.isArray(rawSteps) && rawSteps.length === run.steps.length ? rawSteps[i]?.recent_room : null;
     const recent = run.status === "running" && s.status === "running" && fightCount(hint) && s.infrast?.rooms[hint];
     return `<section class="monitorStep" data-outcome="${s.status}">
@@ -240,7 +253,7 @@ function showMonitorRun(panel, run, data) {
   const opened = new Set(Array.from(content.querySelectorAll("details[open]"), el => el.dataset.monitorRoom));
   const focused = document.activeElement?.closest?.("[data-monitor-room]")?.dataset.monitorRoom;
   const scroll = body.scrollTop;
-  content.innerHTML = monitorContent(run, data.as_of, data.receipts, data.run.steps, data.watch);
+  content.innerHTML = monitorContent(run, data.as_of, data.receipts, data.run.steps, data.watch, data.task_positions);
   if (same) for (const el of content.querySelectorAll("[data-monitor-room]")) {
     el.open = opened.has(el.dataset.monitorRoom);
     if (focused === el.dataset.monitorRoom) el.querySelector("summary").focus({preventScroll:true});

@@ -498,7 +498,7 @@ function mockApi(url, request) {
       {...interrupted,attempt:2,reason:'',status:'completed',started_at:login.ended_at,ended_at:'2026-12-24T00:16:10Z'}];
     if (query==='execution/latest') {
       const live = ++monitorReads%2===1;
-      return {identity:'simulation',as_of:live?'2026-12-24T00:16:00Z':'2026-12-24T00:16:10Z',
+      return {identity:'simulation',task_positions:[1,2,3,4,5],as_of:live?'2026-12-24T00:16:00Z':'2026-12-24T00:16:10Z',
         run:{id:run_id,day:'2026-12-24',status:live?'running':'completed',started_at:'2026-12-24T00:00:00Z',simulated:false,
           ended_at:live?null:'2026-12-24T00:16:10Z',source:'scheduled',schedule:{slot:6,time:'22:05',once:false,mode:'follow',force:false},
           steps:live?[...prefix,interrupted,login,{...recovered.at(-1),status:'running',ended_at:null}]:recovered},
@@ -674,6 +674,8 @@ async function exercise() {
   const monitor = document.querySelector('#runMonitorDialog');
   click('#runMonitorButton');
   await until(()=>monitor.querySelector('.monitorEvidence'));
+  if (!Array.from(monitor.querySelectorAll('.monitorStep h3 bdi')).some(el=>el.textContent==='Infrast'))
+    throw Error('Missing matched profile task label');
   for(const label of ['定时 #6','已用 16 分 0 秒','派发班次 #6','保留标签 1','未见确认信号','9 分 40 秒','10 → 2 倍',
       '等待确认','第 5 步 · 信用收支 · 登录失效','重登：已完成（耗时 19 秒）','重试：执行中（已用 10 秒）',
       '计划换人 2 间，其中已进房 1 间、见确认信号 1 间','宿舍 01（自动补位）','干员列表滑动回执 4 次',

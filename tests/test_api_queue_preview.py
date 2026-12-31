@@ -158,6 +158,26 @@ class PreviewEndpointTest(unittest.TestCase):
                 self.assertEqual(response.json()['game_day'], day)
                 self.assertEqual(response.json()['game_utc_offset'], 9)
 
+    def test_latest_returns_matched_positions_only_for_the_saved_profile(self):
+        self.profile.tasks[2].name = 'private-label'
+        self.store.save(self.profile)
+        self.open_app()
+        identity = profile_identity(self.profile)
+        def get():
+            _, tag = self.store.load_versioned('daily')
+            return self.client.get('/api/execution/latest', params=dict(profile_name='daily', identity=identity),
+                                   headers={'If-Match':tag})
+        reports = self.runner.reports
+        reports.begin('2'*32, identity, '2026-12-27', [], tasks=[self.profile.tasks[2]], source='single', simulated=False)
+        response = get()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['task_positions'], [3])
+        self.assertNotIn('private', response.text)
+        reports.finish('Stopped', None)
+        self.profile.tasks[2].name = 'new-label'
+        self.store.save(self.profile)
+        self.assertNotIn('task_positions', get().json())
+
     def test_latest_only_binds_current_revision_and_run_without_copying_or_refreshing_tools(self):
         self.open_app()
         identity = profile_identity(self.profile)

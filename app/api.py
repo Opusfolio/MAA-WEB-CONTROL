@@ -554,7 +554,9 @@ def create_api_router(
                 receipts = runner.ledger.run_summary(identity, run['id'])
             now = datetime.now(timezone.utc)
             limit = runner.fight_limit_view(identity, run["id"]) if run and run["status"] == "running" else None
+            positions = runner.reports.task_positions(identity, run["id"], profile.tasks) if run else []
             return {'identity': identity, 'as_of': now.isoformat(), 'run': run, 'receipts': receipts,
+                    **({'task_positions': positions} if positions else {}),
                     **({'fight_limit': limit} if limit else {}),
                     'watch': progress.hint(identity, now, run, receipts) if progress else None}
         except ProfileConflict as exc:

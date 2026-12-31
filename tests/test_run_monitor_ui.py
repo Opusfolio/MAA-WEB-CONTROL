@@ -131,6 +131,22 @@ class RunMonitorTest(unittest.TestCase):
         assert.equal(timers.size,0);
         """)
 
+    def test_monitor_projects_saved_labels_without_guessing_the_queue_order(self):
+        self.js(r"""
+        state.profile.tasks=[{name:'错误条目'},{name:'<a>一班 & 二班'}];
+        const first=refreshRunMonitor();
+        calls[0].resolve({...payload,task_positions:[2],run:{...run,status:'failed',ended_at:as_of,steps:[
+          {...step,status:'failed',reason:'append',ended_at:as_of}]}});
+        await first;
+        assert.match(content.innerHTML,/<bdi>&lt;a&gt;一班 &amp; 二班<\/bdi>/);
+        assert.doesNotMatch(content.innerHTML,/<a>|错误条目/);
+        for(const bad of [undefined,[],[0],[-1],[3],['2'],[{}]]) assert.equal(monitorTaskTitle(step,bad),'');
+        state.profile.tasks[1].name='bad\u202ename';
+        assert.equal(monitorTaskTitle(step,[2]),'');
+        state.profile.tasks[1].name='🐮'.repeat(80);
+        assert.equal(monitorTaskTitle(step,[2]),' · <bdi>'+'🐮'.repeat(64)+'…</bdi>');
+        """)
+
     def test_close_hide_disconnect_and_late_same_name_sessions(self):
         self.js(r"""
         const first=refreshRunMonitor();closeRunMonitor();assert.ok(calls[0].options.signal.aborted);

@@ -12,7 +12,7 @@
 #runMonitorHint, #runMonitorBody small { color: var(--muted); }
 #runMonitorStatus { color: var(--info-fg); }
 #runMonitorStatus.err, #runMonitorContent .monitorWarn { color: var(--warning-fg); }
-#runMonitorContent h3 { font-size: var(--fs-md); margin: 0; }
+#runMonitorContent h3 { font-size: var(--fs-md); margin: 0; overflow-wrap: anywhere; }
 .monitorHeading, .monitorStep > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
 .monitorHeading { margin: 12px 0 8px; }
 .monitorHeading strong { color: var(--info-fg); }

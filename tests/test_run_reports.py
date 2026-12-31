@@ -234,6 +234,32 @@ class RunReportTests(unittest.TestCase):
         self.history.drained(); self.history.finish('Stopped',None)
         self.assertEqual(self.latest()['steps'][0]['status'],'stopped')
 
+    def test_monitor_positions_require_an_exact_current_task_and_are_not_archived(self):
+        a = Row(id='private-task', name='private-name', type='Fight', enabled=True, params={})
+        b = Row(id='other', name='private-name', type='Fight', enabled=True, params={})
+        self.begin(tasks=[a], source='single')
+        run_id = self.latest()['id']
+        locate = lambda tasks: self.history.task_positions(self.identity, run_id, tasks)
+        self.assertEqual(locate([b, a]), [2])
+        self.assertEqual(locate([a, b]), [1])
+        self.assertEqual(locate([a, a]), [])
+        self.assertEqual(locate([b]), [])
+        self.assertEqual(self.history.task_positions('f'*64, run_id, [a]), [])
+        self.assertEqual(self.history.task_positions(self.identity, 'e'*32, [a]), [])
+        self.history.appending(self.task)
+        self.history.finish('Failed', None)
+        self.assertEqual(locate([b, a]), [2])
+        a.name = 'renamed'
+        self.assertEqual(locate([a]), [])
+        a.name, a.type = 'private-name', 'Award'
+        self.assertEqual(locate([a]), [])
+        a.type = 'Fight'
+        self.assertNotIn(b'private', self.path.read_bytes())
+        self.assertNotIn('private', str(self.latest()))
+        self.assertEqual(RunReports(self.path, Events()).task_positions(self.identity, run_id, [a]), [])
+        self.begin(tasks=[b])
+        self.assertEqual(locate([a]), [])
+
     def test_skip_disabled_filtered_expanded_targets_and_record_partial_result(self):
         params = dict(update_depot=True,targets=[{},{}])
         tasks = [Row(id='x',enabled=False,type='Private',params={}),Row(id='y',enabled=True,type='Fight',params={}),

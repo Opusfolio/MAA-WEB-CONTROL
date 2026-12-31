@@ -149,6 +149,9 @@ class RunReports:
         self._now = now or (lambda: datetime.now(timezone.utc))
         self._rows: list[dict] = []
         self._active: dict | None = None
+        # One process-local association only, never a field of an archived row.
+        self._monitor_run = None
+        self._monitor_tasks: list[tuple[str, str, str]] = []
         self._prior = b''
         self._reset()
         if path is None:
@@ -251,6 +254,26 @@ class RunReports:
                     projected['recent_room'] = index
         return result
 
+    def task_positions(self, identity: str, run_id: str, tasks) -> list[int]:
+        """Match execution order to the current saved profile, including single-task runs.
+
+        Return one-based positions only. Zero means the task no longer has an
+        unambiguous match. Never include names, keys or parameters in receipts.
+        """
+        if not self.available or self._monitor_run != (identity, run_id) or not self._monitor_tasks:
+            return []
+        positions = {}
+        for index, task in enumerate(tasks, 1):
+            positions[task.id] = 0 if task.id in positions else index
+        result = []
+        for key, kind, name in self._monitor_tasks:
+            index = positions.get(key, 0)
+            if index and name and (tasks[index-1].type, tasks[index-1].name) == (kind, name):
+                result.append(index)
+            else:
+                result.append(0)
+        return result if any(result) else []
+
     def begin(self, run_id: str, identity: str, day: str, calls: list, *, source: str, simulated: bool,
               tasks=(), schedule: dict | None = None, post_action: bool = False) -> None:
         if not self.available or not identity:
@@ -258,6 +281,8 @@ class RunReports:
         self._reset()
         # Remote profile queues also contain ordinary daily recruitment.
         self._external = source == 'tool' or (source == 'remote' and not tasks)
+        self._monitor_run = (identity, run_id)
+        self._monitor_tasks = [(t.id, t.type, getattr(t, 'name', '')) for t in tasks[:MAX_STEPS]]
         seen = 1
         prior = []
         for row in self._rows:
