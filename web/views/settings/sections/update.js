@@ -11,13 +11,14 @@ let showCoreCheck = false;
 const UPDATE_STAGES = {
   connect:"连接更新源", fetch:"拉取镜像", package:"生成安装包", metadata:"同步资源信息", tasks:"同步任务",
   check:"检查", download:"下载", verify:"校验", extract:"解压", backup:"备份", install:"安装",
-  rollback:"回滚", restart:"重启", handoff:"交接", health:"健康检查"
+  reload:"重载资源", rollback:"回滚", restart:"重启", handoff:"交接", health:"健康检查"
 };
 const UPDATE_REASONS = {
   busy:"任务或维护占用中", stopping:"服务正在停止", policy:"受策略限制", unavailable:"不可用",
   no_update:"未发现更新", no_package:"没有可用的安装包", requires_cdk:"需配置 Mirror酱 CDK",
   timeout:"请求超时", network:"网络连接异常", http:"更新源请求失败", rate_limited:"请求受限，请稍后重试",
   invalid_response:"响应无效", invalid_package:"安装包不符合要求", permission:"权限不足", storage:"存储异常",
+  reload_failed:"资源文件已安装，但核心重载失败，请重启服务并核对资源版本",
   approval:"缺少安装授权", conflict:"当前状态冲突", cancelled:"已取消", interrupted:"操作中断", unknown:"原因未知"
 };
 

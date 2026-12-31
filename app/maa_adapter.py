@@ -562,6 +562,7 @@ class OfficialMaaAdapter:
                 raise RuntimeError(f"MaaCore rejected {label}: {value}")
 
     def _load_resources(self, asst_cls: type[Any], profile: Profile) -> bool:
+        self.resources_loaded = False
         self.prepare_inference()
         if not asst_cls.load(self._core_dir, user_dir=self._user_dir):
             return False

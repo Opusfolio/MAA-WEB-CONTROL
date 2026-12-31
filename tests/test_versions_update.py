@@ -339,6 +339,7 @@ class VersionUpdateTest(unittest.TestCase):
 
         self.assertTrue(result["ok"])
         self.assertEqual(result["version"], "New")
+        self.assertIn("待下次连接时加载", result["message"])
         self.assertEqual(result["stage_activity"]["Official"]["sideStoryStage"]["Act"]["Stages"][0]["Value"], "EA-8")
 
     def test_update_config_round_trip_and_version_api(self):

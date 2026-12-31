@@ -25,10 +25,10 @@ _COMPONENTS = {'core', 'resource', 'web'}
 _ACTIONS = {'check', 'download', 'install', 'rollback'}
 _TRIGGERS = {'manual', 'startup', 'scheduled', 'automatic'}
 _RESULTS = {'ok', 'failed', 'blocked', 'interrupted', 'pending_restart', 'rolled_back'}
-_STAGES = {'', 'check', 'download', 'verify', 'extract', 'backup', 'install', 'rollback', 'restart', 'handoff', 'health'}
+_STAGES = {'', 'check', 'download', 'verify', 'extract', 'backup', 'install', 'reload', 'rollback', 'restart', 'handoff', 'health'}
 _REASONS = {'', 'busy', 'stopping', 'policy', 'unavailable', 'no_update', 'no_package', 'requires_cdk', 'timeout',
             'network', 'http', 'rate_limited', 'invalid_response', 'invalid_package', 'permission', 'storage',
-            'approval', 'conflict', 'cancelled', 'interrupted', 'unknown'}
+            'approval', 'conflict', 'cancelled', 'interrupted', 'reload_failed', 'unknown'}
 _ENUMS = {'component': _COMPONENTS, 'action': _ACTIONS, 'trigger': _TRIGGERS, 'status': _RESULTS | {'running'},
           'stage': _STAGES, 'reason': _REASONS}
 _FIELDS = {*_ENUMS, 'started_at', 'finished_at', 'current', 'target', 'http_status', 'attempts'}

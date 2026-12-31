@@ -21,6 +21,108 @@ from app.version import WEB_VERSION
 
 
 class CoreUpdateBackgroundTest(unittest.TestCase):
+    def test_resource_update_reports_only_after_native_reload_and_sanitizes_failure(self):
+        async def run(root, outcome):
+            service = make_service(root)
+            adapter = service._runner.adapter
+            adapter._core_dir = root
+            adapter._asst_cls = object()
+            service._last_result = {"resource": {"has_update": True}}
+            seen = []
+
+            def reload(core, profile):
+                seen.append((core, profile.adb.client_type, service.state["resource_action"]["progress"]["stage"],
+                             [e.type for e in service._events.recent()]))
+                if isinstance(outcome, Exception):
+                    raise outcome
+                return outcome
+
+            adapter._load_resources = reload
+            service._update_resource_sync = lambda client, _: service._resource_updated(client)
+            result = await service.update_resource("YoStarJP")
+            self.assertEqual(seen, [(adapter._asst_cls, "YoStarJP", "reload", [])])
+            success = outcome is True
+            self.assertEqual(result["ok"], success)
+            self.assertEqual(result["state"], "completed" if success else "failed")
+            self.assertNotIn("resource", service.state)
+            event = "update.resource.updated" if success else "update.resource.failed"
+            self.assertEqual([e.type for e in service._events.recent()], [event])
+            entry = service.history.snapshot()["entries"][0]
+            self.assertEqual(entry["status"], "ok" if success else "failed")
+            if not success:
+                for item in (result, service.state["resource_action"], entry):
+                    self.assertEqual(item["stage"], "reload")
+                    self.assertEqual(item["reason"], "reload_failed")
+                self.assertIn("文件已安装", result["message"])
+                self.assertIn("重载失败", result["message"])
+                self.assertNotIn("private-path", repr((result, service._events.recent(), entry, service.state)))
+            else:
+                self.assertIn("重载成功", result["message"])
+
+        for outcome in (False, None, RuntimeError("private-path"), True):
+            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as directory:
+                asyncio.run(run(Path(directory), outcome))
+
+    def test_automatic_resource_reload_failure_does_not_restore_the_old_candidate(self):
+        async def run(root):
+            (root / "resource").mkdir()
+            service = make_service(root)
+            adapter = service._runner.adapter
+            adapter._core_dir = root
+            adapter._asst_cls = object()
+            adapter._load_resources = Mock(return_value=False)
+            service._config.update_source = "MirrorChyan"
+            service._config.auto_install_update_package = True
+            service._check_updates_sync = lambda *_: {
+                "core":{"ok": True, "has_update": False},
+                "resource":{"ok": True, "has_update": True, "url":"private-url", "source":"MirrorChyan"}}
+            service._install_mirror_resource = lambda _, url, client: service._resource_updated(client)
+            result = await service.check_and_auto_update("Official", reason="startup")
+            self.assertEqual(result["resource_action"]["reason"], "reload_failed")
+            self.assertNotIn("resource", result)
+            self.assertNotIn("private-url", repr(result))
+            self.assertEqual(service.history.snapshot()["entries"][0]["trigger"], "automatic")
+            self.assertNotIn("update.resource.updated", [e.type for e in service._events.recent()])
+
+        with tempfile.TemporaryDirectory() as directory:
+            asyncio.run(run(Path(directory)))
+
+    def test_cold_update_defers_resource_loading_and_preserves_metadata_warnings(self):
+        async def run(root):
+            service = make_service(root)
+            adapter = service._runner.adapter
+            adapter._core_dir = root
+            adapter._asst_cls = None
+            adapter._load_resources = Mock(side_effect=AssertionError("do not load a cold core"))
+            adapter._resolve_asst_cls = Mock(side_effect=AssertionError("do not resolve a cold core"))
+            service._update_resource_sync = lambda client, _: service._resource_updated(
+                client, stage_activity={"ok": False})
+            result = await service.update_resource()
+            self.assertTrue(result["ok"])
+            self.assertIn("待下次连接时加载", result["message"])
+            self.assertIn("关卡列表元数据同步失败", result["message"])
+            adapter._resolve_asst_cls.assert_not_called()
+            adapter._load_resources.assert_not_called()
+            self.assertEqual([e.type for e in service._events.recent()],
+                             ["update.resource.stage_activity_failed", "update.resource.updated"])
+
+        with tempfile.TemporaryDirectory() as directory:
+            asyncio.run(run(Path(directory)))
+
+    def test_reload_resets_previous_adapter_success_on_incremental_failure(self):
+        from app.maa_adapter import OfficialMaaAdapter
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            adapter = OfficialMaaAdapter(root, root, python_dir=None)
+            adapter.resources_loaded = True
+            core = Mock()
+            core.load.side_effect = [True, False]
+            with patch.object(adapter, "prepare_inference"), patch(
+                    "app.maa_adapter.resource_incremental_roots", return_value=[root / "cache"]):
+                self.assertFalse(adapter._load_resources(core, Profile(name="test")))
+            self.assertFalse(adapter.resources_loaded)
+            self.assertEqual(core.load.call_count, 2)
+
     def test_web_version_is_available_without_loading_the_core_during_maintenance(self):
         with tempfile.TemporaryDirectory() as directory, patch('app.update_service.get_maa_version_info') as load:
             service = make_service(Path(directory))

@@ -16,7 +16,7 @@ from uuid import uuid4
 
 from .core_rollback import rollback_core, rollback_status
 from .events import EventBus
-from .maa_versions import get_maa_version_info
+from .maa_versions import get_maa_version_info, read_resource_version
 from .models import AdbConfig, EventRecord, Profile, UpdateConfig
 from .resource_paths import DEFAULT_CLIENT_TYPE, resolve_maa_root
 from .runner import MaaRunnerService
@@ -232,6 +232,8 @@ class UpdateService:
             result["core_action"] = await self.update_core(client_type, checked=result, manual=False)
         if self._should_auto_update_resource(result):
             result["resource_action"] = await self.update_resource(client_type, checked=result)
+            if result["resource_action"].get("reason") == "reload_failed":
+                result.pop("resource", None)
         result["reason"] = reason
         self._last_result = _public(result)
         return self.state
@@ -286,6 +288,9 @@ class UpdateService:
             **result, "job_id": self._resource_action["job_id"], "accepted": False,
             "existing": False, "state": "completed" if result.get("ok") else "failed",
         }
+        if result.get("reason") == "reload_failed":
+            # The files changed even though this process could not activate them.
+            self._last_result.pop("resource", None)
         if not result.get("ok"):
             self._events.publish(EventRecord.now("update.resource.failed", self._resource_action["message"], level="error"))
             return
@@ -702,8 +707,10 @@ class UpdateService:
         stage_activity: dict[str, Any] | None = None,
         incremental_tasks: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        info = get_maa_version_info(self._runner, project_root=self._project_root, client_type=client_type)
-        detail = {"version": info.get("resource_version"), "resource_time": info.get("resource_time")}
+        # Do not implicitly initialise MaaCore just to read the installed version.
+        root = resolve_maa_root(adapter=self._runner.adapter, project_root=self._project_root)
+        info = read_resource_version(root, client_type)
+        detail = {"version": info["version"], "resource_time": info["time"]}
         if stage_activity is not None:
             detail["stage_activity"] = stage_activity
         if incremental_tasks is not None:
@@ -722,24 +729,35 @@ class UpdateService:
                 level="warning",
                 detail=_project(incremental_tasks),
             ))
-        self._events.publish(EventRecord.now("update.resource.updated", "资源已更新。", detail=_action_view(detail)))
-        self._reload_resources_when_possible(client_type)
+        self._progress.stage("reload")
+        try:
+            reloaded = self._reload_resources_when_possible(client_type)
+        except Exception:
+            # Native errors may contain host paths or upstream access details.
+            reloaded = False
+        if reloaded is False:
+            return {"ok": False, "stage": "reload", "reason": "reload_failed",
+                    "message": "资源文件已安装，但核心重载失败。请重启服务并核对资源版本，再运行任务。", **detail}
         failed = [
             name
             for name, result in (("关卡列表元数据", stage_activity), ("任务增量", incremental_tasks))
             if result is not None and not result.get("ok")
         ]
-        message = "资源已更新" if not failed else f"资源已更新，但{'、'.join(failed)}同步失败"
+        message = "资源已更新，核心重载成功" if reloaded else "资源文件已安装，待下次连接时加载"
+        if failed:
+            message += f"，但{'、'.join(failed)}同步失败"
+        self._events.publish(EventRecord.now("update.resource.updated", message, detail=_action_view(detail)))
         return {"ok": True, "message": message, **detail}
 
-    def _reload_resources_when_possible(self, client_type: str) -> None:
+    def _reload_resources_when_possible(self, client_type: str) -> bool | None:
         adapter = self._runner.adapter
         asst_cls = getattr(adapter, "_asst_cls", None)
+        load_resources = getattr(adapter, "_load_resources", None)
+        if asst_cls is None or not callable(load_resources):
+            return None
         profile = self._runner.profile() or Profile(name="resource-reload", adb=AdbConfig(client_type=client_type))
         profile.adb.client_type = client_type
-        load_resources = getattr(adapter, "_load_resources", None)
-        if callable(load_resources) and asst_cls is not None:
-            load_resources(asst_cls, profile)
+        return load_resources(asst_cls, profile) is True
 
     def _download_file(self, url: str, target: Path) -> int:
         if url in VERSION_FEEDS and target.suffix == '.json':

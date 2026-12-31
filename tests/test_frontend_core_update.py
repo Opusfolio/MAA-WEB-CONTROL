@@ -65,6 +65,13 @@ class FrontendCoreUpdateTest(unittest.TestCase):
             assert.equal(SETTINGS_STATE.updateStatusLevel, "err");
             assert.equal(SETTINGS_STATE.updateStatus, "bad zip");
             assert.equal(refreshes.length, 1);
+            apiResponses.push(running, {resource_action:{...running,state:"failed",ok:false,stage:"reload",
+              reason:"reload_failed",message:"private/path"}});
+            await updateResourceNow();
+            assert.equal(SETTINGS_STATE.updateStatusLevel, "err");
+            assert.match(SETTINGS_STATE.updateStatus,/重载资源.*核心重载失败/);
+            assert.doesNotMatch(SETTINGS_STATE.updateStatus,/private|资源已更新/);
+            assert.equal(refreshes.length, 1);
             apiResponses.push({resource_action:{...running, job_id:"other", state:"completed"}});
             await followResourceUpdate(running);
             assert.equal(SETTINGS_STATE.updateStatusLevel, "err");
