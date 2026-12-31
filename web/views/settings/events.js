@@ -11,6 +11,11 @@ function onSettingsClick(event) {
   const historyAction = event.target.closest("[data-update-history]");
   if (historyAction) return runUpdateHistoryAction(historyAction);
   if (event.target.closest("[data-settings-search]")) return openSettingsSearch();
+  if (event.target.closest("[data-advanced-settings-toggle]")) {
+    setAdvancedSettingsVisible(!SETTINGS_STATE.showAdvancedSettings);
+    persistSettingsState();
+    return;
+  }
   if (event.target.closest("[data-timer-forecast]")) return openTimerForecast();
   const snapshot = event.target.closest("[data-timer-snapshot]");
   if (snapshot) return openTimerSnapshot(Number(snapshot.dataset.timerSnapshot));

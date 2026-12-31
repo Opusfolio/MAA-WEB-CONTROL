@@ -125,11 +125,11 @@ const SETTINGS_SEARCH_GROUPS = {
 function settingsSearchResults(query) {
   const normalize = text => text.normalize("NFKC").toLowerCase();
   const terms = normalize(query).trim().split(/\s+/).filter(Boolean);
-  return SETTINGS_SECTIONS.flatMap(({ key, title }) => {
+  return SETTINGS_DISPLAY_ORDER.flatMap(({ key, title, advanced }) => {
     const rows = SETTINGS_SEARCH_GROUPS[key] || [];
     return (terms.length ? rows : rows.slice(0, 1)).flatMap(([target, label, aliases = ""]) => {
       const field = target.startsWith("[") ? "" : target;
-      const keywords = normalize(`${title} ${key} ${label} ${aliases} ${field}`);
+      const keywords = normalize(`${title} ${key} ${label} ${aliases} ${field}${advanced ? " 高级设置 advanced" : ""}`);
       if (!terms.every(term => keywords.includes(term))) return [];
       const selector = field ? `[data-settings-field="${field}"]` : target;
       return [{ key, title, label: selector ? label : title, selector }];
@@ -137,9 +137,23 @@ function settingsSearchResults(query) {
   });
 }
 
+function setAdvancedSettingsVisible(visible) {
+  const root = $("settingsViewRoot");
+  const button = root.querySelector("[data-advanced-settings-toggle]");
+  SETTINGS_STATE.showAdvancedSettings = visible;
+  for (const el of root.querySelectorAll("[data-advanced-settings]")) el.hidden = !visible;
+  button.setAttribute("aria-expanded", String(visible));
+  button.textContent = visible ? "隐藏高级设置" : "显示高级设置";
+  if (!visible && SETTINGS_SECTIONS[SETTINGS_STATE.selected]?.advanced) {
+    SETTINGS_STATE.selected = SETTINGS_BASIC.at(-1).index;
+    syncSettingsNavActive();
+  }
+}
+
 function setSettingsFoldExpanded(key, expanded) {
   if (!Object.hasOwn(SETTINGS_STATE.expanded, key)) return;
   const fold = $("settingsViewRoot")?.querySelector(`[data-settings-section="${key}"]`);
+  if (expanded && fold?.hidden && fold.hasAttribute("data-advanced-settings")) setAdvancedSettingsVisible(true);
   const head = fold?.querySelector(".settingsFoldHead");
   const body = fold?.querySelector(".settingsFoldBody");
   SETTINGS_STATE.expanded[key] = expanded;

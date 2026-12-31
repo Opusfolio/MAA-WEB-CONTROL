@@ -8,10 +8,14 @@ function renderSettingsView() {
   root.innerHTML = `
     <aside class="settingsSideNav" aria-label="设置分区">
       <button type="button" data-settings-search aria-haspopup="dialog"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="6.5" cy="6.5" r="4.7"/><path d="m10 10 4.5 4.5"/></svg>搜索设置</button>
-      ${SETTINGS_SECTIONS.map(settingsNavButton).join("")}
+      ${SETTINGS_BASIC.map(settingsNavButton).join("")}
+      <button type="button" data-advanced-settings-toggle aria-expanded="${SETTINGS_STATE.showAdvancedSettings}"
+        aria-controls="${SETTINGS_ADVANCED.map(section => "advanced-" + section.key).join(" ")}"
+        title="${SETTINGS_ADVANCED.map(section => section.title).join("、")}">${SETTINGS_STATE.showAdvancedSettings ? "隐藏高级设置" : "显示高级设置"}</button>
+      ${SETTINGS_ADVANCED.map(settingsNavButton).join("")}
     </aside>
     <section class="settingsContent">
-      ${SETTINGS_SECTIONS.map((section) => settingsSection(section, section.render())).join("")}
+      ${SETTINGS_DISPLAY_ORDER.map((section) => settingsSection(section, section.render())).join("")}
     </section>
   `;
   const settingsContent = root.querySelector(".settingsContent");
@@ -72,16 +76,23 @@ function wireSettingsView() {
   settingsWired = true;
 }
 
-function settingsNavButton(section, index) {
+function settingsAdvancedAttributes(section) {
+  if (!section.advanced) return "";
+  return " data-advanced-settings" + (SETTINGS_STATE.showAdvancedSettings ? "" : " hidden");
+}
+
+function settingsNavButton(section) {
+  const index = section.index;
   const active = SETTINGS_STATE.selected === index ? " active" : "";
-  return `<button class="settingsNavItem${active}" type="button" data-settings-nav="${index}"${active ? ' aria-current="location"' : ''}>${escapeHtml(section.title)}</button>`;
+  return `<button class="settingsNavItem${active}" type="button" data-settings-nav="${index}"${settingsAdvancedAttributes(section)}${active ? ' aria-current="location"' : ''}>${escapeHtml(section.title)}</button>`;
 }
 
 function settingsSection(section, body) {
   const expanded = SETTINGS_STATE.expanded[section.key];
   const icon = expanded ? "⌃" : "⌄";
   const hidden = expanded ? "" : " hidden";
-  return `<section class="settingsFold" data-settings-section="${section.key}">
+  const group = section.advanced ? ` id="advanced-${section.key}"${settingsAdvancedAttributes(section)}` : "";
+  return `<section class="settingsFold" data-settings-section="${section.key}"${group}>
     <button class="settingsFoldHead" type="button" data-settings-toggle="${section.key}" aria-expanded="${!!expanded}" aria-controls="settingsFold-${section.key}">
       <strong>${escapeHtml(section.title)}</strong><span>${icon}</span>
     </button>

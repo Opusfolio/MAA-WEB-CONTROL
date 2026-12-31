@@ -25,6 +25,7 @@ const SETTINGS_CONDITIONAL_FIELDS = new Set([
 ]);
 const SETTINGS_PERSISTED_FIELDS = [
   "selected",
+  "showAdvancedSettings",
   "expanded",
   "customConfig",
   "forceStart",
@@ -66,29 +67,34 @@ const SETTINGS_SMOOTH_SCROLL_SUPPRESS_MS = 1200;
 // Section keys, render functions resolved by name at render time
 // to avoid load-order issues with sections/*.js files.
 const SETTINGS_SECTION_KEYS = [
-  { key: "config", title: "切换配置", renderName: "renderConfigSection" },
+  { key: "config", title: "切换配置", renderName: "renderConfigSection", advanced: true },
   { key: "timer", title: "定时执行", renderName: "renderTimerSection" },
   { key: "game", title: "运行设置", renderName: "renderGameSection" },
-  { key: "performance", title: "性能设置", renderName: "renderPerformanceSection" },
+  { key: "performance", title: "性能设置", renderName: "renderPerformanceSection", advanced: true },
   { key: "connection", title: "连接设置", renderName: "renderConnectionSection" },
   { key: "maacore", title: "MAA 核心", renderName: "renderMaaCoreSection" },
   { key: "startup", title: "启动设置", renderName: "renderStartupSection" },
   { key: "ui", title: "界面设置", renderName: "renderUiSection" },
   { key: "background", title: "背景设置", renderName: "renderBackgroundSection" },
-  { key: "remote", title: "远程控制", renderName: "renderRemoteSection" },
+  { key: "remote", title: "远程控制", renderName: "renderRemoteSection", advanced: true },
   { key: "notification", title: "外部通知", renderName: "renderNotificationSection" },
   { key: "update", title: "更新设置", renderName: "renderUpdateSection" },
   { key: "issue", title: "问题反馈", renderName: "renderIssueSection" },
   { key: "about", title: "关于我们", renderName: "renderAboutSection" }
 ];
 
-const SETTINGS_SECTIONS = SETTINGS_SECTION_KEYS.map((section) => ({
-  ...section,
+// Stored navigation indices and extension actions use the original section order.
+const SETTINGS_SECTIONS = SETTINGS_SECTION_KEYS.map((section, index) => ({
+  ...section, index,
   render: () => (typeof window[section.renderName] === "function" ? window[section.renderName]() : "")
 }));
+const SETTINGS_BASIC = SETTINGS_SECTIONS.filter(section => !section.advanced);
+const SETTINGS_ADVANCED = SETTINGS_SECTIONS.filter(section => section.advanced);
+const SETTINGS_DISPLAY_ORDER = [...SETTINGS_BASIC, ...SETTINGS_ADVANCED];
 
 const SETTINGS_STATE = {
-  selected: 0,
+  selected: SETTINGS_BASIC[0].index,
+  showAdvancedSettings: false,
   expanded: Object.fromEntries(SETTINGS_SECTIONS.map((section) => [section.key, true])),
   customConfig: true,
   forceStart: false,
@@ -167,7 +173,13 @@ function restoreSettingsState() {
   const restored = {};
   if (Number.isInteger(parsed.selected)) {
     restored.selected = Math.max(0, Math.min(parsed.selected, SETTINGS_SECTIONS.length - 1));
+    // A returning browser may have been looking at a now advanced section.
+    if (SETTINGS_SECTIONS[restored.selected].advanced) {
+      if (parsed.showAdvancedSettings === false) restored.selected = SETTINGS_BASIC[0].index;
+      else restored.showAdvancedSettings = true;
+    }
   }
+  MaaStorage.copyBoolean(parsed, restored, "showAdvancedSettings");
   if (MaaStorage.isObject(parsed.expanded)) {
     restored.expanded = Object.fromEntries(SETTINGS_SECTIONS.map((section) => [
       section.key,

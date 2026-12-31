@@ -103,6 +103,7 @@
     overflow: visible;
   }
   .settingsNavItem { text-align: center; padding: 0 4px; }
+  [data-advanced-settings-toggle] { grid-column: 1 / -1; }
   .planRow input[type="checkbox"] { width: 15px; }
 }
 

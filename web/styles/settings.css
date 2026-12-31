@@ -42,6 +42,32 @@
   background: var(--blue-soft);
 }
 
+[data-advanced-settings][hidden] { display: none; }
+
+[data-advanced-settings-toggle] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 30px;
+  padding-inline: 4px;
+  background: var(--blue-soft);
+  color: var(--blue-fg);
+}
+
+[data-advanced-settings-toggle]::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid;
+  border-bottom: 1.5px solid;
+  transform: translateY(-2px) rotate(45deg);
+}
+
+[data-advanced-settings-toggle][aria-expanded="true"]::after {
+  transform: translateY(2px) rotate(225deg);
+}
+
 .settingsContent {
   display: grid;
   align-content: start;

@@ -2196,6 +2196,30 @@ async function exercise() {
   click('#quickButton');click('[data-quick-action="support"]');
   if(!document.querySelector('#supportDialog').open) throw Error('Quick support');
   click('#supportClose');await until(()=>!supportPanel);
+  const advancedToggle='[data-advanced-settings-toggle]';
+  const advancedGroup=()=>[...document.querySelectorAll('[data-advanced-settings]')];
+  if(SETTINGS_STATE.showAdvancedSettings) click(advancedToggle);
+  if(advancedGroup().length!==6 || advancedGroup().some(el=>el.getClientRects().length)) throw Error('Hidden settings still visible');
+  await inspect('settings basic navigation');
+  click(advancedToggle);
+  const draftLabel=document.querySelector('[data-profile-label]');
+  const savedLabel=draftLabel.value;
+  draftLabel.value='unsent local draft';
+  click('[data-settings-nav="3"]');
+  if (!document.activeElement.matches('[data-settings-toggle="performance"]')) throw Error('Advanced section lost its original index');
+  await inspect('settings advanced navigation');
+  click(advancedToggle);
+  if (SETTINGS_SECTIONS[SETTINGS_STATE.selected].advanced || document.querySelector('[aria-current="location"][hidden]')) throw Error('Selected hidden section');
+  click('[data-settings-search]');
+  const advancedQuery=document.querySelector('#settingsSearchDialog input');
+  advancedQuery.value='高级设置 OCR';
+  advancedQuery.dispatchEvent(new Event('input',{bubbles:true}));
+  click('#settingsSearchOption0');
+  if(!document.activeElement.matches('[data-settings-toggle="performance"]') ||
+     advancedGroup().some(el=>el.hidden) || document.querySelector(advancedToggle).getAttribute('aria-expanded')!=='true' ||
+     !draftLabel.isConnected || draftLabel.value!=='unsent local draft') throw Error('Advanced search lost focus or draft');
+  draftLabel.value=savedLabel;
+  await inspect('settings advanced search reveal');
   for (const section of SETTINGS_SECTIONS) {
     const selector = `[data-settings-toggle="${section.key}"]`;
     if (SETTINGS_STATE.expanded[section.key]) click(selector);

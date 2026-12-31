@@ -25,17 +25,16 @@ function settingsScrollContainer() {
 
 function updateSettingsNavFromScroll() {
   if (isSettingsScrollSuppressed()) return;
-  const sections = [...document.querySelectorAll(".settingsFold")];
+  const sections = [...document.querySelectorAll(".settingsFold:not([hidden])")];
   if (!sections.length) return;
   const scroller = settingsScrollContainer();
   const focusY = scroller ? scroller.getBoundingClientRect().top + 32 : 90;
-  let selected = 0;
-  sections.forEach((section, index) => {
-    if (section.getBoundingClientRect().top <= focusY) {
-      selected = index;
-    }
-  });
-  setSettingsSelected(selected);
+  let selected = sections[0];
+  for (const section of sections) {
+    if (section.getBoundingClientRect().top <= focusY) selected = section;
+  }
+  const index = SETTINGS_SECTIONS.findIndex(section => section.key === selected.dataset.settingsSection);
+  if (index >= 0) setSettingsSelected(index);
 }
 
 function suppressSettingsScroll(duration) {
@@ -72,9 +71,9 @@ function patchSettingsInternalScroll() {
   if (typeof scrollSettingsSection !== "function") return;
   scrollSettingsSection = (index, behavior = "smooth") => {
     if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) behavior = "auto";
-    const target = document.querySelectorAll(".settingsFold")[index];
+    const target = document.querySelector(`[data-settings-section="${SETTINGS_SECTIONS[index]?.key}"]`);
     const scroller = settingsScrollContainer();
-    if (!target || !scroller) return;
+    if (!target || target.hidden || !scroller) return;
     if (typeof suppressSettingsScroll === "function") {
       const smoothDuration = typeof SETTINGS_SMOOTH_SCROLL_SUPPRESS_MS === "number" ? SETTINGS_SMOOTH_SCROLL_SUPPRESS_MS : 1200;
       const autoDuration = typeof SETTINGS_AUTO_SCROLL_SUPPRESS_MS === "number" ? SETTINGS_AUTO_SCROLL_SUPPRESS_MS : 120;

@@ -92,6 +92,39 @@ class SettingsSearchTests(unittest.TestCase):
     def dom(self, case):
         self.node('run(`' + DOM + case + '`);')
 
+    def test_advanced_groups_keep_existing_indices_and_restore_only_visible_selection(self):
+        self.node(r'''
+run(`
+  assert.equal(SETTINGS_STATE.showAdvancedSettings,false);
+  assert.equal(SETTINGS_SECTIONS[SETTINGS_STATE.selected].key,'timer');
+  assert.deepEqual(SETTINGS_ADVANCED.map(section=>section.key),['config','performance','remote']);
+  assert.deepEqual(SETTINGS_ADVANCED.map(section=>section.index),[0,3,9]);
+  assert.equal(new Set(SETTINGS_DISPLAY_ORDER).size, SETTINGS_SECTIONS.length);
+  assert.deepEqual(settingsSearchResults('').map(item=>item.key), SETTINGS_DISPLAY_ORDER.map(item=>item.key));
+  assert.equal(settingsSearchResults('高级设置 OCR')[0].key, 'performance');
+  const restore=record=>{
+    localStorage.getItem=()=>JSON.stringify(record);
+    return restoreSettingsState();
+  };
+  for (const {key,index} of SETTINGS_ADVANCED) {
+    const old=restore({selected:index,expanded:{[key]:false}});
+    assert.equal(old.selected,index);
+    assert.equal(old.showAdvancedSettings,true);
+    assert.equal(old.expanded[key],false);
+    const closed=restore({selected:index,showAdvancedSettings:false});
+    assert.equal(closed.showAdvancedSettings,false);
+    assert.equal(SETTINGS_SECTIONS[closed.selected].key,'timer');
+  }
+  assert.equal(restore({selected:4,showAdvancedSettings:true}).showAdvancedSettings,true);
+  assert.equal(restore({selected:4,showAdvancedSettings:"false"}).showAdvancedSettings,undefined);
+  let saved;
+  localStorage.setItem=(key,value)=>{saved=JSON.parse(value);};
+  SETTINGS_STATE.showAdvancedSettings=true;
+  persistSettingsState();
+  assert.equal(saved.showAdvancedSettings,true);
+`);
+''')
+
     def test_targets_exist_in_rendered_sections(self):
         self.node(r'''
 load('../../tasks/index'); load('profileSync');
