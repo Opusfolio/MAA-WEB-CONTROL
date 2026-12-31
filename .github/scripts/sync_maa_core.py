@@ -14,8 +14,8 @@ import urllib.request
 from urllib.parse import urlsplit
 
 REPO = 'MaaAssistantArknights/MaaAssistantArknights'
-GITEE = 'https://gitee.com/api/v5/repos/opusfolio/MaaResource'
-PART_SIZE = 80 * 1024**2
+GITEE = 'https://gitee.com/api/v5/repos/opusfolio/MaaAssistantArknights'
+PART_SIZE = 24 * 1024**2
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -122,9 +122,26 @@ def existing(release, label, parts):
     return found
 
 
+def publish_part(release, label, parts, filename, block):
+    for attempt in range(1, 4):
+        print('Uploading', filename, len(block), 'attempt', attempt, flush=True)
+        try:
+            upload(release['id'], filename, block)
+            return
+        except (OSError, http.client.HTTPException) as error:
+            if isinstance(error, urllib.error.HTTPError) and error.code not in (408, 500, 502, 503, 504):
+                raise
+            # A lost response can mean the upload succeeded. Never blindly replay a POST.
+            time.sleep(attempt * 4)
+            if filename in existing(release, label, parts):
+                return
+            if attempt == 3:
+                raise
+
+
 def sync():
     tag, name, origin, size, sha = candidate()
-    label = f'maacore-{tag}-{sha[:12]}'
+    label = tag
     parts = {f'{name}.part{i:03d}': min(PART_SIZE, size-offset)
              for i, offset in enumerate(range(0, size, PART_SIZE), 1)}
     print('Official Linux package:', tag, size, sha, flush=True)
@@ -134,6 +151,8 @@ def sync():
         if error.code != 404:
             raise
         release = None
+    if release and sha not in (release.get('body') or ''):
+        raise ValueError('Release does not match the official digest, refusing to mix archives')
     present = existing(release, label, parts)
     if present == parts.keys():
         print('All parts present:', label)
@@ -147,8 +166,8 @@ def sync():
                     f'\n\n原包 [{name}]({origin}) · {size} 字节\n\nSHA-256 \x60{sha}\x60'
                     f'\n\n[对应版本源码](https://github.com/{REPO}/tree/{tag}) · '
                     f'[GNU AGPL v3](https://github.com/{REPO}/blob/{tag}/LICENSE) · 保留上游版权及第三方许可。'
-                    '\n\n此处的标签仅标识镜像。Gitee 自动生成的源码压缩包是资源仓库快照，不含核心源码。')
-            data = dict(tag_name=label, target_commitish='main', name=f'MaaCore {tag} · Linux x86_64 分卷',
+                    '\n\n此处的标签仅标识镜像。Gitee 自动生成的源码压缩包只包含镜像说明，不含核心源码。')
+            data = dict(tag_name=label, target_commitish='master', name=f'MaaCore {tag} · Linux x86_64 分卷',
                         body=body, prerelease=False)
             release = api(GITEE + '/releases', json.dumps(data, ensure_ascii=False).encode())
             if release['tag_name'] != label or type(release['id']) is not int:
@@ -159,8 +178,7 @@ def sync():
                 if len(block) != length:
                     raise ValueError('Short local read')
                 if filename not in present:
-                    print('Uploading', filename, length, flush=True)
-                    upload(release['id'], filename, block)
+                    publish_part(release, label, parts, filename, block)
         if existing(release, label, parts) != parts.keys():
             raise ValueError('Incomplete Gitee release')
     print('Verified attachment list:', label)
