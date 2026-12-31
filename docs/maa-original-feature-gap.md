@@ -8,6 +8,7 @@
 
 | 能力 | Web 行为 | 兼容与授权 |
 |---|---|---|
+| [韩服切换账号](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/StartUpTaskUserControlModel.cs#L107-L120) | 开始唤醒支持 YoStarKR。派发前检查[韩服资源](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/resource/global/YoStarKR/resource/tasks/tasks.json)的识别区域与登录分支。 | 原有片段须核对启用，区服一致、首项唤醒和失败中止规则不变。仅离线核对，未实测韩服设备。 |
 | [远控命令日志与回报](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Services/RemoteControl/RemoteControlService.cs#L300-L435) | 标记操作指令开始及结果。远控设置可刷新队列、最近五条非心跳指令和汇报重试数，区分执行与汇报。 | 页面和操作日志只显示固定指令名，原任务 ID 仍由协议心跳返回。消费操作仍需本地确认。 |
 | [远控即时任务与顺序任务](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Services/RemoteControl/RemoteControlService.cs#L250-L298) | 轮询按新任务 ID 计数。普通队列满时仍处理心跳、停止和即时截图。两类各按原顺序接收。 | 同 ID 只取首次出现的指令。保留响应大小、队列容量、执行保护和落盘去重。 |
 | [远控改关卡和连接地址](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Services/RemoteControl/RemoteControlService.cs#L403-L417) | 改关卡只替换常规候选。可以核对所选配置的跟随、固定和跳过日。改地址与手动切换共用最近五条记录。 | 预览不轮询、不写配置。保留旧资源别名和周计划。拒绝把周计划标记用作关卡、越界资源关和非法端口。 |

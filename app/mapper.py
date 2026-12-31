@@ -409,6 +409,7 @@ def _map_startup(params: dict[str, Any]) -> None:
     _normalize_common_fields(params)
     params.pop("account", None)
     params.pop("switch_account", None)
+    params.pop("kr_switch_enabled", None)
     if "touch_mode" in params:
         params["touch_mode"] = normalize_touch_mode(params["touch_mode"])
 

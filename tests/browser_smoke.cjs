@@ -2693,7 +2693,15 @@ async function exercise() {
   const server=document.querySelector('#paramClientType');
   setValue(server,'txwy');
   if (!document.querySelector('#auto_update_game').disabled || account().readOnly || state.profile.adb.client_type!=='txwy') throw Error('Traditional client gate');
+  setValue(server,'YoStarKR');
+  const krToggle = document.querySelector('#krSwitchEnabled');
+  if (krToggle.checked || krToggle.disabled || account().readOnly || document.querySelector('#krSwitchRow').hidden ||
+      !document.querySelector('#auto_update_game').disabled) throw Error('Korean switch must be opt-in');
+  click('#krSwitchEnabled');
+  if (!state.profile.tasks[0].params.kr_switch_enabled || account().type!=='password') throw Error('KR switch not enabled');
+  await inspect('Korean switch opt-in');
   setValue(server,'YoStarJP');
+  if (state.profile.tasks[0].params.kr_switch_enabled || !document.querySelector('#krSwitchRow').hidden) throw Error('Stale KR opt-in');
   if (!account().readOnly || account().value!==fake || state.profile.tasks[0].params.account!==fake) throw Error('Unsupported server lost login');
   await inspect('switch unsupported');
   let approvals=0;

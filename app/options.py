@@ -439,6 +439,38 @@ def supports_core_624(version: str) -> bool:
     return bool(current and current >= (6, 24, 0, True, ()))
 
 
+def has_korean_switch_resources(source: Path) -> bool:
+    """Check KR login overlays, including the two recognition areas fixed upstream."""
+    areas = ("StartUpNotification", "YostarStartToWakeUp", "AccountManagerYostar",
+             "AccountCurrentOCR", "AccountManagerLoginButton", "AccountManagerListAccount")
+    nodes = {name: {} for name in (*areas, "LoginOther")}
+    for root in (source, source / "cache"):
+        resource = root / "resource/global/YoStarKR/resource"
+        path = resource / "tasks/tasks.json" if (resource / "tasks").is_dir() else resource / "tasks.json"
+        if not path.exists():
+            continue
+        data = _read_json(path)
+        if not isinstance(data, dict):
+            return False
+        for name, merged in nodes.items():
+            node = data.get(name, {})
+            if not isinstance(node, dict):
+                return False
+            merged.update(node)
+    for name in areas:
+        roi = nodes[name].get("roi")
+        if not isinstance(roi, list) or len(roi) != 4 or not all(type(n) is int for n in roi):
+            return False
+        x, y, w, h = roi
+        if not (0 <= x < x + w <= 1280 and 0 <= y < y + h <= 720):
+            return False
+    for name, required in (("YostarStartToWakeUp", "LoginOther"), ("LoginOther", "AccountManagerYostar")):
+        edges = nodes[name].get("next")
+        if not isinstance(edges, list) or required not in edges:
+            return False
+    return True
+
+
 def monthly_stores(source: Path) -> set[str]:
     # Old resource packs can resolve a prefixed Begin to the whole store.
     tasks = _read_json(source / "resource/tasks/tasks.json")

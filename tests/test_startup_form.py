@@ -124,8 +124,8 @@ class StartUpFormTest(unittest.TestCase):
 
     def test_clients_gate_switching_separately_from_updates_and_keep_old_target(self):
         self.check_js(r"""
-          for(const client of ['Official','Bilibili','B服','txwy','繁中服 (txwy)']) assert.ok(supportsAccountSwitch(client));
-          for(const client of ['YoStarJP','YoStarEN','YoStarKR','unknown']) assert.ok(!supportsAccountSwitch(client));
+          for(const client of ['Official','Bilibili','B服','txwy','繁中服 (txwy)','YoStarKR','韩服 (YostarKR)']) assert.ok(supportsAccountSwitch(client));
+          for(const client of ['YoStarJP','YoStarEN','unknown']) assert.ok(!supportsAccountSwitch(client));
           assert.ok(!supportsGameUpdate('txwy'));
           task.params={account:'OLD',client_type:'Official',auto_update_game:true};input.value='OLD';
           assert.match(manifest(),/不一致/);
@@ -135,7 +135,18 @@ class StartUpFormTest(unittest.TestCase):
           client.value='YoStarJP';change(client);assert.equal(state.profile.adb.client_type,'YoStarJP');
           assert.ok(input.readOnly);assert.match(fields.startupSwitchNote.textContent,/暂未开放/);
           assert.equal(task.params.account,'OLD');assert.match(manifest(),/id="paramAccount"[^>]*readonly/);
+          const row=add('krSwitchRow',''), allow=add('krSwitchEnabled','');
+          client.value='YoStarKR';change(client);
+          assert.ok(!input.readOnly && !row.hidden && !allow.checked && update.disabled);
+          assert.match(fields.startupSwitchNote.textContent,/启用韩服换号/);
+          allow.checked=true;change(allow);
+          assert.equal(task.params.kr_switch_enabled,true);
+          input.value='NEW';change(input);
+          assert.equal(task.params.kr_switch_enabled,false);
+          input.value='OLD';change(input);
+          allow.checked=true;change(allow);
           client.value='Bilibili';change(client);assert.ok(!input.readOnly && !update.disabled && !update.checked);
+          assert.ok(row.hidden && !allow.checked && !task.params.kr_switch_enabled);
           assert.equal(task.params.account,'OLD');assert.equal(state.profile.adb.touch_mode,'adb');
         """)
 

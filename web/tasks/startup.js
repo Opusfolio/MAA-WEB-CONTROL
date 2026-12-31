@@ -3,7 +3,7 @@ function supportsGameUpdate(clientType) {
 }
 
 function supportsAccountSwitch(clientType) {
-  return ["Official", "Bilibili", "txwy"].includes(canonicalClientType(clientType));
+  return ["Official", "Bilibili", "txwy", "YoStarKR"].includes(canonicalClientType(clientType));
 }
 
 function startUpAccount(p) {
@@ -17,6 +17,7 @@ function startUpAccountPatch(previous, value) {
   if (Object.hasOwn(previous, "account_name")) patch.account_name = value;
   if (Object.hasOwn(previous, "account") || !Object.hasOwn(previous, "account_name")) patch.account = value;
   if (!value && Object.hasOwn(previous, "switch_account")) patch.switch_account = false;
+  if (Object.hasOwn(previous, "kr_switch_enabled")) patch.kr_switch_enabled = false;
   return patch;
 }
 
@@ -25,6 +26,9 @@ function startUpSwitchNote(p, client, profileClient) {
   if (profileClient && client !== canonicalClientType(profileClient)) return "唤醒区服与当前配置不一致，请先核对下方客户端类型。";
   const account = startUpAccount(p);
   if (typeof account !== "string" || (!account && p.switch_account)) return "旧换号设置无效，请填入唯一片段或点击清空。";
+  if (client === "YoStarKR" && account && p.kr_switch_enabled !== true) {
+    return "请核对已登录账号的唯一片段并勾选「启用韩服换号」。未勾选时无法启动队列，请清空片段以取消换号。";
+  }
   return "换号时须勾选「开始唤醒」，并将它排在所有有效任务之首。留空不换号。";
 }
 
@@ -94,10 +98,14 @@ function renderStartUpGeneral(p, escapeHtml) {
         <button type="button" data-startup-account="reveal" aria-controls="paramAccount" aria-pressed="false">查看</button>
         <button type="button" data-startup-account="clear" aria-controls="paramAccount">清空</button>
       </div>
+      <div class="startupSwitchHelp" id="krSwitchRow"${client === "YoStarKR" ? "" : " hidden"}>
+        <label><input id="krSwitchEnabled" type="checkbox"${p.kr_switch_enabled === true && account ? " checked" : ""}${account ? "" : " disabled"} /> 启用韩服换号</label>
+        <p>请先更新韩服资源。更换区服或片段后需重新勾选。</p>
+      </div>
       <p id="startupSwitchNote" class="startupSwitchHelp" role="status">${startUpSwitchNote(p, client, profileClient)}</p>
       <details class="startupSwitchHelp">
         <summary>换号规则与示例</summary>
-        <p>本控制台目前开放官服、B服、繁中服。官服可填手机号尾号，B服可填昵称片段，繁中服建议填不含星号的邮箱片段。片段保存在配置中，遮罩只隐藏屏幕显示。不要输入密码。</p>
+        <p>本控制台目前开放官服、B服、繁中服和韩服。官服可填手机号尾号，B服可填昵称片段，繁中服和韩服可填账号列表中可见的唯一片段。片段保存在配置中，遮罩只隐藏屏幕显示。不要输入密码。</p>
         <p>区服跟随配置。换号时，单项运行、从此处运行和远控都不能跳过唤醒。仅需换号时，在此任务的「更多」里选「单次运行」。</p>
         <p>唤醒重试耗尽后不再继续。成功只表示核心唤醒链完成，不代表已核验实际登录账号。独立工具和作业不能沿用上次唤醒结果。</p>
       </details>
@@ -178,6 +186,13 @@ function collectStartUpParams(previous = {}) {
     input.readOnly = !supportsAccountSwitch(client);
     if (input.value !== (typeof account === "string" ? account.replace(/[\r\n]/g, "") : "")) {
       Object.assign(params, startUpAccountPatch(previous, input.value.trim()));
+    }
+    const krRow = $("krSwitchRow"), krEnabled = $("krSwitchEnabled");
+    if (krRow && krEnabled) {
+      krRow.hidden = client !== "YoStarKR";
+      krEnabled.disabled = krRow.hidden || !input.value.trim();
+      if (krEnabled.disabled || client !== originalClient || input.value.trim() !== account) krEnabled.checked = false;
+      if (krEnabled.checked !== (previous.kr_switch_enabled === true)) params.kr_switch_enabled = krEnabled.checked;
     }
     const note = $("startupSwitchNote");
     if (note) note.textContent = startUpSwitchNote({ ...previous, ...params }, client, params.client_type || profileClient);

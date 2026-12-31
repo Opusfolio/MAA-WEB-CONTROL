@@ -232,6 +232,26 @@ run(`
 `);
 ''')
 
+    def test_korean_account_must_be_reenabled_after_changing_client_in_settings(self):
+        self.node(r'''
+load('../../tasks/index'); load('../../tasks/startup'); load('profileSync'); load('sections/connection');
+run(`
+  state.profile = {adb:{client_type:'YoStarKR'},tasks:[{type:'StartUp',
+    params:{client_type:'YoStarKR',account:'saved',kr_switch_enabled:true}}]};
+  syncSettingsFromProfile();
+  const p = firstTaskParams('StartUp');
+  applySettingsToProfile('adbAddress');
+  assert.equal(p.kr_switch_enabled,true);
+  for (const client of ['YoStarEN','YoStarKR']) {
+    SETTINGS_STATE.clientType = client;
+    applySettingsToProfile('clientType');
+    assert.equal(p.client_type,client);
+    assert.equal(p.kr_switch_enabled,false);
+    assert.equal(p.account,'saved');
+  }
+`);
+''')
+
     def test_legacy_touch_mode_is_consistent_across_editors_without_writing_on_load(self):
         self.node(r'''
 load('../../tasks/index'); load('../../tasks/startup'); load('profileSync'); load('sections/connection');

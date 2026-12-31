@@ -66,6 +66,11 @@ function applySettingsToProfile(field) {
   const clientType = typeof canonicalClientType === "function" ? canonicalClientType(SETTINGS_STATE.clientType) : SETTINGS_STATE.clientType;
   SETTINGS_STATE.clientType = clientType;
   state.profile.adb = state.profile.adb || {};
+  if (typeof canonicalClientType === "function" && canonicalClientType(state.profile.adb.client_type) !== clientType) {
+    for (const task of state.profile.tasks || []) {
+      if (task.type === "StartUp" && task.params?.kr_switch_enabled === true) task.params.kr_switch_enabled = false;
+    }
+  }
   state.profile.adb.client_type = clientType;
   state.profile.adb.address = SETTINGS_STATE.adbAddress;
   state.profile.adb.adb_path = SETTINGS_STATE.adbPath;

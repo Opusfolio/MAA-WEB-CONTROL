@@ -33,8 +33,9 @@ from .mall_policy import bind_mall_reviews, has_daily_limit, mall_params
 from .manual_review import ManualReview
 from .mapper import TaskMappingError, profile_to_append_calls
 from .models import AppendCall, BattleStopRequest, EventRecord, PostAction, Profile, RunnerStatus, TaskDefinition
-from .options import (auto_supply_entries, generic_story_navigation, has_red_module_entry, has_yellow_module_entry, monthly_stores,
-                      story_navigation, supports_core_624)
+from .options import (auto_supply_entries, generic_story_navigation, has_korean_switch_resources,
+                      has_red_module_entry, has_yellow_module_entry, monthly_stores, story_navigation,
+                      supports_core_624)
 from .queue_preview import queue_preview
 from .queue_rules import (bind_shift_reviews, empty_scan_reason, game_day, use_sync_for_period,
                           validate_compiled_calls, validate_queue_source)
@@ -88,6 +89,10 @@ def _check_core_features(calls: list[AppendCall], adapter: Any, *, connected: bo
     red_modules = False
     stores = set()
     for call in calls:
+        if (call.type == "StartUp" and call.params.get("client_type") == "YoStarKR"
+                and call.params.get("account_name")
+                and not has_korean_switch_resources(source or resolve_maa_root(adapter=adapter))):
+            raise TaskMappingError("韩服换号缺少登录识别区域或账号列表导航，请先更新韩服资源。")
         if call.type == "Fight":
             stages.add(call.params.get("stage"))
             if call.params.get("use_remaining_sanity_stage"):

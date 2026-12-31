@@ -50,9 +50,12 @@ def validate_switch(wakeups: Iterable[tuple[bool, bool, dict]], client: str) -> 
             raise ValueError("配置了切换账号，须将对应的开始唤醒作为本次首项启用，不能跳过或重复唤醒。")
         server = normalize_client_type(client)
         target = params.get("client_type", server)
-        if (server not in {"Official", "Bilibili", "txwy"} or not isinstance(target, str)
+        if (server not in {"Official", "Bilibili", "txwy", "YoStarKR"} or not isinstance(target, str)
                 or not target or normalize_client_type(target) != server):
-            raise ValueError("切换账号仅支持官服、B 服或繁中服，唤醒区服须与连接区服一致。")
+            raise ValueError("切换账号仅支持官服、B 服、繁中服和韩服，唤醒区服须与连接区服一致。")
+        # An old Korean profile could contain an inert login fragment.
+        if server == "YoStarKR" and params.get("kr_switch_enabled") is not True:
+            raise ValueError("请在开始唤醒中核对片段并启用韩服换号，或清空片段后再运行。")
 
 
 def validate_switch_context(profile: Profile | None, source: Profile) -> None:
