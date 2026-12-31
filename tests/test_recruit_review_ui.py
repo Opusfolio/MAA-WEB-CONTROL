@@ -519,6 +519,13 @@ class RecruitReviewTest(unittest.TestCase):
         assert.match(html,/任务失败.*部分记录/);
         assert.match(html,/尝试点选/);
         assert.match(html,/不代表招募成功/);
+        const reasons=renderRecruitHistory([{ended_at:'2026-12-24',status:'failed',events:[
+          {kind:'refreshed',count:4,refresh_limit:3}, {kind:'error',reason:'refresh_limit',refresh_limit:3},
+          {kind:'error',reason:'recognition'}, {kind:'error'}, {kind:'error',reason:'refresh_limit',refresh_limit:'<img>'}]}]);
+        assert.match(reasons,/已刷新 4 次（核心上限 3）/);
+        assert.match(reasons,/刷新已达到上限（核心上限 3）/);
+        assert.match(reasons,/自动公招识别失败.*公招子任务报错/);
+        assert.doesNotMatch(reasons,/<img/);
         assert.equal(recruitReplayButton([]),'');
         state.profile.adb.client_type='YoStarEN';
         toolsScope=currentToolsScope();

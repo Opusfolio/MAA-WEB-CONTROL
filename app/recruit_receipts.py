@@ -11,6 +11,7 @@ MAX_RECEIPTS = 30
 MAX_EVENTS = 40
 _END = {10000: "failed", 10002: "completed", 10004: "stopped"}
 _ROLL_END = {"confirm", "reserved", "permit_unknown", "no_permit", "refreshed", "error"}
+_ERRORS = {"recognition error": "recognition", "refresh count reached the limit": "refresh_limit"}
 _EXTRA = {
     "RecruitTagsDetected": "detected", "RecruitTagsSelected": "selected", "RecruitResult": "result",
     "RecruitSpecialTag": "special", "RecruitRobotTag": "special", "RecruitPreservedTag": "preserved",
@@ -38,10 +39,59 @@ def _level(n: Any) -> bool:
     return type(n) is int and 1 <= n <= 6
 
 
+def _limit(value: Any) -> bool:
+    return type(value) is int and 1 <= value <= 999
+
+
+def public_recruit_error(data: dict) -> dict:
+    if data.get("taskchain") != "Recruit" or data.get("what") != "RecruitError":
+        return data
+    result: dict[str, Any] = {"taskchain": "Recruit", "what": "RecruitError", "details": {}}
+    if data.get("subtask") == "AutoRecruitTask":
+        result["subtask"] = "AutoRecruitTask"
+    if "taskid" in data:
+        result["taskid"] = data["taskid"] if type(data["taskid"]) is int else None
+    why, inner = data.get("why"), data.get("details")
+    if isinstance(why, str) and why in _ERRORS:
+        result["why"] = why
+        if _ERRORS[why] == "refresh_limit" and isinstance(inner, dict) and _limit(inner.get("refresh_limit")):
+            result["details"]["refresh_limit"] = inner["refresh_limit"]
+    return result
+
+
+def recruit_error_message(data: dict) -> str:
+    if data.get("taskchain") != "Recruit" or data.get("what") != "RecruitError":
+        return ""
+    if data.get("why") == "recognition error":
+        return "自动公招识别失败，请检查招募画面、标签和截图。"
+    if data.get("why") == "refresh count reached the limit":
+        limit = public_recruit_error(data)["details"].get("refresh_limit")
+        return "公招标签刷新已达到上限" + (f"（核心上限 {limit}）" if limit else "") + "。"
+    return "自动公招子任务报错，请核对招募画面。"
+
+
+def refresh_message(data: dict) -> str:
+    if event := _event("refreshed", data, native=True):
+        return f"公招标签已刷新 {event['count']} 次（核心上限 {event['refresh_limit']}）"
+    if "refresh_limit" not in data and _limit(data.get("count")):
+        return f"公招标签已刷新 {data['count']} 次"
+    return "收到公招标签刷新回执，次数待核对。"
+
+
 def _event(kind: str, d: dict, *, native: bool = False) -> dict | None:
     """Use the same projection for incoming events and untrusted ledger files."""
     tags = d.get("tags")
-    if kind in ("confirm", "permit_unknown", "error"):
+    if kind == "error":
+        event: dict[str, Any] = {"kind": "error"}
+        reason = _ERRORS.get(d["why"]) if native and isinstance(d.get("why"), str) else None
+        if not native and d.get("reason") in _ERRORS.values():
+            reason = d["reason"]
+        if reason:
+            event["reason"] = reason
+            if reason == "refresh_limit" and _limit(d.get("refresh_limit")):
+                event["refresh_limit"] = d["refresh_limit"]
+        return event
+    if kind in ("confirm", "permit_unknown"):
         return {"kind": kind}
     if (kind == "detected" and _tags(tags, 1 if native else 0, 5)) or (kind == "selected" and _tags(tags, 0, 3)):
         return {"kind": kind, "tags": tags.copy()}
@@ -51,8 +101,8 @@ def _event(kind: str, d: dict, *, native: bool = False) -> dict | None:
         return {"kind": kind, "continue": d["continue"]}
     if kind == "reserved" and type(d.get("current")) is int and 0 <= d["current"] <= 99999:
         return {"kind": kind, "current": d["current"]}
-    if (kind == "refreshed" and type(d.get("count")) is int and type(d.get("refresh_limit")) is int
-            and 1 <= d["refresh_limit"] <= 999 and 1 <= d["count"] <= d["refresh_limit"] + 1):
+    if (kind == "refreshed" and type(d.get("count")) is int and _limit(d.get("refresh_limit"))
+            and 1 <= d["count"] <= d["refresh_limit"] + 1):
         # Core checks > limit *before* incrementing. count is not a delta.
         return {"kind": kind, "count": d["count"], "refresh_limit": d["refresh_limit"]}
     if kind == "result" and _level(d.get("level")) and _tags(tags, 0, 5):
@@ -126,7 +176,7 @@ class RecruitReceipts:
             if message == 20001 and outer.get("subtask") == "ProcessTask" and detail.get("task") == "RecruitConfirm":
                 self._add("confirm", detail)
             elif message == 20000 and what == "RecruitError":
-                self._add("error", detail)
+                self._add("error", {"why": outer.get("why"), "refresh_limit": detail.get("refresh_limit")})
             elif message == 20003 and isinstance(what, str) and what in _EXTRA:
                 self._add(_EXTRA[what], detail)
         return False

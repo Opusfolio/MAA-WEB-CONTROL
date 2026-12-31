@@ -550,7 +550,8 @@ function mockApi(url, request) {
         {run_id:'b'.repeat(32),name:'other-run',role:'Caster',result:'Failed'}]}},
     recruit_receipts:[{run_id,status:'completed',ended_at:'2026-12-24T12:00:00+08:00',events:[
       {kind:'detected',tags:['治疗']},{kind:'result',level:4,combinations:[{level:4,tags:['治疗']}]},
-      {kind:'selected',tags:['治疗']},{kind:'confirm'}]}]};
+      {kind:'selected',tags:['治疗']},{kind:'confirm'},{kind:'detected',tags:['治疗']},
+      {kind:'error',reason:'refresh_limit',refresh_limit:3}]}]};
   }
   const data = {
     access:{enabled:false}, profiles:{profiles:['offline',...imported.keys()],
@@ -2038,6 +2039,7 @@ async function exercise() {
       await inspect('routine receipts');
       click('.recruitHistory summary');
       if (!document.querySelector('.recruitHistory').textContent.includes('尝试点选')) throw Error('Missing selection receipt');
+      if (!document.querySelector('.recruitHistory').textContent.includes('刷新已达到上限（核心上限 3）')) throw Error('Missing recruit reason');
       await inspect('recruit receipts');
       click('.recruitHistory [data-rec-replay]');
       await until(()=>document.querySelector('[data-rc-results]')?.textContent.includes('潜能 4'));

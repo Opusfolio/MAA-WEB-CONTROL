@@ -189,6 +189,8 @@ function renderRecruitHistory(receipts) {
   const status = new Map([["completed", "任务完成"], ["failed", "任务失败"], ["stopped", "任务停止"]]);
   function eventLine(e) {
     const tags = escapeHtml(e.tags?.join("、") || "未记录标签");
+    const limit = Number.isInteger(e.refresh_limit) && e.refresh_limit > 0 && e.refresh_limit <= 999
+      ? `（核心上限 ${e.refresh_limit}）` : "";
     switch (e.kind) {
       case "detected": return `识别：${tags} ${recruitReplayButton(e.tags)}`;
       case "result": return `首组 ${Number(e.level)}★ · ` + (e.combinations.map(c =>
@@ -196,12 +198,15 @@ function renderRecruitHistory(receipts) {
       case "selected": return `尝试点选：${tags}`;
       case "special": return `稀有标签：${escapeHtml(e.tag || "未记录")}`;
       case "preserved": return `保留槽位：${escapeHtml(e.tag || "未记录标签")}`;
-      case "refreshed": return `已刷新（第 ${Number(e.count)} 次）`;
+      case "refreshed": return `公招标签已刷新 ${Number(e.count)} 次${limit}`;
       case "no_permit": return e.continue ? "无许可，继续尝试刷新" : "招聘许可不足";
       case "reserved": return `保留招聘许可，当前 ${Number(e.current)} 张`;
       case "permit_unknown": return "许可数量识别失败";
       case "confirm": return "发起确认操作";
-      case "error": return "公招子任务报错";
+      case "error":
+        if (e.reason === "recognition") return "自动公招识别失败";
+        if (e.reason === "refresh_limit") return "公招标签刷新已达到上限" + limit;
+        return "公招子任务报错";
       default: return "未知回执";
     }
   }

@@ -8,6 +8,7 @@
 
 | 能力 | Web 行为 | 兼容与授权 |
 |---|---|---|
+| [公招刷新和识别异常](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Task/Miscellaneous/AutoRecruitTask.cpp#L636-L664) | 日志按任务提示确认操作序号。回执保留识别失败或刷新达到上限的明确原因、次数和阈值 | 不从次数推断异常、招募成功或消耗许可。只归档已知原因和有效整数，旧回执仍可读取 |
 | [肉鸽重开](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Task/Roguelike/Map/RoguelikeRoutingTaskPlugin.cpp#L140-L223) / [奇象巡展](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/resource/tasks/MiniGame/InteractiveExhibition.json) | 标注路线代价。发现暂未收录的奇象时提醒玩家手动战斗，小游戏面板在本轮结束后仍保留提示 | 只采纳当前任务信号，不替玩家操作，不推断完成或新增外部通知 |
 | [ReportRequest 转发](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Task/ReportDataTask.cpp) | 按作战、公招和目标服务重建请求，限流并隔离请求头。企鹅物流支持官方备用域名 | 只认已开始任务的显式开关。旧设置仍有效，繁中服跳过企鹅物流。无授权、任务不明或数据不符均不发，不自动写回新 ID。仅做模拟网络验证 |
 | [掉落与上报诊断](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Task/Fight/StageDropsTaskPlugin.cpp#L347-L413) | 区分识别失败、无常规奖励和两家服务的五类跳过原因 | 私有上报请求和旧版企鹅 ID 不进入公开回调。跳过上报不改作战结果 |

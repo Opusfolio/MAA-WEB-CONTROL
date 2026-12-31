@@ -9,6 +9,10 @@ from types import SimpleNamespace
 
 from app.events import EventBus
 from app.execution_ledger import ExecutionLedger, profile_identity
+from app.callback_safety import CallbackBarrier
+from app.logs import MaaLogService
+from app.maa_adapter import OfficialMaaAdapter
+from app.recruit_receipts import read_receipts
 
 
 NOW = datetime(2026, 12, 21, tzinfo=timezone.utc)
@@ -97,6 +101,7 @@ class RecruitReceiptsTest(unittest.TestCase):
         self.assertEqual((receipt["status"], receipt["started_at"], receipt["ended_at"], receipt["truncated"]),
                          ("completed", NOW.isoformat(), NOW.isoformat(), False))
         events = receipt["events"]
+        self.assertEqual(events[0], {"kind": "error", "reason": "recognition"})
         self.assertEqual([e["kind"] for e in events], ["error", "detected", "special", "preserved", "result",
                          "detected", "no_permit", "detected", "reserved", "detected", "permit_unknown",
                          "detected", "refreshed", "detected", "selected", "confirm"])
@@ -125,6 +130,52 @@ class RecruitReceiptsTest(unittest.TestCase):
         self.assertEqual(row["events"], [dict(kind="detected", tags=["Top Operator", "DP-Recovery"]),
                          dict(kind="special", tag="Top Operator"), dict(kind="selected", tags=["DP-Recovery"]),
                          dict(kind="detected", tags=[]), dict(kind="result", tags=[], level=3, combinations=[])])
+
+    def test_refresh_limit_error_is_explicit_and_redacted_across_reload(self):
+        self.bind(1, confirm=[3])
+        self.ledger.dispatch_batch(tags=set(TAGS))
+        logs = MaaLogService(self.bus)
+        adapter = OfficialMaaAdapter(self.path.parent, self.path.parent, python_dir=None, events=self.bus, log_service=logs)
+        adapter._receipts = CallbackBarrier([1])
+        def send(code, **fields):
+            adapter._handle_callback(code, dict(taskchain="Recruit", taskid=1, subtask="AutoRecruitTask", **fields))
+        send(10001)
+        send(20003, what="RecruitTagsDetected", details={"tags": TAGS})
+        send(20003, what="RecruitTagsRefreshed", details=dict(count=4, refresh_limit=3))
+        self.assertIn("已刷新 4 次（核心上限 3）", repr(logs.cards()))
+        self.assertNotIn("已达到上限", repr(logs.cards()))
+        send(20003, what="RecruitTagsDetected", details={"tags": TAGS})
+        send(20000, what="RecruitError", why="refresh count reached the limit",
+             details=dict(refresh_limit=3, url=PRIVATE), trace=PRIVATE)
+        self.assertIn("已达到上限（核心上限 3）", repr(logs.cards()))
+        send(10002)
+        row, = ExecutionLedger(self.path, EventBus()).snapshot(self.profile)["recruit_receipts"]
+        self.assertEqual(row["events"][-1], dict(kind="error", reason="refresh_limit", refresh_limit=3))
+        self.assertNotIn(PRIVATE, repr((adapter.callback_events, logs.cards(), self.bus.recent(), row)))
+        row["events"] = [dict(kind="error"), dict(kind="error", reason=PRIVATE, why="recognition error"),
+                         dict(kind="error", reason="refresh_limit", refresh_limit=True)]
+        self.assertEqual(read_receipts([row])[0]["events"], [dict(kind="error"), dict(kind="error"),
+                                                             dict(kind="error", reason="refresh_limit")])
+
+    def test_native_confirm_starts_count_per_task_and_bad_refresh_values_do_not_throw(self):
+        logs = MaaLogService(self.bus)
+        adapter = OfficialMaaAdapter(self.path.parent, self.path.parent, python_dir=None, events=self.bus, log_service=logs)
+        adapter._receipts = CallbackBarrier([1, 2])
+        for key, times in ((1, 2), (2, 1)):
+            task = dict(taskchain="Recruit", taskid=key)
+            adapter._handle_callback(10001, task)
+            adapter._handle_callback(20003, dict(task, what="RecruitTagsRefreshed", details=dict(count=["bad"])))
+            self.assertIn("次数待核对", logs.cards()[-1]["items"][-1]["content"])
+            adapter._handle_callback(20000, dict(task, what="RecruitError", why="recognition error"))
+            self.assertIn("公招识别失败", logs.cards()[-1]["items"][-1]["content"])
+            step = dict(task, subtask="ProcessTask", details=dict(task="RecruitConfirm"))
+            for _ in range(times):
+                adapter._handle_callback(20001, step)
+                adapter._handle_callback(20002, step)
+            self.assertIn(f"第 {times} 次确认操作", logs.cards()[-1]["items"][-1]["content"])
+            adapter._handle_callback(10002, task)
+        items = [i["content"] for card in logs.cards() for i in card["items"]]
+        self.assertEqual(sum("不代表已获得干员" in i for i in items), 3)
 
     def test_dispatch_head_and_strict_start_chain_and_id(self):
         self.bind(17, "Award", "first")

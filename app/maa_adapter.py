@@ -34,6 +34,7 @@ from .progression_logs import append_progression_log
 from .game_data_reporting import Report, ReportOptions, deliver, prepare_report
 from .reporting import REPORT_TARGETS, drop_notice, public_drop_error
 from .recruit_recognition import parse_recruit_combinations as _parse_recruit_combinations
+from .recruit_receipts import public_recruit_error, recruit_error_message, refresh_message
 from .resource_paths import normalize_client_type, resource_incremental_roots
 from .roguelike_logs import append_roguelike_log, routing_restart
 from .routine_receipts import visit_failed
@@ -133,6 +134,7 @@ class OfficialMaaAdapter:
         self._ignore_requirements_ids: set[int] = set()
         self._roguelike_themes: dict[int, str] = {}
         self._exhibitions: set[int] = set()
+        self._recruit_confirms = 0
         self._report_options: dict[int, ReportOptions] = {}
         self._pending_reports: set[asyncio.Task] = set()
         self._last_task_id = 0
@@ -652,6 +654,7 @@ class OfficialMaaAdapter:
         if message == _MSG_CONNECTION_INFO:
             decoded_details = public_connection(decoded_details)
         elif message == 20000 and isinstance(decoded_details, dict):
+            decoded_details = public_recruit_error(decoded_details)
             decoded_details = public_resource_fault(public_copilot_error(public_drop_error(decoded_details)))
             if (attempts := layout_failure(message, decoded_details)) is not None:
                 decoded_details = {**decoded_details, "details": {"attempts": attempts} if attempts else {}}
@@ -769,6 +772,11 @@ class OfficialMaaAdapter:
         if message == 20001 and isinstance(details, dict) and details.get("subtask") == "ProcessTask":
             active = self._receipts.active_task
             task = _sub_details(details).get("task")
+            if (active and active[1] == "Recruit" and details.get("taskchain") == "Recruit"
+                    and details.get("taskid") == active[0] and task == "RecruitConfirm" and self._log_service is not None):
+                self._recruit_confirms += 1
+                self._log_service.append(f"公招发起第 {self._recruit_confirms} 次确认操作（不代表已获得干员）",
+                                         color_key="MessageLogBrush", raw=detail)
             if (active and active[1] == "Custom" and active[0] in self._exhibitions
                     and details.get("taskchain") == "Custom" and details.get("taskid") == active[0]
                     and task in ("CheckEncounter-Uncollected", "MiniGame@InteractiveExhibition@CheckEncounter-Uncollected")):
@@ -781,6 +789,7 @@ class OfficialMaaAdapter:
 
         if self._log_service is not None and isinstance(details, dict):
             if message == 10001:
+                self._recruit_confirms = 0
                 key = details.get("taskid") if details.get("taskchain") == "Fight" else None
                 self._fight_log = FightLog(key if type(key) is int else None)
             elif message in (3, 10000, 10002, 10004):
@@ -848,7 +857,7 @@ class OfficialMaaAdapter:
                     label = "仓库物品模板加载失败" if field == "item_ids" else "匹配流程引用了未定义的任务"
                     setup = label + (f"（{names}）" if names else "") + "。" + NATIVE_FATAL["resource_mismatch"]
                 else:
-                    setup = copilot_setup_message(details)
+                    setup = recruit_error_message(details) or copilot_setup_message(details)
             if self._log_service is not None:
                 if setup:
                     self._log_service.append(setup, color_key="ErrorLogBrush", weight="Bold", raw=detail)
@@ -1104,7 +1113,7 @@ class OfficialMaaAdapter:
             return
 
         if extra_what == "RecruitTagsRefreshed":
-            ls.append(f"已刷新 {int(d.get('count') or 0)} 次", color_key="MessageLogBrush", raw=raw_detail)
+            ls.append(refresh_message(d), color_key="MessageLogBrush", raw=raw_detail)
             return
 
         if extra_what == "RecruitConfirm":
