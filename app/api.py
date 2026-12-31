@@ -91,7 +91,8 @@ from .startup_policy import validate_switch_context
 from .storage import CopyTargetChanged, ProfileConflict, ProfileStore, _replace_with_retry
 from .task_copy import CopyError
 from .mini_preferences import PreferenceConflict, validate_preference
-from .tools_state import read_completed_roster, read_tools_state, save_mini_preference, write_tools_state
+from .tools_state import read_completed_roster, read_tools_state, save_mini_preference, save_yituliu, write_tools_state
+from .yituliu import SyncError, import_roster
 from .update_service import UpdateService
 from .web_releases import ReleaseBusy, ReleaseError, ReleaseLimited, ReleaseProxyError, WebReleaseChecks
 from .web_self_update import WebConflict, WebSelfUpdate
@@ -1066,6 +1067,41 @@ def create_api_router(
             if gains is not None:
                 result["depot_gains"] = gains
         return {**result, "identity": identity} if identity else result
+
+    @router.post("/tools/yituliu")
+    async def sync_yituliu(request: Request, response: Response, profile_name: str = "",
+                           if_match: str = Header(default=""), x_maa_tools_identity: str = Header(default="")):
+        response.headers["Cache-Control"] = "no-store"
+        if not profile_name or not if_match or not x_maa_tools_identity:
+            raise HTTPException(409, "请先保存并载入当前配置。")
+        identity = tools_identity(profile_name, if_match)
+        if identity != x_maa_tools_identity:
+            raise HTTPException(409, "配置身份已变化，请重新载入。")
+        # Parse this secret-bearing body separately. Validation errors must
+        # never echo an input, even for malformed JSON.
+        try:
+            payload = await request.json()
+        except (ValueError, RecursionError):
+            raise HTTPException(400, "请检查同步请求格式。") from None
+        if (not isinstance(payload, dict) or set(payload) not in ({"token", "version"}, {"clear", "version"})
+                or not isinstance(payload["version"], str) or ("clear" in payload and payload["clear"] is not True)):
+            raise HTTPException(400, "请重新核对同步操作。")
+        try:
+            profile = store.load(profile_name, expected=if_match)
+            record = None
+            if "token" in payload:
+                root = resolve_maa_root(adapter=runner.adapter, project_root=project_root)
+                record = await asyncio.to_thread(import_roster, payload["token"], root, profile.adb.client_type)
+            if identity != tools_identity(profile_name, if_match):
+                raise HTTPException(409, "配置已变化，本次结果已丢弃。")
+            saved = await asyncio.to_thread(save_yituliu, project_root, identity, record, payload["version"])
+            return {"identity": identity, "yituliu": saved}
+        except SyncError as exc:
+            raise HTTPException(400, str(exc)) from None
+        except (ProfileConflict, PreferenceConflict, FileNotFoundError):
+            raise HTTPException(409, "配置或练度已更新，请刷新后重试。") from None
+        except (ValueError, OSError, RecursionError):
+            raise HTTPException(500, "读取或保存练度失败，请检查本地数据。") from None
 
     @router.put("/tools/state")
     async def put_tools_state(payload: dict[str, Any], profile_name: str = "", identity: str = ""):

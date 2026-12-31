@@ -1267,6 +1267,18 @@ async function exercise() {
       if(!result().includes('模拟另一位')) throw Error('Missing operators');
       Object.assign(s,saved);persistToolsState();renderToolsView();
       const prior=JSON.stringify(s.operOwnList);
+      const oldTraining=s.yituliu;
+      s.yituliu={version:'sample',synced_at:'2026-12-15T00:00:00Z',skipped:1,
+        operators:[{name:'试排干员',level:70,elite:2,potential:6,skill:7,mastery:[3,1,0]}]};
+      click('[data-yituliu-open]');
+      const training=document.querySelector('dialog[aria-label="一图流练度"]');
+      if (!training?.open || training.querySelector('[data-assist]').checked || !training.textContent.includes('试排干员')) throw Error('Training record');
+      training.querySelector('[data-assist]').click();
+      if (s.yituliuReview!=='sample' || JSON.stringify(s.operOwnList)!==prior) throw Error('Training scope');
+      await inspect('one-time training and lineup preview');
+      training.querySelector('[data-close]').click();
+      await until(()=>!training.isConnected);
+      s.yituliu=oldTraining;s.yituliuReview='';
       click('[data-oper-local]');
       const opDialog=document.querySelector('dialog.operFile[open]');
       const fileBox=opDialog.querySelector('[data-oper-file]');

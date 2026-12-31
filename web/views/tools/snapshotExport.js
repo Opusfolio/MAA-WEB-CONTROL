@@ -9,7 +9,7 @@ function snapshotExportBar(kind) {
       <option value="csv">CSV 文件</option><option value="md">Markdown 文件</option>
     </select>
     <button type="button" data-snapshot-export="${kind}"${disabled}>导出</button>
-    ${roster ? '<button type="button" data-oper-local aria-haspopup="dialog">查看本地 JSON</button>' : ""}
+    ${roster ? '<button type="button" data-oper-local aria-haspopup="dialog">查看本地 JSON</button><button type="button" data-yituliu-open aria-haspopup="dialog">一图流练度</button>' : ""}
   </div>`;
 }
 

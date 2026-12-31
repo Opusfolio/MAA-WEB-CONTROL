@@ -260,6 +260,41 @@ class CopilotReviewTest(unittest.TestCase):
           const newer=panel();++profileEditVersion;assert.throws(()=>checkCopilotPanel(newer,true));
         """)
 
+    def test_yituliu_review_is_opt_in_and_does_not_fill_unverified_slots(self):
+        self.js(r"""
+          globalThis.toolsReady=()=>true;
+          globalThis.toolSnapshotDate=()=> 'today';
+          const first={name:'甲',level:75,elite:2,skill:7,mastery:[3,1],potential:4};
+          const second={name:'乙',level:50,elite:1,skill:6,mastery:[],potential:5};
+          globalThis.TOOLS_STATE={yituliu:{version:'one',operators:[first,second]}};
+          assert.equal(copilotRoster(),null);
+          TOOLS_STATE.yituliuReview='one';
+          const roster=copilotRoster(), op=(name,requirements,skill=1)=>({name,skill,requirements});
+          assert.match(checkTraining(op('甲',{skill_level:10},2),roster),/技能不足/);
+          assert.match(checkTraining(op('甲',{skill_level:10},3),roster),/待核对/);
+          assert.match(checkTraining(op('甲',{module:1}),roster),/模组待核对/);
+          first.modules={X:2};
+          assert.match(checkTraining(op('甲',{module:1,module_level:3}),roster),/模组不足/);
+          assert.equal(checkTraining(op('甲',{module:1}),roster),"");
+          assert.match(checkTraining(op('乙',{},3),roster),/精英阶段不足/);
+          assert.match(checkTraining(op('乙',{elite:2}),roster),/不足/);
+          assert.match(checkTraining(op('丙',{}),roster),/未收录/);
+          const choices=[{name:'第一组',operators:[op('乙',{level:80}),op('甲',{skill_level:10})]}];
+          const fixed=[op('乙',{potential:5})];
+          const rendered=copilotLineup({operators:fixed,choices},roster);
+          assert.match(rendered,/可确认 2 \/ 2/);
+          assert.match(rendered,/第一组.*→\s*甲/);
+          assert.match(copilotLineup({operators:[op('甲',{})],choices},roster),/可确认 1 \/ 2/);
+          assert.match(copilotReviewMarkup(plan,job),/一图流练度/);
+          profileSession.pending=1;
+          assert.equal(copilotRoster(),null);
+          profileSession.pending=0;
+          TOOLS_STATE.yituliu.operators.push(first);
+          assert.match(checkTraining(op('甲',{}),copilotRoster()),/未收录/);
+          TOOLS_STATE.yituliuReview='stale';
+          assert.equal(copilotRoster(),null);
+        """)
+
     def test_review_checks_summary_and_only_uses_matched_roster(self):
         self.js(r"""
           globalThis.toolsReady=()=>true;

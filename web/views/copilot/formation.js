@@ -33,9 +33,21 @@ function parseUserAdditional(text) {
 
 function copilotRoster() {
   // A missing row or duplicate name is not evidence that an operator is absent.
-  if (typeof toolsReady !== "function" || !toolsReady() || !TOOLS_STATE.operDone || !TOOLS_STATE.operSyncTime ||
+  if (typeof toolsReady !== "function" || !toolsReady() ||
       !profileSession || profileSession.conflict || profileSession.savedVersion !== profileEditVersion || profileSession.pending) return null;
   const roster = new Map();
+  const snapshot = TOOLS_STATE.yituliu;
+  if (TOOLS_STATE.yituliuReview && snapshot?.version === TOOLS_STATE.yituliuReview) {
+    roster.training = new Map();
+    roster.synced = toolSnapshotDate(snapshot.synced_at);
+    for (const op of snapshot.operators) {
+      const unique = !roster.has(op.name);
+      roster.set(op.name, unique ? true : null);
+      roster.training.set(op.name, unique ? op : null);
+    }
+    return roster;
+  }
+  if (!TOOLS_STATE.operDone || !TOOLS_STATE.operSyncTime) return null;
   for (const [rows, owned] of [[TOOLS_STATE.operOwnList, true], [TOOLS_STATE.operNotOwnList, false]]) {
     for (const op of rows || []) {
       if (typeof op?.name !== "string" || !op.name) continue;
@@ -51,7 +63,7 @@ function copilotMatch(slots, allowed) {
   const owner = new Map(), selected = Array(slots.length).fill(null);
   function fill(index, seen) {
     for (const op of slots[index].operators) {
-      if (seen.has(op.name) || !allowed(op.name)) continue;
+      if (seen.has(op.name) || !allowed(op.name, op)) continue;
       seen.add(op.name);
       const other = owner.get(op.name);
       if (other !== undefined && !fill(other, seen)) continue;
@@ -108,9 +120,45 @@ function copilotSupportPreview(slots, roster, known, short, uncertain, job) {
     </div>`;
 }
 
+function checkTraining(op, roster) {
+  const level = roster.training.get(op.name);
+  if (!level) return "未收录";
+  const req = op.requirements || {};
+  const low = [], unknown = [];
+  const check = (label, actual, target) => {
+    if (!(target > 0)) return;
+    if (!Number.isInteger(actual)) unknown.push(label);
+    else if (actual < target) low.push(label);
+  };
+  const minimum = Math.max(0, req.elite || 0, (op.skill || 0)-1,
+    req.skill_level > 7 || req.module > 0 ? 2 : req.skill_level > 4 ? 1 : 0);
+  check("精英阶段", level.elite, minimum);
+  // Promotion resets the displayed level. A higher phase meets a lower phase's level.
+  if (req.elite == null || req.elite < 0 || level.elite <= req.elite) check("等级", level.level, req.level);
+  check("潜能", level.potential, req.potential);
+  const mastery = level.mastery?.[op.skill - 1];
+  const skill = level.skill !== 7 || req.skill_level <= 7 ? level.skill :
+    Number.isInteger(mastery) ? 7 + mastery : null;
+  check("技能", skill, req.skill_level);
+  if (req.module > 0) {
+    const kind = ["","X","Y","A","D","B"][req.module];
+    check("模组",level.modules?.[kind],Math.max(1,req.module_level || 0));
+  } else if (req.module_level > 0) unknown.push("模组");
+  if (req.invalid) unknown.push("作业要求");
+  if (low.length) return low.join("、") + "不足";
+  return unknown.length ? unknown.join("、") + "待核对" : "";
+}
+
 function copilotLineup(row, roster, job = {}) {
   if (!roster?.size || (!row.choices.length && !row.operators.length)) return "";
   const slots = [...row.operators.map(op => ({name:op.name, operators:[op]})), ...row.choices];
+  if (roster.training) {
+    const selected = copilotMatch(slots, (_,op) => !checkTraining(op,roster));
+    return `<details class="cpMatch"><summary>一图流练度试排 · 可确认 ${selected.filter(Boolean).length} / ${slots.length} 个位置</summary>
+      ${slots.map((slot,i) => `<div${selected[i] ? "" : ' class="cpWarn"'}><bdi>${escapeHtml(slot.name)}</bdi> →
+        ${selected[i] ? escapeHtml(selected[i].name) : "有属性待核对、练度不足或人选冲突"}</div>`).join("")}
+      <p>仅按作业声明试排，同名干员只占一个位置。未收录不代表未拥有，不计助战及追加干员。不会改写编队。</p></details>`;
+  }
   const known = copilotMatch(slots, name => roster.get(name) === true);
   if (!row.choices.length && known.every(Boolean)) return "";
   const possible = copilotMatch(slots, name => roster.get(name) !== false);
@@ -163,7 +211,8 @@ function copilotOperators(ops, roster) {
   return ops.map(op => {
     const {name, skill} = op;
     const own = roster?.get(name);
-    const tag = !roster ? "" : own === true ? " · 已有" : own === false ? " · 未拥有" : " · 未知";
+    const tag = roster?.training ? " · " + (checkTraining(op,roster) || "满足已列要求") :
+      !roster ? "" : own === true ? " · 已有" : own === false ? " · 未拥有" : " · 未知";
     return `<span class="cpOper${own === false ? " cpWarn" : ""}">${escapeHtml(name)} · ${skill ? `${escapeHtml(skill)} 技` : "默认技能"}${tag}${copilotRequirements(op)}</span>`;
   }).join("");
 }

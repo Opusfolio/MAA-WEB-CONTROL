@@ -5,6 +5,94 @@ function operBrowse() {
   return TOOLS_STATE.operBrowse ??= {text:"", rarity:0, role:"", sort:"scan", progress:"", page:0};
 }
 
+function openYituliu(trigger) {
+  const identity = toolsIdentity, tag = profileSession?.tag, profile = state.profile;
+  const current = () => toolsReady() && tag && tag === profileSession?.tag && toolsIdentity === identity &&
+    !toolsReloadAfterSave && !profileSession.pending && profileSession.savedVersion === profileEditVersion;
+  if (!current()) return showError(Error("请先保存并载入当前配置。"));
+  const dialog = document.createElement("dialog");
+  dialog.className = "operFile";
+  dialog.setAttribute("aria-label", "一图流练度");
+  dialog.innerHTML = `<div class="operFileHead"><h3>一图流练度</h3><button type="button" data-close>关闭</button></div>
+    <p>当前配置 · <bdi>${escapeHtml(profile.name)}</bdi> · ${escapeHtml(profile.adb?.client_type || "")}</p>
+    <p>请确认令牌对应当前游戏账号。Web 服务端仅在本次请求中向一图流读取练度，不保存令牌。练度单独保存在当前配置下，不覆盖游戏识别。</p>
+    <div class="operFileControls"><input type="password" autocomplete="off" maxlength="1024" aria-label="一图流 OpenAPI 令牌" placeholder="有读取权限的 OpenAPI 令牌">
+      <button type="button" data-sync>验证并同步</button></div>
+    <p role="status"></p><div data-record></div>`;
+  document.body.append(dialog);
+  const field = dialog.querySelector("input"), sync = dialog.querySelector("[data-sync]");
+  const status = dialog.querySelector('[role="status"]'), block = dialog.querySelector("[data-record]");
+  let snapshot = TOOLS_STATE.yituliu;
+  const draw = () => {
+    if (!snapshot?.operators?.length) {
+      block.textContent = "还没有一图流记录。";
+      return;
+    }
+    const stamp = toolSnapshotDate(snapshot.synced_at);
+    block.innerHTML = `<div class="operFileControls"><strong>${snapshot.operators.length} 人 · ${escapeHtml(stamp)}</strong>
+      <button type="button" data-clear>清除此记录</button></div>
+      <label><input type="checkbox" data-assist ${TOOLS_STATE.yituliuReview === snapshot.version ? "checked" : ""}> 本次在自动战斗预览中按这份练度试排</label>
+      <p>切换配置或刷新后恢复本机识别。同步跳过 ${Number(snapshot.skipped) || 0} 名本地未收录的干员。</p>
+      <ul class="operFileRows">${snapshot.operators.map(op => `<li><bdi>${escapeHtml(op.name)}</bdi> · 精英 ${Number(op.elite)} · Lv.${Number(op.level)}
+        <small>潜能 ${Number(op.potential) || "未知"} · 技能 ${Number(op.skill) || "未知"} · 专精 ${op.mastery.map(n=>Number.isInteger(n)?n:"?").join(" / ") || "未知"}
+        · 模组 ${escapeHtml(Object.entries(op.modules || {}).map(([k,v])=>k+(v??"?")).join(" / ") || "未知")}</small></li>`).join("")}</ul>`;
+    block.querySelector("[data-assist]").onchange = e => {
+      if (!current() || snapshot.version !== TOOLS_STATE.yituliu?.version) return dialog.close();
+      TOOLS_STATE.yituliuReview = e.target.checked ? snapshot.version : "";
+    };
+    block.querySelector("[data-clear]").onclick = () => {
+      if (window.confirm("清除当前配置的一图流练度记录？游戏识别结果会保留。")) submit(true);
+    };
+  };
+  async function submit(clear) {
+    if (!current() || snapshot?.version !== TOOLS_STATE.yituliu?.version) return dialog.close();
+    if (!clear && !field.value.trim()) {
+      status.textContent = "请填写一图流 OpenAPI 令牌。";
+      return;
+    }
+    const body = JSON.stringify({version:snapshot?.version || "", ...(clear ? {clear:true} : {token:field.value.trim()})});
+    field.value = "";
+    field.disabled = sync.disabled = block.inert = true;
+    status.textContent = clear ? "正在清除…" : "正在核对令牌并拉取练度…";
+    try {
+      const result = await api(`/api/tools/yituliu?profile_name=${encodeURIComponent(profile.name)}`, {
+        method:"POST", headers:{"X-MAA-Tools-Identity":identity,"If-Match":tag}, body, cache:"no-store", redirect:"error"
+      });
+      if (!current() || result.identity !== identity || TOOLS_STATE.yituliu?.version !== snapshot?.version) {
+        dialog.close();
+        return;
+      }
+      ++toolsReadId;
+      TOOLS_STATE.yituliuReview = "";
+      TOOLS_STATE.yituliu = snapshot = result.yituliu;
+      draw();
+      status.textContent = clear ? "已清除一图流记录。" : "同步成功。请核对干员和练度后选择是否用于试排。";
+    } catch (error) {
+      // Never render raw responses or proxy diagnostics from a credential-bearing request.
+      status.textContent = "同步未确认，请核对网络并刷新记录。";
+      if ([400,409,412].includes(error.status)) {
+        try {
+          const detail = JSON.parse(error.message).detail;
+          if (typeof detail === "string") status.textContent = detail;
+        } catch {}
+      }
+    } finally {
+      field.disabled = block.inert = false;
+      sync.disabled = !window.isSecureContext;
+    }
+  }
+  sync.disabled = !window.isSecureContext;
+  if (sync.disabled) {
+    field.disabled = true;
+    status.textContent = "请通过 HTTPS 或本机地址打开控制台后同步。";
+  }
+  sync.onclick = () => submit(false);
+  dialog.querySelector("[data-close]").onclick = () => dialog.close();
+  dialog.onclose = () => { field.value = ""; dialog.remove(); trigger.focus(); };
+  draw();
+  dialog.showModal();
+}
+
 // OperBox reports an ID even for forms sharing a name. Do not resolve
 // profession using a name, another client's catalogue, or a cached profile.
 function operCatalogue() {

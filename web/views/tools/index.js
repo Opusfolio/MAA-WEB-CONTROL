@@ -460,6 +460,8 @@ function renderSecretFrontOptions(tip) {
 }
 
 function onToolsClick(event) {
+  const yituliu = event.target.closest("[data-yituliu-open]");
+  if (yituliu) return openYituliu(yituliu);
   const miniLink=event.target.closest("[data-mini-open]");
   if (miniLink) {
     try { openMiniDestination(miniLink); } catch (error) { showError(error); }
@@ -865,6 +867,8 @@ async function loadToolsStateFromServer() {
     if (typeof resetExecutionRecords === "function") resetExecutionRecords();
     toolsScope = scope;
     toolsIdentity = "";
+    TOOLS_STATE.yituliu = null;
+    TOOLS_STATE.yituliuReview = "";
     Object.assign(TOOLS_STATE, {
       secretStats: ["","",""],
       depotItems: [], depotSnapshot: null, depotGains: null, depotDone: false, depotSyncTime: "", depotInfo: TOOL_TEXT.depotTip,
@@ -884,7 +888,11 @@ async function loadToolsStateFromServer() {
     if (toolsIdentity !== data.identity || TOOLS_STATE.operSyncTime !== toolSnapshotDate(data.operbox?.synced_at)) {
       TOOLS_STATE.operBrowse = null;
     }
+    if (toolsIdentity !== data.identity || TOOLS_STATE.yituliuReview !== data.yituliu?.version) {
+      TOOLS_STATE.yituliuReview = "";
+    }
     toolsIdentity = data.identity;
+    TOOLS_STATE.yituliu = data.yituliu || null;
     if (typeof initMiniPreferences==="function") initMiniPreferences(data);
     TOOLS_STATE.depotSnapshot = data.depot || null;
     TOOLS_STATE.depotGains = data.depot_gains ?? null;

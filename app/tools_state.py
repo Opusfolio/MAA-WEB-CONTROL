@@ -90,9 +90,30 @@ def read_tools_state(project_root: Path | None, *, identity: str = "") -> dict[s
     with _locked(path):
         state = _scope(_load(path), identity)
         result = _public(state)
+        if identity and "_yituliu" in state:
+            result["yituliu"] = state["_yituliu"]
         if identity and "_mini_preferences" in state:
             result["mini_preferences"] = public_preferences(state)
         return result
+
+
+def save_yituliu(project_root: Path | None, identity: str, record: dict | None, expected: str) -> dict | None:
+    """External data must never qualify as a completed device scan."""
+    if not identity:
+        raise ValueError("缺少配置身份。")
+    path = _path(project_root)
+    with _locked(path):
+        data = _load(path)
+        state = _scope(data, identity)
+        if state.get("_yituliu", {}).get("version", "") != expected:
+            raise PreferenceConflict("一图流记录已变化，请刷新后重新核对。")
+        if record is None:
+            state.pop("_yituliu", None)
+        else:
+            record = {**record, "version": uuid4().hex, "synced_at": datetime.now(timezone.utc).isoformat()}
+            state["_yituliu"] = record
+        _save(path, data)
+        return record
 
 
 def save_mini_preference(project_root: Path | None, identity: str, kind: str, value: dict, expected: str) -> dict:
