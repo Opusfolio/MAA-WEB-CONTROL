@@ -66,6 +66,39 @@ class RogueLogTest(unittest.IsolatedAsyncioTestCase):
         self.data("BlackFlowRoutingWarning", code=["private"])
         self.assertEqual(self.items[-1]["color_key"],"WarningLogBrush")
 
+    def test_blackflow_node_aliases_keep_names_and_unknowns_safe(self):
+        for code, label in {
+            "battle_normal":"作战", "battle_elite":"紧急作战", "battle_boss":"险路恶敌",
+            "shop":"普通商店", "incident":"不期而遇", "hide_invisible":"未知的诡秘",
+            "hide_battle":"未知的凶戾", "expedition":"先行一步", "duel":"狭路相逢",
+            "employ":"应急助力", "light":"羽瞰点", "door":"曲折密道", "portal":"误入奇境",
+            "unclassified":"未知节点", "PRIVATE":"未知节点",
+        }.items():
+            self.data("BlackFlowRoutingDecision", node_type=code, movement="walk")
+            self.assertTrue(self.items[-1]["content"].endswith("徒步前往"+label), code)
+        self.data("BlackFlowRoutingDecision", node_type="battle_normal",node_name="指定节点")
+        self.assertTrue(self.items[-1]["content"].endswith("前往指定节点"))
+        self.assertNotIn("PRIVATE",repr(self.items))
+
+    def test_blackflow_termination_details_are_not_completion_receipts(self):
+        for reason, detail in {
+            "cultivation_result_reported":"收到培育结果", "strategy_terminal_reached":"策略终点",
+            "ending2_terminal_completed":"结局二战斗", "ending3_terminal_completed":"结局三战斗",
+            "fifth_floor_reached_without_valid_sandtable_payment":"沙盘条件",
+            "fifth_floor_reached_without_special_device":"所需藏品",
+            "map recovery port is unavailable":"地图恢复接口",
+            "BlackFlow perception and task port is not attached":"地图识别与任务接口",
+            "preview replanning exceeded the finite candidate limit":"重新规划路线",
+        }.items():
+            self.data("BlackFlowStrategyResult",termination_reason=reason,succeeded=False,outcome="planning_failed")
+            item=self.items[-1]
+            self.assertIn(detail,item["content"])
+            self.assertIn("未成功",item["content"])
+            self.assertEqual(item["color_key"],"WarningLogBrush")
+        self.data("BlackFlowStrategyResult",termination_reason="PRIVATE",succeeded=1,outcome="ending3_completed")
+        self.assertIn("状态待核对",self.items[-1]["content"])
+        self.assertNotIn("PRIVATE",repr(self.items))
+
     def test_blackflow_milestones_and_inventory_status_are_phase_specific(self):
         self.data("BlackFlowMilestoneChanged",status="inactive",milestone_id="investment_shop")
         self.data("BlackFlowInventoryCleanup",status="unknown")

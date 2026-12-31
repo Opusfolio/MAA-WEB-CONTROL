@@ -27,7 +27,17 @@ _NODES = {
     "emergency_aid": "应急助力", "rest": "休整", "feather_point": "羽瞰点", "winding_passage": "曲折密道",
     "sacrifice": "奉献", "wish": "得偿所愿", "bosky_passage": "误入奇境", "final": "险路尽头",
     "fate": "命运所指", "evacuate": "撤离点", "teleporter": "传送点", "other": "其他节点",
+    "unclassified": "未知节点",
 }
+# Older callbacks and the current planner use different identifiers for
+# the same map nodes. A concrete node_name from the core still wins.
+_NODE_ALIASES = {
+    "battle_normal": "combat", "battle_elite": "emergency_combat", "battle_boss": "boss",
+    "shop": "battle_shop", "incident": "encounter", "hide_invisible": "mysterious_presage",
+    "hide_battle": "ferocious_presage", "expedition": "scout", "duel": "face_off",
+    "employ": "emergency_aid", "light": "feather_point", "door": "winding_passage", "portal": "bosky_passage",
+}
+_NODES.update({alias: _NODES[name] for alias, name in _NODE_ALIASES.items()})
 _WARNINGS = {
     "map_rebuild_failed": "地图重建失败", "page_recovery_failed": "未能返回地图",
     "preview_cost_changed": "预览消耗发生变化", "route_blocked": "路线受阻",
@@ -86,6 +96,15 @@ _REASONS = {
     "scrap_trade_purchase_failed": "购买失败", "scrap_trade_sale_failed": "出售失败",
     "scrap_trade_sale_search_failed": "未找到待售零件", "scrap_trade_sell_back_search_failed": "未找到回售零件",
     "map rebuild failed twice": "两次地图重建均失败",
+    "cultivation_result_reported": "已收到培育结果",
+    "strategy_terminal_reached": "已抵达策略终点",
+    "ending2_terminal_completed": "结局二战斗已结束",
+    "ending3_terminal_completed": "结局三战斗已结束",
+    "fifth_floor_reached_without_valid_sandtable_payment": "抵达第五层时尚未满足结局二的沙盘条件",
+    "fifth_floor_reached_without_special_device": "抵达第五层时尚未取得结局三所需藏品",
+    "map recovery port is unavailable": "地图恢复接口不可用",
+    "BlackFlow perception and task port is not attached": "地图识别与任务接口未连接",
+    "preview replanning exceeded the finite candidate limit": "预览后重新规划路线已达上限",
 }
 
 
@@ -132,8 +151,10 @@ def append_blackflow_log(log: MaaLogService, what: str, data: dict, raw: dict) -
     elif what == "BlackFlowStrategyResult":
         result = _RESULTS.get(_label(data, "outcome"), "结果待核对")
         reason = _REASONS.get(_label(data, "termination_reason"))
-        text = "黑流策略结束 · " + result + (f"（{reason}）" if reason else "")
-        if data.get("succeeded") is not True:
+        succeeded = data.get("succeeded")
+        status = "" if succeeded is True else "未成功 · " if succeeded is False else "状态待核对 · "
+        text = "黑流策略结束 · " + status + result + (f"（{reason}）" if reason else "")
+        if succeeded is not True:
             color = _WARN
     elif what == "BlackFlowInventoryCleanup":
         name = _label(data, "name")
