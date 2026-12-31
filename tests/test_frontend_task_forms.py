@@ -89,6 +89,7 @@ class FrontendTaskFormTest(unittest.TestCase):
         self.assertEqual(tasks["roguelike"]["starts_count"], 1)
         self.assertEqual(tasks["roguelike"]["difficulty"], "不切换 (-1)")
         self.assertFalse(tasks["roguelike"]["investment_enabled"])
+        self.assertTrue(tasks["roguelike"]["delay_abort"])
 
     def test_update_data_shows_independent_periods_and_disabled_items(self):
         params, text, empty, unknown = run_collect({
@@ -244,10 +245,11 @@ class FrontendTaskFormTest(unittest.TestCase):
             {"hot_water": True, "shield": False, "ingot": True, "hope": False, "random": False, "key": True, "dice": False},
         )
 
-    def test_roguelike_no_longer_collects_dead_fields(self):
-        params = run_collect({"paramRoguelikeTheme": "萨卡兹", "delay_abort": True}, "collectRoguelikeParams()")
-
-        self.assertNotIn("delay_abort", params)
+    def test_roguelike_collects_explicit_web_wait_preference(self):
+        for enabled in (True, False):
+            params = run_collect({"delay_abort": enabled}, "collectRoguelikeParams()")
+            self.assertIs(params["delay_abort"], enabled)
+        self.assertNotIn("delay_abort", run_collect({}, "collectRoguelikeParams()"))
 
     def test_roguelike_collects_foldartal_name_and_list(self):
         params = run_collect(

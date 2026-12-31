@@ -14,7 +14,7 @@ const ROGUE_FLAGS = [
   "investment_enabled", "stop_when_investment_full", "investment_with_more_score", "stop_at_final_boss", "stop_at_max_level",
   "use_nonfriend_support", "refresh_trader_with_dice", "use_foldartal", "check_collapsal_paradigms", "double_check_collapsal_paradigms",
   "monthly_squad_auto_iterate", "monthly_squad_check_comms", "deep_exploration_auto_iterate", "start_with_elite_two",
-  "only_start_with_elite_two", "collectible_mode_shopping", "blackflow_fast_pass", "blackflow_start_utopia"
+  "only_start_with_elite_two", "collectible_mode_shopping", "blackflow_fast_pass", "blackflow_start_utopia", "delay_abort"
 ];
 
 function rogueValue(p, key, fallback) {
@@ -171,6 +171,8 @@ function rogueCounts(v, advanced) {
       ${v.mode === 1 && v.theme !== "黑流树海" ? checkRow("investment_with_more_score", "投资后顺带购物", v.investment_with_more_score) : ""}` : ""}
     ${advanced && v.theme !== "傀影" ? checkRow("stop_at_final_boss", "在第五层 BOSS 前停止", v.stop_at_final_boss) : ""}
     ${advanced ? checkRow("stop_at_max_level", "满级后自动停止", v.stop_at_max_level) : ""}
+    ${advanced ? checkRow("delay_abort", "战斗中显示「战斗后停止」", v.delay_abort) : ""}
+    ${advanced && v.delay_abort ? '<p class="rogueNote">点击后最多等待 10 分钟，再停止整个队列。期间可立即停止。</p>' : ""}
   </div>`;
 }
 

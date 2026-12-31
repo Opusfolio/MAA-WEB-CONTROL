@@ -122,10 +122,22 @@ class ReviewRequest(BaseModel):
     id: str = Field(pattern=r"^[0-9a-f]{32}$")
 
 
+class BattleStopRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    run_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    battle_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
+class BattleStopView(BaseModel):
+    battle_id: str
+    waiting: bool
+
+
 class RunnerStatus(BaseModel):
     state: RunnerStateName = "Idle"
     run_id: str | None = None
     copilot: bool = False
+    battle_stop: BattleStopView | None = None
     start_token: str | None = None
     review: dict[str, Any] | None = None
     current_profile: str | None = None

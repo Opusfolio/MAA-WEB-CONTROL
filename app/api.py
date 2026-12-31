@@ -65,6 +65,7 @@ from .models import (
     ProfileImportCreate,
     ProfileImportRequest,
     RedroidStatus,
+    BattleStopRequest,
     ReviewRequest,
     RunnerConfig,
     RunRequest,
@@ -896,6 +897,13 @@ def create_api_router(
         except (FileNotFoundError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @router.post("/stop-after-battle")
+    async def stop_after_battle(request: BattleStopRequest):
+        try:
+            return runner.stop_after_battle(request)
+        except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @router.post("/stop")

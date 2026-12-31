@@ -107,6 +107,11 @@ function applyRunnerStatus(status) {
   state.runnerStartToken = status.start_token;
   state.runReview = status.review ?? null;
   state.runnerState = status.state;
+  state.battleStop = status.state === "Running" && !status.review &&
+      typeof status.run_id === "string" && /^[0-9a-f]{32}$/.test(status.run_id) &&
+      typeof status.battle_stop?.battle_id === "string" && /^[0-9a-f]{32}$/.test(status.battle_stop.battle_id) &&
+      typeof status.battle_stop.waiting === "boolean"
+    ? { run_id: status.run_id, battle_id: status.battle_stop.battle_id, waiting: status.battle_stop.waiting } : null;
   if (typeof notifyRunMonitor === "function") notifyRunMonitor(status);
   state.runnerCopilotRunId = status.copilot === true && typeof status.run_id === "string" && /^[0-9a-f]{32}$/.test(status.run_id) ? status.run_id : "";
   const stateLabel = status.state === "Partial" ? "部分完成" : status.state;

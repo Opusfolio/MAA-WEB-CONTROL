@@ -30,13 +30,14 @@ from .award_policy import bind_monthly_reviews, monthly_groups
 from .mall_policy import bind_mall_reviews, has_daily_limit, mall_params
 from .manual_review import ManualReview
 from .mapper import TaskMappingError, profile_to_append_calls
-from .models import AppendCall, EventRecord, PostAction, Profile, RunnerStatus, TaskDefinition
+from .models import AppendCall, BattleStopRequest, EventRecord, PostAction, Profile, RunnerStatus, TaskDefinition
 from .options import (auto_supply_entries, generic_story_navigation, has_red_module_entry, has_yellow_module_entry, monthly_stores,
                       story_navigation, supports_core_624)
 from .queue_preview import queue_preview
 from .queue_rules import (bind_shift_reviews, empty_scan_reason, game_day, use_sync_for_period,
                           validate_compiled_calls, validate_queue_source)
 from .recruit_calc import recruit_tags
+from .roguelike_stop import BattleStop, battle_groups
 from .run_guard import ReviewRequired, RunGuard
 from .run_reports import RunReports
 from .run_safety import RunApprovals
@@ -149,6 +150,10 @@ def _check_core_features(calls: list[AppendCall], adapter: Any, *, connected: bo
     return ""
 
 
+class BattleStopped(Exception):
+    """A requested stop whose isolated native chain already drained."""
+
+
 class MaaAdapter(Protocol):
     supports_switch_receipts: bool
 
@@ -247,6 +252,9 @@ class MaaRunnerService:
         self._maintenance = False
         self._fight_limits: dict[int, FightLimit] = {}
         self._adjustable: dict[str, AppendCall] = {}
+        self._battle_ids: set[str] = set()
+        self._battle: BattleStop | None = None
+        self._battle_wait = False
         self._approvals = RunApprovals()
         self._external_reserved = False
         self._external_task: asyncio.Task[None] | None = None
@@ -268,8 +276,32 @@ class MaaRunnerService:
         return self._task_timeout_minutes
 
     def status(self) -> RunnerStatus:
+        battle = self._active_battle()
         return self._status.model_copy(update={"review": self.guard.review(idle=self._review_ready()),
+                                               "battle_stop": battle.view() if battle else None,
                                                "start_token": self.guard.start_token})
+
+    def _active_battle(self) -> BattleStop | None:
+        if (self._status.state == "Running" and not self._stop_requested and not self._timed_out
+                and not self._switching and not self.guard.blocked and not getattr(self._adapter, "uncertain_reason", None)):
+            return self._battle
+        return None
+
+    def stop_after_battle(self, request: BattleStopRequest) -> RunnerStatus:
+        battle = self._active_battle()
+        if not battle or request.run_id != self._status.run_id:
+            raise ValueError("当前没有可等待的肉鸽战斗，请刷新运行状态。")
+        if battle.request(request.battle_id):
+            self._battle_wait = True
+            self._logs.append("等待本场战斗结束后停止，最多等待 10 分钟。仍可立即停止。", color_key="WarningLogBrush")
+        return self.status()
+
+    def _interrupt_battle(self, core_id: int, timeout: bool) -> None:
+        battle = self._active_battle()
+        if battle and battle.core_id == core_id:
+            self._status.state = "Stopping"
+            self._adapter.request_battle_stop(core_id)
+            self._logs.append("已等待 10 分钟，正在停止。" if timeout else "本场战斗结束，正在停止。")
 
     def _active_limit(self, identity: str, run_id: str):
         if (not self._fight_limits or self._status.state != "Running" or self._status.run_id != run_id
@@ -606,6 +638,10 @@ class MaaRunnerService:
             self._adjustable = ({c.task_id: c for c in calls if c.type == "Fight" and c.task_id not in plan.stock_goals}
                                 if source in ("manual", "single", "queue") and callable(getattr(self._adapter, "reduce_fight", None))
                                 else {})
+            self._battle_wait = False
+            self._battle_ids = ({t.id for t in profile.tasks if t.enabled and t.type == "Roguelike"
+                                 and t.params.get("delay_abort") is True}
+                                if callable(getattr(self._adapter, "request_battle_stop", None)) else set())
             self.reports.begin(run_id, profile_identity(context), game_day(context.adb.client_type, datetime.now(timezone.utc)).isoformat(),
                                calls, tasks=profile.tasks, source=source, schedule=schedule,
                                post_action=not self._host_only and reviewed_action.type != "none",
@@ -816,6 +852,8 @@ class MaaRunnerService:
             return self.status()
         self._stop_requested = True
         self._stop_wakeup.set()
+        if self._battle:
+            self._battle.close()
         self._status.state = "Stopping"
         self._logs.append("正在停止……", color_key="WarningLogBrush", split_mode="Before")
         self._events.publish(EventRecord.now("runner.stopping", "Stop requested."))
@@ -909,6 +947,9 @@ class MaaRunnerService:
             self.guard.protect("cancelled")
             await self._cleanup_after_error()
             raise
+        except BattleStopped as exc:
+            self._stop(str(exc))
+            await self._fire_run_event("stopped", str(exc))
         except RunStopped as exc:
             await self._cleanup_after_error()
             self._stop(str(exc))
@@ -920,6 +961,8 @@ class MaaRunnerService:
         finally:
             self._adjustable.clear()
             self._fight_limits.clear()
+            self._battle_ids.clear()
+            self._battle = None
             if self.ledger:
                 self.ledger.end()
             # A disconnect can arrive while the terminal notification is in flight.
@@ -927,7 +970,7 @@ class MaaRunnerService:
                 with suppress(ReviewRequired):
                     self.guard.check_adapter(self._adapter)
             # Custom commands retain their existing terminal/cleanup policy.
-            if (run_post_action and reviewed_action.type in ("none", "run_command")
+            if (run_post_action and not self._battle_wait and reviewed_action.type in ("none", "run_command")
                     and self._may_run_post(plan, login, self._status.state)):
                 await self._execute_post_action(reviewed_action)
 
@@ -944,9 +987,11 @@ class MaaRunnerService:
         verify = self.ledger.check if self.ledger and self._profile is not None else None
         self.reports.dispatch(monitored=monitor is not None)
         status = None
+        battle = self._battle
         try:
-            result = await self.guard.execute(self._adapter, started=started, stopped=lambda: self._stop_requested,
-                                              require_task=require_task, verify=verify)
+            with self._events.listening(battle.observe) if battle else nullcontext():
+                result = await self.guard.execute(self._adapter, started=started, stopped=lambda: self._stop_requested,
+                                                  require_task=require_task, verify=verify)
             if monitor and monitor.needs_title_check(result):
                 # A cancellation midway must not release any post-actions.
                 monitor.checking_screen = True
@@ -957,6 +1002,9 @@ class MaaRunnerService:
                 confirmed = getattr(self._adapter, 'login_stop_confirmed', None)
                 monitor.interrupt_confirmed = callable(confirmed) and confirmed(monitor.core_id) is True
         finally:
+            if battle:
+                battle.close()
+                self._battle = None
             self._fight_limits.clear()
             expired = monitor is not None and monitor.offline
             self.reports.drained(returned=status is not None, login_expired=expired)
@@ -968,6 +1016,12 @@ class MaaRunnerService:
                                              before_battle=monitor.core_id if before_battle else None)
         if monitor and self.ledger:
             self.guard.check_receipts(self.ledger.check)
+        if battle and battle.requested:
+            # A natural terminal can win the race with the interrupt. Do not
+            # start a queued suffix, retry a login or disguise a failed chain.
+            if status == "Failed":
+                raise RuntimeError("等待战斗结束时肉鸽任务失败，已取消后续任务。")
+            raise BattleStopped("已按请求停止肉鸽及后续任务。")
         return status
 
     async def _check_login_screen(self, receipt: ChainReceipt, status: str) -> None:
@@ -1056,9 +1110,10 @@ class MaaRunnerService:
         # appending OF-1, not before starting an unrelated lengthy fight.
         start = 0
         for index, call in enumerate(remaining):
-            if index and call.type == "Mall" and call.params.get("credit_fight"):
+            credit = call.type == "Mall" and call.params.get("credit_fight")
+            if index and (credit or call.task_id in self._battle_ids or remaining[index - 1].task_id in self._battle_ids):
                 if await self._run_batch(remaining[start:index]) != "Completed":
-                    raise RuntimeError("前序任务未完成，不继续信用作战。")
+                    raise RuntimeError("前序任务未完成，不继续信用作战。" if credit else "前序任务未完成，不继续后续任务。")
                 start = index
         await self._append_tasks(remaining[start:])
         self._status.state = "Running"
@@ -1130,7 +1185,7 @@ class MaaRunnerService:
             # Keep the original logical batch's ordinary partial-error policy.
             # Only a login interruption may suspend it and insert a recovery.
             failed = succeeded = False
-            for group in login.groups(batch) if login else (batch,):
+            for group in login.groups(batch) if login else battle_groups(batch, self._battle_ids):
                 if login and len(group) == 1 and monitored_chain(group[0]):
                     status = await self._run_scheduled_chain(group[0], login)
                 else:
@@ -1483,6 +1538,10 @@ class MaaRunnerService:
                 raise RunStopped("Run stopped before start.")
             self._status.current_task = call.task_id
             task_id = await self._append_call(call, receipt=receipt)
+            if call.type == "Roguelike" and call.task_id in self._battle_ids:
+                if len(calls) != 1:
+                    raise RuntimeError("等待战斗结束需要单独执行肉鸽任务。")
+                self._battle = BattleStop(task_id, self._interrupt_battle)
             # Ledger.prepare deep-copies the approved call. Match its full value,
             # never just the task id of a dynamically generated step.
             if self._adjustable.get(call.task_id) == call and (offer := FightLimit.offer(call.params)):

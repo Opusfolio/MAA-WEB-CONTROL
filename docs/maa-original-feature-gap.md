@@ -89,6 +89,8 @@
 
 ### 肉鸽进度与结算
 
+Web 已支持按场等待停止。对照 `RoguelikeBattleTaskPlugin.cpp` 和 `TaskQueueViewModel.WaitAndStop`，以同一任务的 `StageInfo` 与 `RoguelikeCombatEnd` 作为战斗边界。开启 `delay_abort` 后单独下发肉鸽，等待操作绑定运行编号和当场凭据，最长 600 秒。立即停止、任务超时和强制切换仍可介入。此开关只由 Web 读取。
+
 萨米按核心回报的 prev → cur 展示坍缩范式变化，另有下一层密文板预见。界园的常乐目标、八类节点、通宝识别失败与交换意向分开提示。月度小队与深入调查只按专用回调提示全部完成。均为日志展示，未据此改变任务队列。
 
 黑流树海对照 [dev-v2 的肉鸽回调处理](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/RoguelikeTaskUserControlModel.cs) 和 [策略资源](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/resource/roguelike/BlackFlow/strategy.json)。已核对 11 种策略、39 个节点代码、39 个阶段目标、34 种策略结果与 30 种结束原因。日志优先显示核心提供的节点名，缺失时按节点代码显示中文。策略未成功和状态待核对会单独标明。未知代码使用概括提示。不会据此改动路线、重试交易、判断整队成功或解除区服限制。
@@ -355,7 +357,6 @@
 **MaaCore 不消费这些参数**，保留控件只是为了对齐原版界面：
 
 - 理智作战：活动结束前 48H 吃过期药、隐藏代理倍率、允许使用源石保存状态、过期关卡重置、下拉框隐藏当日不开关卡、启用周计划、过期理智药使用上限、使用剩余理智执行指定关卡（请改用任务列表里独立的「剩余理智」任务）
-- 自动肉鸽：战斗结束前延迟「停止」动作（原版是 GUI 层行为）
 - 基建：轮换计划（具体计划请写进自定义基建配置文件）
 - 公招：最大加急次数（`RecruitTask.cpp:52` 标 `[[maybe_unused]]`，上游同样无效）
 - 开始唤醒：自动检测连接（已迁到「设置 → 连接设置 → 自动检测连接」按钮，那里会真正扫描 adb 设备）

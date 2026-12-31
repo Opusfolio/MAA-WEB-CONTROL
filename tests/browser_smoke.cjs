@@ -852,6 +852,37 @@ async function exercise() {
     await until(()=>guard.hidden && !start.disabled);
     if (confirms !== 2) throw Error('Expected explicit acknowledgement each time');
   } finally { window.confirm = originalConfirm; }
+  {
+    const wait = document.querySelector('#battleStopButton'), realApi = api;
+    const battle = {state:'Running', run_id:'d'.repeat(32), review:null, start_token:null,
+      appended_tasks:1, total_tasks:1, battle_stop:{battle_id:'e'.repeat(32), waiting:false}};
+    let requests = 0;
+    if (!wait.hidden) throw Error('Idle battle control');
+    try {
+      api = async (path, options, onResponse)=>{
+        if (path==='/api/status') return battle;
+        if (path!=='/api/stop-after-battle') return realApi(path,options,onResponse);
+        const body = JSON.parse(options.body);
+        if (options.method!=='POST' || Object.keys(body).length!==2 || body.run_id!==battle.run_id ||
+            body.battle_id!==battle.battle_stop.battle_id) throw Error('Unbound battle request');
+        requests++;
+        battle.battle_stop.waiting=true;
+        return battle;
+      };
+      await refreshRunnerStatus();
+      if (wait.hidden || wait.disabled || start.disabled || start.textContent!=='立即停止') throw Error('Missing stop choice');
+      click('#battleStopButton');
+      await until(()=>wait.textContent.includes('10 分钟'));
+      if (!wait.disabled || start.disabled || requests!==1 || wait.offsetHeight===0) throw Error('Waiting blocked immediate stop');
+      await inspect('stop after current roguelike battle');
+      battle.battle_stop = null;
+      await refreshRunnerStatus();
+      if (!wait.hidden || start.textContent!=='停止') throw Error('Battle control outlived the battle');
+    } finally {
+      api = realApi;
+      await refreshRunnerStatus();
+    }
+  }
   const previous = JSON.stringify(state.profile);
   const previewButton = document.querySelector('#queuePreviewButton');
   previewButton.focus();

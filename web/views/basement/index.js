@@ -25,6 +25,7 @@ function wireBasementView() {
   addListener("#taskList", "drop", onTaskDrop);
   addListener("#taskList", "dragend", onTaskDragEnd);
   addListener("#saveButton", "click", () => runFeatureAction("basement", "save")?.catch(showError));
+  addListener("#battleStopButton", "click", () => stopAfterBattle().catch(showError));
   addListener("#runButton", "click", () => {
     (isRunnerBusy() ? stopRun() : runProfile()).catch(showError);
   });

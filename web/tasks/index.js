@@ -283,7 +283,7 @@ function builtinDefaultParams(type) {
   };
   if (type === "Roguelike") return {
     theme: "萨卡兹", difficulty: "不切换 (-1)", strategy: ROGUELIKE_STRATEGIES[0], squad: "指挥分队",
-    roles: "稳扎稳打（重装、术师、狙击）", starts_count: 1, investment_enabled: false
+    roles: "稳扎稳打（重装、术师、狙击）", starts_count: 1, investment_enabled: false, delay_abort: true
   };
   if (type === "Reclamation") return { theme: "沙洲遗闻", strategy: RECLAMATION_STRATEGIES[1], tool_to_craft: "荧光棒", increment_mode: "连点", max_craft_count: 16 };
   if (type === "SwitchTheme") return { themes: [] };

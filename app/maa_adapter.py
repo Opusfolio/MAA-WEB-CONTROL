@@ -153,6 +153,12 @@ class OfficialMaaAdapter:
     def task_completed(self, task_id: int) -> bool:
         return self._receipts.task_completed(task_id)
 
+    def request_battle_stop(self, task_id: int) -> None:
+        # The owner of the current single-chain batch stops and drains it.
+        # Never schedule a detached stop that could hit the next run.
+        if self._has_started:
+            self._receipts.request_interrupt(task_id)
+
     def request_login_stop(self, task_id: int) -> None:
         # Called synchronously while publishing the admitted dialog on our loop.
         if self._has_started:
