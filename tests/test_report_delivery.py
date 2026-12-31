@@ -116,6 +116,22 @@ class Reports(unittest.IsolatedAsyncioTestCase):
         await self.advance(120)
         self.post.assert_not_called()
 
+    async def test_pending_logs_never_follow_a_changed_notification_destination(self):
+        cfg = NotificationConfig(enabled=True, webhook=HOOK, history_lines=10, log_count=1)
+        self.service.update_config(cfg)
+        generation = self.service.public_config()['report_revision']
+        self.service._consume_log('belongs to the first destination')
+        self.assertTrue(self.service._pending)
+        self.service.update_config(cfg)
+        self.service._consume_log('queued by an older callback thread', generation)
+        await self.service.shutdown()
+        self.post.assert_not_called()
+        self.assertFalse(self.service._history)
+        self.service._consume_log('current')
+        await self.service.shutdown()
+        self.post.assert_called_once()
+        self.assertEqual(self.post.call_args.args[3]['history'], ['current'])
+
     async def test_history_filters_before_tail_preserves_defaults_and_clears_on_edit(self):
         cfg = dict(enabled=True, webhook=HOOK, history_lines=2, blacklist=['omit'])
         self.service.update_config(NotificationConfig(**cfg, history_minutes=2, log_pattern='allow', filter_history=True))
@@ -127,6 +143,9 @@ class Reports(unittest.IsolatedAsyncioTestCase):
                     self.service._consume_log(text)
                 await self.service.shutdown()
             clock.return_value = 140
+            preview = self.service.history_preview(self.service.public_config()['report_revision'])
+            self.assertEqual((preview['cached'], preview['recent'], preview['eligible'], preview['attached']),
+                             (4, 3, 2, 2))
             await self.service.dispatch_run_event('complete', {})
             self.assertEqual(self.post.call_args.args[3]['history'], ['allow boundary', 'allow 2'])
             clock.return_value = 171
@@ -410,6 +429,24 @@ class ReportAPI(unittest.TestCase):
         self.client = self.enterContext(TestClient(app))
         self.headers['X-MAA-Report-Revision'] = self.client.get(URL).json()['report_revision']
         self.root = root
+
+    def test_global_log_preview_only_counts_saved_revision_without_sending(self):
+        endpoint = URL + '/history-preview'
+        self.assertEqual(self.client.get(endpoint).status_code, 409)
+        self.service.update_config(NotificationConfig(enabled=True, webhook=HOOK, history_lines=1,
+                                   blacklist=['omit'], log_pattern='secret'))
+        self.assertEqual(self.client.get(endpoint, headers=self.headers).status_code, 409)
+        revision = self.service.public_config()['report_revision']
+        for line in ('private', 'omit', 'other'):
+            self.service._consume_log(line)
+        prior = list(self.service._history)
+        result = self.client.get(endpoint, headers={'X-MAA-Report-Revision':revision})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.headers['cache-control'], 'no-store')
+        self.assertEqual(result.json(), dict(cached=2, recent=2, eligible=2, attached=1, limit=1, minutes=0,
+                                             active=True, filtered=False, pattern=True, timeout=False))
+        self.assertEqual(list(self.service._history), prior)
+        self.send.assert_not_called()
 
     def test_preview_is_read_only_does_not_send_and_requires_exact_source(self):
         def snapshot():

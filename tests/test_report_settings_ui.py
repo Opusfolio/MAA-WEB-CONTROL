@@ -47,6 +47,29 @@ class ReportSettingsTest(unittest.TestCase):
         calls[1].resolve(data);await edit;
         """)
 
+    def test_saved_history_preview_ignores_drafts_and_rejects_old_or_malformed_counts(self):
+        self.js(r"""
+        reportRevision='old';
+        const text=$('notificationHistoryPreview');text.isConnected=true;
+        SETTINGS_STATE.notification.webhook.url='private';
+        const data={cached:10,recent:6,eligible:4,attached:3,limit:3,minutes:15,active:true,
+          filtered:true,pattern:true,timeout:false};
+        const read=previewNotificationHistory(),{url,options,resolve}=calls[0];
+        assert.equal(url,'/api/notifications/history-preview');
+        assert.equal(options.cache,'no-store');assert.ok(!options.method&&!options.body);
+        assert.deepEqual(options.headers,{'X-MAA-Report-Revision':'old'});
+        resolve({...data,extra:'private'});await read;
+        assert.match(text.textContent,/缓存 10 条.*15 分钟.*6 条.*4 条.*附带 3 条/);
+        assert.doesNotMatch(text.textContent,/private/);
+        assert.match(historyPreviewText({...data,timeout:true}),/已超时/);
+        assert.match(historyPreviewText({...data,limit:0,attached:0}),/不附带/);
+        const bad=previewNotificationHistory();calls.at(-1).resolve({...data,attached:5});await bad;
+        assert.match(text.textContent,/不可用/);
+        const late=previewNotificationHistory();reportRevision='new';calls.at(-1).resolve(data);await late;
+        assert.match(text.textContent,/不可用/);
+        clearReportPreview();assert.equal(text.textContent,'');assert.ok(text.hidden && !timers.size);
+        """)
+
     def test_preview_context_timeout_late_responses_and_no_credentials(self):
         self.js(r"""
         SETTINGS_STATE.notification.webhook.url='private';

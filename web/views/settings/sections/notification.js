@@ -36,6 +36,8 @@ function renderNotificationSection() {
     ${fieldRow("日志时间范围（分钟）", numberBox(String(notif.history_minutes || 0), "settingsControlS", "notification.history_minutes"), "0 不限时间，最多 10080 分钟")}
     ${checkLine("附带日志仅保留正则匹配项", notif.filter_history, "正则留空时不附带日志。黑名单始终生效。", "notification.filter_history")}
     ${fieldRow("黑名单关键词", textBox((notif.blacklist || []).join(";"), "settingsControlL", "notification.blacklist"), "分号分隔，命中内容不发送")}
+    <button class="settingsButtonSmall" type="button" data-settings-action="previewHistory">预览已保存的日志筛选</button>
+    <p class="settingsGlobalTip" id="notificationHistoryPreview" role="status" hidden></p>
     ${fieldRow("任务超时（分钟）", numberBox(String(SETTINGS_STATE.taskTimeoutMinutes ?? 0), "settingsControlS", "taskTimeoutMinutes"), "0 = 关闭。任务执行超过该分钟数时，runner 会自动调用 stop 并发出 timeout 通知。")}
     ${checkLine("附带任务详情", notif.include_details, "在 JSON 内附 details（profile/state/task counts/last_error）。", "notification.include_details")}
     <p class="formNote">已保存的凭据以掩码显示，原样保存会保留；清空字段可删除。配置只保存在服务端，不存入浏览器缓存。</p>
@@ -91,22 +93,57 @@ function clearReportPreview() {
   node.hidden = true;
 }
 
+function historyPreviewText(data) {
+  const counts=[data.cached,data.recent,data.eligible,data.attached];
+  if (![...counts,data.limit].every(n=>Number.isInteger(n) && n>=0 && n<=100) ||
+      counts.some((n,i)=>i>0 && n>counts[i-1]) || data.attached!==Math.min(data.limit,data.eligible) ||
+      !Number.isInteger(data.minutes) || data.minutes<0 || data.minutes>10080 ||
+      ![data.active,data.filtered,data.timeout,data.pattern].every(v=>typeof v==="boolean")) throw new Error();
+  const label="已保存的全局设置 · 仅预览，不发送。";
+  if (!data.active) return label+"通知或渠道未启用，当前不收集日志。";
+  if (!data.limit) return label+"附带条数为 0，常规通知不附带日志。";
+  const period=data.minutes?`最近 ${data.minutes} 分钟`:"不限时间";
+  const pattern=data.filtered?`，正则筛选后 ${data.eligible} 条`:"";
+  const warning=data.filtered && !data.pattern?"未填写正则，新日志不会匹配。":
+    data.filtered && data.timeout?"正则已超时，重新保存前新日志不会匹配。":"";
+  return label+`黑名单过滤后缓存 ${data.cached} 条，${period}保留 ${data.recent} 条${pattern}。常规通知预计附带 ${data.attached} 条，上限 ${data.limit} 条。`+warning;
+}
+
+async function previewNotificationHistory() {
+  clearReportPreview();
+  const revision=reportRevision, node=$("notificationHistoryPreview");
+  if (!revision || !node || document.hidden || state.eventsDisconnected)
+    return showNotice("请先载入通知设置并确认连接。","warning");
+  return readNotificationPreview(node, "/api/notifications/history-preview", {"X-MAA-Report-Revision":revision},
+    "正在核对已保存的日志筛选，不发送…", data=>{
+      if (revision!==reportRevision) throw new Error();
+      return historyPreviewText(data);
+    });
+}
+
 async function previewReport() {
   clearReportPreview();
   const source = currentReportSource(), node = $("reportPreviewText");
   if (!source || !node || document.hidden) return showNotice("请先载入已保存的当前配置。", "warning");
+  return readNotificationPreview(node, `/api/notifications/preview?profile_name=${encodeURIComponent(source.name)}`,
+    source.headers, "正在读取昨日回执，不发送…", value=>{
+      if (!sameReportSource(source) || typeof value?.message !== "string" ||
+          !value.message || value.message.length > 400) throw new Error();
+      return `仅预览 · ${source.name} · 不发送\n${value.message}`;
+    });
+}
+
+async function readNotificationPreview(node, url, headers, pending, format) {
   const request = reportPreview = {node,controller:new AbortController()};
   const current = () => reportPreview === request && node.isConnected && !document.hidden && state.currentView === "settings";
   node.hidden = false;
-  node.textContent = "正在读取昨日回执，不发送…";
+  node.textContent = pending;
   request.timer = setTimeout(() => request.controller.abort(),10000);
   try {
-    const value = await api(`/api/notifications/preview?profile_name=${encodeURIComponent(source.name)}`,
-      {cache:"no-store",redirect:"error",headers:source.headers,signal:request.controller.signal});
+    const value = await api(url, {cache:"no-store",redirect:"error",headers,signal:request.controller.signal});
     if (!current()) return;
-    if (request.controller.signal.aborted || !sameReportSource(source) || typeof value?.message !== "string" ||
-        !value.message || value.message.length > 400) throw new Error();
-    node.textContent = `仅预览 · ${source.name} · 不发送\n${value.message}`;
+    if (request.controller.signal.aborted || state.eventsDisconnected) throw new Error();
+    node.textContent = format(value);
   } catch {
     if (current()) node.textContent = "预览不可用，请核对当前配置和连接。未发送通知。";
   } finally {

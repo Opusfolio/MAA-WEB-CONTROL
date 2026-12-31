@@ -113,6 +113,13 @@ function mockApi(url, request) {
     return {config,ok:false,accurate:true,passed:1,fallback:true,results:[{id:'word_multiline',passed:true,
       backend:'CPU',fallback:true,minimum:.93,threshold:.8,ms:12,expected:['A'.repeat(76)],actual:['<img src="unwanted">']}]};
   }
+  if (query==='notifications/history-preview') {
+    const headers=Object.fromEntries(Object.entries(request.headers).map(([k,v])=>[k.toLowerCase(),v]));
+    assert.equal(request.method,'GET');
+    assert.ok(!request.postData && !url.search);
+    assert.equal(headers['x-maa-report-revision'],'demo-revision');
+    return {cached:28,recent:9,eligible:7,attached:5,limit:5,minutes:10,active:true,filtered:true,pattern:true,timeout:false};
+  }
   if (query==='notifications/preview' || query==='notifications' && request.method==='PUT') {
     const headers=Object.fromEntries(Object.entries(request.headers).map(([k,v])=>[k.toLowerCase(),v]));
     assert.equal(headers['if-match'],profileTag());
@@ -1816,7 +1823,11 @@ async function exercise() {
     const el=document.querySelector(`[data-settings-field="notification.${key}"]`);
     if(!el || el.checked) throw Error('Report delivery must be opt in');
   }
+  click('[data-settings-action="previewHistory"]');
+  await until(()=>document.querySelector('#notificationHistoryPreview').textContent.includes('预计附带 5 条'));
+  await inspect('saved notification log filter preview');
   click('[data-settings-action="previewReport"]');
+  if(document.querySelector('#notificationHistoryPreview').textContent) throw Error('Stale history preview');
   await until(()=>document.querySelector('#reportPreviewText').textContent.includes('2026-12-23'));
   if(document.querySelector('#reportPreviewText img') || !document.querySelector('#reportPreviewText').textContent.includes('不发送')) throw Error('Unsafe report preview');
   await inspect('read-only daily preview');

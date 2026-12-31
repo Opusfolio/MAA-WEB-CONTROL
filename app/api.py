@@ -1549,6 +1549,16 @@ def create_api_router(
             return NotificationConfig().model_dump(exclude={'report_identity'})
         return public_notifications()
 
+    @router.get("/notifications/history-preview")
+    async def preview_notification_history(response: Response, x_maa_report_revision: str = Header(default="")):
+        response.headers["Cache-Control"] = "no-store"
+        if notifications is None:
+            raise HTTPException(501, "外部通知不可用。")
+        summary = notifications.history_preview(x_maa_report_revision)
+        if summary is None:
+            raise HTTPException(409, "通知配置版本已变化，请重新载入。")
+        return summary
+
     def report_source(name: str, identity: str, expected: str | None) -> Profile:
         if not expected:
             raise HTTPException(412, '请先载入当前配置版本。')

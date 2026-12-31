@@ -127,6 +127,10 @@ function onSettingsClick(event) {
     previewReport();
     return;
   }
+  if (event.target.closest("[data-settings-action='previewHistory']")) {
+    previewNotificationHistory();
+    return;
+  }
   if (event.target.closest("[data-settings-action='saveNotification']")) {
     saveNotificationConfig();
     return;
@@ -342,6 +346,7 @@ function isUpdateSettingsField(field) {
 }
 
 function updateNotificationField(field, target) {
+  if (typeof clearReportPreview==="function") clearReportPreview();
   if (!SETTINGS_STATE.notification) SETTINGS_STATE.notification = defaultNotificationState();
   const path = field.split(".").slice(1);
   let node = SETTINGS_STATE.notification;

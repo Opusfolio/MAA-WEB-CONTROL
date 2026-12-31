@@ -147,6 +147,24 @@ class NotificationService:
                     timestamp=datetime.now(timezone.utc).isoformat(), source='maa-web-control')
         return await self._send(self._config, body, check=check)
 
+    def _history_selection(self, config: NotificationConfig) -> tuple[list[str], int, int]:
+        cutoff = monotonic() - config.history_minutes * 60 if config.history_minutes else None
+        recent = [(line, matched) for stamp, line, matched in self._history if cutoff is None or stamp >= cutoff]
+        matching = [line for line, matched in recent if not config.filter_history or matched]
+        return (matching[-config.history_lines:] if config.history_lines else [], len(recent), len(matching))
+
+    def history_preview(self, revision: str) -> dict | None:
+        # This rolling buffer is service-wide. Expose counts only, never any
+        # log strings (even truncated ones), channel options or regex text.
+        if not revision or self._generation != revision:
+            return None
+        cfg = self._config
+        lines, recent, eligible = self._history_selection(cfg)
+        active = bool(cfg.enabled and (cfg.webhook.enabled and cfg.webhook.url or any(c.enabled for c in cfg.channels)))
+        return dict(cached=len(self._history), recent=recent, eligible=eligible, attached=len(lines),
+                    limit=cfg.history_lines, minutes=cfg.history_minutes, active=active, filtered=cfg.filter_history,
+                    pattern=bool(cfg.log_pattern), timeout=self._regex_disabled)
+
     async def dispatch_run_event(self, event_type: str, payload: dict[str, Any]) -> bool:
         config = self._config
         if not config.enabled or event_type in _REPORTS:
@@ -164,9 +182,7 @@ class NotificationService:
         self._log_count = 0
         body = self._build_body(event_type, payload, include_details=config.include_details)
         if config.history_lines:
-            cutoff = monotonic() - config.history_minutes * 60 if config.history_minutes else 0
-            body["history"] = [line for stamp, line, matched in self._history
-                               if stamp >= cutoff and (not config.filter_history or matched)][-config.history_lines:]
+            body["history"] = self._history_selection(config)[0]
         return await self._send(config, body)
 
     def _on_event(self, event: EventRecord) -> None:
@@ -178,11 +194,13 @@ class NotificationService:
         except RuntimeError:
             loop = self._loop
             if loop is not None and loop.is_running():
-                loop.call_soon_threadsafe(self._consume_log, content)
+                loop.call_soon_threadsafe(self._consume_log, content, self._generation)
             return
         self._consume_log(content)
 
-    def _consume_log(self, content: str) -> None:
+    def _consume_log(self, content: str, generation: str | None = None) -> None:
+        if generation is not None and generation != self._generation:
+            return
         if any(word and word in content for word in self._config.blacklist):
             return
         config = self._config
@@ -207,9 +225,14 @@ class NotificationService:
             except RuntimeError:
                 return
             self._log_count = 0
-            task = loop.create_task(self.dispatch_run_event("log", {"message": content}))
+            task = loop.create_task(self._dispatch_log(content, self._generation))
             self._pending.add(task)
             task.add_done_callback(self._pending.discard)
+
+    async def _dispatch_log(self, content: str, generation: str) -> bool:
+        if generation != self._generation:
+            return False
+        return await self.dispatch_run_event("log", {"message": content})
 
     async def shutdown(self) -> None:
         if self._pending:
