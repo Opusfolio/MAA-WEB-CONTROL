@@ -2209,6 +2209,23 @@ async function exercise() {
      document.querySelector('.ocrDiagnostics img')) throw Error('Unsafe or false positive OCR report');
   report.querySelector('details').open=true;
   await inspect('OCR check with CPU fallback');
+  {
+    const previousCopy=copyTextToClipboard;
+    const manual=report.querySelector('[data-ocr-manual]'), area=manual.querySelector('textarea');
+    try {
+      copyTextToClipboard=async()=>{throw Error('denied')};
+      click('[data-settings-action="copyOcr"]');
+      await until(()=>!manual.hidden);
+      if(!area.readOnly || JSON.parse(area.value).config.device!==1 ||
+         !area.value.includes('<img') || report.querySelector('img')) throw Error('OCR manual fallback');
+      await inspect('OCR manual copy');
+      const expected=area.value;
+      copyTextToClipboard=async text=>text===expected;
+      click('[data-settings-action="copyOcr"]');
+      await until(()=>manual.hidden);
+      if(area.value) throw Error('OCR copy retained old report');
+    } finally { copyTextToClipboard=previousCopy; }
+  }
   const rejected=document.querySelector('[data-ocr-index="1"]');
   if(!rejected.disabled || !rejected.textContent.includes('已回退 CPU')) throw Error('Failed candidate not identified');
   const gpuWarning=()=>document.querySelector('[data-ocr-warning]');

@@ -1,5 +1,5 @@
 // Diagnostics are temporary and never written into profiles or localStorage.
-const ocrProbe = {busy:false,saving:false,devices:null,report:null,error:"",trials:new Map()};
+const ocrProbe = {busy:false,saving:false,devices:null,report:null,copying:null,error:"",trials:new Map()};
 
 function ocrSelection() {
   const {backend="default",device=0} = SETTINGS_STATE.inference || {};
@@ -80,18 +80,40 @@ function renderOcrReport() {
   }).join("");
   return `<div class="ocrDiagnostics" data-ocr-report>
     <p class="settingsLineText ${r.ok?"ok":"err"}" role="status">${verdict} · ${escapeHtml(r.config.client)} · 识别通过 ${r.passed}/${r.results.length}</p>
-    ${rows}<button type="button" class="settingsButtonSmall" data-settings-action="copyOcr">复制自检报告</button></div>`;
+    ${rows}<button type="button" class="settingsButtonSmall" data-settings-action="copyOcr">复制自检报告</button>
+    <div data-ocr-manual hidden>
+      <p role="status">浏览器未能自动复制。请手动复制下方报告。</p>
+      <textarea readonly rows="6" aria-label="OCR 自检报告" spellcheck="false"></textarea>
+    </div></div>`;
+}
+
+async function copyOcrReport() {
+  const report = ocrProbe.report;
+  if (!sameOcrSelection(report?.config) || ocrProbe.copying === report) return;
+  const text = JSON.stringify(report, null, 2);
+  ocrProbe.copying = report;
+  let copied = false;
+  try {
+    copied = await copyTextToClipboard(text);
+  } catch {
+    // An embedded browser may refuse both clipboard methods.
+  } finally {
+    if (ocrProbe.copying === report) ocrProbe.copying = null;
+  }
+  if (ocrProbe.report !== report || !sameOcrSelection(report.config)) return;
+  const manual = document.querySelector("[data-ocr-manual]");
+  if (!manual) return;
+  const area = manual.querySelector("textarea");
+  area.value = copied ? "" : text;
+  manual.hidden = copied;
+  if (!copied && document.activeElement?.dataset?.settingsAction === "copyOcr") area.select();
+  showToast(copied ? "已复制 OCR 自检报告" : "自动复制失败，请手动复制自检报告", copied ? "success" : "warning");
 }
 
 async function runInferenceProbe(action) {
   if (ocrProbe.busy || ocrProbe.saving) return;
   const config = ocrSelection();
-  if (action === "copyOcr") {
-    if (!sameOcrSelection(ocrProbe.report?.config)) return;
-    const copied = await copyTextToClipboard(JSON.stringify(ocrProbe.report,null,2));
-    showToast(copied?"已复制 OCR 自检报告":"复制失败",copied?"success":"error");
-    return;
-  }
+  if (action === "copyOcr") return copyOcrReport();
   const ocr = action === "checkOcr";
   if (ocr && isSettingsEditingLocked()) return;
   if (ocr && (!Number.isInteger(config.device)||config.device<0||config.device>128)) {

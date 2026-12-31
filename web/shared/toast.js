@@ -74,8 +74,9 @@ async function copyTextToClipboard(text) {
 }
 
 function legacyCopy(value) {
+  let area;
   try {
-    const area = document.createElement("textarea");
+    area = document.createElement("textarea");
     area.value = value;
     area.setAttribute("readonly", "");
     area.style.position = "fixed";
@@ -83,10 +84,11 @@ function legacyCopy(value) {
     document.body.appendChild(area);
     area.select();
     const ok = document.execCommand && document.execCommand("copy");
-    area.remove();
     return Boolean(ok);
   } catch {
     return false;
+  } finally {
+    area?.remove();
   }
 }
 

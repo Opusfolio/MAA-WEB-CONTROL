@@ -36,6 +36,55 @@ class InferenceUiTest(unittest.TestCase):
                                 capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_copy_fallback_retries_without_writing_and_ignores_superseded_reports(self):
+        self.js("""
+        const area={value:"",select(){this.selected=true;}};
+        const manual={hidden:true,querySelector:()=>area};
+        globalThis.document={querySelector:()=>manual,activeElement:{dataset:{settingsAction:"copyOcr"}}};
+        let calls=0, finish;
+        globalThis.copyTextToClipboard=async()=>{calls++;throw Error("sensitive")};
+        await probe();
+        await runInferenceProbe("copyOcr");
+        assert.equal(area.selected,true);
+        assert.equal(manual.hidden,false);
+        assert.deepEqual(JSON.parse(area.value),ocrProbe.report);
+        assert.doesNotMatch(errors.join(),/sensitive/);
+        copyTextToClipboard=async text=>text===area.value;
+        await runInferenceProbe("copyOcr");
+        assert.equal(manual.hidden,true);
+        assert.equal(area.value,"");
+        copyTextToClipboard=()=>new Promise(resolve=>{calls++;finish=resolve});
+        const pending=runInferenceProbe("copyOcr");
+        await runInferenceProbe("copyOcr");
+        assert.equal(calls,2);
+        const count=errors.length;
+        await probe();
+        finish(false);
+        await pending;
+        assert.equal(errors.length,count);
+        assert.equal(manual.hidden,true);
+        const late=runInferenceProbe("copyOcr");
+        SETTINGS_STATE.inference.device=2;
+        finish(false);
+        await late;
+        assert.equal(errors.length,count);
+        assert.equal(writes.length,0);
+        """)
+
+    def test_legacy_clipboard_failure_removes_temporary_textarea(self):
+        code = (SETTINGS.parents[2] / "shared/toast.js").read_text(encoding="utf-8")
+        self.js("""
+        let removed=0;
+        const document={createElement:()=>({style:{},setAttribute(){},select(){},remove(){removed++}}),
+          body:{appendChild(){}},execCommand(){throw Error("disabled")}};
+        """ + code + """
+        assert.equal(legacyCopy("report"),false);
+        assert.equal(removed,1);
+        document.execCommand=()=>true;
+        assert.equal(legacyCopy("report"),true);
+        assert.equal(removed,2);
+        """)
+
     def test_review_is_scoped_to_client_backend_index_and_cancel_is_read_only(self):
         self.js("""
         await probe();
