@@ -33,9 +33,9 @@ from .mall_policy import bind_mall_reviews, has_daily_limit, mall_params
 from .manual_review import ManualReview
 from .mapper import TaskMappingError, profile_to_append_calls
 from .models import AppendCall, BattleStopRequest, EventRecord, PostAction, Profile, RunnerStatus, TaskDefinition
-from .options import (auto_supply_entries, generic_story_navigation, has_korean_switch_resources,
-                      has_red_module_entry, has_yellow_module_entry, monthly_stores, story_navigation,
-                      supports_core_624)
+from .options import (auto_supply_entries, generic_story_navigation, has_korean_blackflow_resources,
+                      has_korean_switch_resources, has_red_module_entry, has_yellow_module_entry,
+                      monthly_stores, story_navigation, supports_core_624)
 from .queue_preview import queue_preview
 from .queue_rules import (bind_shift_reviews, empty_scan_reason, game_day, use_sync_for_period,
                           validate_compiled_calls, validate_queue_source)
@@ -81,14 +81,18 @@ def _userdata_sources(profile: Profile) -> dict[str, TaskDefinition]:
 
 
 def _check_core_features(calls: list[AppendCall], adapter: Any, *, connected: bool,
-                         source: Path | None = None) -> str:
+                         source: Path | None = None, client_type: str = "Official") -> str:
     """Validate v6.24 features of the calls that can actually be dispatched."""
     stages = set()
     sequential = False
     modules = False
     red_modules = False
     stores = set()
+    kr_modes = set()
     for call in calls:
+        if (call.type == "Roguelike" and call.params.get("theme") == "BlackFlow"
+                and normalize_client_type(client_type) == "YoStarKR"):
+            kr_modes.add(call.params["mode"])
         if (call.type == "StartUp" and call.params.get("client_type") == "YoStarKR"
                 and call.params.get("account_name")
                 and not has_korean_switch_resources(source or resolve_maa_root(adapter=adapter))):
@@ -117,7 +121,7 @@ def _check_core_features(calls: list[AppendCall], adapter: Any, *, connected: bo
                 if stage not in tasks and generic_story_navigation(tasks, match[1]):
                     story = True
                     break
-    if not any((required, numbered, story, sequential, modules, red_modules, stores)):
+    if not any((required, numbered, story, sequential, modules, red_modules, stores, kr_modes)):
         return ""
     entries = auto_supply_entries(source) if source and (required or numbered) else set()
     if not required <= entries:
@@ -125,6 +129,11 @@ def _check_core_features(calls: list[AppendCall], adapter: Any, *, connected: bo
     if not numbered <= entries:
         raise TaskMappingError("指定编号资源关缺少对应的导航资源，请更新资源后重试。")
     features = []
+    if kr_modes:
+        root = source or resolve_maa_root(adapter=adapter)
+        if not all(has_korean_blackflow_resources(root, mode) for mode in kr_modes):
+            raise TaskMappingError("韩服黑流树海缺少主题入口、地图导航或策略识别资源，请更新韩服资源后重试。")
+        features.append("韩服黑流树海")
     if numbered:
         features.append("指定编号资源关")
     if story:
@@ -515,7 +524,8 @@ class MaaRunnerService:
             bind_monthly_reviews(calls, self.ledger.planning_state(profile) if self.ledger else {},
                                  game_day(profile.adb.client_type, now).isoformat()[:7], messages,
                                  available=bool(self.ledger and self.ledger.available))
-        if note := _check_core_features(calls, self._adapter, source=source_dir, connected=False):
+        if note := _check_core_features(calls, self._adapter, source=source_dir, connected=False,
+                                        client_type=profile.adb.client_type):
             messages.append(note)
         if any(c.type == "Mall" for c in calls):
             bind_mall_reviews(calls, self.ledger.planning_state(profile) if self.ledger else {},
@@ -1003,7 +1013,8 @@ class MaaRunnerService:
             if not self._host_only:
                 await self._connect(profile, update_game=update_game)
             try:
-                _check_core_features(calls, self._adapter, source=plan.source_dir, connected=True)
+                _check_core_features(calls, self._adapter, source=plan.source_dir, connected=True,
+                                     client_type=profile.adb.client_type)
                 if self._adjustable:
                     from .maa_versions import read_core_version
                     if not supports_core_624(read_core_version(self._adapter, load_if_missing=False)):

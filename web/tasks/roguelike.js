@@ -14,7 +14,8 @@ const ROGUE_FLAGS = [
   "investment_enabled", "stop_when_investment_full", "investment_with_more_score", "stop_at_final_boss", "stop_at_max_level",
   "use_nonfriend_support", "refresh_trader_with_dice", "use_foldartal", "check_collapsal_paradigms", "double_check_collapsal_paradigms",
   "monthly_squad_auto_iterate", "monthly_squad_check_comms", "deep_exploration_auto_iterate", "start_with_elite_two",
-  "only_start_with_elite_two", "collectible_mode_shopping", "blackflow_fast_pass", "blackflow_start_utopia", "delay_abort"
+  "only_start_with_elite_two", "collectible_mode_shopping", "blackflow_fast_pass", "blackflow_start_utopia", "delay_abort",
+  "kr_blackflow_enabled"
 ];
 
 function rogueValue(p, key, fallback) {
@@ -156,7 +157,13 @@ function rogueNotice(v) {
   if (v.mode === 1 && !v.investment_enabled) notes.push("刷源石锭不会自动开启投资，请手动勾选投资源石锭。");
   if ([4, 30003].includes(v.mode) && !(v.mode === 4 && v.start_with_elite_two && v.only_start_with_elite_two)) notes.push("准备局和目标局均计入开始次数。仅 1 次可能只够准备局，未命中会放弃重开。");
   if (v.mode === 4 && v.awards.random) notes.push("随机收藏品可能消耗全部局内源石锭。");
-  if (v.theme === "黑流树海" && !["Official", "Bilibili"].includes(activeClientType())) notes.push("黑流树海仅适配官服和 B 服。");
+  if (v.theme === "黑流树海") {
+    const client = activeClientType();
+    if (client === "YoStarKR") notes.push(v.kr_blackflow_enabled
+      ? "韩服需 MaaCore v6.24.0 及适配资源。建议先观察一次探索，核对识别和路线。"
+      : "韩服黑流树海默认关闭。请在常规设置中确认启用后再运行。");
+    else if (!["Official", "Bilibili"].includes(client)) notes.push("黑流树海暂不支持当前区服。");
+  }
   if (v.mode === 4 && v.start_with_elite_two && v.operators[0]?.use_support) notes.push("第一顺位助战与凹精二直升冲突，请关闭其中一项。");
   return notes.map(escapeHtmlFallback).join("<br>");
 }
@@ -183,6 +190,7 @@ function renderRoguelikeGeneral(p) {
   const skipRecruit = theme === "萨卡兹" && mode === 1 && v.squad === "点刺成锭分队";
   return `<div class="maaParams wideForm rogueForm" id="rogueForm">
     ${rogueSelect("paramRoguelikeTheme", "肉鸽主题", rogueChoices(ROGUELIKE_THEMES, theme), theme)}
+    ${theme === "黑流树海" && activeClientType() === "YoStarKR" ? checkRow("kr_blackflow_enabled", "启用韩服黑流树海（实验性）", v.kr_blackflow_enabled) : ""}
     ${rogueSelect("paramRoguelikeStrategy", "策略", rogueChoices(roguelikeStrategyOptions(theme), strategy), strategy)}
     ${rogueSelect("paramRoguelikeDifficulty", "难度", rogueChoices(roguelikeDifficultyOptions(theme), difficulty), difficulty)}
     <p class="rogueNote">未解锁的难度按已解锁最高档执行。${mode === 4 && theme === "傀影" ? "傀影刷开局不切换难度。" : ""}</p>

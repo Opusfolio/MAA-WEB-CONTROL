@@ -228,8 +228,13 @@ def compile_roguelike(p: dict, *, client: str = "Official", operators: Callable[
     theme = next((key for key, name in THEMES.items() if label in (key, name)), None)
     if theme is None:
         raise ValueError("自动肉鸽主题无效，请重新选择。")
-    if theme == "BlackFlow" and client not in ("Official", "Bilibili"):
-        raise ValueError("黑流树海目前仅适配官服和 B 服。")
+    if theme == "BlackFlow" and client == "YoStarKR":
+        if p.get("kr_blackflow_enabled") is not True:
+            raise ValueError("黑流树海默认支持官服和 B 服。韩服请在常规设置中启用韩服黑流树海（实验性）。")
+        if warn:
+            warn("韩服黑流树海为实验性功能，请先观察一次探索并核对识别与路线。")
+    elif theme == "BlackFlow" and client not in ("Official", "Bilibili"):
+        raise ValueError("黑流树海支持官服、B 服和实验性韩服，当前区服暂不支持。")
     mode = _mode(p, theme)
     out = dict(theme=theme, mode=mode, difficulty=_difficulty(p.get("difficulty", -1), theme),
                starts_count=_number(p.get("starts_count", 1), "开始探索次数"),

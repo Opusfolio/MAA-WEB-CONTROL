@@ -132,6 +132,26 @@ class RoguelikeFormTests(unittest.TestCase):
         assert.ok($('startOper2').disabled);
         ''')
 
+    def test_korean_blackflow_confirmation_is_specific_and_explicit(self):
+        self.check_js(r'''
+        globalThis.state = {profile:{adb:{client_type:'YoStarKR'}}};
+        const p = {theme:'BlackFlow'};
+        assert.match(render(p), /默认关闭/);
+        assert.equal($('kr_blackflow_enabled').checked,false);
+        assert.deepEqual(edit(p,{}),{});
+        assert.deepEqual(edit(p,{kr_blackflow_enabled:true}),{kr_blackflow_enabled:true});
+        assert.match(render({...p,kr_blackflow_enabled:true},true), /v6.24.0/);
+        render({...p,kr_blackflow_enabled:'true'});
+        assert.equal($('kr_blackflow_enabled').checked,false);
+        render({theme:'Sami'});
+        assert.equal($('kr_blackflow_enabled'),null);
+        for (const client of ['Official','Bilibili','YoStarJP','YoStarEN','txwy']) {
+          state.profile.adb.client_type=client;
+          render(p);
+          assert.equal($('kr_blackflow_enabled'),null);
+        }
+        ''')
+
     def test_blackflow_modes_preparation_and_rewards(self):
         self.check_js(r'''
         const basic = {theme:'BlackFlow',mode:0,difficulty:6};

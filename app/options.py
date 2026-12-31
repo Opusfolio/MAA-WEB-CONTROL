@@ -439,6 +439,62 @@ def supports_core_624(version: str) -> bool:
     return bool(current and current >= (6, 24, 0, True, ()))
 
 
+def has_korean_blackflow_resources(source: Path, mode: int) -> bool:
+    """Require the KR overlay actually used by map recognition and the selected strategy."""
+    prefix = "BlackFlow@Roguelike@"
+    labels = ("SelectTheme", "CheckLevel", "NextLevel")
+    translations = {
+        "MapNodeName": {"作战", "紧急作战", "不期而遇"},
+        "MovePreviewDisplayedName": {"作战", "紧急作战", "不期而遇"},
+        "MovementPanelTitle": {"选择移动方式"},
+    }
+    if mode in (30001, 30003):
+        translations["CultivateHarvestItems"] = {"襁褓中的猫", "襁褓羽蛇", "襁褓中的狗", "襁褓三头犬"}
+    if mode == 30003:
+        translations["StartRunSerpentRewardNames"] = {
+            "襁褓天马", "襁褓骏鹰", "襁褓巨龙", "襁褓九头蛇", "襁褓白泽", "襁褓金乌"}
+    nodes = {key: {} for key in (*labels, *translations, "StartAction")}
+    template = prefix + "StartAction.png"
+    start = None
+    for root in (source, source / "cache"):
+        resource = root / "resource/global/YoStarKR/resource"
+        image = resource / "template/Roguelike/BlackFlow" / template
+        if image.exists():
+            start = image
+        path = resource / "tasks/Roguelike/BlackFlow.json"
+        if not path.exists():
+            continue
+        data = _read_json(path)
+        if not isinstance(data, dict):
+            return False
+        for key, merged in nodes.items():
+            node = data.get(prefix + key, {})
+            if not isinstance(node, dict):
+                return False
+            merged.update(node)
+    if nodes["StartAction"].get("template") != template or not start or not start.is_file():
+        return False
+    try:
+        with start.open("rb") as stream:
+            if stream.read(8) != b"\x89PNG\r\n\x1a\n":
+                return False
+    except OSError:
+        return False
+    for key in labels:
+        texts = nodes[key].get("text")
+        if not isinstance(texts, list) or not any(isinstance(t, str) and re.search("[가-힣]", t) for t in texts):
+            return False
+    for key, targets in translations.items():
+        rules = nodes[key].get("ocrReplace")
+        if not isinstance(rules, list):
+            return False
+        mapped = {row[1] for row in rules if isinstance(row, list) and len(row) == 2
+                  and all(isinstance(v, str) for v in row) and re.search("[가-힣]", row[0])}
+        if not targets <= mapped:
+            return False
+    return True
+
+
 def has_korean_switch_resources(source: Path) -> bool:
     """Check KR login overlays, including the two recognition areas fixed upstream."""
     areas = ("StartUpNotification", "YostarStartToWakeUp", "AccountManagerYostar",
