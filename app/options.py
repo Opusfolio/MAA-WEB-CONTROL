@@ -15,6 +15,7 @@ from .fight_stages import LOWER_SUPPLIES, ORDINARY_STAGE, SUPPLIES, SUPPLY_CALEN
 from .infrast_plans import list_resources
 from .inventory_presets import inventory_presets
 from .mall_policy import MALL_OPERATORS
+from .mini_game_text import game_text
 from .recruit_calc import recruit_tags
 from .resource_paths import (
     CLIENT_OPTIONS,
@@ -276,8 +277,9 @@ def _calendar_games(client_data: dict, now: datetime) -> list[dict[str, Any]]:
                     "Toolbox.MiniGame.Category.Permanent": "常驻玩法",
                     "Toolbox.MiniGame.Category.PermanentFeature": "常驻功能"}.get(field("CategoryKey"))
         minimum = entry.get("MinimumRequired")
-        result.append({"value": value, "label": field("Display") or value,
-                       "tip": field("Tip"), "enabled": True, "activity": field("Activity"),
+        label, tip = game_text(value, field("Display"), field("DisplayKey"), field("Tip"), field("TipKey"))
+        result.append({"value": value, "label": label,
+                       "tip": tip, "enabled": True, "activity": field("Activity"),
                        "category": category or field("Category") or ("限时活动" if start or end else "常驻玩法"),
                        "starts_at": start.isoformat() if start else "",
                        "expires_at": end.isoformat() if end else "",

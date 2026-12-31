@@ -63,6 +63,40 @@ class ActivityGamesTest(unittest.TestCase):
             self.assertEqual([g["value"] for g in options["tools"]["mini_games"]], ["Standalone"])
             self.assertNotIn("小游戏", options["stage_tips"]["text"])
 
+    def test_desktop_localization_keys_in_menu_stage_tips_and_reviewed_request(self):
+        game = {**GAME, "Value":"MiniGame@InteractiveExhibition@Begin",
+                "DisplayKey":"Toolbox.MiniGame.InteractiveExhibition",
+                "TipKey":"Toolbox.MiniGame.InteractiveExhibition.Tip"}
+        self.write(game)
+        options = self.options()["Official"]
+        row, = options["tools"]["mini_games"]
+        self.assertIn("奇象巡展", row["label"])
+        self.assertIn("高级区草地", row["tip"])
+        self.assertIn("小工具 → 小游戏 → " + row["label"], options["stage_tips"]["text"])
+        params = dict(client_type="Official", game=row)
+        self.assertEqual(reviewed_activity_game(self.source, params, object(), now_utc=NOW), game["Value"])
+        self.write({**game, "TipKey":"unknown"})
+        with self.assertRaises(ValueError):
+            reviewed_activity_game(self.source, params, object(), now_utc=NOW)
+        self.assertEqual(self.options()["Official"]["tools"]["mini_games"][0]["tip"], GAME["Tip"])
+
+    def test_text_and_node_fallbacks_and_incompatible_versions(self):
+        self.write([{"Value":"A", "DisplayKey":"Toolbox.MiniGame.PF"},
+                    {"Value":"B", "DisplayKey":"Toolbox.MiniGame.All.IvyVine", "TipKey":"Unknown"},
+                    {"Value":"C", "DisplayKey":"New", "Display":"新活动", "Tip":"保留说明"},
+                    {"Value":"D", "DisplayKey":"Unknown", "TipKey":"Unknown"},
+                    {"Value":"E", "DisplayKey":"Toolbox.MiniGame.RM1", "MinimumRequired":"9.1.0"},
+                    {"DisplayKey":"Toolbox.MiniGame.RM1"}])
+        a, b, c, d, e = self.options()["Official"]["tools"]["mini_games"]
+        self.assertEqual(a["label"], "阵地足球锦标赛")
+        self.assertIn("克洛丝", a["tip"])
+        self.assertIn("加入赛事", b["tip"])
+        self.assertEqual((c["label"], c["tip"]), ("新活动", "保留说明"))
+        self.assertEqual((d["label"], d["tip"]), ("D", ""))
+        self.assertFalse(e["enabled"])
+        self.assertIn("9.1.0", e["tip"])
+        self.assertNotIn("维什戴尔", e["tip"])
+
     def test_malformed_unknown_and_prerelease_versions(self):
         for required, current, allowed in [
             ("6.23.5","6.23.5-beta.1",False), ("v6.23.5-rc.2","v6.23.5-rc.10",True),

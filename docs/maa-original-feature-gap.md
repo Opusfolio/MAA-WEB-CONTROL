@@ -8,6 +8,7 @@
 
 | 能力 | Web 行为 | 兼容与授权 |
 |---|---|---|
+| [小游戏名称和提示](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/ViewModels/UI/ToolboxViewModel.cs#L3182-L3222) | 本地解析 24 个名称键，按指定提示键、日历说明和名称对应提示的顺序显示操作说明 | 未收录的名称保留原文或内部节点名。仍按原始节点名执行，版本和活动范围限制不变 |
 | [会客室线索](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Task/Infrast/InfrastReceptionTask.cpp#L310-L333) / [宿舍调动](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/resource/tasks/tasks.json#L3654-L3667) | 日志和战报分别显示线索交流、赠送步骤和调动在岗干员的二次确认 | 仅按进房范围归档已完成的操作，不推断线索送达。二次确认不计入换班确认，保留原有宿舍缺失复核规则 |
 | [公招刷新和识别异常](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Task/Miscellaneous/AutoRecruitTask.cpp#L636-L664) | 日志按任务提示确认操作序号。回执保留识别失败或刷新达到上限的明确原因、次数和阈值 | 不从次数推断异常、招募成功或消耗许可。只归档已知原因和有效整数，旧回执仍可读取 |
 | [肉鸽重开](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Task/Roguelike/Map/RoguelikeRoutingTaskPlugin.cpp#L140-L223) / [奇象巡展](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/resource/tasks/MiniGame/InteractiveExhibition.json) | 标注路线代价。发现暂未收录的奇象时提醒玩家手动战斗，小游戏面板在本轮结束后仍保留提示 | 只采纳当前任务信号，不替玩家操作，不推断完成或新增外部通知 |
@@ -271,7 +272,7 @@ Web 已支持按场等待停止。对照 `RoguelikeBattleTaskPlugin.cpp` 和 `Ta
 
 按 [StageManager 常驻菜单](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Services/StageManager.cs) 和 [工具箱的专用入口分派](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UI/ToolboxViewModel.cs)，生息演算复用单任务预览，像素画、合成、升潜与诅咒藏品跳至各自的核对页面。活动接口拒绝将这些工具作为普通活动节点派发。[v6.23.5 诅咒藏品资源](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/resource/tasks/MiniGame/CursedRelic.json) 包含未命中后放弃并重试的流程，已加入确认提示。只测试页面跳转和请求参数。
 
-对照 [StageManager 的活动解析与今日提示](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Services/StageManager.cs) 和 [桌面工具箱分组](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UI/ToolboxViewModel.cs)，保留 Web 旧版无日期条目，带时间的条目按区服本地日历筛选。支持分类、活动关联和最低核心版本，动态条目发起前复查配置身份与资源内容，核对后按 [v6.23.5 Custom](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/Interface/CustomTask.cpp) 发送一个任务名。未加载桌面语言包，缺少显示文本时以节点名代替。仍需游戏资源支持对应节点。
+对照 [StageManager 的活动解析与今日提示](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/Services/StageManager.cs) 和 [桌面工具箱分组](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/68922ff125cd1bde28e110e688c62e9c7154260f/src/MaaWpfGui/ViewModels/UI/ToolboxViewModel.cs)，保留 Web 旧版无日期条目，带时间的条目按区服本地日历筛选。支持分类、活动关联和最低核心版本，动态条目发起前复查配置身份与资源内容，核对后按 [v6.23.5 Custom](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.5/src/MaaCore/Task/Interface/CustomTask.cpp) 发送一个任务名。本地支持部分桌面名称和操作提示键，缺少已知名称和日历原文时以节点名代替。仍需游戏资源支持对应节点。
 
 ### 小游戏的配置偏好
 
