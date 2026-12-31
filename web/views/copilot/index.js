@@ -292,6 +292,7 @@ function onCopilotClick(event) {
   const {copilotAction:action, copilotTab:tab, copilotFolder:folder, copilotFile:file} = target.dataset;
   if (action) return runCopilotAction(action, {event});
   if (copilotEditingLocked()) return;
+  if (target.hasAttribute("data-cp-training")) return openYituliu(target);
   if (tab !== undefined) return setCopilotTab(Number(tab));
   if (folder !== undefined) {
     if (copilotExpandedFolders.has(folder)) copilotExpandedFolders.delete(folder);
@@ -322,11 +323,18 @@ function onCopilotChange(event) {
     target.value = "";
     return importCopilotSources(files, target.multiple);
   }
+  if (field === "operboxAssist") {
+    const snapshot = copilotTrainingSnapshot();
+    TOOLS_STATE.yituliuAssist = target.checked && snapshot ? snapshot.version : "";
+    if (!snapshot) refreshCopilotTraining();
+    return;
+  }
   if (!Object.hasOwn(COPILOT_DEFAULTS, field)) return;
   // Text fields already updated on input. Replacing the tags on blur would
   // remove a just-pressed delete button before its click event can arrive.
   if (target.type !== "checkbox" && target.tagName !== "SELECT") return;
   COPILOT_STATE[field] = target.type === "checkbox" ? target.checked : target.value;
+  if (field === "form" && !target.checked && typeof TOOLS_STATE !== "undefined") TOOLS_STATE.yituliuAssist = "";
   persistCopilotState();
   renderCopilotView();
   $("copilotViewRoot").querySelector(`[data-copilot-field="${field}"]`)?.focus({preventScroll:true});
@@ -387,6 +395,7 @@ async function runCopilotAction(action, payload = {}) {
 function setCopilotTab(tab) {
   const s = COPILOT_STATE;
   if (copilotEditingLocked() || !Number.isInteger(tab) || !COPILOT_TABS[tab] || s.tab === tab) return;
+  if (typeof TOOLS_STATE !== "undefined") TOOLS_STATE.yituliuAssist = "";
   resetCopilotResolve();
   // Keep the legacy list in its current mode. Never execute an SSS bookmark
   // or a regular queue as a paradox job just because a tab was selected.
@@ -438,6 +447,11 @@ function copilotStartPayload() {
   if (s.useCopilotList ? s.useSanityPotion : s.useSinglePotion) job.use_sanity_potion = true;
   if (!s.form) return job;
   job.formation = true;
+  if (typeof TOOLS_STATE !== "undefined" && TOOLS_STATE.yituliuAssist) {
+    const snapshot = copilotTrainingSnapshot();
+    if (snapshot?.version !== TOOLS_STATE.yituliuAssist) throw Error("练度记录已变化，请保存配置并重新核对。");
+    job.operbox_version = snapshot.version;
+  }
   if (s.useFormation) job.formation_index = copilotNumber(s.formationIndex, 1, 4, "编队栏位");
   if (s.ignoreRequirements) job.ignore_requirements = true;
   if (s.addTrust) job.add_trust = true;

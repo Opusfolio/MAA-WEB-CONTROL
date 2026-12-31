@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Protocol
 
 from .adb_connection import connection_target
+from .copilot_operbox import check_operbox_core, operbox_call
 from .custom_policy import RED_MODULES, YELLOW_MODULES
 from .events import EventBus
 from .execution_ledger import ExecutionLedger, profile_identity
@@ -631,7 +632,8 @@ class MaaRunnerService:
             self._ownership.release()
 
     async def run_external(self, profile: Profile | None, call: AppendCall, *,
-                           confirmation: str | None = None, remote: bool = False) -> dict[str, Any]:
+                           confirmation: str | None = None, remote: bool = False,
+                           operbox: Callable[[], bytes] | None = None) -> dict[str, Any]:
         # 在首次 await 之前占用，同样保护连接/追加期间，不能只检查 Core.running。
         self.guard.check()
         if self.is_running():
@@ -643,6 +645,10 @@ class MaaRunnerService:
             validate_switch_context(None, context)
         if call.type == "StartUp":
             raise ValueError("开始唤醒必须通过配置队列执行。")
+        if call.type == "Copilot" and ("operbox_data_path" in call.params or "operbox_version" in call.params):
+            raise ValueError("请通过作业核对选择一图流练度。")
+        if operbox and (remote or profile is None or call.type != "Copilot" or call.params.get("formation") is not True):
+            raise ValueError("辅助编队仅支持手动核对的普通自动编队作业。")
         if call.type == "Roguelike":
             raise ValueError("自动肉鸽须经配置队列核对主题、区服与探索次数。")
         if call.type in ("OperProgress", "DepotMaintain"):
@@ -668,7 +674,7 @@ class MaaRunnerService:
                 source = "remote" if remote else "copilot" if status.copilot else "tool"
                 self.reports.begin(status.run_id, profile_identity(target), game_day(target.adb.client_type, datetime.now(timezone.utc)).isoformat(),
                                    [call], source=source, simulated=isinstance(self._adapter, DryRunMaaAdapter))
-            self._external_task = asyncio.create_task(self._run_external(target, call, started))
+            self._external_task = asyncio.create_task(self._run_external(target, call, started, operbox))
         except BaseException:
             self._ownership.release()
             self._settle_execution()
@@ -692,7 +698,8 @@ class MaaRunnerService:
                 started.exception()
             raise
 
-    async def _run_external(self, profile: Profile | None, call: AppendCall, started: asyncio.Future[dict[str, Any]]) -> None:
+    async def _run_external(self, profile: Profile | None, call: AppendCall, started: asyncio.Future[dict[str, Any]],
+                            operbox: Callable[[], bytes] | None = None) -> None:
         ledger_active = self.ledger is not None and profile is not None
         try:
             if ledger_active:
@@ -703,7 +710,13 @@ class MaaRunnerService:
                 raise RunStopped("任务已停止。")
             if call.type == "Custom":
                 _check_core_features([call], self._adapter, connected=True)
-            task_id = await self._append_call(call)
+            data = None
+            if operbox:
+                check_operbox_core(self._adapter, connected=True)
+                data = await asyncio.to_thread(operbox)
+                if self._stop_requested:
+                    raise RunStopped("任务已停止。")
+            task_id = await self._append_call(call, operbox=data)
             if self._stop_requested:
                 raise RunStopped("任务已停止。")
             if ledger_active:
@@ -1381,7 +1394,8 @@ class MaaRunnerService:
             detail = {"task_id": call.task_id, "maa_task_id": task_id, "type": call.type}
             self._events.publish(EventRecord.now("task.appended", f"Appended {call.type}.", detail=detail))
 
-    async def _append_call(self, call: AppendCall, *, receipt: ChainReceipt | None = None) -> int:
+    async def _append_call(self, call: AppendCall, *, receipt: ChainReceipt | None = None,
+                           operbox: bytes | None = None) -> int:
         self.guard.check_adapter(self._adapter)
         self.reports.appending(call)
         target = call
@@ -1401,8 +1415,9 @@ class MaaRunnerService:
         native = (self.ledger.infrast_dispatch(target, resolve_maa_root(adapter=self._adapter))
                   if self.ledger and target.type == "Infrast" else nullcontext(target))
         try:
-            with native as target:
-                core_id = await self._adapter.append_task(target)
+            # Keep the transient roster path out of the ledger and run reports.
+            with native as target, (operbox_call(target, operbox) if operbox else nullcontext(target)) as request:
+                core_id = await self._adapter.append_task(request)
         except Exception:
             self.guard.check_adapter(self._adapter)
             raise

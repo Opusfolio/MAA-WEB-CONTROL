@@ -873,6 +873,8 @@ async function loadToolsStateFromServer() {
     toolsIdentity = "";
     TOOLS_STATE.yituliu = null;
     TOOLS_STATE.yituliuReview = "";
+    TOOLS_STATE.yituliuAssist = "";
+    if (typeof refreshCopilotTraining === "function") refreshCopilotTraining();
     Object.assign(TOOLS_STATE, {
       secretStats: ["","",""],
       depotItems: [], depotSnapshot: null, depotGains: null, depotDone: false, depotSyncTime: "", depotInfo: TOOL_TEXT.depotTip,
@@ -895,8 +897,12 @@ async function loadToolsStateFromServer() {
     if (toolsIdentity !== data.identity || TOOLS_STATE.yituliuReview !== data.yituliu?.version) {
       TOOLS_STATE.yituliuReview = "";
     }
+    if (toolsIdentity !== data.identity || TOOLS_STATE.yituliuAssist !== data.yituliu?.version) {
+      TOOLS_STATE.yituliuAssist = "";
+    }
     toolsIdentity = data.identity;
     TOOLS_STATE.yituliu = data.yituliu || null;
+    if (typeof refreshCopilotTraining === "function") refreshCopilotTraining();
     if (typeof initMiniPreferences==="function") initMiniPreferences(data);
     TOOLS_STATE.depotSnapshot = data.depot || null;
     TOOLS_STATE.depotGains = data.depot_gains ?? null;

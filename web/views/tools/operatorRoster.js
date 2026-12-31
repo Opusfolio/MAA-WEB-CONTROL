@@ -32,7 +32,7 @@ function openYituliu(trigger) {
     block.innerHTML = `<div class="operFileControls"><strong>${snapshot.operators.length} 人 · ${escapeHtml(stamp)}</strong>
       <button type="button" data-clear>清除此记录</button></div>
       <label><input type="checkbox" data-assist ${TOOLS_STATE.yituliuReview === snapshot.version ? "checked" : ""}> 本次在自动战斗预览中按这份练度试排</label>
-      <p>切换配置或刷新后恢复本机识别。同步跳过 ${Number(snapshot.skipped) || 0} 名本地未收录的干员。</p>
+      <p>试排只影响预览。要让核心使用练度，请在自动编队下单独勾选辅助编队。切换配置或刷新后需重新选择。同步跳过 ${Number(snapshot.skipped) || 0} 名本地未收录的干员。</p>
       <ul class="operFileRows">${snapshot.operators.map(op => `<li><bdi>${escapeHtml(op.name)}</bdi> · 精英 ${Number(op.elite)} · Lv.${Number(op.level)}
         <small>潜能 ${Number(op.potential) || "未知"} · 技能 ${Number(op.skill) || "未知"} · 专精 ${op.mastery.map(n=>Number.isInteger(n)?n:"?").join(" / ") || "未知"}
         · 模组 ${escapeHtml(Object.entries(op.modules || {}).map(([k,v])=>k+(v??"?")).join(" / ") || "未知")}</small></li>`).join("")}</ul>`;
@@ -64,7 +64,9 @@ function openYituliu(trigger) {
       }
       ++toolsReadId;
       TOOLS_STATE.yituliuReview = "";
+      TOOLS_STATE.yituliuAssist = "";
       TOOLS_STATE.yituliu = snapshot = result.yituliu;
+      if (typeof refreshCopilotTraining === "function") refreshCopilotTraining();
       draw();
       status.textContent = clear ? "已清除一图流记录。" : "同步成功。请核对干员和练度后选择是否用于试排。";
     } catch (error) {
@@ -88,7 +90,12 @@ function openYituliu(trigger) {
   }
   sync.onclick = () => submit(false);
   dialog.querySelector("[data-close]").onclick = () => dialog.close();
-  dialog.onclose = () => { field.value = ""; dialog.remove(); trigger.focus(); };
+  dialog.onclose = () => {
+    field.value = "";
+    dialog.remove();
+    if (trigger.isConnected) trigger.focus();
+    else if (state.currentView === "copilot") document.querySelector("[data-cp-training]")?.focus();
+  };
   draw();
   dialog.showModal();
 }

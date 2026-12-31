@@ -260,6 +260,35 @@ class CopilotReviewTest(unittest.TestCase):
           const newer=panel();++profileEditVersion;assert.throws(()=>checkCopilotPanel(newer,true));
         """)
 
+    def test_training_assist_is_distinct_from_preview_and_bound_to_the_record(self):
+        self.js(r"""
+          globalThis.toolsReady=()=>true;
+          globalThis.toolSnapshotDate=()=> 'today';
+          const version='b'.repeat(32);
+          globalThis.TOOLS_STATE={yituliu:{version,operators:[{name:'甲',elite:1,level:20,mastery:[]}]},yituliuReview:version};
+          s.form=true;
+          plan.settings={formation:true};
+          assert.deepEqual(copilotStartPayload(),{...job,formation:true});
+          assert.match(copilotReviewMarkup(plan,copilotStartPayload()),/仅用于试排/);
+          TOOLS_STATE.yituliuReview='';
+          TOOLS_STATE.yituliuAssist=version;
+          const assisted=copilotStartPayload();
+          assert.deepEqual(assisted,{...job,formation:true,operbox_version:version});
+          assert.throws(()=>copilotReviewMarkup(plan,assisted),/练度不一致/);
+          plan.settings.operbox_version=version;
+          assert.match(copilotReviewMarkup(plan,assisted),/预检并辅助编队/);
+          persistCopilotState();
+          assert.ok(!JSON.stringify(restoreCopilotState()).includes(version));
+          profileSession.pending=1;
+          assert.throws(copilotStartPayload,/重新核对/);
+          profileSession.pending=0;
+          TOOLS_STATE.yituliu.version='f'.repeat(32);
+          assert.throws(()=>copilotReviewMarkup(plan,assisted),/练度不一致/);
+          assert.throws(copilotStartPayload,/重新核对/);
+          setCopilotTab(3);
+          assert.equal(TOOLS_STATE.yituliuAssist,'');
+        """)
+
     def test_yituliu_review_is_opt_in_and_does_not_fill_unverified_slots(self):
         self.js(r"""
           globalThis.toolsReady=()=>true;

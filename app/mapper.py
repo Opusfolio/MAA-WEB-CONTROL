@@ -169,6 +169,11 @@ def _single_append_call(
 
     params = deepcopy(task.params)
     _normalize_common_fields(params)
+    if task.type == "Copilot":
+        if params.get("operbox_data_path") or params.get("operbox_version"):
+            raise TaskMappingError("请在自动战斗中核对一图流辅助编队，不支持从任务配置指定练度文件。")
+        params.pop("operbox_data_path", None)
+        params.pop("operbox_version", None)
 
     mapped_type = task.type
     if task.type == "Fight":

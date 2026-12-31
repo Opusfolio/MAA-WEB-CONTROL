@@ -268,6 +268,7 @@ class CopilotStartRequest(BaseModel):
     loop_times: int = Field(1, ge=1, le=9999, strict=True)
     use_sanity_potion: bool = Field(False, strict=True)
     formation: bool = Field(False, strict=True)
+    operbox_version: str = Field("", pattern=r"^(?:[0-9a-f]{32})?$")
     formation_index: int = Field(0, ge=0, le=4, strict=True)
     add_trust: bool = Field(False, strict=True)
     ignore_requirements: bool = Field(False, strict=True)

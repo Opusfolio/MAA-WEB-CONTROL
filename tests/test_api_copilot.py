@@ -9,9 +9,12 @@ from fastapi.testclient import TestClient
 
 from app.api import create_api_router
 from app.events import EventBus
-from app.models import AppendCall, Profile
+from app.execution_ledger import profile_identity
+from app.mapper import TaskMappingError, task_to_append_call
+from app.models import AppendCall, Profile, TaskDefinition
 from app.runner import MaaRunnerService
 from app.storage import ProfileStore
+from app.tools_state import save_yituliu
 
 
 class RecordingAdapter:
@@ -333,6 +336,110 @@ class ReviewedCopilotTest(unittest.TestCase):
         self.assertTrue(self.runner.status().copilot)
         self.assertEqual(self.adapter.start_calls, 1)
         return self.adapter.append_calls[0].params
+
+    def assisted(self, version="v6.24.0"):
+        self.adapter._asst_cls = type("Core", (), {"get_version": staticmethod(lambda: version)})
+        self.adapter._core_dir = self.root
+        resource = self.root / "resource"
+        resource.mkdir()
+        battle = {"char_001_test":{"name":"甲", "profession":"CASTER", "rarity":6}}
+        (resource/"battle_data.json").write_text(json.dumps({"chars":battle}), encoding="utf8")
+        self.identity = profile_identity(self.store.load("daily"))
+        self.record = dict(operators=[dict(id="char_001_test",name="ignore upstream name",elite=2,level=60,
+                          potential=4,skill=7,mastery=[None,1,3],modules={"X":2,"Y":None,"unknown":3})])
+        snapshot = save_yituliu(self.root, self.identity, self.record, "")
+        return dict(self.job, formation=True, operbox_version=snapshot["version"])
+
+    def test_native_training_is_scoped_and_disappears_after_append(self):
+        job = self.assisted()
+        plan = self.preview(job)
+        self.assertEqual(plan["settings"], dict(formation=True, operbox_version=job["operbox_version"]))
+        self.assertNotIn("char_001_test", json.dumps(plan))
+        original = self.adapter.append_task
+        contents = []
+
+        async def inspect(call):
+            path = Path(call.params["operbox_data_path"])
+            self.assertFalse(path.is_symlink())
+            contents.append(json.loads(path.read_bytes()))
+            return await original(call)
+
+        self.adapter.append_task = inspect
+        params = self.run_plan(job)
+        self.assertEqual(set(params), {"filename", "formation", "operbox_data_path"})
+        self.assertFalse(Path(params["operbox_data_path"]).exists())
+        self.assertTrue(Path(params["filename"]).is_file())
+        self.assertEqual(contents, [dict(done=True, source="yituliu", own_opers=[
+            dict(id="char_001_test",name="甲",own=True,elite=2,level=60,rarity=6,potential=4,mainSkillLevel=7,
+                 skills=[dict(level=0),dict(level=1),dict(level=3)],equips=[dict(type="X",level=2)])])])
+
+    def test_list_and_support_settings_reach_precheck_unchanged(self):
+        job = self.assisted()
+        job.update(copilot_list=[dict(filename=job.pop("filename"), is_raid=True)], support_unit_usage=1,
+                   ignore_requirements=True, use_sanity_potion=True)
+        params = self.run_plan(job)
+        self.assertTrue(params["copilot_list"][0]["is_raid"])
+        self.assertTrue(params["ignore_requirements"])
+        self.assertTrue(params["use_sanity_potion"])
+        self.assertEqual(params["support_unit_usage"],1)
+        self.assertFalse(Path(params["operbox_data_path"]).exists())
+
+    def test_scoped_training_rejects_changed_snapshot_profile_and_unreviewed_input(self):
+        job = self.assisted()
+        plan = self.preview(job)
+        for change in (dict(formation=False),dict(task_type="SSSCopilot"),dict(task_type="ParadoxCopilot")):
+            response = self.client.post("/api/copilot/preview", headers=self.headers, json={**job, **change})
+            self.assertEqual(response.status_code,400)
+        response = self.client.post("/api/copilot/start",json=job)
+        self.assertEqual(response.status_code,412)
+        other = {"If-Match": self.store.load_versioned("other")[1]}
+        response = self.client.post("/api/copilot/preview",headers=other,json=dict(job,profile_name="other"))
+        self.assertEqual(response.status_code,409)
+        save_yituliu(self.root,self.identity,self.record,job["operbox_version"])
+        response = self.client.post("/api/copilot/start",headers=self.start,json=dict(job,plan_id=plan["plan_id"]))
+        self.assertEqual(response.status_code,409)
+        self.assertEqual(self.adapter.connect_calls,0)
+        with self.assertRaises(TaskMappingError):
+            task_to_append_call(TaskDefinition(id="a",type="Copilot",params=dict(operbox_data_path="/unsafe.json")))
+
+    def test_clear_during_connect_never_dispatches(self):
+        job = self.assisted()
+        plan = self.preview(job)
+        async def connect(profile):
+            save_yituliu(self.root, self.identity, None, job["operbox_version"])
+            return True
+        self.adapter.connect = connect
+        response = self.client.post("/api/copilot/start",headers=self.start,json=dict(job,plan_id=plan["plan_id"]))
+        self.assertEqual(response.status_code,409,response.text)
+        self.assertEqual(self.adapter.append_calls,[])
+        self.assertEqual(self.adapter.start_calls,0)
+
+    def test_no_silent_fallback_on_unsupported_or_unknown_core(self):
+        job = self.assisted("v6.23.5")
+        response = self.client.post("/api/copilot/preview",headers=self.headers,json=job)
+        self.assertEqual(response.status_code,400)
+        self.assertIn("v6.24.0",response.text)
+        self.adapter._asst_cls = None
+        plan = self.preview(job)
+        response = self.client.post("/api/copilot/start",headers=self.start,json=dict(job,plan_id=plan["plan_id"]))
+        self.assertEqual(response.status_code,400,response.text)
+        self.assertEqual(self.adapter.append_calls,[])
+        self.assertEqual(self.adapter.start_calls,0)
+
+    def test_precheck_failure_cleans_private_file_and_never_starts(self):
+        job = self.assisted()
+        plan = self.preview(job)
+        paths = []
+        async def fail(call):
+            paths.append(Path(call.params["operbox_data_path"]))
+            return 0
+        self.adapter.append_task = fail
+        response = self.client.post("/api/copilot/start",headers=self.start,json=dict(job,plan_id=plan["plan_id"]))
+        self.assertEqual(response.status_code,409)
+        self.assertEqual(len(paths),1)
+        self.assertFalse(paths[0].exists())
+        self.assertNotIn(str(paths[0]),response.text)
+        self.assertEqual(self.adapter.start_calls,0)
 
     def test_action_review_does_not_rewrite_or_dispatch_summary_fields(self):
         self.doc['actions'] += [{'type':'Skill','timeout':0,'skip_if_not_ready':False},

@@ -122,7 +122,11 @@ function copilotReviewMarkup(plan, job) {
       extra.some((op,i) => op.name !== settings.user_additional[i]?.name || op.skill !== settings.user_additional[i]?.skill)) {
     throw Error("核对干员不一致，请重新核对。");
   }
-  const roster = copilotRoster();
+  if ((settings.operbox_version ?? "") !== (job.operbox_version ?? "") ||
+      (job.operbox_version && copilotTrainingSnapshot()?.version !== job.operbox_version)) {
+    throw Error("辅助编队练度不一致，请重新核对。");
+  }
+  const roster = copilotRoster(job.operbox_version);
   const rows = plan.rows.map((row,i) => {
     const file = files[i];
     if (row.is_raid !== file.is_raid || (row.nav_name_override ?? "") !== (file.nav_name_override ?? "")) {
@@ -146,6 +150,7 @@ function copilotReviewMarkup(plan, job) {
   return `<h3>${escapeHtml(job.profile_name)} · ${escapeHtml(plan.client_type)} · ${escapeHtml(job.task_type)}</h3>
     <p>共 ${files.length} 份 · ${job.loop_times || 1} 轮 · ${job.use_sanity_potion ? '<strong class="cpDanger">允许使用理智药（不设瓶数上限）</strong>' : "不使用理智药"}</p>
     <p>${job.formation ? `自动编队：${job.formation_index ? `第 ${job.formation_index} 队` : "当前队伍"} · ${assistance}${job.add_trust ? " · 补充低信赖" : ""}${job.ignore_requirements ? ' · <strong class="cpWarn">忽略属性要求</strong>' : ""}` : "不启用自动编队"}</p>
+    ${roster?.training ? `<p><strong>${job.operbox_version ? "核心将按一图流练度预检并辅助编队" : "一图流练度仅用于试排"}</strong> · ${roster.training.size} 人 · ${escapeHtml(roster.synced)}</p>` : ""}
     ${extra.length ? `<div class="cpTags">追加 ${copilotOperators(extra, roster)}</div>` : ""}
     <ol>${rows}</ol>
     <p>${roster?.training ? `使用一图流练度（${escapeHtml(roster.synced)}），请确认同步账号和模组。` :

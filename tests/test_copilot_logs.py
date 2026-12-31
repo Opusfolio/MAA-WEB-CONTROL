@@ -43,6 +43,12 @@ class CopilotLogTest(unittest.IsolatedAsyncioTestCase):
             "当前步骤：滑动", "当前步骤：UnknownFutureStep"])
         self.assertEqual(items[2]["color_key"], "WarningLogBrush")
 
+    def test_native_precheck_parse_failure_is_a_subtask_error(self):
+        self.adapter._handle_callback(20000, {"taskchain": "Copilot", "what": "OperboxDataParseFailed"})
+        self.assertEqual(len(self.items), 1)
+        self.assertIn("重新同步", self.items[0]["content"])
+        self.assertEqual(self.items[0]["color_key"], "ErrorLogBrush")
+
     def test_precheck_labels_hide_parent_directories_and_distinguish_proposals(self):
         self.emit("CopilotPrecheckFile", nav_name="1-7", filename=r"C:\PRIVATE\第一份.json")
         self.emit("CopilotListLoadTaskFileSuccess", stage_name="1-7", file_name="/PRIVATE/列表.json?PRIVATE")

@@ -3,11 +3,13 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .resource_paths import DEFAULT_CLIENT_TYPE, normalize_client_type, resolve_maa_root
-from .runner import MaaRunnerService
 from .version import WEB_VERSION
+
+if TYPE_CHECKING:
+    from .runner import MaaRunnerService
 
 
 MISSING_VERSION = "—"

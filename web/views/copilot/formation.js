@@ -31,13 +31,24 @@ function parseUserAdditional(text) {
   return result;
 }
 
-function copilotRoster() {
+function copilotRosterReady() {
+  return typeof toolsReady === "function" && toolsReady() &&
+    typeof profileSession !== "undefined" && profileSession && !profileSession.conflict &&
+    profileSession.savedVersion === profileEditVersion && !profileSession.pending &&
+    (typeof toolsReloadAfterSave === "undefined" || !toolsReloadAfterSave);
+}
+
+function copilotTrainingSnapshot() {
+  const data = copilotRosterReady() && TOOLS_STATE.yituliu;
+  return /^[a-f0-9]{32}$/.test(data?.version) && Array.isArray(data.operators) && data.operators.length ? data : null;
+}
+
+function copilotRoster(version = "") {
   // A missing row or duplicate name is not evidence that an operator is absent.
-  if (typeof toolsReady !== "function" || !toolsReady() ||
-      !profileSession || profileSession.conflict || profileSession.savedVersion !== profileEditVersion || profileSession.pending) return null;
+  if (!copilotRosterReady()) return null;
   const roster = new Map();
   const snapshot = TOOLS_STATE.yituliu;
-  if (TOOLS_STATE.yituliuReview && snapshot?.version === TOOLS_STATE.yituliuReview) {
+  if (snapshot?.version && snapshot.version === (version || TOOLS_STATE.yituliuReview)) {
     roster.training = new Map();
     roster.synced = toolSnapshotDate(snapshot.synced_at);
     for (const op of snapshot.operators) {
@@ -157,7 +168,7 @@ function copilotLineup(row, roster, job = {}) {
     return `<details class="cpMatch"><summary>一图流练度试排 · 可确认 ${selected.filter(Boolean).length} / ${slots.length} 个位置</summary>
       ${slots.map((slot,i) => `<div${selected[i] ? "" : ' class="cpWarn"'}><bdi>${escapeHtml(slot.name)}</bdi> →
         ${selected[i] ? escapeHtml(selected[i].name) : "有属性待核对、练度不足或人选冲突"}</div>`).join("")}
-      <p>仅按作业声明试排，同名干员只占一个位置。未收录不代表未拥有，不计助战及追加干员。不会改写编队。</p></details>`;
+      <p>按作业声明试排，同名干员只占一个位置。未收录不代表未拥有，不计助战及追加干员。${job.operbox_version ? "实际选人由核心决定，可能与试排不同。" : "试排不会改写编队。"}</p></details>`;
   }
   const known = copilotMatch(slots, name => roster.get(name) === true);
   if (!row.choices.length && known.every(Boolean)) return "";
@@ -221,6 +232,19 @@ function copilotSkillOptions(skill) {
   return [0,1,2,3].map(i => `<option value="${i}"${i === skill ? " selected" : ""}>${i ? i + " 技" : "默认"}</option>`).join("");
 }
 
+function copilotTrainingMarkup() {
+  const snapshot = copilotTrainingSnapshot();
+  return `${snapshot ? check("operboxAssist", "按一图流练度辅助编队", snapshot.version === TOOLS_STATE.yituliuAssist,
+    "需要 MaaCore v6.24.0 或以上。启动时核心会按这份练度预检作业，练度过期可能导致编队失败。") : ""}
+    <div class="cpChoice"><button type="button" data-cp-training aria-haspopup="dialog"${idleDisabledAttr()}>${snapshot ? "核对练度" : "同步一图流练度"}</button>
+      ${snapshot ? `<small>${snapshot.operators.length} 人 · ${escapeHtml(toolSnapshotDate(snapshot.synced_at))}</small>` : ""}</div>`;
+}
+
+function refreshCopilotTraining() {
+  const block = document.querySelector("[data-cp-roster]");
+  if (block) block.innerHTML = copilotTrainingMarkup();
+}
+
 function copilotFormationMarkup() {
   const s = COPILOT_STATE;
   const off = idleDisabledAttr();
@@ -229,6 +253,7 @@ function copilotFormationMarkup() {
   const names = Array.isArray(choices) ? choices.filter(o => typeof o?.name === "string" && o.name) : [];
   return `
     <div class="copilotIndented">${check("useFormation", "指定编队栏位", s.useFormation)}${s.useFormation ? select("formationIndex", ["1","2","3","4"], s.formationIndex) : "<small>当前编队</small>"}</div>
+    <div data-cp-roster>${copilotTrainingMarkup()}</div>
     ${check("ignoreRequirements", "忽略干员属性要求", s.ignoreRequirements, "跳过技能等级、模组等检查，可能导致作业失败")}
     <div class="copilotSupportBlock">
       ${check("useSupportUnit", "借助战", s.useSupportUnit, "仅缺一人时尝试补缺；不缺人时按选项借人。")}

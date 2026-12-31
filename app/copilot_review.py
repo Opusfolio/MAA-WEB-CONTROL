@@ -1,4 +1,4 @@
-"""Plan the three v6.23.5 Copilot protocols without loading a core or using the network."""
+"""Plan Copilot jobs without loading a core or using the network."""
 from __future__ import annotations
 
 import hashlib
@@ -236,6 +236,8 @@ def _settings(job: dict) -> dict:
     if not regular:
         raise CopilotFileError('当前模式不支持自动编队。')
     params.update(formation=True)
+    if job.get("operbox_version"):
+        params["operbox_version"] = job["operbox_version"]
     for key in ('formation_index', 'ignore_requirements', 'add_trust', 'support_unit_usage'):
         if job[key]:
             params[key] = job[key]
@@ -259,6 +261,7 @@ class CopilotPlan:
         """Only on an explicit, matched start: never reopen user paths for native dispatch."""
         paths = [str(store_document(directory, raw.removeprefix(b'\xef\xbb\xbf'))) for raw, _ in self.sources]
         params = dict(self.summary['settings'])
+        params.pop("operbox_version", None)  # Review metadata, never a caller-provided native path.
         if self.mode == 'filename':
             params['filename'] = paths[0]
         elif self.mode == 'list':
@@ -268,9 +271,11 @@ class CopilotPlan:
         return params
 
 
-def review_copilot(job: dict[str, Any], revision: str) -> CopilotPlan:
+def review_copilot(job: dict[str, Any], revision: str, *, operbox: bytes | None = None) -> CopilotPlan:
     """Expects a validated, fully defaulted CopilotStartRequest dump using its wire aliases."""
     kind = job['task_type']
+    if bool(job.get("operbox_version")) != bool(operbox) or (operbox and (kind != "Copilot" or not job["formation"])):
+        raise CopilotFileError("一图流辅助编队需要普通作业、自动编队和已同步的练度。")
     modes = [key for key in ('filename', 'copilot_list', 'list') if job[key]]
     if len(modes) != 1 or (modes[0] == 'copilot_list' and kind != 'Copilot') or (
             modes[0] == 'list' and kind != 'ParadoxCopilot'):
@@ -304,6 +309,9 @@ def review_copilot(job: dict[str, Any], revision: str) -> CopilotPlan:
         except CopilotFileError as exc:
             raise CopilotFileError(f'第 {index} 份：{exc}') from exc
     summary = {'task_type': kind, 'rows': rows, 'settings': settings, 'profile_name': job['profile_name']}
-    payload = json.dumps([revision, job, hashes], sort_keys=True, separators=(',', ':')).encode('utf-8')
+    binding = [revision, job, hashes]
+    if operbox:
+        binding.append(hashlib.sha256(operbox).hexdigest())
+    payload = json.dumps(binding, sort_keys=True, separators=(',', ':')).encode('utf-8')
     plan_id = hashlib.sha256(payload).hexdigest()
     return CopilotPlan(plan_id, summary, sources, mode)

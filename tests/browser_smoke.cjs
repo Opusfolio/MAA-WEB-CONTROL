@@ -173,6 +173,8 @@ function mockApi(url, request) {
     assert.equal(job.formation,true);assert.equal(job.use_sanity_potion,true);
     assert.ok(!job.loop_times && !job.filename && !job.list);
     if (query==='copilot/start') {
+      assert.equal(job.operbox_version,'b'.repeat(32));
+      assert.ok(!('operbox_data_path' in job));
       assert.equal(headers['x-maa-start-token'],'c'.repeat(32));
       assert.equal(plan_id,'a'.repeat(64));assert.deepEqual(job,copilotProof);assert.ok(!copilotActive);
       copilotActive=true;copilotStarts++;
@@ -1003,12 +1005,33 @@ async function exercise() {
     if (!aid?.textContent.includes('助战补缺试排 · 2 名人选') || !aid.textContent.includes('已启用补缺') ||
         aid.querySelector('img') || !document.querySelector('#cpStart').disabled) throw Error('Invalid support preview');
     await inspect('copilot support candidates');
+    click('#cpClose');
+    const previousSnapshot=TOOLS_STATE.yituliu;
+    TOOLS_STATE.yituliu={version:'b'.repeat(32),synced_at:'2026-12-15T00:00:00Z',skipped:0,
+      operators:[{name:'模拟干员',elite:2,level:90,skill:7,mastery:[3],modules:{X:1}}]};
+    refreshCopilotTraining();
+    click('[data-cp-training]');
+    await until(()=>document.querySelector('dialog.operFile[open]'));
+    click('dialog.operFile [data-close]');
+    await until(()=>!document.querySelector('dialog.operFile'));
+    if(document.querySelector(field('operboxAssist')).checked || copilotStartPayload().operbox_version)
+      throw Error('Training was enabled without consent');
+    click(field('operboxAssist'));
+    click('.copilotStartButton');
+    await until(()=>document.querySelector('#cpConfirm:enabled'));
+    const preview=document.querySelector('#copilotReviewDialog');
+    if(!preview.textContent.includes('核心将按一图流练度预检') || !preview.querySelector('.cpMatch') ||
+        !document.querySelector('#cpStart').disabled) throw Error('Training review missing');
+    await inspect('copilot training');
     click('#cpConfirm');click('#cpStart');
     await until(()=>!copilotReview && document.querySelector('[data-copilot-action="stop"]:enabled'));
     TOOLS_STATE.operNotOwnList = TOOLS_STATE.operNotOwnList.filter(op=>op!==missingCandidate);
     await inspect('copilot-running');
     click('[data-copilot-action="stop"]');
     await until(()=>cp.idle && !cp.stopping);
+    click(field('form'));
+    if(TOOLS_STATE.yituliuAssist || copilotStartPayload().operbox_version) throw Error('Stale training');
+    TOOLS_STATE.yituliu=previousSnapshot;
     fill('#copilotFilenameInput','prts://s31');click('[data-copilot-action="resolve"]');
     await until(()=>cp.resolvedSet);
     if(cp.tasks.length!==2 || document.querySelector('.cpSet img') || !document.querySelector('.cpSet').textContent.includes('重复编号'))
@@ -3037,7 +3060,7 @@ async function run() {
   assert.equal(snapshotWrites,screens.length);
   assert.equal(manualPreviews,screens.length);
   assert.equal(manualStarts,screens.length);
-  assert.equal(copilotPreviews,2*screens.length);
+  assert.equal(copilotPreviews,3*screens.length);
   assert.equal(copilotStarts,screens.length);
   assert.equal(copilotStops,screens.length);
   assert.equal(exportsRead,screens.length);

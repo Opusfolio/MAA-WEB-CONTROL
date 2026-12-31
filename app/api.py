@@ -16,6 +16,7 @@ from .adb_connection import adb_executable, bridge_status, connection_target
 from .backup import _document, backup_scope
 from .capabilities import build_capabilities
 from .copilot_files import CopilotFileError, save_upload
+from .copilot_operbox import check_operbox_core, native_roster
 from .copilot_resolver import CopilotResolveError, resolve as resolve_copilot, resolve_set
 from .copilot_review import CopilotChanged, review_copilot
 from .daily_overview import daily_overview
@@ -1208,9 +1209,33 @@ def create_api_router(
                 runner.guard.check_start(token)
             elif request.plan_id is not None:
                 raise CopilotFileError('预览时无需提交校验号。')
-            store.load(request.profile_name, expected=if_match)
+            profile = store.load(request.profile_name, expected=if_match)
             body = request.model_dump(mode='json', by_alias=True, exclude={'plan_id'})
-            plan = await asyncio.to_thread(review_copilot, body, if_match)
+            operbox = None
+            if request.operbox_version:
+                if request.task_type != "Copilot" or not request.formation:
+                    raise CopilotFileError("一图流辅助编队仅支持已开启自动编队的普通作业。")
+                check_operbox_core(runner.adapter, connected=False)
+                identity = profile_identity(profile)
+                client = profile.adb.client_type
+
+                def read_operbox():
+                    snapshot = read_tools_state(project_root, identity=identity).get("yituliu")
+                    root = resolve_maa_root(adapter=runner.adapter, project_root=project_root)
+                    return native_roster(snapshot, request.operbox_version, root, client)
+
+                operbox = await asyncio.to_thread(read_operbox)
+
+                def verified_operbox():
+                    try:
+                        current = store.load(request.profile_name, expected=if_match)
+                        if profile_identity(current) == identity and read_operbox() == operbox:
+                            return operbox
+                    except (ValueError, OSError, TypeError):
+                        pass
+                    raise CopilotChanged("配置、干员资源或一图流练度已变化，请重新核对。")
+
+            plan = await asyncio.to_thread(review_copilot, body, if_match, operbox=operbox)
             if not execute:
                 profile = store.load(request.profile_name, expected=if_match)
                 return {**plan.summary, 'client_type': profile.adb.client_type, 'plan_id': plan.plan_id}
@@ -1222,7 +1247,10 @@ def create_api_router(
             profile = store.load(request.profile_name, expected=if_match)
             runner.guard.check_start(token)
             call = AppendCall(task_id=f'copilot-{request.task_type}', type=request.task_type, params=params)
-            result = await runner.run_external(profile, call)
+            if operbox:
+                result = await runner.run_external(profile, call, operbox=verified_operbox)
+            else:
+                result = await runner.run_external(profile, call)
             return {**result, 'name': request.name, 'task_type': call.type}
         except (ProfileConflict, FileNotFoundError) as exc:
             raise HTTPException(status_code=412, detail='当前配置不存在或版本已变化，请重新载入。') from exc
@@ -1243,7 +1271,7 @@ def create_api_router(
     @router.post("/copilot/start")
     async def start_copilot(request: CopilotStartRequest, x_maa_start_token: str | None = Header(default=None),
                             if_match: str | None = Header(default=None)):
-        if if_match is not None or 'plan_id' in request.model_fields_set:
+        if if_match is not None or 'plan_id' in request.model_fields_set or request.operbox_version:
             return await checked_copilot(request, if_match, execute=True, token=x_maa_start_token)
         # Older API clients use raw server-side paths without a reviewed plan.
         return await _start_copilot(runner, request, _resolve_tool_profile(store, runner, request.profile_name),

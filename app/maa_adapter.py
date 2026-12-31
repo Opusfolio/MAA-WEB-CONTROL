@@ -813,6 +813,9 @@ class OfficialMaaAdapter:
                 self._log_service.append(text, color_key=color, raw=raw_detail)
             return
         if what == "SubTaskError":
+            if isinstance(details, dict) and details.get("what") == "OperboxDataParseFailed":
+                self._log_service.append("核心无法读取一图流练度，请核对资源并重新同步后再试。", color_key="ErrorLogBrush")
+                return
             if isinstance(details, dict) and missing_operators(self._log_service, details, raw_detail):
                 return
             if _sub_task_name(details) == "ProcessTask":
