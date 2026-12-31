@@ -441,6 +441,18 @@ class ReviewedCopilotTest(unittest.TestCase):
         self.assertNotIn(str(paths[0]),response.text)
         self.assertEqual(self.adapter.start_calls,0)
 
+    def test_review_roles_are_case_insensitive_and_do_not_change_job_data(self):
+        self.doc["opers"][0]["role"] = "CaStEr"
+        self.doc["groups"] = [{"name":"替补","opers":[{"name":"甲","role":"WARRIOR"},
+                                                      {"name":"乙","role":"<private>"},{"name":"丙"}]}]
+        self.path.write_text(json.dumps(self.doc), encoding="utf-8")
+        row = self.preview(self.job)["rows"][0]
+        self.assertEqual(row["operators"][0]["role"], "Caster")
+        self.assertEqual([op.get("role") for op in row["choices"][0]["operators"]], ["Warrior", "Unknown", None])
+        self.assertNotIn("<private>", str(row))
+        dispatched = self.run_plan(self.job)
+        self.assertEqual(json.loads(Path(dispatched["filename"]).read_text(encoding="utf-8")),self.doc)
+
     def test_action_review_does_not_rewrite_or_dispatch_summary_fields(self):
         self.doc['actions'] += [{'type':'Skill','timeout':0,'skip_if_not_ready':False},
                                 {'type':'ResetStopwatch'}, {'type':'Output','elapsed_time':6}]

@@ -89,7 +89,8 @@ function copilotActionReview(row) {
 function validCopilotRow(row, sss) {
   const named = item => typeof item?.name === "string" && Boolean(item.name.trim());
   const operators = list => Array.isArray(list) && list.length <= 128 &&
-    list.every(op => named(op) && Number.isInteger(op.skill) && op.skill >= 0 && op.skill <= 3);
+    list.every(op => named(op) && Number.isInteger(op.skill) && op.skill >= 0 && op.skill <= 3 &&
+      (op.role === undefined || ["Pioneer","Warrior","Tank","Sniper","Caster","Medic","Support","Special","Unknown"].includes(op.role)));
   return typeof row?.stage === "string" && row.stage.trim() && typeof row.fingerprint === "string" &&
     /^[a-f0-9]{12}$/.test(row.fingerprint) && typeof row.duplicate === "boolean" &&
     [row.actions,row.direct_inputs,row.set_locations].every(n => Number.isSafeInteger(n) && n >= 0) &&
@@ -150,11 +151,11 @@ function copilotReviewMarkup(plan, job) {
   return `<h3>${escapeHtml(job.profile_name)} · ${escapeHtml(plan.client_type)} · ${escapeHtml(job.task_type)}</h3>
     <p>共 ${files.length} 份 · ${job.loop_times || 1} 轮 · ${job.use_sanity_potion ? '<strong class="cpDanger">允许使用理智药（不设瓶数上限）</strong>' : "不使用理智药"}</p>
     <p>${job.formation ? `自动编队：${job.formation_index ? `第 ${job.formation_index} 队` : "当前队伍"} · ${assistance}${job.add_trust ? " · 补充低信赖" : ""}${job.ignore_requirements ? ' · <strong class="cpWarn">忽略属性要求</strong>' : ""}` : "不启用自动编队"}</p>
-    ${roster?.training ? `<p><strong>${job.operbox_version ? "核心将按一图流练度预检并辅助编队" : "一图流练度仅用于试排"}</strong> · ${roster.training.size} 人 · ${escapeHtml(roster.synced)}</p>` : ""}
+    ${roster?.training ? `<p><strong>${job.operbox_version ? "核心将按一图流练度预检并辅助编队" : "一图流练度仅用于试排"}</strong> · ${roster.trainingCount} 条记录 · ${escapeHtml(roster.synced)}</p>` : ""}
     ${extra.length ? `<div class="cpTags">追加 ${copilotOperators(extra, roster)}</div>` : ""}
     <ol>${rows}</ol>
     <p>${roster?.training ? `使用一图流练度（${escapeHtml(roster.synced)}），请确认同步账号和模组。` :
-      roster?.size ? `按同配置识别快照（${escapeHtml(TOOLS_STATE.operSyncTime)}）精确匹配名称。` : "没有可匹配的完整干员快照，不推测是否拥有。"}练度要求来自作业声明。请另行核对技能、练度、最低版本和实际界面。</p>
+      roster?.size ? `按同配置识别快照（${escapeHtml(TOOLS_STATE.operSyncTime)}）核对名称和指定职业。` : "没有可匹配的完整干员快照，不推测是否拥有。"}练度要求来自作业声明。请另行核对技能、练度、最低版本和实际界面。</p>
     <p class="cpWarn">请核实来源、游戏账号和关卡位置。${job.copilot_list ? "列表不支持跨章节导航。" : job.list ? "悖论列表请从干员列表启动。" : ""}核心可能跳过未知动作；执行可能消耗理智。</p>`;
 }
 

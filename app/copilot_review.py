@@ -39,6 +39,10 @@ def _requirements(raw: Any) -> dict:
     return shown
 
 
+# MaaCore parse_role_type accepts only these eight case-insensitive names.
+_ROLES = {"caster", "medic", "pioneer", "sniper", "special", "support", "tank", "warrior"}
+
+
 def _operators(values: Any, *, additional: bool = False) -> list[dict]:
     if not isinstance(values, list) or len(values) > (12 if additional else 128):
         raise CopilotFileError('干员列表格式或数量不正确。')
@@ -54,6 +58,10 @@ def _operators(values: Any, *, additional: bool = False) -> list[dict]:
         if additional and key in found:
             raise CopilotFileError('追加干员不能重复。')
         operator = {'name': name, 'skill': skill}
+        if not additional and item.get("role", "") != "":
+            role = item.get("role")
+            operator["role"] = (role.capitalize() if isinstance(role, str) and role.isascii()
+                                and role.lower() in _ROLES else "Unknown")
         if not additional and 'requirements' in item:
             operator['requirements'] = _requirements(item['requirements'])
         result.append(operator)

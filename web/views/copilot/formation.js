@@ -47,14 +47,31 @@ function copilotRoster(version = "") {
   // A missing row or duplicate name is not evidence that an operator is absent.
   if (!copilotRosterReady()) return null;
   const roster = new Map();
+  // A single owned form does not imply ownership or mastery of another.
+  // Keep name matching for old snapshots only when no form is requested.
+  roster.forms = new Map();
+  roster.records = new Map();
+  const catalogue = typeof operCatalogue === "function" ? operCatalogue() : new Map();
+  for (const [id, item] of catalogue) {
+    if (!item?.name || !item.role || item.is_virtual) continue;
+    const roles = roster.forms.get(item.name) || new Map();
+    roles.set(item.role, roles.has(item.role) ? null : id);
+    roster.forms.set(item.name,roles);
+  }
+  function remember(op, value) {
+    if (!op.id || catalogue.get(op.id)?.name !== op.name) return;
+    roster.records.set(op.id,roster.records.has(op.id) ? null : value);
+  }
   const snapshot = TOOLS_STATE.yituliu;
   if (snapshot?.version && snapshot.version === (version || TOOLS_STATE.yituliuReview)) {
     roster.training = new Map();
+    roster.trainingCount = snapshot.operators.length;
     roster.synced = toolSnapshotDate(snapshot.synced_at);
     for (const op of snapshot.operators) {
       const unique = !roster.has(op.name);
       roster.set(op.name, unique ? true : null);
       roster.training.set(op.name, unique ? op : null);
+      remember(op, op);
     }
     return roster;
   }
@@ -63,9 +80,26 @@ function copilotRoster(version = "") {
     for (const op of rows || []) {
       if (typeof op?.name !== "string" || !op.name) continue;
       roster.set(op.name, roster.has(op.name) || op.own !== owned ? null : owned);
+      remember(op, op.own === owned ? owned : null);
     }
   }
   return roster;
+}
+
+function copilotRecord(roster, op) {
+  if (!roster) return null;
+  const forms = roster.forms?.get(op.name);
+  if (op.role) {
+    const id = forms?.get(op.role);
+    return id ? roster.records.get(id) ?? null : null;
+  }
+  if (forms && (forms.size > 1 || forms.values().next().value === null)) return null;
+  return (roster.training || roster).get(op.name);
+}
+
+function copilotOperLabel(op) {
+  const role = op.role && typeof progressionRole === "function" && progressionRole(op.role);
+  return escapeHtml(op.name) + (op.role ? `（${escapeHtml(role || (op.role === "Unknown" ? "职业待核对" : op.role))}）` : "");
 }
 
 // One operator can fill at most one position. Prefer the input order, but
@@ -99,11 +133,12 @@ function copilotSupportChoices(slots, roster, known) {
   for (const slot of queue) {
     for (const op of slots[slot].operators) {
       const occupied = assigned.get(op.name);
-      if (occupied !== undefined && !parent.has(occupied)) {
+      const owned = copilotRecord(roster, op);
+      if (owned === true && occupied !== undefined && !parent.has(occupied)) {
         parent.set(occupied,{slot,op});
         queue.push(occupied);
       }
-      if (roster.get(op.name) !== false || plans.has(op.name)) continue;
+      if (owned !== false || occupied !== undefined || plans.has(op.name)) continue;
       const path = [{slot,op}];
       for (let step = parent.get(slot); step; step = parent.get(step.slot)) path.push(step);
       plans.set(op.name,path);
@@ -121,7 +156,7 @@ function copilotSupportPreview(slots, roster, known, short, uncertain, job) {
   const enabled = job.formation && [1,2,3].includes(job.support_unit_usage);
   const options = choices.slice(0,3).map(path => {
     const steps = path.map(({slot,op},index) =>
-      `${index ? "改用" : "借"} <bdi>${escapeHtml(op.name)}</bdi>（${op.skill ? escapeHtml(op.skill)+" 技" : "默认技能"}）→ <bdi>${escapeHtml(slots[slot].name)}</bdi>`);
+      `${index ? "改用" : "借"} <bdi>${copilotOperLabel(op)}</bdi>（${op.skill ? escapeHtml(op.skill)+" 技" : "默认技能"}）→ <bdi>${escapeHtml(slots[slot].name)}</bdi>`);
     return `<li>${steps.join("，")}</li>`;
   }).join("");
   return `<div class="cpSupportPreview"><strong>助战补缺试排 · ${choices.length} 名人选</strong>
@@ -132,7 +167,8 @@ function copilotSupportPreview(slots, roster, known, short, uncertain, job) {
 }
 
 function checkTraining(op, roster) {
-  const level = roster.training.get(op.name);
+  const level = copilotRecord(roster, op);
+  if (!level && (op.role || roster.forms?.get(op.name)?.size > 1)) return "职业形态待核对";
   if (!level) return "未收录";
   const req = op.requirements || {};
   const low = [], unknown = [];
@@ -167,22 +203,22 @@ function copilotLineup(row, roster, job = {}) {
     const selected = copilotMatch(slots, (_,op) => !checkTraining(op,roster));
     return `<details class="cpMatch"><summary>一图流练度试排 · 可确认 ${selected.filter(Boolean).length} / ${slots.length} 个位置</summary>
       ${slots.map((slot,i) => `<div${selected[i] ? "" : ' class="cpWarn"'}><bdi>${escapeHtml(slot.name)}</bdi> →
-        ${selected[i] ? escapeHtml(selected[i].name) : "有属性待核对、练度不足或人选冲突"}</div>`).join("")}
+        ${selected[i] ? copilotOperLabel(selected[i]) : "有属性待核对、练度不足或人选冲突"}</div>`).join("")}
       <p>按作业声明试排，同名干员只占一个位置。未收录不代表未拥有，不计助战及追加干员。${job.operbox_version ? "实际选人由核心决定，可能与试排不同。" : "试排不会改写编队。"}</p></details>`;
   }
-  const known = copilotMatch(slots, name => roster.get(name) === true);
+  const known = copilotMatch(slots, (_,op) => copilotRecord(roster,op) === true);
   if (!row.choices.length && known.every(Boolean)) return "";
-  const possible = copilotMatch(slots, name => roster.get(name) !== false);
+  const possible = copilotMatch(slots, (_,op) => copilotRecord(roster,op) !== false);
   const covered = known.filter(Boolean).length;
   const short = possible.filter(op => !op).length;
-  const uncertain = slots.some(slot => slot.operators.some(op => roster.get(op.name) == null));
+  const uncertain = slots.some(slot => slot.operators.some(op => copilotRecord(roster,op) == null));
   const groupRows = slots.map((slot, i) => {
     const op = known[i];
     if (i < row.operators.length && op) return "";
     let status;
-    if (op) status = `${escapeHtml(op.name)} · ${op.skill ? escapeHtml(op.skill) + " 技" : "默认技能"}`;
-    else if (slot.operators.some(item => roster.get(item.name) == null)) status = "存在未确认的干员";
-    else if (slot.operators.some(item => roster.get(item.name))) status = "已有候选与其他位置冲突";
+    if (op) status = `${copilotOperLabel(op)} · ${op.skill ? escapeHtml(op.skill) + " 技" : "默认技能"}`;
+    else if (slot.operators.some(item => copilotRecord(roster,item) == null)) status = "存在未确认的干员";
+    else if (slot.operators.some(item => copilotRecord(roster,item))) status = "已有候选与其他位置冲突";
     else status = "快照中未拥有";
     return `<div${op ? "" : ' class="cpWarn"'}>${i < row.operators.length ? "固定" : "组"} · <bdi>${escapeHtml(slot.name)}</bdi> → ${status}</div>`;
   }).join("");
@@ -220,11 +256,11 @@ function copilotRequirements(op) {
 
 function copilotOperators(ops, roster) {
   return ops.map(op => {
-    const {name, skill} = op;
-    const own = roster?.get(name);
+    const {skill} = op;
+    const own = copilotRecord(roster,op);
     const tag = roster?.training ? " · " + (checkTraining(op,roster) || "满足已列要求") :
       !roster ? "" : own === true ? " · 已有" : own === false ? " · 未拥有" : " · 未知";
-    return `<span class="cpOper${own === false ? " cpWarn" : ""}">${escapeHtml(name)} · ${skill ? `${escapeHtml(skill)} 技` : "默认技能"}${tag}${copilotRequirements(op)}</span>`;
+    return `<span class="cpOper${own === false ? " cpWarn" : ""}">${copilotOperLabel(op)} · ${skill ? `${escapeHtml(skill)} 技` : "默认技能"}${tag}${copilotRequirements(op)}</span>`;
   }).join("");
 }
 

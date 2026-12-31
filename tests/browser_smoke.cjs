@@ -188,7 +188,8 @@ function mockApi(url, request) {
         stage_names:[],difficulty:3,minimum:'v6.23.5',duplicate:i>0,direct_inputs:1,set_locations:0,
         action_review:{resets:1,waits:1,notes:[{code:'timer_before_reset',stage:1,step:2,count:1}]},
         operators:[{name:'模拟干员',skill:0,requirements:{elite:2,level:90,skill_level:10,module:1}}],
-        choices:[{name:'<img src="unexpected">',operators:[{name:'模拟另一位',skill:2},{name:'y'.repeat(62),skill:1}]}]}))};
+        choices:[{name:'<img src="unexpected">',operators:[{name:'模拟另一位',skill:2,role:job.operbox_version?'Caster':undefined},
+          {name:'y'.repeat(62),skill:1}]}]}))};
   }
   if (query==='logs/support' && request.method==='GET') {
     const groups={core:0,queue:0,connection:0,runner:0,scheduler:0,ledger:0,notification:0,update:0,remote:0,other:0};
@@ -1029,6 +1030,7 @@ async function exercise() {
     await until(()=>document.querySelector('#cpConfirm:enabled'));
     const preview=document.querySelector('#copilotReviewDialog');
     if(!preview.textContent.includes('核心将按一图流练度预检') || !preview.querySelector('.cpMatch') ||
+        !preview.textContent.includes('模拟另一位（术师）') || !preview.textContent.includes('职业形态待核对') ||
         !document.querySelector('#cpStart').disabled) throw Error('Training review missing');
     await inspect('copilot training');
     click('#cpConfirm');click('#cpStart');

@@ -260,6 +260,47 @@ class CopilotReviewTest(unittest.TestCase):
           const newer=panel();++profileEditVersion;assert.throws(()=>checkCopilotPanel(newer,true));
         """)
 
+    def test_operator_role_must_match_catalogue_id_for_training_and_scan(self):
+        self.js(r"""
+          globalThis.toolsReady=()=>true;
+          globalThis.toolSnapshotDate=()=> 'today';
+          globalThis.progressionRole=r=>({Caster:'术师',Warrior:'近卫'})[r];
+          const entries=new Map([['char_a',{role:'Caster',name:'甲'}],['char_b',{role:'Warrior',name:'甲'}]]);
+          globalThis.operCatalogue=()=>entries;
+          const first={name:'甲',id:'char_a',elite:2,level:70,own:true};
+          const second={name:'甲',id:'char_b',elite:1,level:10,own:true};
+          const caster={name:'甲',skill:1,role:'Caster',requirements:{elite:2}};
+          const guard={...caster,role:'Warrior'};
+          const one={version:'one',operators:[first]};
+          globalThis.TOOLS_STATE={yituliu:one,yituliuReview:'one',operDone:true,operSyncTime:'now',
+                   operOwnList:[first],operNotOwnList:[]};
+          let roster=copilotRoster();
+          assert.equal(checkTraining(caster,roster),'');
+          assert.match(checkTraining(guard,roster),/职业形态待核对/);
+          assert.match(checkTraining({name:'甲'},roster),/待核对/);
+          assert.match(checkTraining({...caster,role:'Unknown'},roster),/待核对/);
+          one.operators.push(second);
+          roster=copilotRoster();
+          assert.equal(checkTraining(caster,roster),'');
+          assert.match(checkTraining(guard,roster),/精英阶段不足/);
+          assert.match(copilotOperators([guard],roster),/甲（近卫）/);
+          const grouped={operators:[guard],choices:[{name:'后备',operators:[caster]}]};
+          assert.match(copilotLineup(grouped,roster),/可确认 1 \/ 2/);
+          second.elite=2;
+          assert.match(copilotLineup(grouped,roster),/可确认 1 \/ 2/);
+          TOOLS_STATE.yituliuReview='';
+          assert.equal(copilotRecord(copilotRoster(),caster),true);
+          assert.equal(copilotRecord(copilotRoster(),guard),null);
+          assert.match(copilotLineup(grouped,copilotRoster()),/暂不推测助战人选/);
+          TOOLS_STATE.operNotOwnList=[{...second,own:false}];
+          assert.equal(copilotRecord(copilotRoster(),guard),false);
+          assert.doesNotMatch(copilotLineup(grouped,copilotRoster()),/助战补缺试排/);
+          entries.set('char_c',{role:'Caster',name:'甲'});
+          assert.equal(copilotRecord(copilotRoster(),caster),null);
+          entries.clear();
+          assert.equal(copilotRecord(copilotRoster(),guard),null);
+        """)
+
     def test_training_assist_is_distinct_from_preview_and_bound_to_the_record(self):
         self.js(r"""
           globalThis.toolsReady=()=>true;
