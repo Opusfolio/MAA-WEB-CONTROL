@@ -1912,7 +1912,7 @@ async function exercise() {
   }
   const initialInference=SETTINGS_STATE.inference;
   click('[data-settings-action="detectDevices"]');
-  await until(()=>document.querySelector('[data-ocr-index="1"]'));
+  await until(()=>document.querySelector('[data-ocr-index="1"]:enabled'));
   if(document.querySelector('[data-ocr-index="2"]')) throw Error('Software adapter presented as hardware');
   click('[data-ocr-index="1"]');
   click('[data-settings-action="checkOcr"]');
@@ -1924,6 +1924,27 @@ async function exercise() {
   await inspect('OCR check with CPU fallback');
   const rejected=document.querySelector('[data-ocr-index="1"]');
   if(!rejected.disabled || !rejected.textContent.includes('已回退 CPU')) throw Error('Failed candidate not identified');
+  const gpuWarning=()=>document.querySelector('[data-ocr-warning]');
+  const ocrCheck=()=>document.querySelector('[data-settings-action="checkOcr"]');
+  const selectProbeValue=(name,value)=>{
+    const field=document.querySelector('[data-settings-field="inference.'+name+'"]');
+    field.value=value;field.dispatchEvent(new Event('change',{bubbles:true}));
+  };
+  selectProbeValue('device','0');
+  if(!gpuWarning().hidden || ocrCheck().textContent.includes('复测') ||
+     document.querySelector('[data-ocr-index="0"]').getAttribute('aria-pressed')!=='true') throw Error('Stale trial for a new index');
+  selectProbeValue('device','1');
+  if(gpuWarning().hidden || !gpuWarning().textContent.includes('已回退 CPU') ||
+     !ocrCheck().textContent.includes('复测')) throw Error('Manual index bypassed known GPU result');
+  let warnedGpu='';
+  try {
+    window.confirm=message=>{warnedGpu=message;return false;};
+    click('[data-settings-action="saveInference"]');
+  } finally { window.confirm=originalConfirm; }
+  if(!warnedGpu.includes('WebGPU #1') || !warnedGpu.includes('已回退 CPU')) throw Error('Saved rejected device without review');
+  await inspect('confirm failed GPU selection when entered manually');
+  selectProbeValue('backend','auto');
+  if(!gpuWarning().hidden) throw Error('Explicit WebGPU verdict incorrectly applied to automatic selection');
   click('[data-ocr-index="cpu"]');
   if(SETTINGS_STATE.inference.backend!=='cpu' || document.querySelector('[data-ocr-report]') ||
      !document.querySelector('[data-ocr-index="1"]').disabled) throw Error('Fallback not scoped');

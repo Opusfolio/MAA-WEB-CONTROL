@@ -2,7 +2,7 @@ const SETTINGS_STORAGE_KEY = "maa-web.settingsState";
 const SETTINGS_WRITE_SELECTOR = [
   "[data-reporting-open]",
   "[data-settings-action='bindReports']",
-  "[data-settings-action='checkOcr']", "[data-ocr-index]",
+  "[data-settings-action='checkOcr']", "[data-settings-action='saveInference']", "[data-ocr-index]",
   "[data-settings-field]", "[data-settings-flag]", "[data-timer-enabled]", "[data-timer-once]",
   "[data-timer-weekday]", "[data-timer-hour]", "[data-timer-minute]", "[data-timer-config]", "[data-timer-show-config]",
   "[data-settings-current-config]", "[data-settings-new-config]", "[data-settings-add-config]", "[data-settings-delete-config]",

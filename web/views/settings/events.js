@@ -26,7 +26,7 @@ function onSettingsClick(event) {
     return;
   }
   const device = event.target.closest("[data-ocr-index]");
-  if (device && !device.disabled && !ocrProbe.busy && !isSettingsEditingLocked()) {
+  if (device && !device.disabled && !ocrProbe.busy && !ocrProbe.saving && !isSettingsEditingLocked()) {
     const index = device.dataset.ocrIndex;
     SETTINGS_STATE.inference = index === "cpu" ? {backend:"cpu",device:0} : {backend:"webgpu",device:Number(index)};
     if (!sameOcrSelection(ocrProbe.report?.config)) ocrProbe.report=null;
@@ -37,8 +37,7 @@ function onSettingsClick(event) {
   const probe = event.target.closest("[data-settings-action]")?.dataset.settingsAction;
   if (["detectDevices","checkOcr","copyOcr"].includes(probe)) return runInferenceProbe(probe);
   if (event.target.closest("[data-settings-action='saveInference']")) {
-    saveInferenceConfig();
-    return;
+    return saveInferenceConfig();
   }
   if (event.target.closest("[data-settings-action='saveRemote']")) {
     saveRemoteConfig();
@@ -306,9 +305,12 @@ function updateSettingsField(target, { commit = true } = {}) {
     const [group,key] = field.split(".");
     SETTINGS_STATE[group] ||= {};
     SETTINGS_STATE[group][key] = target.type === "checkbox" ? target.checked : target.type === "number" ? Number(target.value) : target.value;
-    if (group === "inference" && typeof ocrProbe !== "undefined" && !sameOcrSelection(ocrProbe.report?.config)) {
-      ocrProbe.report = null;
-      document.querySelector("[data-ocr-report]")?.remove();
+    if (group === "inference" && typeof ocrProbe !== "undefined") {
+      if (!sameOcrSelection(ocrProbe.report?.config)) {
+        ocrProbe.report = null;
+        document.querySelector("[data-ocr-report]")?.remove();
+      }
+      syncInferenceHints();
     }
     return true;
   }
