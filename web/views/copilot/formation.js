@@ -255,9 +255,75 @@ function checkTraining(op, roster) {
   return copilotTrainingStatus(op,roster).text;
 }
 
+function copilotPositions(row) {
+  return [...row.operators.map(op => ({name:op.name, operators:[op]})), ...row.choices];
+}
+
+// BattleFormationTask skips names already assigned by the job, then spends
+// the remaining slots in input order. Group choices can change which names
+// are skipped. Bound each prefix without enumerating all possible lineups.
+function copilotExtraBounds(slots, extra) {
+  const rank = allowed => copilotMatch(slots, allowed).filter(Boolean).length;
+  if (rank(() => true) < slots.length) return null;
+  const names = new Set(slots.flatMap(slot => slot.operators.map(op => op.name)));
+  const prior = new Set();
+  const rows = extra.map(op => {
+    const duplicate = names.has(op.name);
+    const required = duplicate && rank(name => name !== op.name) < slots.length;
+    // Condition on a lineup without this name. Any matching of prior
+    // names can be extended to a full one, preserving the matched names.
+    // Do the same for their complement to get the opposite bound.
+    const first = prior.size - rank(name => prior.has(name));
+    const last = prior.size - (slots.length - rank(name => name !== op.name && !prior.has(name)));
+    prior.add(op.name);
+    return {op, duplicate, required, first, last};
+  });
+  const least = prior.size - rank(name => prior.has(name));
+  const most = prior.size - (slots.length - rank(name => !prior.has(name)));
+  return {rows, least, most};
+}
+
+function copilotExtraResult(entry, room) {
+  if (entry.required) return "同名已占位，跳过";
+  if (entry.first >= room) return entry.duplicate ? "同名或名额不足" : "名额不足";
+  if (entry.last >= room) return "视候选组选择而定";
+  return entry.duplicate ? "未选中同名时尝试" : "可尝试追加";
+}
+
+function copilotCapacity(row, job) {
+  if (!job.formation || job.task_type !== "Copilot") return "";
+  const slots = copilotPositions(row);
+  const extra = job.user_additional || [];
+  const support = slots.length > 0 && [1,2,3].includes(job.support_unit_usage);
+  const free = 12 - slots.length;
+  if (free < (support ? -1 : 0)) {
+    return `<p class="cpWarn">编队需要 ${slots.length} 个位置，超出 12 个自有位${support ? "和 1 个助战位" : "（未启用助战）"}。请先核对作业。</p>`;
+  }
+  const bounds = copilotExtraBounds(slots,extra);
+  if (!bounds) return '<p class="cpWarn">按名称无法同时填满固定与候选位置，暂不估算追加名额。</p>';
+  const capacity = free < 0 ? "需要助战补缺，补齐后没有自有空位" :
+    `自有余位 ${free}${support ? `，若助战补缺则余 ${free+1}` : ""}`;
+  if (!extra.length) return free <= 0 || job.add_trust ? `<p class="${free < 0 ? "cpWarn" : ""}">${capacity}。</p>` : "";
+  const cases = [];
+  if (free >= 0) cases.push(["自有编队", free]);
+  if (support) cases.push(["助战补缺", free + 1]);
+  const counts = cases.map(([title,room]) => {
+    const low = Math.min(bounds.least,room), high = Math.min(bounds.most,room);
+    return `${title} ${low === high ? low : low+"–"+high} / ${extra.length}`;
+  });
+  const warn = bounds.least < extra.length || free < extra.length;
+  return `<details class="cpCapacity"><summary${warn ? ' class="cpWarn"' : ""}>追加名额 · ${counts.join(" · ")}</summary>
+    <p>固定 ${row.operators.length} 人，候选组 ${row.choices.length} 个。${capacity}。</p>
+    <ol>${bounds.rows.map(entry => `<li><bdi>${copilotOperLabel(entry.op)}</bdi> · ${cases.map(([title,room]) =>
+      `${cases.length > 1 ? title+" " : ""}${copilotExtraResult(entry,room)}`).join("，")}</li>`).join("")}</ol>
+    <p>按作业声明和追加顺序估算，未考虑持有情况、练度和关卡限制。${support ? "仅助战补缺能腾出自有位，额外借人不增加追加名额。" : ""}${job.add_trust ? "低信赖干员最后补位。" : ""}名单保持原样。</p>
+  </details>`;
+}
+
 function copilotLineup(row, roster, job = {}) {
   if (!roster?.size || (!row.choices.length && !row.operators.length)) return "";
-  const slots = [...row.operators.map(op => ({name:op.name, operators:[op]})), ...row.choices];
+  const slots = copilotPositions(row);
+  if (job.formation && slots.length > 12 + Number([1,2,3].includes(job.support_unit_usage))) return "";
   if (roster.training) {
     const assessment = new Map();
     for (const slot of slots) {

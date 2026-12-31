@@ -167,6 +167,7 @@ function copilotReviewMarkup(plan, job) {
       ${row.set_locations ? `<p>设置单位坐标 ${row.set_locations} 次</p>` : ""}
       ${copilotActionReview(row)}
       <div class="cpTags">${copilotOperators(row.operators, roster)}</div>
+      ${copilotCapacity(row, job)}
       ${job.task_type === "Copilot" ? copilotLineup(row, roster, job) : ""}
       ${row.choices.map(group => `<div class="cpTags">候选组 ${escapeHtml(group.name)}：${copilotOperators(group.operators, roster)}</div>`).join("")}</li>`;
   }).join("");

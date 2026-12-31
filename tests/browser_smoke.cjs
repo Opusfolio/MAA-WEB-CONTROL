@@ -1102,6 +1102,12 @@ async function exercise() {
       }
     };
     await openReview();await inspect('copilot-review');
+    click('#copilotReviewDialog .cpCapacity summary');
+    const capacity=document.querySelector('#copilotReviewDialog .cpCapacity');
+    if (!capacity.open || !capacity.textContent.includes('自有编队 0 / 1') ||
+        !capacity.textContent.includes('同名已占位，跳过') || !document.querySelector('#cpStart').disabled)
+      throw Error('Incorrect additional operator quota or implicit approval');
+    await inspect('copilot additional capacity');
     click('#copilotReviewDialog .cpMatch summary');
     const match=document.querySelector('#copilotReviewDialog .cpMatch');
     if (!match.open || !match.textContent.includes('可匹配 1 / 2') || !match.textContent.includes('存在未确认的干员') ||

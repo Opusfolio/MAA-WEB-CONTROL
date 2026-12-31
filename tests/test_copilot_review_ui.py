@@ -594,6 +594,80 @@ class CopilotReviewTest(unittest.TestCase):
           assert.equal(copilotActionReview(row),'');
         """)
 
+    def test_additional_quota_matches_every_small_group_assignment_and_input_prefix(self):
+        self.js(r"""
+          const names=['甲','乙','丙','丁'];
+          const extra=['甲','外援','乙','丁'].map(name=>({name,skill:1}));
+          function assignments(slots, used, results) {
+            if (used.size===slots.length) return results.push(used);
+            for(const op of slots[used.size].operators) if(!used.has(op.name)){
+              assignments(slots,new Set([...used,op.name]),results);
+            }
+          }
+          for(let mask=0;mask<4096;mask++){
+            const slots=[0,1,2].map(i=>({operators:names.flatMap((name,j)=>
+              mask&(1<<(i*4+j)) ? [{name}] : [])}));
+            const lineups=[];
+            assignments(slots,new Set(),lineups);
+            const bounds=copilotExtraBounds(slots,extra);
+            if(!lineups.length){assert.equal(bounds,null);continue;}
+            const counts=lineups.map(used=>extra.filter(op=>!used.has(op.name)).length);
+            assert.equal(bounds.least,Math.min(...counts));
+            assert.equal(bounds.most,Math.max(...counts));
+            bounds.rows.forEach((entry,i)=>{
+              const present=lineups.filter(used=>used.has(entry.op.name));
+              assert.equal(entry.required,present.length===lineups.length);
+              assert.equal(entry.duplicate,present.length>0);
+              if(entry.required) return;
+              const prefix=lineups.filter(used=>!used.has(entry.op.name))
+                .map(used=>extra.slice(0,i).filter(op=>!used.has(op.name)).length);
+              assert.equal(entry.first,Math.min(...prefix));
+              assert.equal(entry.last,Math.max(...prefix));
+            });
+          }
+        """)
+
+    def test_capacity_follows_job_order_and_distinguishes_support_from_an_extra_borrow(self):
+        self.js(r"""
+          const op=name=>({name,skill:1}), fixed=Array.from({length:10},(_,i)=>op('干员'+i));
+          const data={...row,operators:fixed,groups:1,choices:[{name:'可换',operators:[op('甲'),op('乙')]}]};
+          const options={...job,formation:true,add_trust:true,support_unit_usage:2,support_unit_name:'甲',
+            user_additional:['干员1','甲','<丙>','丁'].map(op)};
+          const before=JSON.stringify([data,options]);
+          const html=copilotCapacity(data,options);
+          assert.match(html,/自有编队 1 \/ 4 · 助战补缺 2 \/ 4/);
+          assert.match(html,/干员1.*同名已占位，跳过/);
+          assert.match(html,/甲.*未选中同名时尝试/);
+          assert.match(html,/&lt;丙&gt;.*视候选组选择而定.*助战补缺 可尝试追加/);
+          assert.match(html,/丁.*自有编队 名额不足.*助战补缺 视候选组选择而定/);
+          assert.match(html,/额外借人不增加追加名额/);
+          assert.doesNotMatch(html,/<丙>/);
+          assert.equal(JSON.stringify([data,options]),before);
+          const variable=copilotCapacity({...data,operators:fixed.slice(0,5)},options);
+          assert.match(variable,/自有编队 2–3 \/ 4/);
+          for(const task_type of ['SSSCopilot','ParadoxCopilot']) assert.equal(copilotCapacity(data,{...options,task_type}),'');
+          assert.equal(copilotCapacity(data,job),'');
+          assert.doesNotMatch(copilotCapacity(data,{...options,support_unit_usage:0}),/助战补缺/);
+          assert.match(copilotCapacity({...data,choices:[{name:'冲突',operators:[fixed[0]]}]},options),/无法同时填满/);
+        """)
+
+    def test_overfull_jobs_do_not_offer_infeasible_lineups_or_modify_the_start_options(self):
+        self.js(r"""
+          const operators=Array.from({length:13},(_,i)=>({name:'干员'+i,skill:0}));
+          const options={...job,formation:true}, data={...row,operators};
+          const roster=new Map(operators.map(op=>[op.name,true]));
+          assert.match(copilotCapacity(data,options),/超出 12 个自有位/);
+          assert.equal(copilotLineup(data,roster,options),'');
+          const assisted={...options,support_unit_usage:1};
+          assert.match(copilotCapacity(data,assisted),/需要助战补缺/);
+          assert.match(copilotCapacity({...row,operators:[...operators,{name:'末位',skill:0}]},assisted),/和 1 个助战位/);
+          const settings={formation:true,user_additional:[operators[0]]};
+          const doc={...plan,settings,rows:[{...row,operators:operators.slice(0,12)}]};
+          const before=JSON.stringify([doc,settings]);
+          assert.match(copilotReviewMarkup(doc,{...job,...settings}),/自有编队 0 \/ 1/);
+          assert.equal(JSON.stringify([doc,settings]),before);
+        """)
+
     def test_support_plan_moves_candidates_without_enabling_a_loan(self):
         self.js(r"""
           const op=(name,skill=0)=>({name,skill});

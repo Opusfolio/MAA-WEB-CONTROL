@@ -313,8 +313,11 @@
 .cpShelf { border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 10px; }
 .cpOper { padding: 3px 7px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--panel-2); }
 .cpWarn { color: var(--warning-fg); }
-.cpMatch { margin: 6px 0; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--radius); }
-.cpMatch summary { cursor: pointer; padding: 12px 0; min-height: 44px; color: var(--info-fg); }
+.cpMatch, .cpCapacity { margin: 6px 0; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--radius); }
+.cpMatch summary, .cpCapacity summary { cursor: pointer; padding: 12px 0; min-height: 44px; color: var(--info-fg); }
+.cpCapacity summary.cpWarn { color: var(--warning-fg); }
+.cpCapacity ol { padding-inline-start: 1.5em; overflow-wrap: anywhere; }
+.cpCapacity p:last-child { color: var(--text-secondary); }
 .cpMatch > div { padding-block: 4px; line-height: 1.5; }
 .cpMatch > p:last-child { color: var(--text-secondary); }
 .cpMatch > .cpSupportPreview {
