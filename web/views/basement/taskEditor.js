@@ -98,6 +98,8 @@ function onTaskEditorChange(event) {
     return;
   }
   if (selectedTask()?.type === "DepotMaintain" && handleInventoryDraft(event.target)) return;
+  if (event.target.id === "paramTouchMode" && !confirmTouchMode(event.target,
+      touchModeLabel(state.profile?.adb?.touch_mode || selectedTask()?.params?.touch_mode))) return;
   if (selectedTask()?.type === "SwitchTheme") syncSwitchThemeForm(event.target);
   if (selectedTask()?.type === "Custom") syncCustomSummary(event.target);
   if (selectedTask()?.type === "OperProgress" && event.target.closest?.("[data-progress-draft]")) {
@@ -136,6 +138,10 @@ function onTaskEditorChange(event) {
     if (["paramReclamationTheme","paramReclamationStrategy"].includes(event.target.id)) {
       renderEditor();
       $(event.target.id)?.focus({preventScroll:true});
+    }
+    if (event.target.id === "paramTouchMode") {
+      renderEditor();
+      $("paramTouchMode")?.focus({preventScroll:true});
     }
     if (selectedTask()?.type === "Recruit") {
       syncRecruitForm(selectedTask().params);

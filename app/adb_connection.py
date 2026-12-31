@@ -14,6 +14,22 @@ if TYPE_CHECKING:
 MODIFIED_ADB = "ModifiedADB"
 
 
+_TOUCH_MODES = {
+    "minitouch（默认）": "minitouch", "minitouch": "minitouch",
+    "maatouch（实验功能）": "maatouch", "maatouch": "maatouch",
+    "adb input（不推荐使用）": "adb", "adb": "adb",
+    # Match the desktop migration for regular ADB. Both Web presets use
+    # the same controller, only the host-side screenshot path differs.
+    "maaframework（实验功能）": "minitouch", "maaframework": "minitouch",
+    "maafwadb": "minitouch", "maafwadb（实验功能）": "minitouch", "3": "minitouch",
+}
+
+
+def normalize_touch_mode(value: object) -> str:
+    text = str(value or "").strip()
+    return _TOUCH_MODES.get(text.lower(), text or "minitouch")
+
+
 def connection_preset(adb: AdbConfig, default: str = "General") -> str:
     config = getattr(adb, "connect_config", {})
     for key in ("name", "config", "preset"):

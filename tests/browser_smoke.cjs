@@ -2313,6 +2313,16 @@ async function exercise() {
     element.dispatchEvent(new Event('change',{bubbles:true}));
   };
   const fake = 'private-login-<img src="unexpected">';
+  const wakeTouch=()=>document.querySelector('#paramTouchMode');
+  try {
+    const savedProfile=JSON.stringify(state.profile), version=profileEditVersion;
+    let warnings=0;
+    window.confirm=msg=>{if(!msg.includes('ADB Input') || !msg.includes('滑动')) throw Error('Missing touch warning');warnings++;return false;};
+    if (wakeTouch().options.length!==3 || wakeTouch().value!==TOUCH_MODES[0]) throw Error('Unexpected wakeup touch choices');
+    setValue(wakeTouch(),TOUCH_MODES[2]);
+    if(warnings!==1 || version!==profileEditVersion || wakeTouch().value!==TOUCH_MODES[0] ||
+        JSON.stringify(state.profile)!==savedProfile) throw Error('Cancelled wakeup touch saved');
+  } finally { window.confirm=originalConfirm; }
   if (account().type!=='password' || account().readOnly) throw Error('Login fragment not masked');
   if (document.querySelector('#start_game_enabled').checked) throw Error('Absent startup flag must reflect native default');
   setValue(account(),fake);
@@ -3137,6 +3147,27 @@ async function exercise() {
   click('[data-view="settings"]');
   if (!SETTINGS_STATE.expanded.connection) click('[data-settings-toggle="connection"]');
   const adbPreset = () => document.querySelector('[data-settings-field="connectConfig"]');
+  const settingsTouch=()=>document.querySelector('[data-settings-field="touchMode"]');
+  try {
+    const version=profileEditVersion, before=JSON.stringify(state.profile), scopeBeforeTouch=currentToolsScope();
+    let warnings=0;
+    window.confirm=msg=>{if(!msg.includes('ADB Input')) throw Error('Incorrect touch confirmation');return ++warnings===2;};
+    if (settingsTouch().options.length!==3 || settingsTouch().value!==TOUCH_MODES[0]) throw Error('Unexpected touch choices');
+    settingsTouch().value=TOUCH_MODES[2];
+    settingsTouch().dispatchEvent(new Event('input',{bubbles:true}));
+    if (warnings || SETTINGS_STATE.touchMode!==TOUCH_MODES[0]) throw Error('Premature ADB save');
+    setValue(settingsTouch(),TOUCH_MODES[2]);
+    if(warnings!==1 || settingsTouch().value!==TOUCH_MODES[0] || JSON.stringify(state.profile)!==before ||
+        profileEditVersion!==version) throw Error('Cancelled touch selection saved');
+    setValue(settingsTouch(),TOUCH_MODES[2]);
+    await until(()=>profileSession.savedVersion===profileEditVersion && !profileSession.pending);
+    if(warnings!==2 || settingsTouch().value!==TOUCH_MODES[2] || state.profile.adb.touch_mode!==TOUCH_MODES[2] ||
+        state.profile.tasks[0].params.touch_mode!==TOUCH_MODES[2]) throw Error('ADB confirmation did not sync');
+    if (currentToolsScope()!==scopeBeforeTouch) throw Error('Touch setting changed tools identity');
+    await inspect('touch warning and consent');
+    setValue(settingsTouch(),TOUCH_MODES[0]);
+    await until(()=>profileSession.savedVersion===profileEditVersion && !profileSession.pending);
+  } finally {window.confirm=originalConfirm;}
   if (Array.from(adbPreset().options,o=>o.text).join('|')!=='通用ADB|快速ADB') throw Error('ADB presets');
   for (const mode of ['ModifiedADB', 'General']) {
     setValue(adbPreset(),mode);

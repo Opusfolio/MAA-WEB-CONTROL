@@ -31,7 +31,27 @@ const STARTUP_CLIENT_TYPES = [
   { label: "繁中服 (txwy)", value: "txwy" }
 ];
 const CONNECTION_PRESETS = ["通用模式", "ModifiedADB"];
-const TOUCH_MODES = ["Minitouch（默认）", "MaaTouch（实验功能）", "ADB Input（不推荐使用）", "MaaFramework（实验功能）"];
+const TOUCH_MODES = ["Minitouch（默认）", "MaaTouch（实验功能）", "ADB Input（不推荐使用）"];
+const TOUCH_MODE_LABELS = new Map([["minitouch", TOUCH_MODES[0]], ["maatouch", TOUCH_MODES[1]], ["adb", TOUCH_MODES[2]]]);
+const LEGACY_TOUCH_MODES = new Set(["maaframework", "maaframework（实验功能）", "maafwadb", "maafwadb（实验功能）", "3"]);
+
+function legacyTouchMode(value) {
+  return LEGACY_TOUCH_MODES.has(String(value ?? "").trim().toLowerCase());
+}
+
+function touchModeLabel(value) {
+  const text = String(value ?? "").trim();
+  if (!text || legacyTouchMode(text)) return TOUCH_MODES[0];
+  const key = text.toLowerCase();
+  return TOUCH_MODE_LABELS.get(key) || TOUCH_MODES.find(label => label.toLowerCase() === key) || text;
+}
+
+function confirmTouchMode(target, previous) {
+  if (target.value !== TOUCH_MODES[2] || previous === target.value) return true;
+  if (window.confirm("ADB Input 仅建议在其他触控模式均无法使用时启用。滑动速度较慢，距离可能偏离，精确操作容易失败。仍要切换吗？")) return true;
+  target.value = previous;
+  return false;
+}
 const INFRAST_MODES = ["常规模式", "队列轮换", "自定义基建配置"];
 const DRONE_OPTIONS = ["不使用无人机", "贸易站-龙门币", "贸易站-合成玉", "制造站-经验书", "制造站-赤金", "制造站-源石碎片", "制造站-芯片组"];
 const STAGE_OPTIONS = [

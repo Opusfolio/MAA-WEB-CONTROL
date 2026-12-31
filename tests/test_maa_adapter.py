@@ -9,7 +9,8 @@ from app.adb_connection import adb_executable, bridge_status
 from app.events import EventBus
 from app.logs import MaaLogService, PLACEHOLDER_PNG
 from app.maa_adapter import LOG_THUMBNAIL_CAPTURE_DELAY, OfficialMaaAdapter, SCREENSHOT_BUFFER_SIZE, create_maa_adapter
-from app.models import AdbConfig, AppendCall, Profile
+from app.mapper import task_to_append_call
+from app.models import AdbConfig, AppendCall, Profile, TaskDefinition
 from app.queue_rules import validate_queue_source
 from app.runner import DryRunMaaAdapter
 
@@ -416,6 +417,24 @@ class OfficialMaaAdapterTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(connected)
         run_mock.assert_called_once()
         self.assertEqual(run_mock.call_args[0][0], ["adb", "connect", "127.0.0.1:5555"])
+
+    async def test_touch_mode_legacy_and_explicit_values_match_native_and_wakeup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            adapter = OfficialMaaAdapter(core_dir=Path(directory), python_dir=None, user_dir=Path(directory) / "data",
+                                         connect_config="General", asst_cls=FakeAsst, events=EventBus(), poll_interval=0)
+            for value, expected in (("MaaFramework（实验功能）", "minitouch"), ("maaframework", "minitouch"),
+                                    (" MaaFwAdb ", "minitouch"), ("3", "minitouch"), ("MaaTouch", "maatouch"),
+                                    ("MaaTouch（实验功能）", "maatouch"), ("ADB Input（不推荐使用）", "adb"),
+                                    ("adb", "adb"), ("custom-value", "custom-value")):
+                with self.subTest(mode=value):
+                    profile = Profile(name="daily", adb=AdbConfig(address="127.0.0.1:5555", touch_mode=value))
+                    with patch("subprocess.run"):
+                        self.assertTrue(await adapter.connect(profile))
+                    self.assertIn((2, expected), FakeAsst.instances[-1].instance_option_calls[-5:])
+                    task = TaskDefinition(id="wake", type="StartUp", params={"touch_mode": value})
+                    self.assertEqual(task_to_append_call(task).params["touch_mode"], expected)
+                    self.assertEqual(profile.adb.touch_mode, value)
+                    self.assertEqual(task.params["touch_mode"], value)
 
     async def test_fake_asst_loads_connects_appends_starts_waits_and_stops(self):
         with tempfile.TemporaryDirectory() as directory:

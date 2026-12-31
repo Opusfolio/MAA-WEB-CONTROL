@@ -21,36 +21,26 @@ function syncSettingsFromProfile() {
   const preset = profileAdbPreset(adb);
   if (SETTINGS_STATE.connectConfig !== preset) SETTINGS_STATE.adbDetectResult = "";
   SETTINGS_STATE.connectConfig = preset;
-  SETTINGS_STATE.touchMode = touchModeLabel(adb.touch_mode) || SETTINGS_STATE.touchMode;
+  SETTINGS_STATE.touchMode = touchModeLabel(adb.touch_mode || firstTaskParams("StartUp")?.touch_mode);
   SETTINGS_STATE.deploymentWithPause = Boolean(adb.deployment_with_pause);
   SETTINGS_STATE.adbLiteEnabled = Boolean(adb.adb_lite_enabled);
   SETTINGS_STATE.killAdbOnExit = Boolean(adb.kill_adb_on_exit);
   if (typeof adb.allow_adb_restart === "boolean") SETTINGS_STATE.allowAdbRestart = adb.allow_adb_restart;
   if (typeof adb.allow_adb_hard_restart === "boolean") SETTINGS_STATE.allowAdbHardRestart = adb.allow_adb_hard_restart;
-  const startup = firstTaskParams("StartUp");
-  if (startup && !adb.touch_mode) SETTINGS_STATE.touchMode = touchModeLabel(startup.touch_mode) || SETTINGS_STATE.touchMode;
-}
-
-// profile 里存的可能是归一化后的 "minitouch"/"maatouch"，下拉框的值域却是中文标签。
-const TOUCH_MODE_LABELS = {
-  minitouch: "Minitouch（默认）",
-  maatouch: "MaaTouch（实验功能）",
-  adb: "ADB Input（不推荐使用）",
-  maaframework: "MaaFramework（实验功能）"
-};
-
-function touchModeLabel(value) {
-  const text = String(value || "");
-  if (!text) return "";
-  return TOUCH_MODE_LABELS[text.toLowerCase()] || text;
 }
 
 function firstTaskParams(type) {
   return state.profile?.tasks?.find((task) => task.type === type)?.params || null;
 }
 
-function applySettingsToProfile() {
+function applySettingsToProfile(field) {
   if (typeof state === "undefined" || !state.profile || isSettingsEditingLocked()) return;
+  if (field === "touchMode") {
+    (state.profile.adb ||= {}).touch_mode = SETTINGS_STATE.touchMode;
+    const startup = firstTaskParams("StartUp");
+    if (startup) startup.touch_mode = SETTINGS_STATE.touchMode;
+    return;
+  }
   // A connection-only edit must not materialize unrelated StartUp defaults,
   // change the account scope or rewrite a custom ADB path.
   if (SETTINGS_STATE.connectConfig !== profileAdbPreset(state.profile.adb)) {
@@ -88,9 +78,9 @@ function applySettingsToProfile() {
 let settingsSaveTimer = 0;
 
 // 每敲一个字符就 PUT 一次会把服务端旧快照写回 state.profile（绕过 editVersion 保护）。
-function saveSettingsProfile({ immediate = false } = {}) {
+function saveSettingsProfile({ immediate = false, field } = {}) {
   if (isSettingsEditingLocked()) return;
-  applySettingsToProfile();
+  applySettingsToProfile(field);
   if (typeof persistProfile !== "function") return;
   clearTimeout(settingsSaveTimer);
   const version = bumpProfileEditVersion();

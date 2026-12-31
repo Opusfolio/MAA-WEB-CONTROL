@@ -94,6 +94,7 @@ class SettingsSearchTests(unittest.TestCase):
 
     def test_targets_exist_in_rendered_sections(self):
         self.node(r'''
+load('../../tasks/index'); load('profileSync');
 for (const {key} of run('SETTINGS_SECTIONS')) load('sections/' + key);
 run(`
   Object.assign(SETTINGS_STATE, {maaAdapterType:'official',
@@ -157,6 +158,33 @@ run(`
   assert.equal(state.profile.adb.connect_config.preset, 'custom');
   assert.equal(state.profile.tasks[0].params.connection, 'custom-template');
   assert(renderConnectionSection().includes('自定义（保留）'));
+`);
+''')
+
+    def test_legacy_touch_mode_is_consistent_across_editors_without_writing_on_load(self):
+        self.node(r'''
+load('../../tasks/index'); load('../../tasks/startup'); load('profileSync'); load('sections/connection');
+run(`
+  for (const [raw, label] of [['MaaFwAdb',TOUCH_MODES[0]], ['maaframework',TOUCH_MODES[0]],
+      ['MaaFramework（实验功能）',TOUCH_MODES[0]], ['3',TOUCH_MODES[0]], ['maatouch',TOUCH_MODES[1]],
+      ['ADB',TOUCH_MODES[2]], ['custom-mode','custom-mode']]) {
+    state.profile = {adb:{client_type:'Official',touch_mode:raw}, tasks:[{type:'StartUp',params:{touch_mode:'adb'}}]};
+    const initial = JSON.stringify(state.profile);
+    syncSettingsFromProfile();
+    const settings = renderConnectionSection();
+    const task = renderStartUpGeneral(state.profile.tasks[0].params, escapeHtml);
+    for (const html of [settings,task]) {
+      assert(html.includes('<option value="' + label + '" selected>'));
+      assert(!html.includes('MaaFramework'));
+      assert.equal(html.includes('旧实验触控'), legacyTouchMode(raw));
+    }
+    assert.equal(JSON.stringify(state.profile), initial);
+    SETTINGS_STATE.touchMode = TOUCH_MODES[1];
+    applySettingsToProfile("touchMode");
+    const expected = JSON.parse(initial);
+    expected.adb.touch_mode = expected.tasks[0].params.touch_mode = TOUCH_MODES[1];
+    assert.deepEqual(state.profile, expected);
+  }
 `);
 ''')
 

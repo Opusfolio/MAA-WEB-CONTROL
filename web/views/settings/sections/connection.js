@@ -1,6 +1,8 @@
 function renderConnectionSection() {
   const detectResult = SETTINGS_STATE.adbDetectResult || "";
   const modified = SETTINGS_STATE.connectConfig === "ModifiedADB";
+  const touch = touchModeLabel(SETTINGS_STATE.touchMode);
+  const choices = TOUCH_MODES.includes(touch) ? TOUCH_MODES : [touch, ...TOUCH_MODES];
   const presets = [{label: "通用ADB", value: "General"}, {label: "快速ADB", value: "ModifiedADB"}];
   if (SETTINGS_STATE.connectConfig === "Custom") presets.push({label: "自定义（保留）", value: "Custom"});
   const bridge = typeof profileSession !== "undefined" && profileSession?.adbBridge;
@@ -20,7 +22,9 @@ function renderConnectionSection() {
     ${modified ? `<p class="settingsLineText ${unavailable ? "err" : ""}" role="status">${note}</p>` : ""}
     ${fieldRow("连接地址", textBox(SETTINGS_STATE.adbAddress, "settingsControlXL", "adbAddress"), "写入当前 profile.adb.address")}
     ${fieldRow("ADB 路径", textBox(modified ? "由宿主机管理" : SETTINGS_STATE.adbPath, "settingsControlXL", "adbPath", modified ? " readonly" : ""))}
-    ${fieldRow("触控模式", selectBox(["Minitouch（默认）", "MaaTouch（实验功能）", "ADB Input（不推荐使用）", "MaaFramework（实验功能）"], SETTINGS_STATE.touchMode, "touchMode"))}
+    ${fieldRow("触控模式", selectBox(choices, touch, "touchMode"), "更改后下次连接生效。ADB Input 滑动较慢，精确操作容易失败。")}
+    ${legacyTouchMode(state.profile?.adb?.touch_mode || firstTaskParams("StartUp")?.touch_mode) ?
+      '<p class="settingsLineText" role="status">旧实验触控模式已停用，此配置按 Minitouch 连接。</p>' : ""}
     <div class="settingsInlinePair">${checkLine("退出时释放 ADB", false, "", "killAdbOnExit")}${checkLine("使用 ADB Lite（实验性功能）", false, "", "adbLiteEnabled", modified)}</div>
     ${checkLine("连接失败后重启 ADB Server", true, "MaaCore 第一次连接失败时自动执行 adb kill-server 后重试。", "allowAdbRestart")}
     ${checkLine("连接失败后强制结束 ADB 进程", false, "Linux 上执行 pkill -9 adb，会中断本机其他 ADB 会话。", "allowAdbHardRestart")}

@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import Any, Mapping
 
-from .adb_connection import MODIFIED_ADB, connection_preset, connection_target
+from .adb_connection import MODIFIED_ADB, connection_preset, connection_target, normalize_touch_mode
 from .callback_privacy import decode_callback_details, login_callback, offline_stop
 from .callback_safety import NATIVE_FATAL, CallbackBarrier, require_native_bool
 from .connection_diagnostics import ConnectionDiagnostics, public_connection
@@ -551,7 +551,7 @@ class OfficialMaaAdapter:
         if not callable(setter):
             raise RuntimeError("MaaCore set_instance_option is not available.")
         options = [
-            (TOUCH_MODE_OPTION, _normalize_touch_mode(profile.adb.touch_mode), "touch mode"),
+            (TOUCH_MODE_OPTION, normalize_touch_mode(profile.adb.touch_mode), "touch mode"),
             (DEPLOYMENT_WITH_PAUSE_OPTION, _bool_option(profile.adb.deployment_with_pause), "deployment with pause"),
             (ADB_LITE_ENABLED_OPTION, _bool_option(profile.adb.adb_lite_enabled), "ADB Lite"),
             (KILL_ADB_ON_EXIT_OPTION, _bool_option(profile.adb.kill_adb_on_exit), "kill ADB on exit"),
@@ -1311,21 +1311,6 @@ def _profile_connect_config(profile: Profile, default: str) -> str:
 
 def _normalize_client_type(value: Any) -> str:
     return normalize_client_type(value)
-
-
-TOUCH_MODE_ALIASES = {
-    "Minitouch（默认）": "minitouch",
-    "MaaTouch（实验功能）": "maatouch",
-    "ADB Input（不推荐使用）": "adb",
-    "MaaFramework（实验功能）": "MaaFwAdb",
-    "maaframework": "MaaFwAdb",
-    "maafwadb": "MaaFwAdb",
-}
-
-
-def _normalize_touch_mode(value: Any) -> str:
-    text = str(value or "minitouch").strip()
-    return TOUCH_MODE_ALIASES.get(text, TOUCH_MODE_ALIASES.get(text.lower(), text or "minitouch"))
 
 
 def _bool_option(value: Any) -> str:

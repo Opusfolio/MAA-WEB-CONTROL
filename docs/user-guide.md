@@ -64,6 +64,7 @@
    - 「通用ADB」使用下方填写的 ADB 路径。旧版雷电和 MuMu 预设按「通用ADB」加载，保留设备地址。
    - 「快速ADB」使用[宿主机配置的截图入口](infrast-capture.md)。日常使用快速截图，宿舍和更换助理使用原生 PNG。旧版快速入口仍可用，页面会注明它尚未支持分场景切换。
    - 这两项与「开始唤醒」同步，按当前配置保存，下次连接生效。切到「快速ADB」会关闭 ADB Lite。切回「通用ADB」后可手动开启。固定的定时快照沿用快照里的配置。
+   - 触控模式可选 Minitouch、MaaTouch 和 ADB Input。通用ADB 和快速ADB 的旧 MaaFramework / MaaFwAdb 实验触控按 Minitouch 连接，原来明确选择 MaaTouch 或 ADB Input 的配置不变。ADB Input 滑动慢且距离可能偏离，从「连接设置」或「开始唤醒」切换时会先提醒，取消后保留原选择。
    - ADB 地址：`127.0.0.1:5555`
    - 「通用ADB」的路径默认是 `adb`，「快速ADB」入口由宿主机管理。
    - redroid 可使用 `MaaTouch`

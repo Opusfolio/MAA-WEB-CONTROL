@@ -31,7 +31,7 @@ const SETTINGS_SEARCH_GROUPS = {
     ["adbAddress", "ADB 连接地址", "端口 IP port adb地址"],
     ["adbPath", "ADB 路径", "adb路径"],
     ["connectConfig", "连接配置", "通用ADB 快速ADB General ModifiedADB 快速截图 原生截图"],
-    ["touchMode", "触控模式", "触摸 minitouch maatouch maaframework"],
+    ["touchMode", "触控模式", "触摸 minitouch maatouch adb input maaframework maafwadb"],
     ["killAdbOnExit", "退出时释放 ADB"],
     ["adbLiteEnabled", "使用 ADB Lite"],
     ["allowAdbRestart", "连接失败后重启 ADB Server"],

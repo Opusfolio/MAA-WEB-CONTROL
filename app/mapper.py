@@ -9,6 +9,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
+from .adb_connection import normalize_touch_mode
 from .award_policy import award_params
 from .custom_policy import custom_params
 from .fight_stages import AUTO_SUPPLIES, fight_for_day, fight_limit, select_stage
@@ -116,14 +117,6 @@ RECLAMATION_INCREMENT_MODE_VALUES = {
     "连点": 0,
     "长按": 1,
 }
-
-TOUCH_MODE_VALUES = {
-    "Minitouch（默认）": "minitouch",
-    "MaaTouch（实验功能）": "maatouch",
-    "ADB Input（不推荐使用）": "adb",
-    "MaaFramework（实验功能）": "maaframework",
-}
-
 
 class TaskMappingError(ValueError):
     """Raised when a web task cannot be translated to a MaaCore append call."""
@@ -412,8 +405,7 @@ def _map_startup(params: dict[str, Any]) -> None:
     params.pop("account", None)
     params.pop("switch_account", None)
     if "touch_mode" in params:
-        mode = str(params.get("touch_mode", ""))
-        params["touch_mode"] = TOUCH_MODE_VALUES.get(mode, mode)
+        params["touch_mode"] = normalize_touch_mode(params["touch_mode"])
 
 
 def _map_fight(params: dict[str, Any]) -> None:

@@ -77,6 +77,8 @@ function selectedStartUpConnection(value) {
 
 function renderStartUpGeneral(p, escapeHtml) {
   const profileClient = typeof state !== "undefined" && state.profile?.adb?.client_type;
+  const rawTouch = (typeof state !== "undefined" && state.profile?.adb?.touch_mode) || p.touch_mode;
+  const touch = touchModeLabel(rawTouch);
   const client = canonicalClientType(p.client_type || profileClient || activeClientType());
   const account = startUpAccount(p);
   const supported = supportsGameUpdate(client);
@@ -104,7 +106,8 @@ function renderStartUpGeneral(p, escapeHtml) {
       <span>连接配置</span><select id="paramConnection">${selectOptions(CONNECTION_PRESETS.map(value =>
         value === "通用模式" ? {value, label:"通用ADB"} : value === "ModifiedADB" ? {value, label:"快速ADB"} : value
       ), selectedStartUpConnection(p.connection), escapeHtml)}</select>
-      <span>触控模式</span><select id="paramTouchMode">${selectOptions(TOUCH_MODES, p.touch_mode, escapeHtml)}</select>
+      <label for="paramTouchMode">触控模式</label><select id="paramTouchMode" data-original-touch="${escapeHtml(touch)}">${selectOptions(TOUCH_MODES, touch, escapeHtml)}</select>
+      ${legacyTouchMode(rawTouch) ? '<p class="formNote" role="status">旧实验触控模式已停用，此配置按 Minitouch 连接。</p>' : ""}
     </div>
   `;
 }
@@ -199,6 +202,9 @@ function collectStartUpParams(previous = {}) {
     if (typeof fallback === "number") {
       const value = numberInput(id, fallback);
       if (value !== numberValue(previous[key], fallback)) params[key] = value;
+    } else if (key === "touch_mode") {
+      const original = field.dataset?.originalTouch ?? touchModeLabel(previous[key] || fallback);
+      if (field.value !== original) params[key] = field.value;
     } else if (field.value !== String(previous[key] || fallback).replace(/[\r\n]/g, "")) {
       params[key] = field.value.trim();
     }

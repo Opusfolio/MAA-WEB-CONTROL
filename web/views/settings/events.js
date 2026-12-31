@@ -288,6 +288,10 @@ function updateSettingsField(target, { commit = true } = {}) {
   const field = target.dataset.settingsField;
   if (!field) return false;
   if (isSettingsEditingLocked()) return true;
+  if (field === "touchMode") {
+    // A select emits input before change. Do not save the draft before consent.
+    if (!commit || !confirmTouchMode(target, touchModeLabel(SETTINGS_STATE.touchMode))) return true;
+  }
   if (field==="practiceTheme") {
     if (commit && !MaaTutorial.selectTheme(target.value)) {
       target.value=MaaTutorial.themeChoices().selected;
@@ -327,7 +331,7 @@ function updateSettingsField(target, { commit = true } = {}) {
     saveRunnerConfig();
     return true;
   }
-  if (!field.startsWith("emulatorLaunch")) saveSettingsProfile();
+  if (!field.startsWith("emulatorLaunch")) saveSettingsProfile({field});
   if (SETTINGS_CONDITIONAL_FIELDS.has(field)) renderSettingsView();
   return true;
 }
