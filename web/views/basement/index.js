@@ -37,6 +37,7 @@ function wireBasementView() {
   addListener("#newProfileButton", "click", () => runFeatureAction("basement", "createProfile")?.catch(showError));
   addListener(".afterRun", "change", onPostActionChange);
   addListener("#taskEditor", "change", onTaskEditorChange);
+  for (const type of ["dragstart","dragover","drop","dragend"]) addListener("#taskEditor", type, onBlackFlowDrag);
   addListener("#taskEditor", "input", event => {
     resetFightStock(event.target);
     if (isProfileEditingLocked()) return;

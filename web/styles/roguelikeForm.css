@@ -61,3 +61,21 @@
   color: var(--warning-fg);
 }
 .rogueForm #rogueWarning:empty { display: none; }
+.rogueForm .rewardOrder {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.rewardOrder li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 4px;
+  padding-block: 3px;
+  border-bottom: 1px solid var(--line);
+  cursor: grab;
+}
+.rewardOrder li.dragging { opacity: .55; }
+.rewardOrder li.rewardTarget { background: var(--hint-bg); outline: 1px solid var(--blue); }
+.rewardOrder li [data-rogue-action] { padding-inline: 5px; }

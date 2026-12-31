@@ -157,6 +157,21 @@ class RoguelikeFormTests(unittest.TestCase):
         assert.throws(()=>edit(utopia,{paramRoguelikeDifficulty:'5'}),/实托邦/);
         for(const value of ['', '坏值','天马','pegasus\n襁褓天马']) assert.throws(()=>edit(utopia,{blackflowPriority:value},true));
         assert.deepEqual(edit(utopia,{blackflowPriority:'襁褓天马\n空间租赁'},true).blackflow_start_reward_priority,['pegasus','space_lease']);
+        const partial = {...utopia,blackflow_start_reward_priority:['space_lease','pegasus']};
+        const markup = render(partial,true);
+        assert.match(markup,/1\. 空间租赁/);
+        assert.match(markup,/2\. 襁褓天马/);
+        assert.equal((markup.match(/data-reward-key=/g)||[]).length,2);
+        assert.deepEqual(edit(partial,{},true),{});
+        assert.ok($('blackflowReward6').disabled);
+        assert.match(render(prep,true),/下一局支援增加一个随机蓝色/);
+        assert.match(render(animal,true),/初始源石锭 \+5/);
+        assert.match(markup,/花费 6 源石锭/);
+        assert.equal(blackFlowPriorityRows(['pegasus','pegasus']),'');
+        assert.equal(blackFlowPriorityRows(['<img src=x>']),'');
+        const bad = render({...utopia,blackflow_start_reward_priority:['</textarea><img src=x>']},true);
+        assert.ok(!bad.includes('<img') && bad.includes('id="rogue-priority-text" open'));
+        assert.equal((render({...p,blackflow_start_utopia:true},true).match(/data-reward-key=/g)||[]).length,0);
         ''')
 
     def test_production_editor_rename_and_shortcuts(self):

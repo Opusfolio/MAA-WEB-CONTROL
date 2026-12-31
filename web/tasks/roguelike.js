@@ -347,6 +347,9 @@ function syncRoguelikeForm(p, target) {
   // 输入框失焦时不要替换下一次点击的目标；只有联动的选择和开关需要重建。
   if (target.tagName !== "SELECT" && target.type !== "checkbox") {
     $("rogueWarning").innerHTML = rogueNotice(normalizeRoguelikeParams(p));
+    if (target.id === "blackflowPriority" && $("blackflowOrder")) {
+      $("blackflowOrder").innerHTML = blackFlowPriorityRows(p.blackflow_start_reward_priority);
+    }
     return;
   }
   const groups = [...panel.querySelectorAll("details")].map(d => [d.id, d.open]);
@@ -356,10 +359,63 @@ function syncRoguelikeForm(p, target) {
   if (focused) $(target.id)?.focus({ preventScroll: true });
 }
 
+function moveBlackFlowReward(row, target, action) {
+  const order = $("blackflowOrder"), input = $("blackflowPriority");
+  if (!input || input.disabled || !order?.contains(row) || !order.contains(target) || row === target ||
+      selectedTask()?.type !== "Roguelike" || isProfileEditingLocked() || state.currentView !== "basement") return;
+  // Move only the currently rendered order. A stale drag must not overwrite
+  // a new profile, a changed list or an uncommitted batch edit.
+  const keys = [...order.children].map(item => item.dataset.rewardKey);
+  if (!rogueValidPriority(keys) || JSON.stringify(keys) !== JSON.stringify(selectedTask().params.blackflow_start_reward_priority)) return;
+  try {
+    if (keys.join() !== parseBlackFlowPriority(input.value).join()) return;
+  } catch { return; }
+  const from = keys.indexOf(row.dataset.rewardKey), to = keys.indexOf(target.dataset.rewardKey);
+  if (from < 0 || to < 0) return;
+  keys.splice(to, 0, ...keys.splice(from, 1));
+  input.value = blackFlowPriorityText(keys);
+  input.dispatchEvent(new Event("change", {bubbles:true}));
+  const moved = order.children[to];
+  if (moved?.dataset.rewardKey !== keys[to]) return;
+  const button = action && moved.querySelector(`[data-rogue-action="${action}"]:enabled`);
+  (button || moved.querySelector("button:enabled"))?.focus();
+}
+
+function onBlackFlowDrag(event) {
+  const order = $("blackflowOrder");
+  if (!order) return;
+  const row = event.target.closest("[data-reward-key]");
+  const source = order.querySelector(".dragging");
+  if (event.type === "dragend" || event.type === "drop") {
+    source?.classList.remove("dragging");
+    order.querySelector(".rewardTarget")?.classList.remove("rewardTarget");
+  }
+  if (!row || !order.contains(row)) return;
+  if (event.type === "dragstart") {
+    if (isProfileEditingLocked() || !event.dataTransfer) return event.preventDefault();
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("application/x-maa-reward", row.dataset.rewardKey);
+    row.classList.add("dragging");
+  } else if (source && event.type === "dragover") {
+    event.preventDefault();
+    order.querySelector(".rewardTarget")?.classList.remove("rewardTarget");
+    if (source !== row) row.classList.add("rewardTarget");
+  } else if (source && event.type === "drop") {
+    event.preventDefault();
+    if (event.dataTransfer?.getData("application/x-maa-reward") === source.dataset.rewardKey) {
+      moveBlackFlowReward(source, row);
+    }
+  }
+}
+
 function editRoguelike(button) {
   if (selectedTask()?.type !== "Roguelike" || isProfileEditingLocked() || button.disabled || !$("rogueForm")?.contains(button)) return;
   if (state.currentView && state.currentView !== "basement") return;
   const action = button.dataset.rogueAction;
+  if (action === "priority-up" || action === "priority-down") {
+    const row = button.closest("[data-reward-key]");
+    return moveBlackFlowReward(row, action === "priority-up" ? row.previousElementSibling : row.nextElementSibling, action);
+  }
   let input;
   if (/^starts-(1|5|10)$/.test(action)) {
     input = $("paramRoguelikeStarts");
@@ -381,5 +437,6 @@ function editRoguelike(button) {
     [first.checked, second.checked] = [second.checked, first.checked];
   }
   input.dispatchEvent(new Event("change", { bubbles: true }));
+  if (action === "priority" && !$("rogue-priority-text")?.open) return;
   $(input.id)?.focus();
 }

@@ -2428,9 +2428,35 @@ async function exercise() {
   click('#blackflowReward6');
   click('#blackflow_start_utopia');
   if (!rg().blackflow_start_utopia || rg().blackflow_start_rewards!==64 || rg().blackflow_start_reward_priority.length!==12) throw Error('Utopia setup');
+  const orderRows = () => [...document.querySelectorAll('#blackflowOrder li')];
+  const rewardKeys = () => orderRows().map(row=>row.dataset.rewardKey).join('|');
+  const initialOrder = rewardKeys();
+  if (orderRows().length!==12 || !orderRows()[0].querySelector('button').disabled ||
+      !orderRows().at(-1).querySelector('[data-rogue-action="priority-down"]').disabled ||
+      !document.querySelector('#rogue-preparation').textContent.includes('随机蓝色')) throw Error('BlackFlow order defaults');
+  orderRows()[0].querySelector('[data-rogue-action="priority-down"]').click();
+  if (rg().blackflow_start_reward_priority[1]!=='pegasus' || orderRows()[1].dataset.rewardKey!=='pegasus' ||
+      document.activeElement.closest('[data-reward-key]')!==orderRows()[1]) throw Error('BlackFlow down or focus');
+  orderRows()[1].querySelector('[data-rogue-action="priority-up"]').click();
+  if (rewardKeys()!==initialOrder) throw Error('BlackFlow up');
+  const dragReward = (from,to) => {
+    const source=orderRows()[from], target=orderRows()[to], dataTransfer=new DataTransfer();
+    const drag = (node,type) => node.dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer}));
+    drag(source,'dragstart'); drag(target,'dragover'); drag(target,'drop'); drag(source,'dragend');
+  };
+  dragReward(0,4);
+  if (rg().blackflow_start_reward_priority[4]!=='pegasus' || rewardKeys()!==rg().blackflow_start_reward_priority.join('|') ||
+      rg().blackflow_start_rewards!==64) throw Error('BlackFlow drag modified filter or order');
+  document.querySelector('#rogue-priority-text').open=true;
+  setValue(document.querySelector('#blackflowPriority'),'调查预付款\n襁褓天马');
+  if (rewardKeys()!=='survey_advance|pegasus') throw Error('BlackFlow batch mismatch');
+  dragReward(1,0);
+  if (document.querySelector('#blackflowPriority').value!=='襁褓天马\n调查预付款' || rg().blackflow_start_rewards!==64) throw Error('BlackFlow partial drag');
+  document.querySelector('#rogue-reward-effects').open=true;
   await inspect('rogue blackflow utopia');
   click('#blackflow_fast_pass');
   click('[data-rogue-action="priority"]');
+  if (rewardKeys()!==initialOrder || rg().blackflow_start_reward_priority.join('|')!==initialOrder) throw Error('BlackFlow reset failed');
   click('[data-setting-mode="general"]');
   setValue(document.querySelector('#paramRoguelikeTheme'),'萨米');
   if (rg().mode!==0 || !rg().blackflow_fast_pass || rg().blackflow_start_rewards!==64) throw Error('Lost dormant blackflow settings');

@@ -1,14 +1,24 @@
 const BLACKFLOW_REWARD_OPTIONS = [
-  ["unnumbered_item", "未编号物"], ["survey_advance", "调查预付款"], ["space_lease", "空间租赁"],
-  ["regression_compensation", "退行补偿"], ["forest_ride", "林间代步"], ["nest_parasitism", "巢寄生"],
-  ["pegasus", "襁褓天马"], ["hippogriff", "襁褓骏鹰"], ["dragon", "襁褓巨龙"],
-  ["hydra", "襁褓九头蛇"], ["bai_ze", "襁褓白泽"], ["golden_crow", "襁褓金乌"]
+  ["unnumbered_item", "未编号物", "获得 1 件普通收藏品"],
+  ["survey_advance", "调查预付款", "获得 8 源石锭"],
+  ["space_lease", "空间租赁", "花费 6 源石锭，零件箱容量 +2"],
+  ["regression_compensation", "退行补偿", "目标生命值上限 −2，获得 1 件随机收藏品"],
+  ["forest_ride", "林间代步", "获得 1 件加工品"],
+  ["nest_parasitism", "巢寄生", "零件箱容量 −1，获得 1 件稀有收藏品"],
+  ["pegasus", "襁褓天马", "每层额外获得 1 行动力"],
+  ["hippogriff", "襁褓骏鹰", "初始希望 +1，前两层揭露全部视野"],
+  ["dragon", "襁褓巨龙", "前两层敌人生命上限 −50%"],
+  ["hydra", "襁褓九头蛇", "敌人攻击和生命 +30%，每进一层我方攻击和生命 +10%"],
+  ["bai_ze", "襁褓白泽", "提高临时招募干员的出现概率"],
+  ["golden_crow", "襁褓金乌", "进入第三层血色空脉时获得 3 件随机收藏品"]
 ];
 const BLACKFLOW_PRIORITY = [6, 2, 4, 0, 1, 3, 5, 7, 8, 9, 10, 11].map(i => BLACKFLOW_REWARD_OPTIONS[i][0]);
 const BLACKFLOW_SERPENT = "swaddled_feathered_serpent";
 const BLACKFLOW_ANIMAL_OPTIONS = [
-  { label: "襁褓猫", value: "swaddled_cat" }, { label: "襁褓犬", value: "swaddled_dog" },
-  { label: "襁褓三头犬", value: "swaddled_cerberus" }, { label: "襁褓羽蛇", value: BLACKFLOW_SERPENT }
+  { label: "襁褓猫", value: "swaddled_cat", effect: "下一局初始源石锭 +5" },
+  { label: "襁褓犬", value: "swaddled_dog", effect: "下一局初始希望 +1" },
+  { label: "襁褓三头犬", value: "swaddled_cerberus", effect: "下一局可多选一次支援，培育局须通过两层" },
+  { label: "襁褓羽蛇", value: BLACKFLOW_SERPENT, effect: "下一局支援增加一个随机蓝色襁褓生灵，培育局须通过两层" }
 ];
 const BLACKFLOW_STRATEGIES = [
   {label:"第一结局",value:"ending1"}, {label:"第二结局",value:"ending2"}, {label:"第三结局",value:"ending3"},
@@ -108,6 +118,42 @@ function rogueValidPriority(list) {
   return Array.isArray(list) && list.length && list.every(id => BLACKFLOW_PRIORITY.includes(id)) && new Set(list).size === list.length;
 }
 
+function parseBlackFlowPriority(text) {
+  const keys = text.split(/\r?\n/).map(n => n.trim()).filter(Boolean)
+    .map(n => BLACKFLOW_REWARD_OPTIONS.find(([id, label]) => n === id || n === label)?.[0]);
+  if (!rogueValidPriority(keys)) throw new Error("实托邦优先级不能为空，奖励名须有效且不能重复。");
+  return keys;
+}
+
+function blackFlowPriorityRows(keys) {
+  if (!rogueValidPriority(keys)) return "";
+  return keys.map((key, i) => {
+    const [, label, effect] = BLACKFLOW_REWARD_OPTIONS.find(([id]) => id === key);
+    const move = (direction, text, disabled) =>
+      `<button type="button" data-rogue-action="priority-${direction}" aria-label="${text}${label}，当前第 ${i+1} 位"${disabled ? " disabled" : ""}>${text}</button>`;
+    return `<li draggable="true" data-reward-key="${key}">
+      <span title="${effect}">${i+1}. ${label}</span>
+      ${move("up", "上移", i === 0)}${move("down", "下移", i === keys.length-1)}
+    </li>`;
+  }).join("");
+}
+
+function renderBlackFlowPriority(v) {
+  const valid = v.priorityText && rogueValidPriority(v.priority);
+  return `<strong>实托邦选卡优先级</strong>
+    <p class="rogueNote">命中后从上往下选择在场的第一张卡。第一层未遇到实托邦时重开。可拖动或点按钮排序，蓝色奖励也可参与选卡。</p>
+    <ol class="rewardOrder" id="blackflowOrder" aria-label="支援选卡顺序">${valid ? blackFlowPriorityRows(v.priority) : ""}</ol>
+    <details id="rogue-priority-text"${valid ? "" : " open"}><summary>批量编辑顺序</summary>
+      <label class="rogueField">每行一个奖励名，不可重复<textarea id="blackflowPriority" rows="7">${escapeHtmlFallback(v.priorityText)}</textarea></label>
+    </details>
+    ${rogueAction("priority", "恢复推荐顺序")}`;
+}
+
+function blackFlowAnimalTips(values) {
+  return BLACKFLOW_ANIMAL_OPTIONS.filter(item => values.includes(item.value))
+    .map(item => `<p class="rogueNote">${item.label} · ${item.effect}。</p>`).join("");
+}
+
 function normalizeBlackFlow(p, v) {
   v.blackflow_strategy = String(rogueValue(p, "blackflow_strategy", "ending1"));
   v.blackflow_cultivation_target = String(rogueValue(p, "blackflow_cultivation_target", "swaddled_cat"));
@@ -141,18 +187,20 @@ function validBlackFlowAnimals(animals) {
 
 function renderBlackFlowFields(v) {
   const fast = checkRow("blackflow_fast_pass", "满天赋机械师快速飞三层", v.blackflow_fast_pass);
-  const fastTip = '<p class="rogueNote">开启时使用特勤分队、稳扎稳打和自有机械师；关闭后恢复原配置。</p>';
+  const fastTip = '<p class="rogueNote">开启时固定使用特勤分队、稳扎稳打和自有机械师。请确认机械师已精二且天赋点满，可用「结构性原理」从第二层飞到第三层。关闭后恢复原配置。</p>';
   if (v.mode === 0) return rogueGroup("blackflow", "黑流树海 · 刷等级", `
     ${rogueSelect("blackflow_strategy", "刷等级目标", BLACKFLOW_STRATEGIES, v.blackflow_strategy, v.blackflow_fast_pass)}
     ${fast}${fastTip}<p class="rogueNote">准备局分队与奖励筛选仅用于黑流树海刷开局。</p>`);
   if (v.mode === 1) return '<p class="rogueNote">黑流树海沿短路线前往第一层普通商店。请检查投资开关和次数。</p>';
-  if (v.mode === 30001) return rogueSelect("blackflow_cultivation_target", "培育目标", BLACKFLOW_ANIMAL_OPTIONS, v.blackflow_cultivation_target);
+  if (v.mode === 30001) return rogueSelect("blackflow_cultivation_target", "培育目标", BLACKFLOW_ANIMAL_OPTIONS, v.blackflow_cultivation_target)
+    + blackFlowAnimalTips([v.blackflow_cultivation_target]);
   if (v.mode !== 30003) return "";
   const inherit = { value: "", label: "沿用常规配置" };
   const animalOptions = [{value:"", label:"不指定"}, ...BLACKFLOW_ANIMAL_OPTIONS];
   return rogueGroup("preparation", "准备局 · 培育与开局", `
     <p class="rogueNote">指定难度时准备局使用 0 难度。可选 0 至 2 只动物，允许重复，羽蛇最多一只。全部满足并到第三层后重开。</p>
     ${[0, 1].map(i => rogueSelect(`blackflowAnimal${i}`, `准备局动物 ${i+1}`, animalOptions, v.animals[i] ?? "")).join("")}
+    ${blackFlowAnimalTips(v.animals)}
     ${fast}${fastTip}
     ${v.blackflow_fast_pass ? "" : `
       ${rogueSelect("paramRoguelikeCollectibleSquad", "准备局分队", [inherit, ...roguelikeSquadOptions(v.theme, v.strategy)], v.collectible_mode_squad)}
@@ -162,12 +210,13 @@ function renderBlackFlowFields(v) {
       ${v.override ? renderStartOperatorList(v.preparation, "黑流树海", "prepOper") : ""}`}`) +
     rogueGroup("rewards", "目标局 · 支援奖励", `
       <p class="rogueNote">命中任一奖励即保留目标局。未勾选有效奖励则不筛选。后六项蓝色奖励仅在准备局要求羽蛇时生效。</p>
-      <div class="rogueChecks">${BLACKFLOW_REWARD_OPTIONS.map(([,label], i) => checkRow(`blackflowReward${i}`, label, Boolean(v.rewards & (1 << i)), "", i >= 6 && !v.hasSerpent)).join("")}</div>
+      <div class="rogueChecks">${BLACKFLOW_REWARD_OPTIONS.map(([,label,effect], i) => checkRow(`blackflowReward${i}`, `<span title="${effect}">${label}</span>`, Boolean(v.rewards & (1 << i)), "", i >= 6 && !v.hasSerpent)).join("")}</div>
+      <details id="rogue-reward-effects"><summary>查看 12 种奖励效果</summary>
+        <div class="rogueBody">${BLACKFLOW_REWARD_OPTIONS.map(([,label,effect]) => `<p class="rogueNote">${label} · ${effect}</p>`).join("")}</div>
+      </details>
       ${checkRow("blackflow_start_utopia", "凹第一层实托邦（目标难度至少 6）", v.blackflow_start_utopia, "", !v.canUtopia && !v.blackflow_start_utopia)}
-      ${v.blackflow_start_utopia || !rogueValidPriority(v.priority) ? `
-        <p class="rogueNote">命中后按下列顺序选卡并进入第一层，非实托邦则重开。每行一个奖励名，不可重复；此处蓝色奖励始终可排序。</p>
-        <label class="rogueField">实托邦选卡优先级<textarea id="blackflowPriority" rows="7">${escapeHtmlFallback(v.priorityText)}</textarea></label>
-        ${rogueAction("priority", "恢复推荐顺序")}` : '<p class="rogueNote">未开实托邦时，命中后停在选择支援页，不选卡。</p>'}`);
+      ${v.blackflow_start_utopia || !rogueValidPriority(v.priority) ? renderBlackFlowPriority(v)
+        : '<p class="rogueNote">未开实托邦时，命中后停在选择支援页，不选卡。</p>'}`);
 }
 
 function collectRoguelikeModernParams(patch, old, v, changed) {
@@ -227,9 +276,6 @@ function collectRoguelikeModernParams(patch, old, v, changed) {
     else if (!rogueValidPriority(v.priority)) throw new Error("已保存的选卡顺序无效，请先修正优先级。");
   }
   if (changed("blackflowPriority", v.priorityText)) {
-    const keys = valueOf("blackflowPriority", "").split(/\r?\n/).map(n => n.trim()).filter(Boolean)
-      .map(n => BLACKFLOW_REWARD_OPTIONS.find(([id, label]) => n === id || n === label)?.[0]);
-    if (!rogueValidPriority(keys)) throw new Error("实托邦优先级不能为空，奖励名须有效且不能重复。");
-    patch.blackflow_start_reward_priority = keys;
+    patch.blackflow_start_reward_priority = parseBlackFlowPriority(valueOf("blackflowPriority", ""));
   }
 }

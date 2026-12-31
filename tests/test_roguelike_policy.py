@@ -81,6 +81,16 @@ class RoguePolicyTest(unittest.TestCase):
         mixed = compile_roguelike(dict(base, blackflow_start_rewards=65))
         self.assertIn('奖励 1 项', describe_roguelike(mixed, note))
         self.assertIn('忽略羽蛇', ''.join(note))
+        self.assertIn('命中任一项（未编号物）', describe_roguelike(mixed, []))
+        self.assertIn('按顺序选卡（襁褓天马）', describe_roguelike(mixed, []))
+        full = compile_roguelike(dict(base, blackflow_start_animals=[ANIMALS[-1]],
+                                      blackflow_start_rewards=2049,
+                                      blackflow_start_reward_priority=['space_lease', 'pegasus']))
+        detail = describe_roguelike(full, [])
+        self.assertIn('命中任一项（未编号物、襁褓金乌）', detail)
+        self.assertIn('按顺序选卡（空间租赁 → 襁褓天马）', detail)
+        off = compile_roguelike(dict(base, blackflow_start_utopia=False, blackflow_start_rewards=0))
+        self.assertNotIn('选卡', describe_roguelike(off, []))
         for priority in [[], [1], ['pegasus']*2, ['unknown']]:
             with self.assertRaisesRegex(ValueError, '优先级'):
                 compile_roguelike(dict(base, blackflow_start_reward_priority=priority, blackflow_start_rewards=0))
