@@ -211,8 +211,36 @@ function copilotSupportPreview(slots, roster, known, short, uncertain, job, asse
     </div>`;
 }
 
+function copilotEliteMinimum(op) {
+  const req = op.requirements || {};
+  const skill = Number.isInteger(op.skill) && op.skill >= 1 && op.skill <= 3 ? op.skill : 0;
+  const level = Number.isInteger(req.skill_level) ? req.skill_level : 0;
+  const moduleRequired = Number.isInteger(req.module) && req.module > 0;
+  return Math.max(skill - 1, level > 7 || moduleRequired ? 2 : level > 4 ? 1 : -1);
+}
+
+// The upstream parser checks the requirement before selecting a candidate,
+// even if the operator is fully trained or ignore_requirements is on.
+function copilotEliteConflict(op) {
+  const req = op.requirements;
+  if (!Number.isInteger(req?.elite) || req.elite < -1 || req.elite > 2) return "";
+  const minimum = copilotEliteMinimum(op);
+  if (req.elite >= minimum) return "";
+  const reasons = [];
+  if (Number.isInteger(op.skill) && op.skill > 0 && op.skill - 1 === minimum) reasons.push(`第 ${op.skill} 技能`);
+  if (Number.isInteger(req.skill_level) && req.skill_level > 4 && (req.skill_level > 7 ? 2 : 1) === minimum) {
+    reasons.push(`技能等级 ${req.skill_level}`);
+  }
+  if (Number.isInteger(req.module) && req.module > 0 && minimum === 2) reasons.push("启用模组");
+  return `作业声明精英阶段 ${req.elite}，${reasons.join("、")}至少要求精英阶段 ${minimum}`;
+}
+
+function copilotFormationWarning(roster, op) {
+  return [copilotSkillWarning(roster,op), copilotEliteConflict(op)].filter(Boolean).join(" · ");
+}
+
 function copilotTrainingStatus(op, roster) {
-  const warning = copilotSkillWarning(roster,op);
+  const warning = copilotFormationWarning(roster,op);
   if (warning) return {text:warning,borrow:false};
   const level = copilotRecord(roster, op);
   const req = op.requirements || {};
@@ -230,8 +258,7 @@ function copilotTrainingStatus(op, roster) {
     if (!Number.isInteger(actual)) unknown.push(label);
     else if (actual < target) low.push(label);
   };
-  const minimum = Math.max(0, req.elite || 0, (op.skill || 0)-1,
-    req.skill_level > 7 || req.module > 0 ? 2 : req.skill_level > 4 ? 1 : 0);
+  const minimum = Math.max(0, req.elite || 0, copilotEliteMinimum(op));
   check("精英阶段", level.elite, minimum);
   // Promotion resets the displayed level. A higher phase meets a lower phase's level.
   if (req.elite == null || req.elite < 0 || level.elite <= req.elite) check("等级", level.level, req.level);
@@ -340,7 +367,7 @@ function copilotLineup(row, roster, job = {}) {
   }
   // Apply the same constraints to direct matches and all steps of a loan plan.
   // Keep the original choices intact for the review and the actual job.
-  const usable = slots.map(slot=>({...slot,operators:slot.operators.filter(op=>!copilotSkillWarning(roster,op))}));
+  const usable = slots.map(slot=>({...slot,operators:slot.operators.filter(op=>!copilotFormationWarning(roster,op))}));
   const known = copilotMatch(usable, (_,op) => copilotRecord(roster,op) === true);
   if (!row.choices.length && known.every(Boolean)) return "";
   const possible = copilotMatch(usable, (_,op) => copilotRecord(roster,op) !== false);
@@ -394,7 +421,7 @@ function copilotOperators(ops, roster) {
   return ops.map(op => {
     const {skill} = op;
     const own = copilotRecord(roster,op);
-    const warning = copilotSkillWarning(roster,op);
+    const warning = copilotFormationWarning(roster,op);
     const tag = warning ? " · " + warning : roster?.training ? " · " + (checkTraining(op,roster) || "满足已列要求") :
       !roster ? "" : own === true ? " · 已有" : own === false ? " · 未拥有" : " · 未知";
     return `<span class="cpOper${own === false || warning ? " cpWarn" : ""}">${copilotOperLabel(op)} · ${skill ? `${escapeHtml(skill)} 技` : "默认技能"}${tag}${copilotRequirements(op)}</span>`;

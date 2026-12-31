@@ -36,6 +36,18 @@ class CopilotFilesTest(unittest.TestCase):
                 self.assertFalse(row['is_raid'])
                 self.assertEqual(plan.sources[0][1], {'is_raid': False})
 
+    def test_explicit_elite_sentinel_is_distinct_from_missing_and_never_rewrites_the_file(self):
+        doc = dict(self.doc, opers=[{"name":"甲", "skill":2, "requirements":{"elite":-1, "level":-1}}],
+                   groups=[{"name":"后备", "opers":[{"name":"乙", "skill":2, "requirements":{"level":-1}}]}])
+        original = json.dumps(doc).encode()
+        self.path.write_bytes(original)
+        plan = review_copilot(self.job, "v1")
+        row = plan.summary["rows"][0]
+        self.assertEqual(row["operators"][0]["requirements"], {"elite": -1})
+        self.assertEqual(row["choices"][0]["operators"][0]["requirements"], {})
+        self.assertEqual(plan.sources[0][0], original)
+        self.assertEqual(self.path.read_bytes(), original)
+
     def test_requirements_are_previewed_without_exposing_arbitrary_fields_or_modifying_files(self):
         req = {'elite': 2, 'skill_level': 10, 'module': 0, 'level': 90, 'module_level': 3, 'potential': 6}
         doc = dict(self.doc, opers=[dict(self.doc['opers'][0], requirements={**req, 'private': 'SECRET'})],

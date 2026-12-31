@@ -368,6 +368,50 @@ class CopilotReviewTest(unittest.TestCase):
           assert.equal(copilotRoster(),null);
         """)
 
+    def test_elite_conflict_only_for_explicit_phase_below_native_skill_or_module_requirement(self):
+        self.js(r"""
+          for (const elite of [undefined,-1,0,1,2]) for (let skill=0;skill<=3;skill++) {
+            for(let skill_level=0;skill_level<=10;skill_level++) for(let module=-1;module<=5;module++) {
+              const requirements={skill_level,module};
+              if(elite!==undefined) requirements.elite=elite;
+              const op={name:'甲',skill,requirements};
+              const expected=elite!==undefined && (skill>elite+1 || (elite<1 && skill_level>=5) ||
+                  (elite<2 && (skill_level>=8 || module>0)));
+              assert.equal(Boolean(copilotEliteConflict(op)), expected, JSON.stringify(op));
+            }
+          }
+          const op={name:'甲',skill:3,requirements:{elite:1,skill_level:8,module:1}};
+          const roster=new Map([['甲',true]]);
+          roster.training=new Map([['甲',{elite:2,level:90,skill:7,mastery:[3,3,3],modules:{X:3}}]]);
+          const result=copilotTrainingStatus(op,roster);
+          assert.match(result.text,/精英阶段 1.*第 3 技能、技能等级 8、启用模组至少要求精英阶段 2/);
+          assert.equal(result.borrow,false);
+          assert.doesNotMatch(copilotOperators([op],roster),/满足已列要求/);
+          assert.equal(checkTraining({...op,requirements:{...op.requirements,elite:2}},roster),'');
+          assert.equal(copilotEliteConflict({skill:0,requirements:{elite:0,skill_level:'<img>',module:'<img>'}}),'');
+        """)
+
+    def test_bad_alternative_warns_per_file_even_without_training_and_when_ignoring_requirements(self):
+        self.js(r"""
+          const problem={...row,groups:1,choices:[{name:'组',operators:[
+            {name:'乙',skill:1},{name:'<img>',skill:2,requirements:{elite:0}}]}]};
+          const settings={formation:true,ignore_requirements:true,user_additional:[{name:'丁',skill:1}]};
+          const batch={...job,...settings,copilot_list:[{filename:'/a'},{filename:'/b'}]};
+          const data={...plan,rows:[problem,row],settings};
+          const before=JSON.stringify([data,batch]);
+          const html=copilotReviewMarkup(data,batch);
+          const [bad,good]=html.split('</li>');
+          assert.match(bad,/有 1 处精英阶段.*忽略干员属性要求/);
+          assert.match(bad,/&lt;img&gt;.*第 2 技能至少要求精英阶段 1/);
+          assert.doesNotMatch(bad,/<img>|cpCapacity|cpMatch/);
+          assert.match(good,/cpCapacity/);
+          assert.doesNotMatch(good,/要求冲突/);
+          assert.equal(JSON.stringify([data,batch]),before);
+          const task_type='SSSCopilot';
+          assert.match(copilotReviewMarkup({...plan,task_type,rows:[{...problem,stage_names:['保全']}]},
+            {...job,task_type}),/可能拒绝整份作业/);
+        """)
+
     def test_skill_limits_follow_the_exact_form_for_owned_missing_and_support_candidates(self):
         self.js(r"""
           globalThis.toolsReady=()=>true;

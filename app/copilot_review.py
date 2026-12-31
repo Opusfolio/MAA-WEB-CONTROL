@@ -35,7 +35,8 @@ def _requirements(raw: Any) -> dict:
         value = raw.get(key, -1)
         if type(value) is not int or not -1 <= value <= maximum:
             shown["invalid"] = True
-        elif value != -1:
+        elif value != -1 or (key == "elite" and key in raw):
+            # MaaCore checks explicit elite values (even -1), unlike an omitted field.
             shown[key] = value
     return shown
 

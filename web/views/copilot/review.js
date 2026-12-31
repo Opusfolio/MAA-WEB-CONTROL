@@ -155,6 +155,8 @@ function copilotReviewMarkup(plan, job) {
     if (row.is_raid !== file.is_raid || (row.nav_name_override ?? "") !== (file.nav_name_override ?? "")) {
       throw Error("导航或难度与核对内容不一致。");
     }
+    const conflicts = copilotPositions(row).reduce((count,slot) =>
+      count + slot.operators.filter(op => copilotEliteConflict(op)).length, 0);
     return `<li><bdi>${escapeHtml(row.stage)}</bdi>${row.is_raid ? ' · <strong class="cpWarn">突袭</strong>' : row.is_raid === false ? ' · 普通' : ""}
       ${row.nav_name_override ? ` · 导航 ${escapeHtml(row.nav_name_override)}` : ""}
       ${row.duplicate ? '<strong class="cpWarn"> · 内容重复，仍会执行</strong>' : ""}
@@ -166,9 +168,10 @@ function copilotReviewMarkup(plan, job) {
       ${row.direct_inputs ? `<strong class="cpDanger">包含 ${row.direct_inputs} 个点击或滑动动作，请检查来源</strong>` : ""}
       ${row.set_locations ? `<p>设置单位坐标 ${row.set_locations} 次</p>` : ""}
       ${copilotActionReview(row)}
+      ${conflicts ? `<p class="cpWarn">有 ${conflicts} 处精英阶段与技能或模组要求冲突。即使只涉及备选干员，核心也可能拒绝整份作业。请核对标出的要求。勾选「忽略干员属性要求」仍会解析作业。</p>` : ""}
       <div class="cpTags">${copilotOperators(row.operators, roster)}</div>
-      ${copilotCapacity(row, job)}
-      ${job.task_type === "Copilot" ? copilotLineup(row, roster, job) : ""}
+      ${conflicts ? "" : copilotCapacity(row, job)}
+      ${!conflicts && job.task_type === "Copilot" ? copilotLineup(row, roster, job) : ""}
       ${row.choices.map(group => `<div class="cpTags">候选组 ${escapeHtml(group.name)}：${copilotOperators(group.operators, roster)}</div>`).join("")}</li>`;
   }).join("");
   const assistance = ["不借助战", "仅补缺", `补缺或指定 ${escapeHtml(job.support_unit_name || "")}`, "补缺或随机"][job.support_unit_usage || 0];

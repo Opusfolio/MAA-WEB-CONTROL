@@ -8,6 +8,7 @@
 
 | 能力 | Web 行为 | 兼容与授权 |
 |---|---|---|
+| [作业精英阶段冲突](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Config/Miscellaneous/CopilotConfig.cpp#L108-L179) | 逐份检查固定干员和所有备选。声明的精英阶段低于技能、技能等级或模组要求时，标明原因并停用该份试排 | 区分未声明和显式 -1。核心可能兼容旧技能或跳过未知干员，Web 只提示，不改文件、请求或授权 |
 | [自动编队追加名额](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Task/Miscellaneous/BattleFormationTask.cpp#L155-L209) | 逐份估算 12 个自有位，区分助战补缺与额外借人。按输入顺序跳过同名干员，候选组不确定时给出人数范围 | 按作业声明估算，不判断实际持有和关卡限制。原名单、技能、执行确认与授权保持不变 |
 | [监控帧率](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/ViewModels/UI/ToolboxViewModel.cs#L2724-L2792) | 连续三帧超时后临时降帧，负载缓解后逐步恢复。页面显示实收帧率、目标和临时上限 | 保留 Web 每连接串行截图和 1 至 30 FPS 限制。原版可并行抓图，Web 不增加并发，不改游戏帧率或保存的目标 |
 | [资源关、周计划和活动](user-guide.md#理智作战与剩余理智) | 27 个明确编号与同系列日历共用开放判断。七天预览和库存保持也遵守轮休。当期 SideStory 支持有导航依据的一期普通关 | 编辑器新填简称选最高可代理关，旧档和 API 保留固定编号。不会因同前缀放行已过期活动 |

@@ -207,7 +207,8 @@ function mockApi(url, request) {
         action_review:{resets:1,waits:1,notes:[{code:'timer_before_reset',stage:1,step:2,count:1}]},
         operators:[{name:'模拟干员',skill:job.operbox_version?1:0,requirements:{elite:2,level:90,skill_level:10,module:1}}],
         choices:[{name:'<img src="unexpected">',operators:[{name:'模拟另一位',skill:2,role:job.operbox_version?'Caster':undefined},
-          {name:'y'.repeat(62),skill:1,requirements:job.operbox_version?{elite:2}:undefined}]}]}))};
+          {name:'y'.repeat(62),skill:1,requirements:job.ignore_requirements?{elite:1,module:1}:
+            job.operbox_version?{elite:2}:undefined}]}]}))};
   }
   if (query==='logs/support' && request.method==='GET') {
     const groups={core:0,queue:0,connection:0,runner:0,scheduler:0,ledger:0,notification:0,update:0,remote:0,other:0};
@@ -1117,6 +1118,15 @@ async function exercise() {
     await inspect('copilot match');
     click('#cpClose');
     if(!document.activeElement.matches('.copilotStartButton')) throw Error('Copilot focus not restored');
+    click(field('ignoreRequirements'));
+    await openReview();
+    const conflicts=document.querySelectorAll('#cpReviewSteps ol > li');
+    if(conflicts.length!==2 || [...conflicts].some(item=>!item.textContent.includes('可能拒绝整份作业') ||
+       !item.textContent.includes('启用模组至少要求精英阶段 2') || item.querySelector('.cpMatch,.cpCapacity'))) {
+      throw Error('Missing conflict in group alternative');
+    }
+    await inspect('copilot elite conflict');
+    click('#cpClose');click(field('ignoreRequirements'));
     const missingCandidate = {name:'y'.repeat(62),own:false};
     TOOLS_STATE.operNotOwnList.push(missingCandidate);
     await openReview();click('#copilotReviewDialog .cpMatch summary');
@@ -3492,7 +3502,7 @@ async function run() {
   assert.equal(snapshotWrites,screens.length);
   assert.equal(manualPreviews,screens.length);
   assert.equal(manualStarts,screens.length);
-  assert.equal(copilotPreviews,4*screens.length);
+  assert.equal(copilotPreviews,5*screens.length);
   assert.equal(copilotStarts,screens.length);
   assert.equal(copilotStops,screens.length);
   assert.equal(exportsRead,screens.length);
