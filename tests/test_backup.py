@@ -111,7 +111,8 @@ class BackupTest(unittest.TestCase):
 
     def test_report_opt_ins_cannot_travel_with_an_archive_or_a_profile_only_restore(self):
         flags = dict(send_daily=True, send_anomalies=True, send_dispatch=True, send_advance=True)
-        raw = encoded(dict(enabled=True, report_profile='daily', report_identity='d'*64, **flags))
+        raw = encoded(dict(enabled=True, report_profile='daily', report_identity='d'*64, quiet_mode='fixed',
+                           quiet_after_minutes=5, quiet_repeat_minutes=3, **flags))
         for i, bundle in enumerate(({'notifications.json':raw}, {'profiles/daily.json':self.files['profiles/daily.json']})):
             target = self.base / f'restored{i}'
             self.put(target, {'notifications.json':raw,'report_claims.json':b'never replaced'})
@@ -119,6 +120,7 @@ class BackupTest(unittest.TestCase):
             restore_backup(self.archive, target)
             restored = json.loads((target/'notifications.json').read_bytes())
             self.assertTrue(restored['enabled'])
+            self.assertEqual(restored['quiet_repeat_minutes'], 3)
             for key in (*flags,'report_identity','report_profile'):
                 self.assertFalse(restored[key])
             self.assertEqual((target/'report_claims.json').read_bytes(),b'never replaced')
@@ -225,6 +227,8 @@ class BackupTest(unittest.TestCase):
             ("profiles/daily.json", b'{"name":"other"}'), ("profiles/daily.json", b'{"name":"daily","tasks":[{}]}'),
             ("scheduler.json", b'{"slots":[true]}'), ("scheduler.json", b'{"enabled":true,"enabled":false}'),
             ("scheduler.json", b'{"_runtime":{"history":[{}]}}'), ("notifications.json", b'{"channels":[{}]}'),
+            ("notifications.json", b'{"quiet_mode":"always"}'), ("notifications.json", b'{"quiet_after_minutes":0}'),
+            ("notifications.json", b'{"quiet_repeat_minutes":true}'), ("notifications.json", b'{"quiet_repeat_minutes":11452}'),
             ("execution_ledger.json", b'{"profiles":[]}'), ("execution_ledger.json", b'{"profiles":{"id":null}}'),
             ("notifications.json", b"\xff"), ("notifications.json", b'{"value":NaN}'),
         ):

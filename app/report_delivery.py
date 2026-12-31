@@ -69,13 +69,15 @@ class ReportDelivery:
             raise ValueError('report source changed')
         return profile
 
-    def _quiet(self, identity, now):
+    def _quiet(self, policy, now, observed_at=None):
+        identity = policy.identity
         run = self._runner.reports.latest(identity)
         if not run or run['status'] != 'running' or run['simulated']:
             return None
         ledger = self._runner.ledger
         receipts = ledger.run_summary(identity, run['id']) if ledger else None
-        hint = self._progress.hint(identity, now, run, receipts)
+        hint = self._progress.hint(identity, now, run, receipts, fixed_minutes=policy.quiet_after_minutes,
+                                   observed_at=observed_at)
         return dict(hint, run_id=run['id']) if hint else None
 
     def _advance(self, policy, now):
@@ -114,7 +116,7 @@ class ReportDelivery:
             summary = daily_overview(profile, self._runner, None, now, previous=True)
             yield 'daily', summary['day'], daily_text(summary)
         if 'quiet' in policy.kinds:
-            hint = self._quiet(policy.identity, now)
+            hint = self._quiet(policy, now)
             if hint:
                 yield 'quiet', hint['run_id'], quiet_text(hint)
         if not contiguous:
@@ -151,7 +153,7 @@ class ReportDelivery:
         if kind == 'advance':
             return self._advance(policy, current) == (kind, key, message)
         if kind == 'quiet':
-            hint = self._quiet(policy.identity, current)
+            hint = self._quiet(policy, current, observed_at)
             return bool(hint and hint['run_id'] == key and quiet_text(hint) == message)
         return True
 
@@ -175,8 +177,11 @@ class ReportDelivery:
                 if self._notices.report_policy() != policy or not timedelta() <= self._clock() - now <= _MAX_DELAY:
                     return
                 # Claim before any external call, even if a channel later fails.
-                fresh = await asyncio.to_thread(self._claims.claim, kind, policy.identity, key, now)
-                self._recent.add((kind, key))
+                repeat = policy.quiet_repeat_minutes if kind == 'quiet' else 0
+                fresh = await asyncio.to_thread(self._claims.claim, kind, policy.identity, key, now,
+                                                quiet_repeat_minutes=repeat)
+                if not repeat:
+                    self._recent.add((kind, key))
                 if not fresh:
                     continue
                 # Sequential fan-out: revalidate just before EACH destination.

@@ -141,6 +141,9 @@ function mockApi(url, request) {
     assert.equal(body.report_profile,'offline');
     assert.ok(body.send_dispatch && body.send_anomalies && body.send_daily && body.send_advance);
     assert.equal(body.advance_minutes,5);
+    assert.equal(body.quiet_mode,'fixed');
+    assert.equal(body.quiet_after_minutes,12);
+    assert.equal(body.quiet_repeat_minutes,7);
     assert.ok(!body.enabled && !body.report_identity);
     return {...body,report_revision:'demo-saved'};
   }
@@ -2078,9 +2081,31 @@ async function exercise() {
   click('[data-settings-action="bindReports"]');
   window.confirm=originalConfirm;
   for (const key of ['send_anomalies','send_dispatch','send_daily','send_advance']) click(`[data-settings-field="notification.${key}"]`);
+  {
+    const setting = key => document.querySelector(`[data-settings-field="notification.quiet_${key}"]`);
+    const edit = (key,value) => {
+      const input = setting(key);
+      if (input.disabled) throw Error('Quiet control unexpectedly disabled');
+      input.value = value;
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+      input.dispatchEvent(new Event('change',{bubbles:true}));
+    };
+    if (setting('mode').value !== 'adaptive' || !setting('after_minutes').disabled ||
+        !setting('repeat_minutes').disabled || setting('repeat_minutes').value !== '0') throw Error('Old quiet defaults');
+    edit('mode','fixed');
+    edit('after_minutes','12');
+    edit('repeat_minutes','7');
+    edit('mode','off');
+    if (!setting('after_minutes').disabled || !setting('repeat_minutes').disabled ||
+        !SETTINGS_STATE.notification.send_anomalies) throw Error('Off must preserve anomalies');
+    edit('mode','fixed');
+    if (setting('after_minutes').value !== '12' || setting('repeat_minutes').value !== '7') throw Error('Quiet draft lost');
+    await inspect('custom inactivity and repeat interval');
+  }
   click('[data-settings-action="saveNotification"]');
   await until(()=>SETTINGS_STATE.notificationStatus==='已保存');
   if(reportBinding || !SETTINGS_STATE.notification.send_daily || SETTINGS_STATE.notification.enabled) throw Error('Report binding not saved');
+  if(SETTINGS_STATE.notification.quiet_repeat_minutes !== 7 || SETTINGS_STATE.notification.quiet_mode !== 'fixed') throw Error('Quiet policy not saved');
   await inspect('bound reports with master disabled');
   await loadNotificationConfig(); // Restore the disabled fixture for the next viewport.
   if (!document.querySelector('[data-settings-action="coreRollback"]')?.disabled) throw Error('Missing or active rollback without backup');

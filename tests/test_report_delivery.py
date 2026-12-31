@@ -325,12 +325,98 @@ class Reports(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.body()['event'],'quiet')
         self.assertIn('不代表卡死',self.body()['message'])
 
-    async def test_real_watch_then_terminal_report_are_independent_once_per_run(self):
-        self.configure(send_anomalies=True)
+    def running_step(self):
         reports = self.runner.reports
         reports.begin('d'*32,self.identity,'2026-12-28',[],source='manual',simulated=False)
         reports._active['steps'] = [dict(kind='CloseDown',order=1,attempt=1,reason='',status='running',
                                           started_at=self.now.isoformat(),ended_at=None)]
+        return reports
+
+    async def quiet_poll(self, seconds=30):
+        self.now += timedelta(seconds=seconds)
+        adaptive = self.progress.poll(self.now)
+        await self.delivery.poll()
+        return adaptive
+
+    async def test_fixed_quiet_threshold_independent_of_monitor_and_repeat_never_backfills(self):
+        self.configure(send_anomalies=True, quiet_mode='fixed', quiet_after_minutes=1, quiet_repeat_minutes=2)
+        reports = self.running_step()
+        await self.quiet_poll(0)
+        await self.quiet_poll(59)
+        self.post.assert_not_called()
+        self.assertIsNone(await self.quiet_poll(1))
+        self.assertIn('1 分钟', self.body()['message'])
+        self.start()  # replace delivery and reload reservations, preserving the live observer
+        await self.quiet_poll(119)
+        self.post.assert_called_once()
+        await self.quiet_poll(1)
+        self.assertEqual(self.post.call_count, 2)
+        self.assertIn('3 分钟', self.body()['message'])
+        await self.quiet_poll(600)
+        await self.quiet_poll(59)
+        self.assertEqual(self.post.call_count, 2)
+        await self.quiet_poll(1)
+        self.assertEqual(self.post.call_count, 3)
+        self.assertIn('1 分钟', self.body()['message'])
+        reports.finish('Failed', {'reason':'timeout'})
+        await self.quiet_poll()
+        self.assertEqual(self.body()['event'], 'anomaly')
+
+    async def test_quiet_progress_and_replacement_step_invalidate_pending_destination(self):
+        self.configure(send_anomalies=True, quiet_mode='fixed', quiet_after_minutes=1, quiet_repeat_minutes=1)
+        reports = self.running_step()
+        await self.quiet_poll(0)
+        self.now += timedelta(minutes=1)
+        self.progress.poll(self.now)
+        observed = self.now
+        policy = self.service.report_policy()
+        hint = self.delivery._quiet(policy, observed)
+        self.assertEqual(hint['quiet_seconds'], 60)
+        step = reports._active['steps'][0]
+        step['attempt'] += 1
+        self.assertIsNone(self.delivery._quiet(policy, self.now))
+        await self.quiet_poll(1)
+        await self.quiet_poll(59)
+        self.post.assert_not_called()
+        self.now += timedelta(seconds=1)
+        self.progress.poll(self.now)
+        self.assertIsNone(self.delivery._quiet(policy, self.now, observed))
+        await self.delivery.poll()
+        self.post.assert_called_once()
+
+    async def test_quiet_off_keeps_terminal_anomaly_and_monitor_and_requires_subscription(self):
+        self.configure(quiet_mode='fixed', quiet_after_minutes=1, quiet_repeat_minutes=1)
+        self.assertIsNone(self.service.report_policy())
+        self.configure(send_anomalies=True, quiet_mode='off', quiet_after_minutes=1, quiet_repeat_minutes=1)
+        reports = self.running_step()
+        await self.quiet_poll(0)
+        for _ in range(5):
+            hint = await self.quiet_poll(60)
+        self.assertEqual(hint['threshold_seconds'], 300)
+        self.post.assert_not_called()
+        reports.finish('Failed', {'reason':'timeout'})
+        await self.quiet_poll()
+        self.post.assert_called_once()
+        self.assertEqual(self.body()['event'], 'anomaly')
+
+    async def test_fixed_longer_than_adaptive_and_zero_repeat_is_once_even_across_restart(self):
+        self.configure(send_anomalies=True, quiet_mode='fixed', quiet_after_minutes=6)
+        self.running_step()
+        await self.quiet_poll(0)
+        for _ in range(5):
+            hint = await self.quiet_poll(60)
+        self.assertEqual(hint['quiet_seconds'], 300)
+        self.post.assert_not_called()
+        await self.quiet_poll(60)
+        self.start()
+        await self.quiet_poll(60)
+        self.configure(send_anomalies=True, quiet_mode='adaptive', quiet_repeat_minutes=1)
+        await self.quiet_poll(60)
+        self.post.assert_called_once()
+
+    async def test_real_watch_then_terminal_report_are_independent_once_per_run(self):
+        self.configure(send_anomalies=True)
+        reports = self.running_step()
         for _ in range(13):
             self.progress.poll(self.now)
             await self.delivery.poll()
@@ -496,9 +582,35 @@ class ReportAPI(unittest.TestCase):
         self.assertIsNone(self.service.report_policy())
         self.send.assert_not_called()
 
+    def test_legacy_channel_edit_does_not_undo_quiet_opt_out(self):
+        cfg = dict(self.config, send_anomalies=True)
+        saved = self.client.put(URL, headers=self.headers, json=dict(cfg, quiet_mode='off')).json()
+        headers = {'X-MAA-Report-Revision': saved['report_revision']}
+        updated = self.client.put(URL, headers=headers, json=dict(cfg, history_minutes=20))
+        self.assertEqual(updated.status_code, 200)
+        self.assertEqual(updated.json()['quiet_mode'], 'off')
+        self.assertNotIn('quiet', self.service.report_policy().kinds)
+        self.send.assert_not_called()
+
+    def test_fixed_quiet_controls_validate_and_round_trip(self):
+        for key, bad in [('quiet_mode', 'fixed!'), ('quiet_after_minutes', False), ('quiet_after_minutes', 0),
+                         ('quiet_after_minutes', 11452), ('quiet_repeat_minutes', -1),
+                         ('quiet_repeat_minutes', 11452), ('quiet_repeat_minutes', 2.5)]:
+            r = self.client.put(URL, headers=self.headers, json={**self.config, key:bad})
+            self.assertEqual(r.status_code, 422)
+        settings = dict(quiet_mode='fixed', quiet_after_minutes=11451, quiet_repeat_minutes=1)
+        r = self.client.put(URL, headers=self.headers, json=dict(self.config, send_anomalies=True, **settings))
+        self.assertEqual(r.status_code, 200)
+        reloaded = NotificationService(self.root/'notifications.json', None)
+        for key, value in settings.items():
+            self.assertEqual(r.json()[key], value)
+            self.assertEqual(reloaded.public_config()[key], value)
+        self.assertEqual(reloaded.report_policy().quiet_repeat_minutes, 1)
+        self.send.assert_not_called()
+
     def test_no_echo_on_strict_flags_or_malformed_identity(self):
         for key in ['send_daily','send_anomalies','send_dispatch','send_advance','advance_minutes',
-                    'history_minutes','filter_history','report_identity']:
+                    'quiet_mode','quiet_after_minutes','quiet_repeat_minutes','history_minutes','filter_history','report_identity']:
             r = self.client.put(URL,json={**self.config,key:'secret-input'})
             self.assertEqual(r.status_code,422)
             self.assertNotIn('secret',r.text)

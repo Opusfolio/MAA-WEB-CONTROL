@@ -185,7 +185,11 @@ def _validate(name: str, raw: bytes) -> dict:
     elif name == "notifications.json":
         _fields(doc, enabled=bool, webhook=dict, channels=list, blacklist=list, log_pattern=str)
         _fields(doc, send_anomalies=bool, send_dispatch=bool, send_daily=bool, send_advance=bool,
+                quiet_mode=str, quiet_after_minutes=int, quiet_repeat_minutes=int,
                 advance_minutes=int, history_minutes=int, filter_history=bool, report_profile=str, report_identity=str)
+        _check(doc.get('quiet_mode', 'adaptive') in ('adaptive', 'fixed', 'off')
+               and 1 <= doc.get('quiet_after_minutes', 30) <= 11451
+               and 0 <= doc.get('quiet_repeat_minutes', 0) <= 11451)
         _check(not doc.get('report_identity') or re.fullmatch('[0-9a-f]{64}', doc['report_identity']))
         hook = doc.get("webhook", {})
         _fields(hook, enabled=bool, url=str, headers=dict, body_template=str)

@@ -434,6 +434,9 @@ class NotificationConfig(BaseModel):
     include_details: bool = True
     send_on_start: bool = False
     send_anomalies: bool = Field(default=False, strict=True)
+    quiet_mode: Literal["adaptive", "off", "fixed"] = "adaptive"
+    quiet_after_minutes: int = Field(default=30, ge=1, le=11451, strict=True)
+    quiet_repeat_minutes: int = Field(default=0, ge=0, le=11451, strict=True)
     send_dispatch: bool = Field(default=False, strict=True)
     send_advance: bool = Field(default=False, strict=True)
     advance_minutes: int = Field(default=5, ge=1, le=1440, strict=True)

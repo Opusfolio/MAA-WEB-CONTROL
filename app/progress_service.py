@@ -26,11 +26,15 @@ class ProgressService:
         self._hint = self._watch.observe(run, self._reports.retained(identity), now)
         return dict(self._hint) if self._hint else None
 
-    def hint(self, identity: str, now: datetime, run: dict | None, receipts: dict | None) -> dict | None:
+    def hint(self, identity: str, now: datetime, run: dict | None, receipts: dict | None, *,
+             fixed_minutes: int = 0, observed_at: datetime | None = None) -> dict | None:
         # Check all evidence again: an attempt, room or settlement can change
         # between the background poll and a foreground read of the same run.
-        if (not self._hint or not run or identity != self._identity or identity != self._reports.active_identity()
-                or not self._watch.matches(dict(run, receipts=receipts), now)):
+        if not run or identity != self._identity or identity != self._reports.active_identity():
+            return None
+        if fixed_minutes:
+            return self._watch.fixed_hint(dict(run, receipts=receipts), now, fixed_minutes, observed_at)
+        if not self._hint or not self._watch.matches(dict(run, receipts=receipts), now):
             return None
         return {k: v for k, v in self._hint.items() if k != 'run_id'}
 

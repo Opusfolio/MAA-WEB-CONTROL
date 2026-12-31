@@ -33,6 +33,11 @@ class ReportSettingsTest(unittest.TestCase):
           assert.equal(c[key],false);assert.equal(mergeNotificationState({[key]:'false'})[key],false);
         }
         assert.equal(c.advance_minutes,5);assert.equal(c.history_minutes,0);
+        assert.equal(c.quiet_mode,'adaptive');assert.equal(c.quiet_repeat_minutes,0);
+        assert.equal(mergeNotificationState({}).quiet_after_minutes,30);
+        Object.assign(c,{quiet_mode:'fixed',quiet_after_minutes:1,quiet_repeat_minutes:''});
+        await saveNotificationConfig();assert.equal(calls.length,0);assert.ok(warnings.length);
+        warnings.length=0;c.quiet_repeat_minutes=5;assert.ok(validQuietTimes(c));
         c.send_advance=true;window.confirm=()=>false;bindReports();await testNotificationConfig();await saveNotificationConfig();
         assert.equal(c.report_profile,'');assert.equal(calls.length,0);assert.ok(warnings.length);
         window.confirm=()=>true;bindReports();assert.equal(c.report_profile,'test');assert.equal(calls.length,0);

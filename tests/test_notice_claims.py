@@ -54,6 +54,23 @@ class NoticeClaimsTest(unittest.TestCase):
                 self.assertNotIn(part, raw)
         self.assertEqual(set(json.loads(raw)["claims_us"]), expected)
 
+    def test_quiet_only_renews_in_place_after_full_interval_even_across_restart(self):
+        self.assertTrue(self.claims.claim("quiet", IDENTITY, RUN, NOW))
+        saved = self.path.read_bytes()
+        store = NoticeClaims(self.path)
+        due = NOW + timedelta(minutes=2)
+        self.assertFalse(store.claim("quiet", IDENTITY, RUN, due - timedelta(microseconds=1), quiet_repeat_minutes=2))
+        for kind, interval in [("anomaly", 1), ("quiet", True), ("quiet", -1), ("quiet", 11452)]:
+            with self.assertRaises(NoticeClaimError):
+                store.claim(kind, IDENTITY, RUN, due, quiet_repeat_minutes=interval)
+        self.assertEqual(self.path.read_bytes(), saved)
+        with ThreadPoolExecutor(4) as workers:
+            attempts = list(workers.map(lambda _: store.claim("quiet", IDENTITY, RUN, due, quiet_repeat_minutes=2),
+                                        range(8)))
+        self.assertEqual(sum(attempts), 1)
+        self.assertEqual(len(json.loads(self.path.read_bytes())["claims_us"]), 1)
+        self.assertFalse(store.claim("quiet", IDENTITY, RUN, due + timedelta(days=1)))
+
     def test_threads_only_one_winner_per_key_no_lost_writes(self):
         runs = [f"{i:032x}" for i in range(8)]
         with ThreadPoolExecutor(max_workers=8) as workers:

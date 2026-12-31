@@ -154,6 +154,7 @@ function defaultNotificationState() {
     send_on_stopped: false,
     send_on_timeout: true,
     send_daily: false, send_dispatch: false, send_advance:false, advance_minutes:5, send_anomalies: false, report_profile: "",
+    quiet_mode: "adaptive", quiet_after_minutes: 30, quiet_repeat_minutes: 0,
     include_details: true,
     send_on_start: false, log_count: 0, log_pattern: "", history_lines: 0, history_minutes:0, filter_history:false, blacklist: [], channels: [],
     webhook: { enabled: false, url: "", method: "POST", headers: {}, body_template: "" }
@@ -196,6 +197,9 @@ function mergeNotificationState(data) {
     send_advance: data.send_advance === true,
     advance_minutes: Number(data.advance_minutes ?? 5),
     send_anomalies: data.send_anomalies === true,
+    quiet_mode: data.quiet_mode ?? base.quiet_mode,
+    quiet_after_minutes: Number(data.quiet_after_minutes ?? base.quiet_after_minutes),
+    quiet_repeat_minutes: Number(data.quiet_repeat_minutes ?? base.quiet_repeat_minutes),
     report_profile: typeof data.report_profile === "string" ? data.report_profile : "",
     include_details: data.include_details !== false,
     send_on_start: Boolean(data.send_on_start),

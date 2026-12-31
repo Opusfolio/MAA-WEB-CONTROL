@@ -157,6 +157,22 @@ class RunWatch:
         current = _active(run, now)
         return bool(current and current[2] == self._signal)
 
+    def fixed_hint(self, run: dict, now: datetime, minutes: int, observed_at: datetime | None) -> dict | None:
+        """Use only time covered by actual polls. A replacement step invalidates a pending send."""
+        if (type(minutes) is not int or not 1 <= minutes <= 11451 or self._last is None
+                or not timedelta(0) <= now - self._last <= _MAX_GAP
+                or observed_at is not None and self._since > observed_at):
+            return None
+        elapsed = (self._last - self._since) // timedelta(seconds=1)
+        if elapsed < minutes * 60:
+            return None
+        current = _active(run, now)
+        if not current or current[2] != self._signal:
+            return None
+        step = current[0]
+        return dict(order=step['order'], attempt=step['attempt'], kind=step['kind'],
+                    quiet_seconds=elapsed, threshold_seconds=minutes * 60)
+
     def observe(self, run: dict | None, history: list[dict], now: datetime) -> dict | None:
         if (not isinstance(now, datetime) or now.utcoffset() != timedelta(0)
                 or type(history) is not list or len(history) > 200):

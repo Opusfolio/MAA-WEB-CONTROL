@@ -1,8 +1,14 @@
 // A binding is an explicit draft, not whatever profile is selected at save time.
 let reportBinding = null, reportPreview = null, reportRevision = "", reportPaused = false;
 
+function validQuietTimes({quiet_after_minutes: after, quiet_repeat_minutes: repeat}) {
+  return Number.isInteger(after) && after >= 1 && after <= 11451 &&
+    Number.isInteger(repeat) && repeat >= 0 && repeat <= 11451;
+}
+
 function renderNotificationSection() {
   const notif = SETTINGS_STATE.notification || defaultNotificationState();
+  const quietAttrs = ' max="11451" step="1"' + (notif.quiet_mode === "fixed" ? "" : " disabled");
   const webhook = notif.webhook || {};
   const status = SETTINGS_STATE.notificationStatus || "";
   const headersText = formatHeadersForInput(webhook.headers);
@@ -19,7 +25,17 @@ function renderNotificationSection() {
       </div>
       <p id="reportPreviewText" role="status" hidden></p>
       ${checkLine("昨日游戏日报", notif.send_daily, "区服 04:05 至 04:10 尝试一次，错过不补发。", "notification.send_daily")}
-      ${checkLine("运行异常与长时间无进展提醒", notif.send_anomalies, "异常和静默每轮各最多一次，静默不表示卡死。", "notification.send_anomalies")}
+      ${checkLine("运行异常与长时间无进展提醒", notif.send_anomalies, "异常每轮最多一次。无进展提醒只发消息，不会停止任务。", "notification.send_anomalies")}
+      ${fieldRow("无进展提醒", selectBox([
+        {label:"自动判断，每轮一次", value:"adaptive"},
+        {label:"自定义时间", value:"fixed"},
+        {label:"关闭，仅报运行异常", value:"off"}
+      ], notif.quiet_mode ?? "adaptive", "notification.quiet_mode"), "需勾选上方订阅。自动判断会参考任务类型和历史耗时。")}
+      ${fieldRow("首次提醒（分钟）", numberBox(String(notif.quiet_after_minutes ?? 30), "settingsControlS",
+        "notification.quiet_after_minutes", ' min="1"' + quietAttrs), "连续未见进展 1–11451 分钟后提醒，检测到进展会重新计时。")}
+      ${fieldRow("重复间隔（分钟）", numberBox(String(notif.quiet_repeat_minutes ?? 0), "settingsControlS",
+        "notification.quiet_repeat_minutes", ' min="0"' + quietAttrs), "填 1–11451 可在持续无进展时重复提醒。")}
+      ${notif.quiet_mode === "fixed" ? '<p class="formNote">重复间隔填 0 时，每轮最多提醒一次。长时间作战也可能触发提醒。</p>' : ""}
       ${checkLine("定时派发异常提醒", notif.send_dispatch, "按同名配置通知新发现的单次错过、跳过或启动异常，不推算往期漏跑。", "notification.send_dispatch")}
       ${checkLine("定时任务提前提醒", notif.send_advance, "只提醒同名配置在该分钟排到的首项。错过提醒不补发。", "notification.send_advance")}
       ${fieldRow("提前分钟数", numberBox(String(notif.advance_minutes ?? 5), "settingsControlS", "notification.advance_minutes"), "1–1440，按主机时间计算")}
@@ -176,6 +192,10 @@ async function saveNotificationConfig() {
   const config = SETTINGS_STATE.notification || defaultNotificationState();
   const binding = reportBinding;
   const subscribed = config.send_daily || config.send_dispatch || config.send_anomalies || config.send_advance;
+  if (config.quiet_mode === "fixed" && !validQuietTimes(config)) {
+    showNotice("首次提醒请填 1 到 11451 的整数分钟，重复间隔可填 0 到 11451。", "warning");
+    return;
+  }
   if (subscribed && (!config.report_profile || (binding && !sameReportSource(binding)))) {
     showNotice("订阅尚未绑定或配置已变化，请重新绑定当前配置。", "warning");
     return;

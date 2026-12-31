@@ -299,6 +299,17 @@ function updateSettingsField(target, { commit = true } = {}) {
     return true;
   }
   if (field.startsWith("notification.")) {
+    if (field === "notification.quiet_mode") {
+      if (!commit) return true;
+      updateNotificationField(field, target);
+      const config = SETTINGS_STATE.notification;
+      if (config.quiet_mode !== "fixed" && !validQuietTimes(config)) {
+        config.quiet_after_minutes = 30;
+        config.quiet_repeat_minutes = 0;
+      }
+      renderSettingsView();
+      return true;
+    }
     return updateNotificationField(field, target);
   }
   if (field.startsWith("remote.") || field.startsWith("inference.")) {
@@ -368,7 +379,8 @@ function updateNotificationField(field, target) {
     node.headers = parseHeadersFromInput(target.value);
   } else if (leaf === "blacklist") {
     node.blacklist = target.value.split(/[;\n]/).map((word)=>word.trim()).filter(Boolean);
-  } else if (["log_count", "history_lines", "history_minutes", "advance_minutes", "port", "topic_id"].includes(leaf)) {
+  } else if (["log_count", "history_lines", "history_minutes", "advance_minutes",
+              "quiet_after_minutes", "quiet_repeat_minutes", "port", "topic_id"].includes(leaf)) {
     node[leaf] = target.value === "" ? "" : Number(target.value);
   } else if (target.type === "checkbox") {
     node[leaf] = target.checked;

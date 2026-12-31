@@ -37,6 +37,8 @@ class ReportPolicy:
     identity: str
     kinds: frozenset[str]
     advance_minutes: int = 5
+    quiet_after_minutes: int = 0
+    quiet_repeat_minutes: int = 0
 
 
 class NotificationService:
@@ -83,6 +85,14 @@ class NotificationService:
     def resolve_config(self, config: NotificationConfig) -> NotificationConfig:
         result = config.model_copy(deep=True)
         old = self._config
+        # An older tab editing the same subscription cannot express the
+        # quiet policy. In particular, don't silently undo an explicit opt-out.
+        quiet_fields = ('quiet_mode', 'quiet_after_minutes', 'quiet_repeat_minutes')
+        if (old.send_anomalies and config.send_anomalies and old.report_identity
+                and (old.report_identity, old.report_profile) == (config.report_identity, config.report_profile)
+                and config.model_fields_set.isdisjoint(quiet_fields)):
+            for field in quiet_fields:
+                setattr(result, field, getattr(old, field))
         reuses_headers = "headers" not in config.webhook.model_fields_set or any(value == STORED_SECRET for value in config.webhook.headers.values())
         if config.webhook.url not in {STORED_SECRET, old.webhook.url} and "url" in config.webhook.model_fields_set and old.webhook.headers and reuses_headers:
             raise ValueError("更换 Webhook 地址时，请重新填写或清空请求头，不能向新地址复用已保存凭据。")
@@ -136,7 +146,12 @@ class NotificationService:
                 ((cfg.webhook.enabled and cfg.webhook.url.strip()) or any(c.enabled for c in cfg.channels))):
             return None
         kinds = frozenset(key for key, (flag, _) in _REPORTS.items() if getattr(cfg, flag))
-        return ReportPolicy(self._generation, cfg.report_profile, cfg.report_identity, kinds, cfg.advance_minutes) if kinds else None
+        if cfg.quiet_mode == 'off':
+            kinds -= {'quiet'}
+        fixed = 'quiet' in kinds and cfg.quiet_mode == 'fixed'
+        return ReportPolicy(self._generation, cfg.report_profile, cfg.report_identity, kinds, cfg.advance_minutes,
+                            cfg.quiet_after_minutes if fixed else 0,
+                            cfg.quiet_repeat_minutes if fixed else 0) if kinds else None
 
     async def dispatch_report(self, policy: ReportPolicy, kind: str, message: str, *, check: ReportCheck) -> bool:
         # Never route summaries through the run/log builder. Even with full

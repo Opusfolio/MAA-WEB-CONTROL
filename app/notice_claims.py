@@ -100,10 +100,13 @@ class NoticeClaims:
         self._snapshot: bytes | None = None
         self._claims: dict[str, int] = {}
 
-    def claim(self, kind: str, identity: str, key: str, now: datetime) -> bool:
-        """Return True only after saving; False means an existing reservation."""
+    def claim(self, kind: str, identity: str, key: str, now: datetime, *, quiet_repeat_minutes: int = 0) -> bool:
+        """Only opt-in quiet reminders can renew a reservation, in place."""
         try:
             digest = _digest(kind, identity, key)
+            if (type(quiet_repeat_minutes) is not int or not 0 <= quiet_repeat_minutes <= 11451
+                    or quiet_repeat_minutes and kind != "quiet"):
+                raise ValueError
             if not isinstance(now, datetime) or now.utcoffset() != timedelta(0):
                 raise ValueError
             stamp = (now - _EPOCH) // _US
@@ -119,13 +122,15 @@ class NoticeClaims:
                     raise ValueError
 
                 cutoff = stamp - _RETENTION_US
-                if digest in self._claims and self._claims[digest] > cutoff:
-                    return False
+                last = self._claims.get(digest)
+                if last is not None and last > cutoff:
+                    if not quiet_repeat_minutes or stamp - last < quiet_repeat_minutes * 60_000_000:
+                        return False
                 # The most recent successful write is also the clock fence.
                 if self._claims and max(self._claims.values()) > stamp:
                     raise ValueError
                 kept = {k: t for k, t in self._claims.items() if t > cutoff}
-                if len(kept) >= _MAX_CLAIMS:
+                if digest not in kept and len(kept) >= _MAX_CLAIMS:
                     raise ValueError
                 kept[digest] = stamp
                 content = _encode(kept)
