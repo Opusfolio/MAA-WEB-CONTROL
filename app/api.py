@@ -42,6 +42,7 @@ from .material_plan import inventory_scan_time, material_items, material_stock
 from .stage_advice import stage_advice, stage_data
 from .inference import inference_config_error, inference_devices, read_inference_config, save_inference_config
 from .ocr_check import OcrRequest, OcrUnavailable, check_ocr
+from .oper_avatars import AvatarPage, avatar_page
 from .image_tools import pixel_paint, background_image
 from .tool_tasks import tool_append_call
 from .models import (
@@ -1109,6 +1110,13 @@ def create_api_router(
             raise HTTPException(status_code=404, detail="找不到识别配置。") from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail="识别配置无效。") from exc
+
+    @router.post("/tools/oper-avatars")
+    async def get_oper_avatars(page: AvatarPage, response: Response):
+        # Keep the selected IDs out of access logs and shared HTTP caches.
+        response.headers["Cache-Control"] = "no-store"
+        root = resolve_maa_root(adapter=runner.adapter, project_root=project_root)
+        return await asyncio.to_thread(avatar_page, root, page)
 
     @router.get("/tools/state")
     async def get_tools_state(response: Response, profile_name: str = "", if_match: str | None = Header(default=None)):

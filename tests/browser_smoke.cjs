@@ -73,6 +73,12 @@ const timerView = {client_type:'Official',game_day:'2026-12-24',post_action:'无
   budget:{medicine:2,stone:0,recruit:3,expiring:false,expedited:false,shopping:true,unlimited:true,unknown:true}};
 function mockApi(url, request) {
   const query = url.pathname.slice(5);
+  if (query==='tools/oper-avatars') {
+    assert.equal(request.method,'POST');
+    assert.equal(url.search,'');
+    assert.deepEqual(JSON.parse(request.postData), {ids:['char_206_sample']});
+    return {char_206_sample:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='};
+  }
   if (query==='tools/preferences/stronghold') {
     const headers=Object.fromEntries(Object.entries(request.headers).map(([k,v])=>[k.toLowerCase(),v]));
     assert.equal(headers['if-match'],profileTag());
@@ -1517,7 +1523,8 @@ async function exercise() {
       await inspect('recruit roster');
     }
     if (i===1) {
-      const s=TOOLS_STATE, saved={operOwnList:s.operOwnList,operListTab:s.operListTab,operBrowse:s.operBrowse};
+      const s=TOOLS_STATE, saved={operOwnList:s.operOwnList,operListTab:s.operListTab,operBrowse:s.operBrowse,
+        operAvatarMode:s.operAvatarMode};
       s.operBrowse=null;s.operListTab='have';
       s.operOwnList=Array.from({length:207},(_,i)=>({name:'干员'+i,id:'char_'+i,own:true,rarity:i%6+1,elite:2,level:80,potential:3}));
       renderToolsView();
@@ -1526,6 +1533,11 @@ async function exercise() {
       if(panel().querySelectorAll('.operRow').length!==40 || !panel().textContent.includes('1–40 / 207')) throw Error('Roster page size');
       click('[data-oper-page="next"]');
       if (!result().includes('char_40')) throw Error('Roster paging');
+      click('[data-oper-page="avatars"]');
+      if (!result().includes('char_40') || panel().querySelectorAll('.operCard').length!==40 ||
+          !restoreToolsState().operAvatarMode || panel().querySelector('.operPortrait img')) throw Error('Avatar page lost');
+      await inspect('avatar fallback grid');
+      click('[data-oper-page="avatars"]');
       const search=panel().querySelector('[data-oper-find]');
       search.focus();search.value='CHAR_206';search.dispatchEvent(new Event('input',{bubbles:true}));
       if (document.activeElement!==search || !result().includes('干员206') || !panel().textContent.includes('1–1 / 1')) throw Error('Roster search');
@@ -1534,10 +1546,17 @@ async function exercise() {
       if(!panel().textContent.includes('没有匹配')) throw Error('Roster rarity');
       click('[data-oper-page="clear"]');
       const catalogue=UI_OPTIONS.by_client;
-      UI_OPTIONS.by_client={[activeClientType()]:{operators:[{id:'char_206',name:'干员206',role:'Medic',names:{en:'Healer'}}]}};
+      s.operOwnList[206].id='char_206_sample';
+      UI_OPTIONS.by_client={[activeClientType()]:{operators:[{id:'char_206_sample',name:'干员206',role:'Medic',names:{en:'Healer'}}]}};
       const role=panel().querySelector('[data-oper-role]');
       role.value='Medic';role.dispatchEvent(new Event('change',{bubbles:true}));
       if(!result().includes('医疗') || !result().includes('干员206') || !panel().textContent.includes('1–1 / 1')) throw Error('Roster role by ID');
+      click('[data-oper-page="avatars"]');
+      await until(()=>panel().querySelector('.operPortrait img')?.naturalWidth===1);
+      if(role.value!=='Medic' || !result().includes('潜能 3')) throw Error('Card training or filter lost');
+      await inspect('local roster avatar');
+      click('[data-oper-page="avatars"]');
+      s.operOwnList[206].id='char_206';
       click('[data-oper-page="clear"]');
       if(role.value!=='' || !panel().textContent.includes('1–40 / 207')) throw Error('Roster role reset');
       UI_OPTIONS.by_client=catalogue;

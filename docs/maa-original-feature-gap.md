@@ -135,6 +135,8 @@ Web 已支持按场等待停止。对照 `RoguelikeBattleTaskPlugin.cpp` 和 `Ta
 
 ### 干员识别与同名形态
 
+对照 `OperBoxAvatarMode` 与 `OperAvatarHelper`，干员识别可切换头像卡片，未拥有的干员头像降饱和显示。按当前区服唯一 ID 和识别原名匹配，只读本机 `resource/template/avatar` 的 PNG。列表继续按 40 人分页，列数随可用宽度变化。图片不随 Web 发行，缺图保留文字。
+
 参照[桌面端培养计划卡片](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/a85c5aff0b965341724b39dbf2c84fedd67fd639/src/MaaWpfGui/Views/UserControl/TaskQueue/OperProgressTaskUserControl.xaml#L161-L182)，Web 支持单项展开和全部折叠。折叠状态仅在当前表单有效，收起的行仍参与重复检查、导出和保存。
 
 培养候选按[桌面端 OperatorNames](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/a85c5aff0b965341724b39dbf2c84fedd67fd639/src/MaaWpfGui/ViewModels/UserControl/TaskQueue/OperProgressTaskUserControlModel.cs#L91-L102)读取目录星级和本地化显示名，排除桌面端暂未开放的三个形态 ID。Web 另支持形态 ID 搜索。旧目录没有编号时保留原候选，不按名字猜测形态。

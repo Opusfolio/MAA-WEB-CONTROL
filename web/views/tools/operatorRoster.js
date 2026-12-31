@@ -199,6 +199,43 @@ function visibleOperators(index=operCatalogue()) {
   return keyed.map(row=>row.op);
 }
 
+let operAvatarTimer, operAvatarRequest;
+
+function loadOperAvatars(list) {
+  if (operAvatarTimer) clearTimeout(operAvatarTimer);
+  operAvatarRequest?.abort();
+  operAvatarTimer = operAvatarRequest = null;
+  if (!list || !TOOLS_STATE.operAvatarMode) return;
+  const slots = Array.from(list.querySelectorAll("[data-oper-avatar]"));
+  const ids = Array.from(new Set(slots.map(slot => slot.dataset.operAvatar)));
+  if (!ids.length) return;
+  // Coalesce typing. Never attach a late response to another filter, page or profile.
+  operAvatarTimer = setTimeout(async () => {
+    if (!list.isConnected || TOOLS_STATE.tab !== 1 || !TOOLS_STATE.operAvatarMode) return;
+    const request = operAvatarRequest = new AbortController();
+    try {
+      const images = await api("/api/tools/oper-avatars", {
+        method:"POST", redirect:"error", body:JSON.stringify({ids}), signal:request.signal
+      });
+      if (request.signal.aborted || !list.isConnected || !TOOLS_STATE.operAvatarMode) return;
+      for (const slot of slots) {
+        const png = images?.[slot.dataset.operAvatar];
+        if (!slot.isConnected || typeof png !== "string" || png.length > 87400 ||
+            !/^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(png)) continue;
+        const img = document.createElement("img");
+        img.alt = "";
+        img.decoding = "async";
+        img.onload = () => {
+          if (slot.isConnected && !request.signal.aborted) slot.replaceChildren(img);
+        };
+        img.src = "data:image/png;base64," + png;
+      }
+    } catch {
+      // Text and the local placeholder remain usable offline and on older servers.
+    }
+  }, 150);
+}
+
 function operPage() {
   const index = operCatalogue();
   const items = visibleOperators(index);
@@ -216,6 +253,13 @@ function operPage() {
     const role = operRole(op,index);
     const profession = role==="unknown" ? "职业未核实" : progressionRole(role);
     const id = typeof op.id === "string" ? op.id : "";
+    if (TOOLS_STATE.operAvatarMode) {
+      const template = id.length <= 64 && /^char_[0-9]+_[A-Za-z0-9_]+$/.test(id) && operMetadata(op,index);
+      return `<div class="operRow operCard${own ? "" : " unowned"}">
+        <span aria-hidden="true" class="operPortrait"${template ? ` data-oper-avatar="${escapeHtml(id)}"` : ""}>${escapeHtml(Array.from(name)[0] || "?")}</span>
+        <span class="operName"><bdi>${escapeHtml(name)}</bdi>${id ? `<small>${escapeHtml(id)}</small>` : ""}</span>
+        <span class="operMeta">${[profession,rarity,elite,level,potential].filter(Boolean).join(" ")}</span></div>`;
+    }
     return `<div class="operRow"><span class="operName"><bdi>${escapeHtml(name)}</bdi>
       ${id ? `<small>${escapeHtml(id)}</small>` : ""}</span>
       <span class="operMeta">${[profession, rarity, elite, level, potential].filter(Boolean).join(" ")}</span></div>`;
@@ -235,7 +279,9 @@ function renderOperTabs() {
   return `<section class="nestedToolPanel operBrowser" aria-label="干员识别结果">
     <div class="nestedTabs">${tabs.map(([key,label,count]) =>
       `<button class="nestedTab${s.operListTab === key ? " active" : ""}" type="button"
-       aria-pressed="${s.operListTab === key}" data-tools-oper-tab="${key}">${label} (${count})</button>`).join("")}</div>
+       aria-pressed="${s.operListTab === key}" data-tools-oper-tab="${key}">${label} (${count})</button>`).join("")}
+      <button type="button" data-oper-page="avatars" aria-pressed="${s.operAvatarMode === true}"
+       title="仅使用本地资源中的头像，缺图时显示首字">头像模式</button></div>
     <div class="operFilters">
       <input data-oper-find type="search" aria-label="搜索干员名或 ID" placeholder="干员名或 ID" maxlength="128" value="${escapeHtml(f.text)}">
       <select data-oper-rarity aria-label="干员星级"><option value="0">全部星级</option>
@@ -251,7 +297,7 @@ function renderOperTabs() {
     <div class="operNav"><button type="button" data-oper-page="prev"${result.page ? "" : " disabled"}>上一页</button>
       <span role="status">${result.status}</span>
       <button type="button" data-oper-page="next"${result.page+1 < result.pages ? "" : " disabled"}>下一页</button></div>
-    <div class="operList" tabindex="0" aria-label="干员列表">${result.rows}</div>
+    <div class="operList${s.operAvatarMode ? " operCards" : ""}" tabindex="0" aria-label="干员列表">${result.rows}</div>
   </section>`;
 }
 
@@ -263,6 +309,11 @@ function updateOperPage(control) {
   const role = panel.querySelector("[data-oper-role]");
   const progress = panel.querySelector("[data-oper-progress]"), sort = panel.querySelector("[data-oper-sort]");
   const nav = control.dataset.operPage;
+  if (nav === "avatars") {
+    TOOLS_STATE.operAvatarMode = !TOOLS_STATE.operAvatarMode;
+    control.setAttribute("aria-pressed", String(TOOLS_STATE.operAvatarMode));
+    persistToolsState();
+  }
   if (nav === "clear") {
     find.value = "";
     rarity.value = "0";
@@ -276,11 +327,13 @@ function updateOperPage(control) {
   filter.role = role.value;
   if (!progress.disabled || nav==="clear") filter.progress = progress.value;
   filter.sort = sort.value;
-  filter.page = nav === "next" ? filter.page + 1 : nav === "prev" ? filter.page - 1 : 0;
+  if (nav !== "avatars") filter.page = nav === "next" ? filter.page + 1 : nav === "prev" ? filter.page - 1 : 0;
   const result = operPage();
   filter.page = result.page;
   const list = panel.querySelector(".operList");
+  list.classList.toggle("operCards", !!TOOLS_STATE.operAvatarMode);
   list.innerHTML = result.rows;
+  loadOperAvatars(list);
   list.scrollTop = 0;
   panel.querySelector('[role="status"]').textContent = result.status;
   panel.querySelector('[data-oper-page="prev"]').disabled = result.page === 0;

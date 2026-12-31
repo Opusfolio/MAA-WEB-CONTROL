@@ -223,6 +223,45 @@ class RecruitReviewTest(unittest.TestCase):
         assert.equal(downloads.length,1);assert.equal(pending.length,0);
         """)
 
+    def test_avatar_mode_requires_matching_name_id_and_active_page(self):
+        self.check_js(r"""
+        const s=TOOLS_STATE;
+        const one={id:'char_012_only',name:'甲',role:'Medic'};
+        const wrong={id:'char_013_other',name:'乙',role:'Medic'};
+        const dupe={id:'char_014_same',name:'丙',role:'Medic'};
+        const bad={id:'char_015_/path',name:'<img>',role:'Medic'};
+        globalThis.UI_OPTIONS={by_client:{Bilibili:{operators:[one,wrong,dupe,dupe,bad]}}};
+        s.operListTab='notHave';s.operNotOwnList=[one,{...wrong,name:'旧名'},dupe,bad];
+        assert.doesNotMatch(operPage().rows,/data-oper-avatar/);
+        s.tab=1;s.operAvatarMode=true;
+        const rows=operPage().rows;
+        assert.equal((rows.match(/data-oper-avatar=/g)||[]).length,1);
+        assert.match(rows,/data-oper-avatar="char_012_only"/);
+        assert.match(rows,/operCard unowned/);
+        assert.doesNotMatch(rows,/<img>|潜能/);
+        let trigger, images=0;
+        document.createElement=()=>{images++;return {};};
+        Object.assign(globalThis,{clearTimeout:()=>{},setTimeout:cb=>{trigger=cb},
+          AbortController:class {signal={};abort(){this.signal.aborted=true;}}});
+        const slot={isConnected:true,dataset:{operAvatar:one.id}};
+        const list={isConnected:true,querySelectorAll:()=>[slot,slot]};
+        loadOperAvatars(list);
+        const first=trigger();
+        const request=pending.shift();
+        assert.deepEqual(JSON.parse(request.options.body),{ids:[one.id]});
+        assert.equal(request.url,'/api/tools/oper-avatars');
+        loadOperAvatars(null);
+        assert.equal(request.options.signal.aborted,true);
+        request.resolve({[one.id]:'iVBORw0KGgoAAAA='});
+        await first;
+        assert.equal(images,0);
+        loadOperAvatars(list);
+        const again=trigger();
+        pending.shift().resolve({[one.id]:'https://invalid.example/remote.png'});
+        await again;
+        assert.equal(images,0);
+        """)
+
     def test_roster_role_and_aliases_require_unique_exact_form_in_current_client(self):
         self.check_js(r"""
         const entries=[

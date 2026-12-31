@@ -671,6 +671,13 @@
   overflow: auto;
 }
 .operBrowser .nestedTab { min-width: 0; flex: 1; }
+.operBrowser .nestedTabs { gap: 4px; flex-wrap: wrap; }
+.operBrowser .nestedTabs button { padding-inline: 5px; border-radius: var(--radius-sm); }
+.operBrowser [data-oper-page="avatars"][aria-pressed="true"] {
+  background: var(--blue-soft);
+  border-color: var(--blue);
+  color: var(--blue-fg);
+}
 .operFilters, .operNav { display: grid; align-items: center; gap: 6px; }
 .operFilters { grid-template-columns: minmax(0, 1fr) repeat(4,auto) auto; }
 .operFilters :is(input,select) { width: 100%; min-width: 0; }
@@ -715,6 +722,35 @@
 .operRow:hover {
   background: var(--hover-bg);
 }
+
+.operCards {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 110px), 1fr));
+  gap: 6px;
+}
+.operBrowser .operCard {
+  grid-template-columns: minmax(0,1fr);
+  align-content: start;
+  gap: 5px;
+  padding: 6px;
+  text-align: center;
+  border: 1px solid var(--line-soft);
+}
+.operPortrait {
+  display: grid;
+  place-items: center;
+  margin: auto;
+  width: min(100%, 100px);
+  aspect-ratio: 1;
+  font-size: 24px;
+  background: var(--blue-soft);
+  color: var(--blue-fg);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.operPortrait img { width: 100%; height: 100%; object-fit: cover; }
+.operCard.unowned .operPortrait { filter: grayscale(1); opacity: .65; }
+.operCard .operName small { font-size: var(--fs-xs); color: var(--muted); }
+.operCards > :not(.operCard) { grid-column: 1 / -1; }
 
 .operName {
   overflow: hidden;

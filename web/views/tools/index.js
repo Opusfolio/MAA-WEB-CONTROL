@@ -63,6 +63,7 @@ const TOOLS_PERSISTED_FIELDS = [
   "levels",
   "times",
   "operListTab",
+  "operAvatarMode",
   "gachaDisclaimer",
   "fps",
   "miniGame",
@@ -96,6 +97,7 @@ const TOOLS_STATE = {
   operSyncTime: "",
   depotSyncTime: "",
   operListTab: "have",
+  operAvatarMode: false,
   gachaDisclaimer: true,
   gachaInfo: TOOL_TEXT.gachaInfo,
   peeping: false,
@@ -136,7 +138,7 @@ function restoreToolsState() {
   if (!parsed) return {};
   const restored = {};
   if (Number.isInteger(parsed.tab) && parsed.tab >= 0 && parsed.tab < TOOL_TABS.length) restored.tab = parsed.tab;
-  ["autoTime", "showPotential", "gachaDisclaimer"].forEach((field) => MaaStorage.copyBoolean(parsed, restored, field));
+  ["autoTime", "showPotential", "gachaDisclaimer", "operAvatarMode"].forEach((field) => MaaStorage.copyBoolean(parsed, restored, field));
   ["operListTab", "miniGame"].forEach((field) => MaaStorage.copyString(parsed, restored, field));
   if (Object.hasOwn(parsed, "secretEnding")) restored.secretEnding =
     typeof parsed.secretEnding === "string" && Object.hasOwn(SECRET_ROUTES, parsed.secretEnding) ? parsed.secretEnding : "";
@@ -194,6 +196,7 @@ function renderToolsView() {
       <div class="toolsContent">${renderToolTab()}</div>
     </section>
   `;
+  if (typeof loadOperAvatars === "function") loadOperAvatars(TOOLS_STATE.operAvatarMode ? root.querySelector(".operList") : null);
   if (TOOLS_STATE.tab===8) {
     const panel=root.querySelector("[data-pixel-frame]");
     if (panel) wirePixelFrame(panel,frameOpen);
