@@ -7,6 +7,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
+from .fight_stages import SUPPLY_CALENDAR
 from .fight_targets import read_inventory, valid_item
 from .inventory_presets import inventory_quantity_limit
 from .options import (
@@ -218,6 +219,11 @@ def inventory_paused(params: dict, context: dict) -> bool:
             or (params.get("skip_during_resource_collection") is True and context.get("resource_open") is True))
 
 
+def inventory_stage_closed(stage: str, context: dict) -> bool:
+    key = SUPPLY_CALENDAR.get(stage, stage)
+    return key in context.get("known_stages", ()) and key not in context.get("open_stages", ())
+
+
 def inventory_plan(params: dict, items: dict[str, int] | None, context: dict) -> list[dict]:
     """Project mapped targets in display order, given only confirmed item counts.
 
@@ -240,7 +246,7 @@ def inventory_plan(params: dict, items: dict[str, int] | None, context: dict) ->
             pass
         if paused:
             status = "skipped"
-        elif stage in context.get("known_stages", ()) and stage not in context.get("open_stages", ()):
+        elif inventory_stage_closed(stage, context):
             status = "closed"
         elif deficit is None:
             status = "unknown"

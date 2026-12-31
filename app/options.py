@@ -499,8 +499,6 @@ def stage_availability(source: Path, client_type: str, now: datetime) -> dict[st
     resource_open = _activity_is_open(client_data.get("resourceCollection"), now)
     day = _maa_day_of_week(client_type, now)
     result = {s["value"]: _permanent_stage_is_open(s, day, resource_open) for s in PERMANENT_STAGES}
-    # Use the same weekday and all-open event rules for the native auto codes.
-    result.update({prefix: result[numbered] for numbered, prefix in SUPPLIES.items()})
     for option, is_open in _activity_stage_entries(client_data, now):
         value = option["value"]
         result[value] = result.get(value, False) or is_open

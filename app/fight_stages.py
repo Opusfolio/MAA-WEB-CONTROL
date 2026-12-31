@@ -11,11 +11,12 @@ FOLLOW_REGULAR = "@regular"  # A whole weekday value, never a stage inside a lis
 # Profiles already use bare CE/LS/etc. as aliases for the numbered stages.
 # Only an explicit -AUTO choice compiles to the native unnumbered stage.
 SUPPLIES = {"CE-6": "CE", "LS-6": "LS", "CA-5": "CA", "AP-5": "AP", "SK-5": "SK"}
-AUTO_SUPPLIES = {f"{prefix}-AUTO": prefix for prefix in SUPPLIES.values()}
+SUPPLY_CALENDAR = {prefix: numbered for numbered, prefix in SUPPLIES.items()}
+AUTO_SUPPLIES = {f"{prefix}-AUTO": prefix for prefix in SUPPLY_CALENDAR}
 
 
 def supply_label(stage: str) -> str:
-    return f"{stage}（最高可代理关）" if stage in SUPPLIES.values() else stage
+    return f"{stage}（最高可代理关）" if stage in SUPPLY_CALENDAR else stage
 
 
 def fight_for_day(params: dict, weekday: int) -> dict | None:
@@ -59,8 +60,9 @@ def select_stage(params: dict, availability: dict[str, bool], normalize: Callabl
     if "stage_plan" in params:
         params["stage_plan"] = candidates
     for index, stage in enumerate(candidates):
-        if stage in availability:
-            if not availability[stage]:
+        calendar_key = SUPPLY_CALENDAR.get(stage, stage)
+        if calendar_key in availability:
+            if not availability[calendar_key]:
                 continue
         elif re.fullmatch(r"[a-zA-Z]{2}-[0-9]+", stage) and stage != "OF-1":
             # Expired two-letter activities can disappear from the calendar.

@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from .award_policy import AWARD_LABELS
 from .reporting import reporting_summary
-from .fight_stages import SUPPLIES, fight_limit, supply_label
+from .fight_stages import SUPPLY_CALENDAR, fight_limit, supply_label
 from .fight_targets import StockGoal
 from .infrast_policy import INFRAST_FACILITY_VALUES
 from .inventory import CORE_UNLIMITED_TIMES, inventory_medicine_days
@@ -93,7 +93,7 @@ def _inventory(p: dict, budget: dict) -> str:
     budget["unknown"] = True
     parts = [f"{len(p['targets'])} 个目标", "先识别仓库" if p["update_depot"] else "需要可信库存",
              "各项不限次" if unlimited else f"每项至多 {p['max_times']} 次"]
-    automatic = sorted({row["stage"] for row in p["targets"] if row.get("stage") in SUPPLIES.values()})
+    automatic = sorted({row["stage"] for row in p["targets"] if row.get("stage") in SUPPLY_CALENDAR})
     if automatic:
         parts.append("最高可代理关 " + "、".join(automatic))
     if days:

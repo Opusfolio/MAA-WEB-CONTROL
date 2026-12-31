@@ -11,12 +11,12 @@ from typing import Any, Awaitable, Callable, Protocol
 from .adb_connection import connection_target
 from .events import EventBus
 from .execution_ledger import ExecutionLedger, profile_identity
-from .fight_stages import SUPPLIES
+from .fight_stages import SUPPLY_CALENDAR
 from .fight_targets import StockGoal, bind_stock_goals
 from .host_commands import spawn_command, stop_redroid, validate_command
 from .inventory import (
     inventory_context, inventory_medicine_days, inventory_paused, inventory_plan,
-    inventory_reading, inventory_target_label, stock_with_dual_chips,
+    inventory_reading, inventory_stage_closed, inventory_target_label, stock_with_dual_chips,
 )
 from .login_recovery import ChainReceipt, ScheduledLogin, monitored_chain
 from .resource_paths import CLIENT_OPTIONS, normalize_client_type, resolve_maa_root
@@ -77,7 +77,7 @@ def _check_auto_supplies(calls: list[AppendCall], source: Path, adapter: Any, *,
                 stages.add(call.params.get("remaining_sanity_stage"))
         elif call.type == "DepotMaintain":
             stages.update(row["stage"] for row in call.params["targets"])
-    required = stages.intersection(SUPPLIES.values())
+    required = stages.intersection(SUPPLY_CALENDAR)
     if not required:
         return ""
     if not required <= auto_supply_entries(source):
@@ -1155,7 +1155,7 @@ class MaaRunnerService:
                 self.reports.skip_inventory(call.task_id, "paused")
                 self._logs.append("活动已变化，暂停剩余库存目标。")
                 return
-            if row["stage"] in context["known_stages"] and row["stage"] not in context["open_stages"]:
+            if inventory_stage_closed(row["stage"], context):
                 self.reports.skip(key, "closed")
                 self._logs.append(f"{label} 关卡 {row['stage']} 已关闭，跳过。", color_key="WarningLogBrush")
                 continue
