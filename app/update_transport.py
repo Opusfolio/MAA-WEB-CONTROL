@@ -50,7 +50,7 @@ def _validate(url):
         raise ValueError('更新源必须使用 HTTPS')
 
 
-def _classify(error):
+def classify_failure(error):
     code = None
     if isinstance(error, MaintenanceConflict):
         return 'conflict', None, '临近定时派发或计划状态不明，已停止下载，未安装。'
@@ -83,7 +83,7 @@ def _classify(error):
 
 
 def failure(component: str, stage: str, error: Exception) -> dict:
-    reason, code, hint = _classify(error)
+    reason, code, hint = classify_failure(error)
     if reason == 'invalid_package':
         stage = 'verify'
     elif stage != 'check' and isinstance(error, (urllib.error.URLError, TimeoutError)):

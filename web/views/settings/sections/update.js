@@ -194,12 +194,28 @@ function updateBytes(bytes) {
   return bytes < 1048576 ? `${(bytes / 1024).toFixed(1)} KiB` : `${(bytes / 1048576).toFixed(2)} MiB`;
 }
 
+function updateFallbackNote(kind, name, rows) {
+  if (!Array.isArray(rows)) return "";
+  const issues = [];
+  for (const row of rows.slice(0, 2)) {
+    const source = row?.source;
+    const tree = kind === "resource" && source === "GithubTree";
+    if (!tree && source !== "CNB" && source !== "GHProxy") continue;
+    const status = row.http_status;
+    const reason = updateCode(UPDATE_REASONS, row.reason) || "不可用";
+    const detail = Number.isInteger(status) && status >= 100 && status <= 599 ? `HTTP ${status}` : reason;
+    issues.push(tree ? `GitHub 资源校验信息获取失败（${detail}），跳过镜像` : `${updateSourceName(source)}（${detail}）`);
+  }
+  return issues.length ? `<div class="updateMeter"><small>${name}换源原因 · ${issues.join("、")}</small></div>` : "";
+}
+
 function updateProgressContent(kind) {
   const name = {web:"Web", core:"核心", resource:"资源"}[kind];
-  let progress, fallback;
+  let progress, fallback, routes;
   if (kind === "web") {
     if (typeof webUpdate === "undefined") return "";
     const local = webUpdate.local;
+    routes = local?.fallbacks;
     if (webReleases.request || local?.checking) fallback = "检查";
     else if (webUpdate.request?.kind === "install") fallback = "提交安装请求";
     else if (["downloading", "restarting"].includes(local?.phase)) {
@@ -208,14 +224,16 @@ function updateProgressContent(kind) {
     }
   } else {
     const busy = SETTINGS_STATE.updateBusy;
+    const action = SETTINGS_STATE.updateState?.[kind + "_action"];
+    routes = action?.fallbacks;
     if (busy === "check") fallback = "检查";
     if (busy === kind) {
-      const action = SETTINGS_STATE.updateState?.[kind + "_action"];
       if (action?.state === "running") progress = action.progress;
       fallback = action?.state === "restarting" ? "重启" : "等待状态";
     }
   }
-  if (!fallback) return "";
+  const note = updateFallbackNote(kind, (progress ? "" : "上次") + (kind === "web" ? " Web " : name), routes);
+  if (!fallback) return note;
   const {stage, source, downloaded, total, speed, elapsed, attempt} = progress || {};
   const count = n => Number.isSafeInteger(n) && n >= 0;
   const receiving = stage === "download" && count(downloaded);
@@ -232,7 +250,7 @@ function updateProgressContent(kind) {
   const label = `${name} · ${phase}`;
   return `<div class="updateMeter"><div>${label}<strong>${percent === null ? "" : percent + "%"}</strong></div>
     <progress aria-label="${label}" max="100"${percent === null ? "" : ` value="${percent}"`}></progress>
-    <small>${info.filter(Boolean).join(" · ")}</small></div>`;
+    <small>${info.filter(Boolean).join(" · ")}</small></div>${note}`;
 }
 
 function updateMeter(kind) {

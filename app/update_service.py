@@ -78,6 +78,7 @@ class UpdateService:
         self._resource_action: dict[str, Any] = {}
         # Core and resource operations are mutually exclusive.
         self._progress = UpdateProgress()
+        self._last_transfer: dict[str, UpdateProgress] = {}
         self._stopping = False
         self._checking = False
         self._last_yj_key = ""
@@ -105,6 +106,8 @@ class UpdateService:
         for key in ("core_action", "resource_action"):
             if public.get(key, {}).get("state") == "running":
                 public[key]["progress"] = self._progress.snapshot()
+            if key in public and key in self._last_transfer:
+                public[key].update(self._last_transfer[key].routes())
         return public
 
     @property
@@ -268,6 +271,7 @@ class UpdateService:
         if self._checking or not self._runner.begin_maintenance():
             return {"ok": False, "accepted": False, "state": "failed", "message": "任务或更新检查正在运行，无法更新资源"}
         self._progress = UpdateProgress(source=self._config.update_source)
+        self._last_transfer["resource_action"] = self._progress
         self._resource_action = {
             "ok": True, "accepted": True, "existing": False, "state": "running",
             "job_id": uuid4().hex, "message": "资源正在后台更新……",
@@ -349,6 +353,7 @@ class UpdateService:
             "message": "核心回滚已开始" if rollback else "核心更新已开始",
         }
         self._progress = UpdateProgress("rollback" if rollback else "check")
+        self._last_transfer["core_action"] = self._progress
         self._set_core_action(action)
         self._events.publish(EventRecord.now("update.core.started", action["message"], detail=action))
         operation = ('rollback' if rollback else 'download' if not manual and not self._config.auto_install_update_package else 'install')

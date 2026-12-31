@@ -2336,13 +2336,17 @@ async function exercise() {
       const local=webUpdate.local, saved=SETTINGS_STATE.updateState, busy=SETTINGS_STATE.updateBusy;
       for(const kind of ['web','core','resource']){
         const progress={stage:'download',source:'Github',downloaded:1048576,total:kind==='resource'?null:4194304,speed:21504,elapsed:70};
-        if(kind==='web') webUpdate.local={...local,phase:'downloading',progress};
+        const fallbacks=kind==='resource' ? [{source:'GithubTree',reason:'http',http_status:403}] :
+          [{source:'CNB',reason:'invalid_package'}, {source:'GHProxy',reason:'timeout'}];
+        if(kind==='web') webUpdate.local={...local,phase:'downloading',progress,fallbacks};
         else {
           SETTINGS_STATE.updateBusy=kind;
-          SETTINGS_STATE.updateState={[kind+'_action']:{state:'running',progress}};
+          SETTINGS_STATE.updateState={[kind+'_action']:{state:'running',progress,fallbacks}};
         }
         refreshUpdateProgress(kind);
         const meter=document.querySelector('[data-update-progress="'+kind+'"] progress');
+        const note=meter?.closest('[data-update-progress]')?.textContent;
+        if (!note?.includes('换源原因') || !note.includes(kind==='resource'?'HTTP 403':'GH-Proxy（请求超时）')) throw Error('Missing fallback '+kind);
         if(!meter?.clientWidth || (kind==='resource' ? meter.hasAttribute('value') : meter.value!==25) ||
            !meter.parentElement.textContent.includes('21.0 KiB/s')) throw Error('Invalid live progress '+kind);
         await inspect('live progress '+kind);

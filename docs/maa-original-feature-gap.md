@@ -8,6 +8,7 @@
 
 | 能力 | Web 行为 | 兼容与授权 |
 |---|---|---|
+| [更新下载失败诊断](https://github.com/MaaAssistantArknights/MaaAssistantArknights/commit/0b4f025a) | Web、核心、资源分别显示本次换源原因。区分镜像不可用、下载超时、校验不符和缺少 GitHub 目录树校验信息。 | 只在内存保留来源、原因代码和 HTTP 状态。更新历史不存下载链接或原始异常。原有校验、来源顺序、授权与回退规则不变。 |
 | [黑流培育回执](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Task/Roguelike/BlackFlow/BlackFlowSession.cpp#L444-L478) | 预览保留准备局重复目标，标明三头犬和羽蛇使用第三层策略。日志分别列出目标、实际数量和种类。 | 只接收四种动物标识。数量和种类分别取自核心，不用种类推断数量、任务成功或是否重开。 |
 | [韩服黑流树海资源](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/resource/global/YoStarKR/resource/tasks/Roguelike/BlackFlow.json) | 韩服常规设置可单独启用。检查开始模板、主题与楼层文本、地图节点、移动方式及策略需要的动物和奖励映射。 | 默认关闭。要求 MaaCore v6.24.0 或以上，连接后重查版本和资源。已对照三个版本的官方文件，尚未验证真机识别和走图。 |
 | [黑流树海策略终止](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Task/Roguelike/BlackFlow/BlackFlowLifecycleTaskPlugin.cpp#L332-L397) | 明确失败且要求停止、开局奖励页缺失或识别失败均记入任务、战报和通知。 | 当前任务与主题须匹配。奖励未命中与允许重开不视为整项失败，不采信原始错误路径。 |

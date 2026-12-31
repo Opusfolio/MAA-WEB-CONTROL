@@ -188,7 +188,7 @@ class WebSelfUpdate:
                     progress=progress, automatic_source=self.managed,
                     checking=self._checking, checked_reason=self._reason, can_check=self.can_check,
                     reason=view.message, can_install=not view.message, preflight=view.public(),
-                    phase=self._phase, message=self._message)
+                    phase=self._phase, message=self._message, **self._progress.routes())
 
     def _authorize(self, revision: str) -> None:
         if not self._auth or self._damaged or self._active or self._revision != revision:
@@ -290,12 +290,15 @@ class WebSelfUpdate:
         deadline = monotonic() + DOWNLOAD_TIMEOUT
         try:
             return await asyncio.to_thread(download_mirror, tag, asset, progress=self._progress)
-        except (MirrorUnavailable, MirrorMismatch):
+        except (MirrorUnavailable, MirrorMismatch) as exc:
+            self._progress.fallback('CNB', 'invalid_package' if isinstance(exc, MirrorMismatch) else 'unavailable')
             self._message = 'CNB 未提供可验证的安装包，正在尝试 GH-Proxy。'
         try:
             return await asyncio.to_thread(download_proxy, tag, asset, deadline=min(deadline, monotonic() + 120),
                                            progress=self._progress)
-        except (ReleaseError, TimeoutError):
+        except (ReleaseError, TimeoutError) as exc:
+            _, issue = _download_failure(exc)
+            self._progress.fallback('GHProxy', issue['reason'], issue.get('http_status'))
             self._message = '加速源不可用，正在从 GitHub 下载同一发行包。'
         return await asyncio.to_thread(download_release, tag, asset, deadline=deadline,
                                        progress=self._progress, previous=2)

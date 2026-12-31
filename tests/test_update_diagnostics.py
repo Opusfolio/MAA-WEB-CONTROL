@@ -141,6 +141,38 @@ class Updates(TestCase):
         self.assertEqual(hist.json(), UpdateHistory(self.root / 'data/runtime/update_history.json').snapshot())
         self.assertEqual(hist.json()['entries'][2]['trigger'], 'scheduled')
 
+    def test_last_transfer_routes_are_independent_bounded_and_not_persisted(self):
+        service = self.service
+        def failed(*args):
+            service._progress.fallback('private', 'http', 499)
+            service._progress.fallback('GithubTree', 'http', 403)
+            raise denied()
+        with patch.object(service, '_update_resource_sync', side_effect=failed):
+            asyncio.run(service.update_resource())
+        api = self.api()
+        routes = [{'source': 'GithubTree', 'reason': 'http', 'http_status': 403}]
+        self.assertEqual(api.get('/api/update/state').json()['resource_action']['fallbacks'], routes)
+
+        def installed(*args):
+            service._progress.fallback('CNB', 'timeout')
+            service._progress.fallback('CNB', 'private', True)
+            service._progress.fallback('GHProxy', 'http', 555)
+            return {'ok': True, 'message': 'done'}
+        with patch.object(service, '_update_core_sync', side_effect=installed):
+            asyncio.run(service.update_core())
+        state = api.get('/api/update/state').json()
+        self.assertNotIn('private', str(state))
+        self.assertNotIn('sensitive-url', str(state))
+        self.assertNotIn('progress', state['core_action'])
+        self.assertEqual(state['core_action']['fallbacks'], [
+            {'source': 'CNB', 'reason': 'unavailable'}, {'source': 'GHProxy', 'reason': 'http', 'http_status': 555}])
+        self.assertEqual(state['resource_action']['fallbacks'], routes)
+        self.assertNotIn('fallbacks', str(service.history.snapshot()))
+        with patch.object(service, '_update_core_sync', return_value={'ok': True, 'message': 'done'}):
+            asyncio.run(service.update_core())
+        self.assertNotIn('fallbacks', service.state['core_action'])
+        self.assertEqual(service.state['resource_action']['fallbacks'], routes)
+
     def test_manual_core_never_depends_on_resource_check(self):
         self.service._fetch_json.side_effect = [{'version': 'v6.9.5'}, denied(), denied()]
         result = asyncio.run(self.service.update_core())

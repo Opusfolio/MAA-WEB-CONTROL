@@ -30,6 +30,27 @@ class FrontendCoreUpdateTest(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
 
+    def test_transfer_reasons_are_scoped_and_never_render_arbitrary_text(self):
+        result = run_node(frontend_harness("""
+            globalThis.webReleases = {};
+            globalThis.webUpdate = {local:{phase:"failed", fallbacks:[
+              {source:"CNB", reason:"invalid_package"}, {source:"GHProxy", reason:"http", http_status:429}]}};
+            assert.match(updateProgressContent("web"), /上次 Web 换源原因.*CNB.*安装包.*GH-Proxy.*HTTP 429/);
+            assert.doesNotMatch(updateProgressContent("web"), /<progress/);
+            SETTINGS_STATE.updateState = {
+              resource_action:{state:"completed",fallbacks:[{source:"GithubTree",reason:"timeout"}]},
+              core_action:{state:"failed",fallbacks:[{source:"CNB",reason:"<img>",http_status:"PRIVATE"},
+                {source:"<img>",reason:"timeout"},{source:"GHProxy",reason:"http",http_status:404}]}
+            };
+            assert.match(updateProgressContent("resource"), /校验信息获取失败.*超时.*跳过镜像/);
+            const note = updateProgressContent("core");
+            assert.match(note,/CNB.*不可用/);
+            assert.doesNotMatch(note, /img|PRIVATE|404|跳过镜像/);
+            SETTINGS_STATE.updateState = {};
+            assert.equal(updateProgressContent("core"), "");
+        """))
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+
     def test_polling_survives_restart_and_finishes_on_new_version(self):
         script = frontend_harness("""
             apiResponses.push(new Error("service restarting"));

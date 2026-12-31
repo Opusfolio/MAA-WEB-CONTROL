@@ -159,7 +159,8 @@ function reviewedWebUpdateState(data) {
   const {current, revision, instance, phase, managed, allow_preview, can_configure, can_install, checking, reason, message, checked_reason} = data;
   return {current, revision, instance, phase, managed, allow_preview, can_configure, can_install, checking, reason, message, checked_reason,
     can_check:data.can_check === undefined || data.can_check === true, preflight:reviewedWebPreflight(data.preflight),
-    config:{startup, scheduled, channel, auto_install}, progress:data.progress, automatic_source:data.automatic_source === true,
+    config:{startup, scheduled, channel, auto_install}, progress:data.progress, fallbacks:data.fallbacks,
+    automatic_source:data.automatic_source === true,
     snapshot, invalidSnapshot:data.snapshot !== null && !snapshot};
 }
 

@@ -113,6 +113,7 @@ class WebTimers(Setup, unittest.IsolatedAsyncioTestCase):
         self.attach()
         await self.service.check()
         self.mirror.side_effect = MirrorMismatch
+        self.proxy.side_effect = TimeoutError("private signed url")
         self.download.side_effect = ReleaseError
         start = self.service.install(self.service.state()['revision'], TAG, SHA)
         self.assertEqual(start['progress']['source'], 'CNB')
@@ -120,6 +121,9 @@ class WebTimers(Setup, unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(start['progress']['total'])
         await self.service._download
         self.assertIsNone(self.service.state()['progress'])
+        self.assertEqual(self.service.state()['fallbacks'], [
+            {'source': 'CNB', 'reason': 'invalid_package'}, {'source': 'GHProxy', 'reason': 'timeout'}])
+        self.assertNotIn('private signed url', repr(self.service.state()))
         self.proxy.assert_called_once()
         self.download.assert_called_once()
         self.restart.assert_not_called()

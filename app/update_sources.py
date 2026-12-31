@@ -17,12 +17,17 @@ import zlib
 from .update_checking import github_package
 from .update_git import MirrorUnavailable, public_ref
 from .update_helpers import GITHUB_RESOURCE_ZIP
-from .update_transport import InvalidPackage, MaintenanceConflict, download, verified_cache
+from .update_transport import InvalidPackage, MaintenanceConflict, classify_failure, download, verified_cache
 
 GH_PROXY = 'https://gh-proxy.com/'
 NETWORK_ERRORS = (urllib.error.URLError, http.client.HTTPException, TimeoutError, ConnectionError, ssl.SSLError)
 
 CNB_CORE = 'https://cnb.cool/opusfolio-maa/MaaAssistantArknights/-/releases/download'
+
+
+def _fallback(progress, source, exc):
+    reason, status, _ = classify_failure(exc)
+    progress.fallback(source, reason, status)
 
 
 def fetch_core(core: dict, target: Path, *, fetch, proxy, direct, blocked, progress) -> int:
@@ -52,11 +57,12 @@ def fetch_core(core: dict, target: Path, *, fetch, proxy, direct, blocked, progr
                             blocked=blocked, progress=progress, previous=previous,
                             attempts=1 if mirror else 2, timeout=20 if mirror else 60,
                             deadline=cutoff)
-        except (*NETWORK_ERRORS, ValueError):
+        except (*NETWORK_ERRORS, ValueError) as exc:
             # The failed candidate cannot replace the cache. Never retry the
             # installation, only the transfer of the same GitHub-pinned asset.
             if not mirror:
                 raise
+            _fallback(progress, source, exc)
 
 
 RESOURCE_TREE = 'https://api.github.com/repos/MaaAssistantArknights/MaaResource/git/trees/main'
@@ -141,8 +147,12 @@ def fetch_resource(target: Path, *, fetch, proxy, blocked, progress) -> int:
     progress.stage('check', source='Github')
     try:
         pin = _resource_pin(fetch)
-    except (*NETWORK_ERRORS, ValueError):
+    except (*NETWORK_ERRORS, ValueError) as exc:
+        _fallback(progress, 'GithubTree', exc)
         pin = None
+    else:
+        if not pin:
+            progress.fallback('GithubTree', 'invalid_response')
     previous = 0
     if pin:
         for source in ('CNB', 'GHProxy'):
@@ -163,7 +173,8 @@ def fetch_resource(target: Path, *, fetch, proxy, blocked, progress) -> int:
                     progress.stage('verify')
                     _verified_archive(raw, verified, pin)
                 except (*NETWORK_ERRORS, MirrorUnavailable, subprocess.SubprocessError, ValueError,
-                        zipfile.BadZipFile, zlib.error, EOFError):
+                        zipfile.BadZipFile, zlib.error, EOFError) as exc:
+                    _fallback(progress, source, exc)
                     continue
                 if blocked():
                     raise MaintenanceConflict

@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 from unittest import TestCase
 from unittest.mock import Mock, patch
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request
 import zipfile
 
@@ -191,6 +191,30 @@ class AutomaticSources(TestCase):
             self.assertEqual(self.progress.snapshot()['source'], 'Github')
             self.assertEqual(self.target.read_bytes(), direct)
             self.assertEqual(list(self.root.iterdir()), [self.target])
+
+    def test_core_fallback_trace_omits_exception_and_signed_url(self):
+        self.open.side_effect = [Response(b'xxxx'), HTTPError('https://example.invalid/?token=private',
+                                                             503, 'private', {}, None), Response()]
+        self.assertEqual(self.core(), 3)
+        self.assertEqual(self.progress.routes()['fallbacks'], [
+            {'source': 'CNB', 'reason': 'invalid_package'},
+            {'source': 'GHProxy', 'reason': 'http', 'http_status': 503}])
+        self.assertNotIn('private', repr(self.progress.routes()))
+        self.assertEqual(self.target.read_bytes(), b'test')
+
+    @patch('app.update_sources._cnb_archive', side_effect=sources.MirrorUnavailable('private'))
+    def test_resource_routes_distinguish_stale_archive_from_missing_pin(self, cnb):
+        stale = archive(b'wrong')
+        self.open.side_effect = [Response(stale, len(stale)), Response()]
+        self.assertEqual(self.resource(), 3)
+        self.assertEqual(self.progress.routes()['fallbacks'], [
+            {'source': 'CNB', 'reason': 'unavailable'}, {'source': 'GHProxy', 'reason': 'invalid_package'}])
+        cnb.assert_called_once()
+        self.progress = self.options['progress'] = UpdateProgress()
+        self.open.side_effect = [Response()]
+        self.assertEqual(self.resource(Mock(side_effect=TimeoutError('private'))), 1)
+        self.assertEqual(self.progress.routes()['fallbacks'], [{'source': 'GithubTree', 'reason': 'timeout'}])
+        cnb.assert_called_once()
 
     @patch('app.update_sources._cnb_archive')
     def test_no_github_pin_bypasses_all_mirrors(self, cnb):
