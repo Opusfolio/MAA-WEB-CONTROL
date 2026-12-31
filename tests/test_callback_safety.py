@@ -9,6 +9,38 @@ from app.callback_safety import CallbackBarrier
 
 
 class CallbackSafetyTest(unittest.TestCase):
+    def test_post_battle_disconnect_must_be_a_live_stop_and_never_a_login_or_a_candidate(self):
+        chain = {"taskid":1, "taskchain":"Fight"}
+        stop = {"task":"OfflineConfirmAfterBattle", "action":"Stop"}
+        event = {**chain, "subtask":"ProcessTask", "details":stop}
+        for kind in ("Fight", "Mall", "Copilot", "Custom"):
+            batch = CallbackBarrier([1, 2])
+            data = {**event, "taskchain":kind}
+            self.assertFalse(batch.accept(20001, data))
+            batch.accept(10001, {**chain, "taskchain":kind})
+            for patch in ({"taskid":2}, {"taskid":True}, {"taskid":None}, {"taskchain":"wrong"},
+                          {"subtask":"other"}, {"details":None}, {"details":{**stop, "action":"ClickSelf"}},
+                          {"details":{**stop, "task":"OfflineConfirm"}}, {"details":{**stop, "task":"XOfflineConfirmAfterBattle"}},
+                          {"first":[stop["task"]], "details":{"task":"Other","action":"Stop"}}):
+                batch.accept(20001, {**data, **patch})
+            for msg in (20000, 20002, 20003):
+                batch.accept(msg, data)
+            self.assertIsNone(batch.reason)
+            self.assertTrue(batch.accept(20001, data))
+            self.assertEqual(batch.reason, "battle_offline")
+            self.assertFalse(batch.accept(10002, data))
+            self.assertFalse(batch.accept(10001, {"taskid":2,"taskchain":"Award"}))
+            self.assertFalse(batch.task_completed(1))
+        batch = CallbackBarrier([1])
+        batch.accept(10001, {**chain, "taskchain":"StartUp"})
+        batch.accept(20001, {**event, "taskchain":"StartUp"})
+        self.assertIsNone(batch.reason)
+        batch = CallbackBarrier([1])
+        batch.accept(10001, chain)
+        batch.accept(10002, chain)
+        self.assertFalse(batch.accept(20001, event))
+        self.assertIsNone(batch.reason)
+
     def test_structured_resource_error_requires_live_matching_chain_and_task(self):
         for chain, subtask, code in (("Depot","DepotRecognitionTask","DepotTemplateLoadError"),
                                      ("Mall","ProcessTask","UnknownTask")):

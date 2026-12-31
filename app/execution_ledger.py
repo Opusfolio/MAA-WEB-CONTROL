@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from .award_policy import MONTHLY_EXCHANGES, monthly_groups
 from .batch_receipts import BatchReceipts
+from .callback_safety import battle_offline
 from .depot_receipts import depot_counts
 from .events import EventBus
 from .fight_attempts import medicine_count
@@ -869,6 +870,16 @@ class ExecutionLedger:
         if message == 10001:
             pending["chain_start"] = self._now() if "chain_start" not in pending else None
             return False
+        if battle_offline(message, outer):
+            # The barrier will not admit a later terminal. Preserve observed
+            # consumables now, without fabricating a round, sanity cost or drop.
+            session = self._sessions.get(core_id)
+            if session is None:
+                session = self._report_session(core_id, str(self._bindings[core_id].params.get("stage") or "未结算"))
+            self._flush_consumables(session, pending)
+            session.update(status="failed", uncertain_rounds=True, sanity_known=False)
+            pending.update(uncertain_rounds=True, yield_unit=0)
+            return True
         if message == 20003 and what == "FightTimes":
             pending.pop("unpaired", None)
             # A replacement attempt must not inherit the rejected intent's cost.

@@ -580,6 +580,52 @@ class ScheduledLoginTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.kinds(), ['StartUp', 'Fight'])
         self.assertFalse(self.ledger.earlier_fights_confirmed)
 
+    async def test_post_battle_disconnect_ignores_false_success_preserves_costs_and_never_replays(self):
+        self.profile.tasks[1] = TaskDefinition(id='fight', type='Fight', params={'stage':'1-7','times':1})
+        hit = process('Fight@OfflineConfirmAfterBattle', action='Stop', first='FightBegin', previous='PRIVATE')
+        hit["details"]["result"] = {"text":"PRIVATE"}
+        self.native.scripts[2] = [(10001, {}), (20003, {'what':'UseMedicine','details':{'count':2}}),
+            (20001, process('StoneConfirm', first='FightBegin')),
+            (20003, {'what':'FightTimes','details':{'series':1,'sanity_cost':6}}),
+            (20001, hit), (10002, {})]
+        result = await self.execute()
+        self.assertEqual(result.state, 'Failed')
+        self.assertEqual(result.review['reason'], 'battle_offline')
+        self.assertEqual(self.kinds(), ['StartUp','Fight'])
+        self.post.assert_not_awaited()
+        self.assertFalse(self.ledger.earlier_fights_confirmed)
+        fight, = self.ledger.snapshot(self.profile)['reports']
+        self.assertEqual((fight['medicine'], fight['stone'], fight['status']), (2,1,'failed'))
+        self.assertTrue(fight['uncertain_rounds'])
+        self.assertFalse(fight['sanity_known'])
+        self.assertEqual((fight['battles'],fight['sanity'],fight['drops']), (0,0,{}))
+        row = self.history()
+        self.assertEqual((row['status'],row['reason']), ('review','battle_offline'))
+        self.assertEqual((row['steps'][1]['status'], row['steps'][1]['reason']), ('unconfirmed','battle_offline'))
+        self.assertNotIn('PRIVATE',repr((self.logs.cards(),self.events.recent(),self.adapter.callback_events)))
+        self.assertIn('战斗后检测到掉线',str(self.logs.cards()))
+        self.assertIsNone(self.adapter._thumbnail_epoch)
+        self.assertEqual(RunGuard(self.ledger.path.parent/'guard.json').review(idle=True)['reason'],'battle_offline')
+
+    async def test_unscheduled_battle_offline_stops_live_core_and_blocks_post_actions(self):
+        self.profile.tasks = [TaskDefinition(id='fight', type='Fight', params={'stage':'1-7','times':1})]
+        self.native.held.add(1)
+        self.native.scripts[1] = [(10001, {}),
+            (20003, {'what':'FightTimes','details':{'series':1,'sanity_cost':6}}),
+            (20003, {'what':'StageDrops','details':{'stage':{'stageCode':'1-7'},'stars':3,'cur_times':1,
+                'drops':[{'itemId':'30011','quantity':2}], 'stats':[{'itemId':'30011','addQuantity':2}]}}),
+            (20001, process('OfflineConfirmAfterBattle', action='Stop'))]
+        result = await self.execute(schedule=None)
+        self.assertEqual(result.review['reason'], 'battle_offline')
+        self.assertEqual(self.native.stops, [1])
+        self.post.assert_not_awaited()
+        self.assertFalse(self.adapter.task_completed(1))
+        row, = self.ledger.snapshot(self.profile)['reports']
+        self.assertEqual((row['status'],row['battles'],row['sanity'],row['drops']['30011']['quantity']),
+                         ('failed',1,6,2))
+        self.assertTrue(row['uncertain_rounds'])
+        self.assertNotIn('yield_unit',row)
+
     async def test_false_success_keeps_costs_even_if_queue_drain_is_missing(self):
         self.profile.tasks[1] = TaskDefinition(id='fight', type='Fight', params={'stage':'1-7', 'times':1})
         for key in (2, 4):

@@ -8,11 +8,12 @@ from typing import Any, Literal
 
 
 Uncertainty = Literal["disconnected", "missing_receipt", "stop_failed", "gpu_device_removed", "out_of_memory",
-                      "resource_mismatch"]
+                      "resource_mismatch", "battle_offline"]
 NATIVE_FATAL = {
     "gpu_device_removed": "MaaCore 的 GPU 推理设备已失效，剩余任务已中止。请检查驱动并重启 Web 服务后复核。",
     "out_of_memory": "MaaCore 内存不足，剩余任务已中止。请检查主机或容器内存限制，释放内存后复核。",
     "resource_mismatch": "MaaCore 资源缺失或版本不匹配，请核对任务和资源后再运行。",
+    "battle_offline": "战斗后检测到掉线，结算未确认。请核对游戏内掉落、理智和药石消耗，避免重复作战。",
 }
 _ERRORS = {
     **NATIVE_FATAL,
@@ -40,6 +41,22 @@ def resource_fault(data: dict) -> str:
             and data.get("what") == "DepotTemplateLoadError"):
         return "item_ids"
     return ""
+
+
+def battle_offline(message: int, data: dict) -> bool:
+    """An actual post-battle Stop, never a candidate, a login click or an OCR message."""
+    if message != 20001 or data.get("subtask") != "ProcessTask" or data.get("taskchain") == "StartUp":
+        return False
+    detail = data.get("details")
+    task = detail.get("task") if isinstance(detail, dict) else None
+    return (isinstance(task, str) and task.rsplit("@", 1)[-1] == "OfflineConfirmAfterBattle"
+            and detail.get("action") == "Stop")
+
+
+def subtask_abort(message: int, data: dict) -> Uncertainty | None:
+    if message == 20000 and resource_fault(data):
+        return "resource_mismatch"
+    return "battle_offline" if battle_offline(message, data) else None
 
 
 def require_native_bool(value: Any) -> bool:
@@ -159,10 +176,10 @@ class CallbackBarrier:
         if (message == 10001 and type(task_id) is int
                 and task_id not in self._succeeded and task_id not in self._failed):
             self._active_chain = (task_id, chain) if isinstance(chain, str) and chain else None
-        elif message == 20000 and resource_fault(data):
+        elif reason := subtask_abort(message, data):
             if self._active_chain != (task_id, chain):
                 return False
-            self.invalidate("resource_mismatch")
+            self.invalidate(reason)
         elif message in (10000, 10002, 10004) and self._active_chain and self._active_chain[0] == task_id:
             self._active_chain = None
         if message == 3:

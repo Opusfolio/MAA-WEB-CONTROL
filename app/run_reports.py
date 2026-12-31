@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Callable
 
 from .batch_receipts import BatchReceipts
-from .callback_safety import NATIVE_FATAL, fatal_reason, resource_fault
+from .callback_safety import NATIVE_FATAL, fatal_reason, subtask_abort
 from .fight_attempts import FightAttempts, valid_fight
 from .infrast_receipts import InfrastReceipts, valid_infrast
 from .profile_metadata import task_step_ids
@@ -440,7 +440,8 @@ class RunReports:
     def evidence(self, task_id: str, reason: str) -> None:
         """Only an admitted terminal can be upgraded by verified evidence."""
         step = self._by_key.get(task_id)
-        if not step or not step['ended_at'] or not step['started_at'] or step['reason'] == 'login_expired':
+        if (not step or not step['ended_at'] or not step['started_at']
+                or step['reason'] == 'login_expired' or step['reason'] in NATIVE_FATAL):
             return
         if reason and step['status'] in ('completed', 'unconfirmed'):
             step.update(status='unconfirmed' if reason == 'missing_receipt' else 'failed', reason=reason)
@@ -488,10 +489,10 @@ class RunReports:
             if attempts.data:
                 step['fight'] = attempts.data
         if msg >= 20000:
-            if msg == 20000 and resource_fault(outer):
+            if abort := subtask_abort(msg, outer):
                 # The barrier rejects any later success for this batch. Retain
                 # the cause on the affected attempt without storing task names.
-                step.update(status='unconfirmed', reason='resource_mismatch', ended_at=self._stamp())
+                step.update(status='unconfirmed', reason=abort, ended_at=self._stamp())
                 self._save()
                 return
             if key in self._infrast:

@@ -105,7 +105,7 @@ class _SingleBattle:
             if (msg == 20001 and sub == 'ProcessTask' and task and '@' not in task and _int(count, 1, 2147483647)
                     and not task.startswith(('FightSeries-', 'CloseStonePage'))
                     and task not in ('StartButton1', 'StartButton2', 'EndOfAction', 'Stop', 'UseMedicine', 'OfflineConfirm',
-                                     'MedicineConfirm', 'ExpiringMedicineConfirm', 'StoneConfirm')):
+                                     'OfflineConfirmAfterBattle', 'MedicineConfirm', 'ExpiringMedicineConfirm', 'StoneConfirm')):
                 self.pair = task, count
                 return True
         return False

@@ -143,6 +143,7 @@ class AttemptTests(unittest.TestCase):
         self.assertFalse(confirmed([*events[:start], *pair('EndOfAction'), *events[start:]]))
         animation = events.index(process('Animation'))
         self.assertFalse(confirmed([*events[:animation], *pair('OfflineConfirm'), *events[animation:]]))
+        self.assertFalse(confirmed([*events[:animation], *pair('OfflineConfirmAfterBattle'), *events[animation:]]))
         for count in (True, 2):
             altered = single()
             altered[animation + 1][1]['details']['exec_times'] = count

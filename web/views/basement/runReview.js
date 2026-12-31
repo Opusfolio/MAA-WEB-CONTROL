@@ -1,6 +1,7 @@
 const RUN_REVIEW_REASONS = {
   interrupted: "上次执行中断，结果未确认。",
   disconnected: "执行期间设备连接中断，结果未确认。",
+  battle_offline: "战斗后掉线，结算未确认。请返回游戏核对掉落、理智和药石消耗，确认无误后再解除保护。不会自动重试。",
   missing_receipt: "未收到完整的任务回执。",
   gpu_device_removed: "GPU 推理设备失效，剩余任务已中止。请核查驱动和本轮消耗。",
   out_of_memory: "核心内存不足，剩余任务已中止。请核查主机内存、容器限制和本轮消耗。",

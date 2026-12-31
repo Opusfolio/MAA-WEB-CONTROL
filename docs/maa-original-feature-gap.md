@@ -8,6 +8,7 @@
 
 | 能力 | Web 行为 | 兼容与授权 |
 |---|---|---|
+| [战后掉线](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Main/AsstProxy.cs#L2246-L2259) | 已开始的任务命中战后掉线并执行 Stop 时，立即中止本批、显示复核提示，拒收后到的成功回执 | 排除唤醒流程，不自动重登、重打或执行后置动作。保存已观测的药石消耗，缺失结算不估算 |
 | [指定资源关和活动版本要求](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Services/StageManager.cs#L525-L553) | 材料建议纳入可导航的全部资源关编号。自动选关按实际结算编号统计。今日提示、材料建议、库存活动预设共用最低核心版本判断 | 低编号需要正确的导航资源与 v6.24.0。未知版本不推荐有版本要求的活动关。仅影响建议和预设，不改保存的目标与消耗授权 |
 | [小游戏名称和提示](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/ViewModels/UI/ToolboxViewModel.cs#L3182-L3222) | 本地解析 24 个名称键，按指定提示键、日历说明和名称对应提示的顺序显示操作说明 | 未收录的名称保留原文或内部节点名。仍按原始节点名执行，版本和活动范围限制不变 |
 | [会客室线索](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Task/Infrast/InfrastReceptionTask.cpp#L310-L333) / [宿舍调动](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/resource/tasks/tasks.json#L3654-L3667) | 日志和战报分别显示线索交流、赠送步骤和调动在岗干员的二次确认 | 仅按进房范围归档已完成的操作，不推断线索送达。二次确认不计入换班确认，保留原有宿舍缺失复核规则 |

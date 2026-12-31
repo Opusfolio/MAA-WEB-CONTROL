@@ -12,7 +12,7 @@ from typing import Any, Mapping
 
 from .adb_connection import MODIFIED_ADB, connection_preset, connection_target, normalize_touch_mode
 from .callback_privacy import decode_callback_details, login_callback, offline_stop, public_resource_fault
-from .callback_safety import NATIVE_FATAL, CallbackBarrier, require_native_bool, resource_fault
+from .callback_safety import NATIVE_FATAL, CallbackBarrier, battle_offline, require_native_bool, resource_fault
 from .connection_diagnostics import ConnectionDiagnostics, public_connection
 from .copilot_logs import (
     append_copilot_log, copilot_setup_message, missing_operators, public_copilot_error, public_copilot_file,
@@ -653,6 +653,10 @@ class OfficialMaaAdapter:
             return
         if message == _MSG_CONNECTION_INFO:
             decoded_details = public_connection(decoded_details)
+        elif battle_offline(message, decoded_details):
+            # Do not publish the match result, OCR text or previous login nodes.
+            decoded_details = {k: decoded_details[k] for k in ("taskid", "taskchain", "subtask") if k in decoded_details}
+            decoded_details["details"] = {"task": "OfflineConfirmAfterBattle", "action": "Stop"}
         elif message == 20000 and isinstance(decoded_details, dict):
             decoded_details = public_recruit_error(decoded_details)
             decoded_details = public_resource_fault(public_copilot_error(public_drop_error(decoded_details)))
@@ -694,7 +698,8 @@ class OfficialMaaAdapter:
             self._capture_hint(message, decoded_details)
         # Error thumbnails run after a delay. Do not let a failed daily chain
         # photograph the subsequent login screen, even on this same handle.
-        if offline_stop(message, decoded_details) or message == 10001 and login_callback(decoded_details):
+        if (offline_stop(message, decoded_details) or battle_offline(message, decoded_details)
+                or message == 10001 and login_callback(decoded_details)):
             self._thumbnail_epoch = None
         elif message == 10001 and self._thumbnail_epoch is None:
             self._thumbnail_epoch = object()
@@ -770,6 +775,11 @@ class OfficialMaaAdapter:
             return []
 
         if message == 20001 and isinstance(details, dict) and details.get("subtask") == "ProcessTask":
+            if battle_offline(message, details) and self.uncertain_reason == "battle_offline":
+                text = NATIVE_FATAL["battle_offline"]
+                if self._log_service is not None:
+                    self._log_service.append(text, color_key="ErrorLogBrush", weight="Bold", split_mode="Both")
+                return [EventRecord.now("maa.task_chain.error", text, level="error", detail=detail)]
             active = self._receipts.active_task
             task = _sub_details(details).get("task")
             if (active and active[1] == "Recruit" and details.get("taskchain") == "Recruit"

@@ -867,6 +867,11 @@ async function exercise() {
   if (!guard.textContent.includes('仓库模板加载失败') || !guard.textContent.includes('核对核心与资源版本') ||
       !start.disabled) throw Error('Resource review missing or start unlocked');
   await inspect('resource review');
+  state.runReview={...originalReview,reason:'battle_offline',can_acknowledge:true};
+  renderRunReview();
+  if (!guard.textContent.includes('战斗后掉线') || !guard.textContent.includes('药石消耗') ||
+      !start.disabled) throw Error('Missing post-battle review or start unlocked');
+  await inspect('post-battle disconnect');
   state.runReview=originalReview;
   renderRunReview();
   click('#runReviewRefresh');
