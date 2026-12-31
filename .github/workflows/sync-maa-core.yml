@@ -23,7 +23,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: .github/scripts
-      - name: Verify the upstream package and publish missing parts
+      - name: Publish verified Linux archives to opusfolio/MaaAssistantArknights
         env:
           GH_TOKEN: ${{ github.token }}
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
