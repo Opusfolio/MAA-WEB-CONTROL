@@ -114,11 +114,31 @@ function renderCopilotView() {
         </div>
         ${withList ? renderCopilotList() : ""}
       </div>
-      <div class="copilotFooter">
-        <a class="copilotLink" href="https://prts.plus" target="_blank" rel="noreferrer">自动战斗作业分享</a>
-        <a class="copilotLink" href="https://map.ark-nights.com/areas" target="_blank" rel="noreferrer">自动战斗地图坐标</a>
-      </div>
+      <div class="copilotFooter">${renderCopilotLinks()}</div>
     </section>`;
+}
+
+function renderCopilotLinks() {
+  const s = COPILOT_STATE, info = s.resolvedInfo;
+  const current = info && !info.validation && !s.resolveBusy && !s.resolveError && !s.resolvedSet &&
+    s.resolvedFor && s.resolvedFor === s.filename.trim() && (info.operation_type === "SSSCopilot") === (s.tab === 1);
+  const stage = current && typeof info.stage_name === "string" ? info.stage_name.trim() : "";
+  const validStage = /^[a-z0-9_\u3400-\u9fff-]{1,128}$/i.test(stage);
+  const map = validStage ? "map/" + encodeURIComponent(stage) : "areas";
+  const links = [
+    ["https://prts.plus", "自动战斗作业分享"],
+    [`https://map.ark-nights.com/${map}?coord_override=maa`, validStage ? `${stage} 地图坐标` : "自动战斗地图坐标"]
+  ];
+  // Treat documentation as untrusted text. Extract only the video ID and optional part.
+  const details = current && typeof info.details === "string" ? info.details : "";
+  const video = /(?:^|[^a-z0-9_])(bv[a-z0-9]{10}|av[1-9][0-9]{0,19})(?![a-z0-9_])(?:\/?\?p=([1-9][0-9]{0,5})(?![a-z0-9_]))?/i.exec(details);
+  if (video) {
+    const id = (/^bv/i.test(video[1]) ? "BV" : "av") + video[1].slice(2);
+    const part = video[2];
+    links.push([`https://www.bilibili.com/video/${id}${part ? "/?p=" + part : ""}`, part ? `参考视频 · P${part}` : "参考视频"]);
+  }
+  return links.map(([url, label]) =>
+    `<a class="copilotLink" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)}</a>`).join("");
 }
 
 function wireCopilotView() {

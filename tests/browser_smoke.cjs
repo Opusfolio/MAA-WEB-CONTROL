@@ -203,7 +203,8 @@ function mockApi(url, request) {
       }
       return {ok:true,path:cpPath,rating_action:online?{status:'available',token:'a'.repeat(32)}:null,
         info:{operation_type:'Copilot',source:online?'prts.plus':'local',retrieval:online?'cached':'local',stage_name:'1-7',title:'<img src="unexpected">',
-        upstream_id:1010,difficulty:3,minimum_required:'v6.23.5',details:'x'.repeat(120),opers:[{name:'模拟干员',skill:0}],action_count:3}};
+        upstream_id:1010,difficulty:3,minimum_required:'v6.23.5',details:'x'.repeat(120)+' BV1AbCdEfGh9/?p=3&secret=x',
+        opers:[{name:'模拟干员',skill:0}],action_count:3}};
     }
     if (query==='copilot/rating') {
       assert.deepEqual(job,{id:1010,rating:'Like',confirmed:true,token:'a'.repeat(32)});
@@ -1144,6 +1145,10 @@ async function exercise() {
     await until(()=>cp.resolvedInfo);
     if(document.querySelector('#copilotFilenameInput').value!=='maa://1010' || document.querySelector('.copilotInfoBlock img')) throw Error('Unsafe resolution');
     if(!document.querySelector('.copilotInfoBlock')?.textContent.includes('v6.23.3 低于作业要求')) throw Error('Missing resolved version notice');
+    const footerLinks=()=>[...document.querySelectorAll('.copilotFooter a')].map(a=>a.href);
+    if(!footerLinks().includes('https://map.ark-nights.com/map/1-7?coord_override=maa') ||
+       !footerLinks().includes('https://www.bilibili.com/video/BV1AbCdEfGh9/?p=3')) throw Error('Missing copilot references');
+    await inspect('copilot-references');
     {
       const confirm=window.confirm, messages=[];
       try {
@@ -1184,10 +1189,12 @@ async function exercise() {
         click(selector);
         await until(()=>cp.resolveError && !cp.resolveBusy);
         if(cp.resolvedPath || document.querySelector('[data-cp-rate]') || !document.querySelector(selector)) throw Error('Stale refresh');
+        if(footerLinks().length!==2 || !footerLinks().includes('https://map.ark-nights.com/areas?coord_override=maa')) throw Error('Stale references');
         await inspect('copilot-refresh-rejected');
       } finally {api=realApi;}
       click(selector);
       await until(()=>cp.resolvedInfo?.retrieval==='refreshed' && !cp.resolveBusy);
+      if(footerLinks().length!==2) throw Error('Stale video');
       if(copilotFilePath()!=='/sample/refreshed.json' || JSON.stringify(cp.tasks)!==original ||
          !document.querySelector('.copilotInfoBlock').textContent.includes('已重新获取')) throw Error('Updated original job');
       await inspect('copilot-refreshed');

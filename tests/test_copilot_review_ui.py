@@ -50,6 +50,45 @@ class CopilotReviewTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
         self.assertEqual(result.stdout.strip(), 'done')
 
+    def test_map_and_video_use_only_the_current_job_and_known_hosts(self):
+        self.js(r"""
+          Object.assign(s,{resolvedFor:s.filename,resolvedInfo:{stage_name:'main_01-07',operation_type:'Copilot',
+            details:'见 https://other.invalid/video/bv1AbCdEfGh9/?p=12&ref=private <img>'}});
+          const html=renderCopilotLinks();
+          assert.ok(html.includes('https://map.ark-nights.com/map/main_01-07?coord_override=maa'));
+          assert.ok(html.includes('https://www.bilibili.com/video/BV1AbCdEfGh9/?p=12"'));
+          assert.equal((html.match(/rel="noopener noreferrer"/g)||[]).length,3);
+          assert.doesNotMatch(html,/other.invalid|private|<img>/);
+          for(const key of ['resolveBusy','resolveError','resolvedSet']) {
+            s[key]=true;
+            assert.doesNotMatch(renderCopilotLinks(),/main_01|bilibili/);
+            s[key]=null;
+          }
+          s.filename='other.json';
+          assert.doesNotMatch(renderCopilotLinks(),/main_01|bilibili/);
+          s.filename=s.resolvedFor;s.tab=1;
+          assert.doesNotMatch(renderCopilotLinks(),/main_01|bilibili/);
+          Object.assign(s.resolvedInfo,{operation_type:'SSSCopilot',stage_name:'保全',details:'攻略 AV233?p=2'});
+          assert.ok(renderCopilotLinks().includes('/map/'+encodeURIComponent('保全')+'?coord_override=maa'));
+          assert.match(renderCopilotLinks(),/video\/av233\/\?p=2"/);
+          resetCopilotResolve();
+          assert.doesNotMatch(renderCopilotLinks(),/\/map\/|bilibili/);
+        """)
+
+    def test_document_text_never_supplies_a_link_or_unchecked_map_path(self):
+        self.js(r"""
+          Object.assign(s,{resolvedFor:s.filename,resolvedInfo:{stage_name:'../../bad?next=secret',operation_type:'Copilot'}});
+          for(const text of ['javascript:alert(1)','https://other.invalid','Xav123', 'bv12345678901', 'av0','av123x']) {
+            s.resolvedInfo.details=text;
+            const links=renderCopilotLinks();
+            assert.ok(links.includes('/areas?coord_override=maa'));
+            assert.doesNotMatch(links,/bilibili|other.invalid|secret|javascript/);
+          }
+          s.resolvedInfo.details='av123/?p=4&redirect=https://other.invalid av777';
+          assert.match(renderCopilotLinks(),/video\/av123\/\?p=4"/);
+          assert.doesNotMatch(renderCopilotLinks(),/redirect|other.invalid|av777/);
+        """)
+
     def test_legacy_display_name_never_becomes_navigation_and_modes_stay_separate(self):
         self.js(r"""
           MaaStorage.writeObject(COPILOT_STORAGE_KEY,{tab:0,tasks:[{name:'old-label.json',path:'a.json',raid:true},

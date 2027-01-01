@@ -382,17 +382,20 @@
 
 .copilotFooter {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 16px;
+  gap: 6px 16px;
   margin-top: 12px;
   padding-top: 4px;
 }
 
 .copilotLink {
+  overflow-wrap: anywhere;
   color: var(--blue-fg);
   text-decoration: none;
 }
+.copilotLink:is(:hover, :focus-visible) { text-decoration: underline; }
 
 .copilotTipIcon {
   display: inline-flex;

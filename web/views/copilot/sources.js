@@ -34,8 +34,11 @@ function copilotLocalPath(text) {
 }
 
 function refreshCopilotInfoBlock() {
-  const container = $("copilotViewRoot")?.querySelector(".copilotInfoBlock");
-  if (container && state.currentView === "copilot") container.innerHTML = renderCopilotInfoBlock();
+  const root = $("copilotViewRoot");
+  if (!root || state.currentView !== "copilot") return;
+  const container = root.querySelector(".copilotInfoBlock"), links = root.querySelector(".copilotFooter");
+  if (container) container.innerHTML = renderCopilotInfoBlock();
+  if (links) links.innerHTML = renderCopilotLinks();
 }
 
 function copilotSetId(text) {
