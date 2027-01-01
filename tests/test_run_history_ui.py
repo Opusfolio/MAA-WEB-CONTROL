@@ -104,6 +104,25 @@ delete item.copilot;assert.equal(exported()[0].status,'completed');
 assert.doesNotMatch(renderRunHistory(snapshot),/多作业通关/);
 """)
 
+    def test_existing_user_data_filter_and_exports_preserve_wire_kinds(self):
+        self.check_js(r"""
+snapshot.runs = [{...sample, status:'partial', steps:[
+  {...step,kind:'Depot',status:'failed',reason:'storage_error'},
+  {...step,kind:'UserDataUpdate',order:2,status:'skipped',reason:'not_due'}]},
+  {...sample,id:'b'.repeat(32),steps:[{...step,kind:'OperBox'}]}];
+assert.ok(change('kind','UserDataUpdate'));
+assert.match(results.innerHTML,/一图流练度同步/);
+assert.match(results.innerHTML,/本周期已更新/);
+assert.match(results.innerHTML,/识别结果或周期写入失败/);
+assert.doesNotMatch(results.innerHTML,/干员箱识别/);
+assert.deepEqual(exported().map(r=>r.steps.map(s=>s.kind)),[['Depot','UserDataUpdate']]);
+click('csv'); const csv=downloads.pop().text;
+assert.match(csv,/UserDataUpdate/); assert.doesNotMatch(csv,/secret|OperBox/);
+assert.ok(change('kind','OperBox'));
+assert.match(results.innerHTML,/干员箱识别/);
+assert.doesNotMatch(results.innerHTML,/一图流练度同步/);
+""")
+
     def test_old_snapshot_empty_unavailable_and_unrelated_events(self):
         self.check_js(r"""
 assert.match(renderRunHistory(null),/尚未读取/);

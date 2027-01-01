@@ -61,7 +61,7 @@ function monitorContent(run, asOf, linked, rawSteps = [], watch = null, position
   const real = run.simulated === false;
   const receipts = real && linked?.run_id === run.id ? linked : null;
   const label = real ? runStatuses[run.status] : run.simulated ? "模拟执行" : "未确认";
-  const why = row => row.reason ? ` · ${runReasons[row.reason]}` : "";
+  const why = runReasonSuffix;
   const slot = run.schedule;
   const schedule = slot ? ` #${slot.slot} · ${slot.time} · ${slot.mode === "snapshot" ? "快照" : "跟随配置"}` : "";
   const issues = [];

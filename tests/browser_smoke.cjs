@@ -812,6 +812,16 @@ async function exercise() {
     if(!monitor.querySelector('[data-monitor-jump="1"]')?.textContent.includes('基建设施布局识别失败（尝试 3 次）') ||
        !monitor.querySelector('.infrastReview')?.textContent.includes('缩放是否正常')) throw Error('Layout failure lost before first room');
     await inspect('infrastructure layout failure before room entry');
+    const data={...run,status:'partial',steps:[
+      {order:1,attempt:1,kind:'Depot',status:'failed',reason:'storage_error',started_at:stamp,ended_at:stamp},
+      {order:2,attempt:1,kind:'UserDataUpdate',status:'completed',reason:'',started_at:stamp,ended_at:stamp}]};
+    showMonitorRun(runMonitor,projectRun(data),{run:data,as_of:stamp});
+    const history=renderRunRow(projectRun(data));
+    for(const label of ['仓库识别','识别结果或周期写入失败','一图流练度同步','部分完成']) {
+      if (!monitorBody.textContent.includes(label) || !history.includes(label)) throw Error('Missing data outcome '+label);
+    }
+    if(monitor.querySelector('[data-monitor-jump="1"]')) throw Error('Successful host read marked as failed');
+    await inspect('separate depot and host roster receipts');
   }
   click('#runMonitorClose');
   if(monitor.open || runMonitor || !start.disabled || document.activeElement.id!=='runMonitorButton') throw Error('Monitor changed protection or focus');

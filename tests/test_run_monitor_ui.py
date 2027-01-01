@@ -131,6 +131,21 @@ class RunMonitorTest(unittest.TestCase):
         assert.equal(timers.size,0);
         """)
 
+    def test_monitor_separates_host_sync_and_native_scans_without_exposing_raw_errors(self):
+        self.js(r"""
+        const base = {...step, status:'unconfirmed', reason:'missing_receipt', ended_at:as_of};
+        const steps = [{...base, kind:'Depot'}, {...base, kind:'UserDataUpdate', order:2, message:'private'},
+          {...base, kind:'OperBox', order:3, status:'failed', reason:'storage_error'}];
+        const html = monitorContent(projectRun({...run, status:'unconfirmed', reason:'missing_receipt',
+          ended_at:as_of, steps}), as_of);
+        for (const word of ['仓库识别','未确认完整识别数据','干员箱识别','识别结果或周期写入失败',
+          '一图流练度同步','未确认一图流同步结果','缺少完整回执']) assert.ok(html.includes(word), word);
+        assert.doesNotMatch(html,/缺少核心回执|private/);
+        assert.match(runReasonSuffix({...steps[0],ended_at:null}),/缺少核心回执/);
+        assert.match(runReasonSuffix({...steps[1],reason:'not_due'}),/本周期已更新/);
+        assert.match(runReasonSuffix({...steps[1],reason:'task_error'}),/请查看运行日志/);
+        """)
+
     def test_monitor_projects_saved_labels_without_guessing_the_queue_order(self):
         self.js(r"""
         state.profile.tasks=[{name:'错误条目'},{name:'<a>一班 & 二班'}];

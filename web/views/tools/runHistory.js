@@ -30,7 +30,10 @@ const runReasons = {
 const runPostActions = { none: "无", requested: "已请求（未确认完成）", completed: "已确认完成", skipped: "已跳过", error: "出错" };
 const runKinds = {
   ...TASK_NAMES, Copilot: "自动战斗", SSSCopilot: "保全派驻", ParadoxCopilot: "悖论模拟",
-  Depot: "仓库识别", OperBox: "干员识别", StrongholdProtocol: "卫戍协议", unknown: "未知任务"
+  // The queue expands game scans to Depot / OperBox. Only the host read
+  // retains the UserDataUpdate kind in the persisted report.
+  Depot: "仓库识别", OperBox: "干员箱识别", UserDataUpdate: "一图流练度同步",
+  StrongholdProtocol: "卫戍协议", unknown: "未知任务"
 };
 const runFilters = { source: runSources, status: { ...runStatuses, simulated: "模拟" }, kind: runKinds,
   login: { any: "有登录失效", ...loginStates } };
@@ -105,6 +108,20 @@ function runSchedule(slot) {
 }
 function runReason(value) {
   return value == null || value === "" ? "" : runEnum(value, runReasons);
+}
+function runReasonSuffix(row) {
+  if (!row.reason) return "";
+  const scan = row.kind === "Depot" || row.kind === "OperBox";
+  const host = row.kind === "UserDataUpdate";
+  if ((scan || host) && row.reason === "not_due") return " · 本周期已更新";
+  if (host && row.reason === "task_error") return " · 同步失败，请查看运行日志";
+  if (host && row.reason === "missing_receipt") return " · 未确认一图流同步结果";
+  if (scan && row.reason === "storage_error") return " · 识别结果或周期写入失败";
+  if (scan && row.reason === "missing_receipt" && row.started_at && row.ended_at)
+    return " · 未确认完整识别数据";
+  if (row.reason === "missing_receipt" && row.steps?.some(s => s.kind === "UserDataUpdate"))
+    return " · 缺少完整回执";
+  return ` · ${runReasons[row.reason]}`;
 }
 function runOutcome(status, reason, simulated) {
   if (status === "completed" && (simulated !== false || reason)) return "unconfirmed";
@@ -208,7 +225,7 @@ function renderRunRow(run) {
   const slot = run.schedule;
   const schedule = slot ? `定时 #${slot.slot} · ${slot.time} · ${slot.mode === "snapshot" ? "快照" : "跟随配置"} · ${slot.once ? "单次" : "重复"} · ${slot.force ? "强制" : "非强制"}` : "";
   const costs = run.linked ? Object.entries(fightMetrics).map(([key, label]) => `${label} ${fightValue(run.linked, key)}`).join(" · ") : "无关联记录，场次和消耗未知";
-  const why = row => row.reason ? ` · ${runReasons[row.reason]}` : "";
+  const why = runReasonSuffix;
   const steps = run.steps.map(step => `<details class="runStep"><summary>第 ${step.order} 步${step.target ? ` · 库存目标 #${step.target}` : ""} · ${escapeHtml(runKinds[step.kind])} · 第 ${step.attempt} 次 · ${runStepStatuses[step.status]}${why(step)}</summary>
     <p>${runInterval(step)}</p>${step.fight ? `<p>${fightReadingsText(step.fight)}</p>` : ""}
     ${step.copilot ? renderCopilotClears(step.copilot) : ""}
