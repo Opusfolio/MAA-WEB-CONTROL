@@ -106,11 +106,11 @@ class WebUpgrade(unittest.TestCase):
         self.assertEqual(recovery.verify(self.point, self.sha)["web_version"], "0.4.0-beta.1")
 
     def test_development_wrong_channel_relabel_and_new_series_are_not_upgrade_evidence(self):
-        for pair in (replace(self.package(DEV), target=TAG), self.package("v0.4.0-beta.1"), self.package("v0.3.9"), self.package("v0.4.10"),
+        for pair in (replace(self.package(DEV), target=TAG), self.package("v0.4.0-beta.1"), self.package("v0.3.9"), self.package("v0.4.11"),
                      self.package(commit="a" * 40), replace(self.pair, target="v0.4.0"), replace(self.pair, target="latest")):
             with self.assertRaises(SnapshotError):
                 upgrade.review(pair)
-        for tag in ("v0.4.0-rc.1", "v0.4.0", "v0.4.1", "v0.4.2", "v0.4.3", "v0.4.4", "v0.4.5", "v0.4.6", "v0.4.7", "v0.4.8", "v0.4.9"):
+        for tag in ("v0.4.0-rc.1", "v0.4.0", "v0.4.1", "v0.4.2", "v0.4.3", "v0.4.4", "v0.4.5", "v0.4.6", "v0.4.7", "v0.4.8", "v0.4.9", "v0.4.10"):
             self.assertEqual(upgrade.review(self.package(tag))["target_version"], tag[1:])
 
     def test_changed_dependency_declarations_block_even_with_valid_digests(self):

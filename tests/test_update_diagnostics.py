@@ -268,7 +268,21 @@ class Updates(TestCase):
             checked = UpdateChecker(UpdateConfig(), lambda _: {**CORE, 'details': {'assets': assets}}).check_core('v6.23.3')
         self.assertEqual(checked['asset'], assets[0])
 
+    def test_no_linux_package_skips_automatic_core_install(self):
+        self.service._config.auto_download_update_package = self.service._config.auto_install_update_package = True
+        self.service.update_core = Mock(side_effect=AssertionError('no Linux package'))
+        with patch('app.update_helpers.platform.system', return_value='Linux'):
+            result = asyncio.run(self.service.check_and_auto_update('Official', reason='scheduled'))
+        self.assertTrue(result['core']['has_update'])
+        self.assertIs(result['core']['package_available'], False)
+        self.assertNotIn('core_action', result)
+        self.service.update_core.assert_not_called()
+
     def test_window_blocks_automatic_install_and_both_manual_actions_not_checks(self):
+        asset = dict(name='MAA-v6.23.5-linux-x86_64.tar.gz', browser_download_url='https://example.invalid/pkg')
+        self.service._fetch_json = Mock(side_effect=[dict(CORE, details={'assets': [asset]}), RESOURCE])
+        self.enterContext(patch('app.update_helpers.platform.system', return_value='Linux'))
+        self.enterContext(patch('app.update_helpers.platform.machine', return_value='x86_64'))
         self.service._window = lambda: {'blocked': True}
         self.service._config.auto_install_update_package = self.service._config.auto_download_update_package = True
         result = asyncio.run(self.service.check_and_auto_update('Official', reason='scheduled'))
