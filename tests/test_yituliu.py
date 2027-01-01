@@ -85,6 +85,25 @@ class SyncTests(unittest.TestCase):
         self.assertNotIn("yituliu", self.client.get(self.get).json())
         self.connection.assert_not_called()
 
+    def test_export_ids_preserve_slot_order_and_reject_free_text_or_echoed_tokens(self):
+        good = dict(OP, skills=[{"level": 1, "id": "skcom_quickattack1", "name": SECRET},
+                                {"level": 3, "id": "skchr_amiya_2"}],
+                    equips=[{"type": "X", "level": 2, "id": "uniequip_002_amiya", "name": SECRET}])
+        self.respond([good])
+        saved = self.send().json()["yituliu"]
+        row = saved["operators"][0]
+        self.assertEqual(row["skill_ids"], ["skcom_quickattack1", "skchr_amiya_2"])
+        self.assertEqual(row["module_ids"], {"X": "uniequip_002_amiya"})
+        for bad in ("skchr_other_1", "skchr_amiya_2", SECRET, "skcom_private", "skchr_amiya_1\n"):
+            self.respond([dict(good, skills=[dict(id=bad, level=1), good["skills"][1]],
+                               equips=[dict(type="X", level=2, id="uniequip_001_other")])])
+            saved = self.send(saved["version"], token="private").json()["yituliu"]
+            entry = saved["operators"][0]
+            self.assertNotIn("skill_ids", entry)
+            self.assertNotIn("module_ids", entry)
+            self.assertEqual(entry["mastery"], [1, 3])
+            self.assertEqual(entry["modules"], {"X": 2})
+
     def test_failures_preserve_last_good_record(self):
         record = self.send().json()["yituliu"]
         for rows, code in (([], 20010), ([], 20027), ([], 200), ([OP, OP], 200), ([{"id":"missing"}], 200),

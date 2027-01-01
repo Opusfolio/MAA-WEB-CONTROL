@@ -17,9 +17,9 @@ function trainingTableRows(operators, index=operCatalogue()) {
       aliases:[op.name,...Object.values(meta?.names || {}).filter(snapshotText)],
       rarity:Number.isInteger(rarity) && rarity>=1 && rarity<=6 ? rarity : undefined,
       elite:op.elite, level:op.level, potential:op.potential, mainSkillLevel:op.skill,
-      skills:op.mastery.map(level=>({level})),
+      skills:op.mastery.map((level,i)=>({id:op.skill_ids?.[i],level})),
       equips:Object.entries(op.modules || {}).filter(([key])=>["X","Y","A","D","B"].includes(key))
-        .map(([type,level])=>({type,level}))
+        .map(([type,level])=>({id:op.module_ids?.[type],type,level}))
     };
   });
 }

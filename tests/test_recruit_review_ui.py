@@ -8,7 +8,7 @@ import unittest
 
 BOOT = r"""
 const fs = require('node:fs'), vm = require('node:vm');
-const ctx = vm.createContext({assert:require('node:assert/strict'), window:{}, URLSearchParams,
+const ctx = vm.createContext({assert:require('node:assert/strict'), window:{}, URLSearchParams, TextEncoder,
   document:{getElementById:()=>null, querySelector:()=>null, querySelectorAll:()=>[]}});
 for (const file of ['core/storage','core/state','tasks/progression','views/tools/index','views/tools/operatorRoster','views/tools/recruitCalc',
                     'views/tools/recruitReview','views/tools/records','views/tools/depotDiff','views/tools/snapshotExport',
@@ -151,6 +151,38 @@ class RecruitReviewTest(unittest.TestCase):
         assert.doesNotMatch(csv,/secret|hide|other|Y0|One|Two/);
         assert.match(operFileTable(rows.slice(1),"md",true),/技能等级.*技能专精.*模组/);
         assert.equal(before,JSON.stringify(input));
+        """)
+
+    def test_training_json_roundtrip_only_exports_public_data_and_preserves_skill_positions(self):
+        self.check_js(r"""
+        const base={name:'甲',id:'char_002_amiya',elite:2,level:70,potential:3,skill:7,
+          mastery:[0,3],skill_ids:['skcom_quickattack1','skchr_amiya_2'],modules:{X:2},
+          module_ids:{X:'uniequip_002_amiya'},token:'secret'};
+        const index=new Map([[base.id,{name:'甲',rarity:5,names:{en:'private alias'}}]]);
+        const rows=trainingTableRows([base],index);
+        const {text,partial}=trainingExport(rows);
+        assert.equal(partial,0);
+        assert.doesNotMatch(text,/secret|private|aliases|version|token|module_ids|skill_ids/);
+        assert.deepEqual(parseOperFile(text),[{id:base.id,name:'甲',own:true,rarity:5,elite:2,
+          level:70,potential:3,mainSkillLevel:7,
+          skills:[{id:'skcom_quickattack1',level:0},{id:'skchr_amiya_2',level:3}],
+          equips:[{id:'uniequip_002_amiya',type:'X',level:2}]}]);
+        const old=trainingTableRows([{...base,skill_ids:undefined,module_ids:undefined}],index);
+        const legacy=trainingExport(old);
+        assert.equal(legacy.partial,1);
+        assert.doesNotMatch(legacy.text,/skills|equips/);
+        assert.equal(parseOperFile(legacy.text)[0].mainSkillLevel,7);
+        const incomplete=trainingTableRows([{...base,mastery:[null,3]}],index);
+        const fallback=trainingExport(incomplete);
+        assert.equal(fallback.partial,1);
+        assert.doesNotMatch(fallback.text,/skills/);
+        assert.match(fallback.text,/uniequip_002_amiya/);
+        assert.match(operFileTable(incomplete,'csv',true),/\?\/3/);
+        assert.throws(()=>trainingExport([...rows,...rows]));
+        assert.throws(()=>trainingExport([]));
+        assert.throws(()=>trainingExport(Array.from({length:1800},(_,i)=>({
+          ...rows[0],id:'char_'+i,name:'界'.repeat(200)
+        }))),/缩小筛选范围/);
         """)
 
     def test_desktop_file_malformed_rows_do_not_admit_partial_results(self):

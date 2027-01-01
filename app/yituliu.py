@@ -61,6 +61,32 @@ def _modules(equips) -> dict:
     return result
 
 
+def _export_ids(row: dict, op: dict, token: str) -> None:
+    """Only keep recognized game identifiers for optional desktop export."""
+    match = re.fullmatch(r"char_[0-9]+_([A-Za-z0-9_]{1,48})", op["id"])
+    if not match:
+        return
+    code = match.group(1)
+
+    def identifier(item, pattern):
+        value = item.get("id") if isinstance(item, dict) else None
+        return value if isinstance(value, str) and token not in value and re.fullmatch(pattern, value) else None
+
+    # A partial list would renumber skills during a round trip.
+    if op["mastery"] and None not in op["mastery"]:
+        ids = [identifier(s, rf"skchr_{code}_[1-3]|skcom_[a-z0-9_]{{1,48}}") for s in row["skills"]]
+        if all(ids) and len(ids) == len(set(ids)):
+            op["skill_ids"] = ids
+    if op["modules"]:
+        ids = {}
+        for equip in row["equips"]:
+            kind = equip.get("type") if isinstance(equip, dict) else None
+            if isinstance(kind, str) and op["modules"].get(kind) is not None:
+                ids[kind] = identifier(equip, rf"uniequip_[0-9]{{3}}_{code}")
+        if ids and all(ids.values()) and len(ids) == len(set(ids.values())):
+            op["module_ids"] = ids
+
+
 def import_roster(token: str, source: Path, client: str) -> dict:
     rows = fetch(token)
     if not rows:
@@ -75,7 +101,7 @@ def import_roster(token: str, source: Path, client: str) -> dict:
         seen.add(key)
         if key not in catalogue:
             continue
-        # Only local resources provide identifiers and names. Keep missing
+        # Only local resources provide operator identifiers and names. Keep missing
         # attributes unknown and never store upstream messages or free text.
         skills = row.get("skills")
         mastery = [_number(s.get("level"), 0, 3) if isinstance(s, dict) else None for s in skills] \
@@ -86,6 +112,7 @@ def import_roster(token: str, source: Path, client: str) -> dict:
                   modules=_modules(row.get("equips")))
         if op["elite"] is None or op["level"] is None:
             raise SyncError("干员精英阶段或等级无效，未更改原有练度。")
+        _export_ids(row, op, token)
         operators.append(op)
     if not operators:
         raise SyncError("本地区服资源没有匹配的干员，请核对区服并更新资源。")

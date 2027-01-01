@@ -7,6 +7,10 @@ function parseOperFile(text) {
   let source;
   try { source=JSON.parse(text.replace(/^\uFEFF/,"")); }
   catch { throw Error("文件不是有效的 JSON。"); }
+  return normalizeOperFileRows(source);
+}
+
+function normalizeOperFileRows(source) {
   if (!Array.isArray(source) || !source.length || source.length>4096) throw Error("需要 1 至 4096 行的干员导出数组。");
   const ids = new Set();
   return source.map((raw,i)=>{
@@ -106,6 +110,31 @@ function operFileTable(rows,format,includeTraining=false) {
   return snapshotTable(headers,data,format);
 }
 
+function trainingExport(rows) {
+  let partial=0;
+  const data=rows.map(op=>{
+    const {id,name,own,rarity,elite,level,potential,mainSkillLevel}=op;
+    const item={id,name,own,rarity,elite,level,potential,mainSkillLevel};
+    let incomplete=false;
+    for (const key of ["skills","equips"]) {
+      const values=op[key];
+      if (!values?.length) continue;
+      // Never compress a sparse list into different skill slots. Older
+      // snapshots only have levels and remain usable for the text exports.
+      if (values.some(v=>!snapshotText(v.id) || !Number.isInteger(v.level))) {
+        incomplete=true;
+        continue;
+      }
+      item[key]=values.map(({id,type,level})=>key==="skills" ? {id,level} : {id,type,level});
+    }
+    if (incomplete) partial++;
+    return item;
+  });
+  const text=JSON.stringify(normalizeOperFileRows(data),null,2);
+  if (new TextEncoder().encode(text).length>OPER_FILE_LIMIT) throw Error("请缩小筛选范围。");
+  return {text,partial};
+}
+
 function wireOperFileRows(preview,rows,canExportTraining) {
   const training=typeof canExportTraining==="function";
   const label=training ? "一图流练度" : "文件中的干员";
@@ -115,8 +144,10 @@ function wireOperFileRows(preview,rows,canExportTraining) {
     <select aria-label="筛选${label}" data-file-view>${views.map(([k,v])=>option(k,v,"all")).join("")}</select>
     <button type="button" data-file-clear>清除</button></div>
     <div class="operFileControls"><span>${training ? "导出一图流全部匹配项" : "导出文件内全部匹配项"}</span>
+      ${training ? '<button type="button" data-file-export="json">JSON</button><button type="button" data-file-export="copy">复制 JSON</button>' : ""}
       <button type="button" data-file-export="csv">CSV</button>
       <button type="button" data-file-export="md">Markdown</button></div>
+    ${training ? '<div data-file-result aria-live="polite"></div>' : ""}
     <div class="operNav"><button type="button" data-file-prev>上一页</button><span role="status"></span>
       <button type="button" data-file-next>下一页</button></div>
     <ul class="operFileRows" tabindex="0" aria-label="${label}"></ul>`;
@@ -124,9 +155,12 @@ function wireOperFileRows(preview,rows,canExportTraining) {
   const input=find("query"), select=find("view"), prev=find("prev"), next=find("next");
   const list=preview.querySelector(".operFileRows");
   const buttons=preview.querySelectorAll("[data-file-export]");
+  const notice=find("result");
+  let feedback=0;
   const selection=requested=>operFilePage(rows,{text:input.value,view:select.value,page:requested});
   let page=0;
   const render=(requested=0,trigger)=>{
+    if (notice) { feedback++; notice.textContent=""; }
     const result=selection(requested);
     page=result.page;
     buttons.forEach(btn=>{btn.disabled=!result.matches.length;});
@@ -140,10 +174,35 @@ function wireOperFileRows(preview,rows,canExportTraining) {
   };
   input.oninput=select.onchange=()=>render();
   buttons.forEach(btn=>{
-    btn.onclick=()=>{
+    btn.onclick=async ()=>{
       if (!btn.isConnected || btn.disabled || !btn.closest("dialog[open]")) return;
       if (training ? !canExportTraining() : (TOOLS_STATE.tab!==1 || state.currentView!=="tools")) return;
       const format=btn.dataset.fileExport, {matches}=selection(page);
+      if (training && matches.length && ["json","copy"].includes(format)) {
+        const request=++feedback;
+        let output;
+        try {
+          output=trainingExport(matches);
+        } catch {
+          notice.textContent="无法导出，请刷新记录或缩小筛选范围。";
+          return;
+        }
+        const hint=output.partial ? `其中 ${output.partial} 人缺少编号或等级，已省略不完整的技能或模组明细。可用 CSV 或 Markdown 查看已知等级。` : "";
+        if (format==="copy") {
+          let copied=false;
+          try { copied=await copyTextToClipboard(output.text); } catch {}
+          if (request!==feedback || !btn.isConnected || !btn.closest("dialog[open]") || !canExportTraining()) return;
+          notice.textContent=copied ? `已复制 ${matches.length} 人的 JSON。${hint}` : "复制失败，请改用 JSON 文件下载。";
+        } else {
+          try {
+            downloadTextFile(output.text,"Arknights_OperBox_Yituliu.json");
+            notice.textContent=`已请求下载 ${matches.length} 人的 JSON。${hint}`;
+          } catch {
+            notice.textContent="下载失败，请检查浏览器设置或复制 JSON。";
+          }
+        }
+        return;
+      }
       if (!matches.length || !["csv","md"].includes(format)) return;
       const prefix=training ? "Arknights_OperBox_Yituliu." : "Arknights_OperBox_Filtered.";
       downloadTextFile(operFileTable(matches,format,training),prefix+format);
