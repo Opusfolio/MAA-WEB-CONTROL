@@ -38,9 +38,11 @@ function copilotRosterReady() {
     (typeof toolsReloadAfterSave === "undefined" || !toolsReloadAfterSave);
 }
 
-function copilotTrainingSnapshot() {
+function copilotTrainingSnapshot({requireSkills = true} = {}) {
   const data = copilotRosterReady() && TOOLS_STATE.yituliu;
-  return /^[a-f0-9]{32}$/.test(data?.version) && Array.isArray(data.operators) && data.operators.length ? data : null;
+  if (!/^[a-f0-9]{32}$/.test(data?.version) || !Array.isArray(data.operators) || !data.operators.length) return null;
+  if (requireSkills && !data.operators.some(op => Array.isArray(op?.mastery) && op.mastery.length)) return null;
+  return data;
 }
 
 function copilotRoster(version = "") {
@@ -433,9 +435,11 @@ function copilotSkillOptions(skill) {
 }
 
 function copilotTrainingMarkup() {
-  const snapshot = copilotTrainingSnapshot();
-  return `${snapshot ? check("operboxAssist", "按一图流练度辅助编队", snapshot.version === TOOLS_STATE.yituliuAssist,
+  const snapshot = copilotTrainingSnapshot({requireSkills:false});
+  const usable = copilotTrainingSnapshot();
+  return `${usable ? check("operboxAssist", "按一图流练度辅助编队", usable.version === TOOLS_STATE.yituliuAssist,
     "需要 MaaCore v6.24.0 或以上。启动时核心会按这份练度预检作业，练度过期可能导致编队失败。") : ""}
+    ${snapshot && !usable ? '<small class="cpWarn">缺少技能数据，仅可试排。请在一图流导入完整练度后重新同步。</small>' : ""}
     <div class="cpChoice"><button type="button" data-cp-training aria-haspopup="dialog"${idleDisabledAttr()}>${snapshot ? "核对练度" : "同步一图流练度"}</button>
       ${snapshot ? `<small>${snapshot.operators.length} 人 · ${escapeHtml(toolSnapshotDate(snapshot.synced_at))}</small>` : ""}</div>`;
 }

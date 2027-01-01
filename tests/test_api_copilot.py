@@ -435,6 +435,20 @@ class ReviewedCopilotTest(unittest.TestCase):
             dict(id="char_001_test",name="甲",own=True,elite=2,level=60,rarity=6,potential=4,mainSkillLevel=7,
                  skills=[dict(level=0),dict(level=1),dict(level=3)],equips=[dict(type="X",level=2)])])])
 
+    def test_assist_requires_some_skill_data_but_not_positive_mastery(self):
+        job = self.assisted()
+        self.record["operators"][0]["mastery"] = []
+        saved = save_yituliu(self.root, self.identity, self.record, job["operbox_version"])
+        job.update(operbox_version=saved["version"], ignore_requirements=True)
+        response = self.client.post("/api/copilot/preview", headers=self.headers, json=job)
+        self.assertEqual(response.status_code, 400, response.text)
+        self.assertIn("缺少技能数据", response.json()["detail"])
+        self.assertEqual(self.adapter.connect_calls + self.adapter.start_calls, 0)
+        self.record["operators"][0]["mastery"] = [0]
+        saved = save_yituliu(self.root, self.identity, self.record, job["operbox_version"])
+        job["operbox_version"] = saved["version"]
+        self.assertEqual(self.preview(job)["settings"]["operbox_version"], saved["version"])
+
     def test_list_and_support_settings_reach_precheck_unchanged(self):
         job = self.assisted()
         job.update(copilot_list=[dict(filename=job.pop("filename"), is_raid=True)], support_unit_usage=1,

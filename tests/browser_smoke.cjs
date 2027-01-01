@@ -1293,6 +1293,13 @@ async function exercise() {
     await inspect('copilot support candidates');
     click('#cpClose');
     const previousSnapshot=TOOLS_STATE.yituliu;
+    TOOLS_STATE.yituliu={version:'a'.repeat(32),synced_at:'2026-12-14T00:00:00Z',
+      operators:[{id:'char_001_mock',name:'模拟干员',elite:2,level:90,skill:7,mastery:[],modules:{}}]};
+    refreshCopilotTraining();
+    if(document.querySelector(field('operboxAssist')) || !document.querySelector('[data-cp-training]') ||
+       !document.querySelector('[data-cp-roster]').textContent.includes('缺少技能数据') ||
+       copilotStartPayload().operbox_version) throw Error('Missing skills should allow only preview');
+    await inspect('training without skills keeps manual review available');
     TOOLS_STATE.yituliu={version:'b'.repeat(32),synced_at:'2026-12-15T00:00:00Z',skipped:0,
       operators:[{id:'char_001_mock',name:'模拟干员',elite:2,level:90,skill:7,mastery:[3],modules:{X:1}},
         {id:'char_002_mock',name:'y'.repeat(62),elite:1,level:50,skill:7,mastery:[0]}]};

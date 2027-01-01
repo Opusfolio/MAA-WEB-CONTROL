@@ -402,6 +402,13 @@ class CopilotReviewTest(unittest.TestCase):
           assert.match(copilotReviewMarkup(plan,copilotStartPayload()),/仅用于试排/);
           TOOLS_STATE.yituliuReview='';
           TOOLS_STATE.yituliuAssist=version;
+          assert.equal(copilotTrainingSnapshot(),null);
+          assert.match(copilotTrainingMarkup(),/缺少技能数据.*仅可试排/);
+          assert.match(copilotTrainingMarkup(),/核对练度/);
+          assert.doesNotMatch(copilotTrainingMarkup(),/operboxAssist/);
+          assert.throws(copilotStartPayload,/重新核对/);
+          TOOLS_STATE.yituliu.operators.push({name:'乙',elite:0,level:1,mastery:[0]});
+          assert.match(copilotTrainingMarkup(),/operboxAssist/);
           const assisted=copilotStartPayload();
           assert.deepEqual(assisted,{...job,formation:true,operbox_version:version});
           assert.throws(()=>copilotReviewMarkup(plan,assisted),/练度不一致/);

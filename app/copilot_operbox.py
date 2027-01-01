@@ -57,6 +57,10 @@ def native_roster(snapshot: dict | None, version: str, root: Path, client: str) 
             equips=[dict(type=kind, level=_integer(modules[kind], 0, 3))
                     for kind in ("X", "Y", "A", "D", "B") if modules.get(kind) is not None],
         ))
+    # Same eligibility check as OperBoxAssistHelper.CheckData. A valid
+    # zero-mastery slot counts, even if other operators have no skills.
+    if not any(op["skills"] for op in own):
+        raise CopilotFileError("一图流记录缺少技能数据，请先导入完整练度并重新同步，或关闭辅助编队。")
     return json.dumps(dict(done=True, source="yituliu", own_opers=own), ensure_ascii=False,
                       separators=(",", ":")).encode("utf-8")
 
