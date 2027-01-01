@@ -8,7 +8,7 @@ function userDataBindingNote() {
     return "请保存当前配置并刷新，核对一图流主机凭据。";
   }
   if (TOOLS_STATE.yituliuQueueAvailable) return "已找到主机凭据，执行时核验读取权限。请确认绑定的是当前游戏账号。";
-  return `未检测到可用凭据，自动同步将被拦截。请在主机配置 yituliu-${toolsIdentity}，或切回游戏识别。`;
+  return `未检测到可用凭据。仅当本轮需要同步一图流时才会拦截启动。请在主机配置 yituliu-${toolsIdentity}，或切回游戏识别。`;
 }
 
 function refreshUserDataBinding() {

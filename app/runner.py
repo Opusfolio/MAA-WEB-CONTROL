@@ -38,7 +38,7 @@ from .options import (auto_supply_entries, generic_story_navigation, has_korean_
                       has_korean_switch_resources, has_red_module_entry, has_yellow_module_entry,
                       monthly_stores, story_navigation, supports_core_624)
 from .queue_preview import queue_preview
-from .queue_rules import (bind_shift_reviews, empty_scan_reason, game_day, use_sync_for_period,
+from .queue_rules import (bind_shift_reviews, empty_scan_reason, game_day, roster_due, use_sync_for_period,
                           validate_compiled_calls, validate_queue_source)
 from .recruit_calc import recruit_tags
 from .roguelike_stop import BattleStop, battle_groups
@@ -74,6 +74,7 @@ class CompiledQueue:
     source_dir: Path
     now: datetime
     stock_goals: dict[str, StockGoal]
+    synced_day: str | None
 
 
 def _userdata_sources(profile: Profile) -> dict[str, TaskDefinition]:
@@ -540,7 +541,13 @@ class MaaRunnerService:
         if self.ledger and any(c.type == "Infrast" and c.params.get("mode") == 10000 for c in calls):
             bind_shift_reviews(calls, self.ledger.planning_state(profile), source_dir, now,
                                available=self.ledger.available, profile=profile)
-        return CompiledQueue(calls, messages, before_dispatch, source_dir, now, goals)
+        # Preview and credential preflight must see the same identity-scoped record.
+        # Re-evaluate at dispatch in case another scan or a server reset intervened.
+        synced_day = None
+        if self.ledger and any(t.enabled and t.type == "UserDataUpdate" and use_sync_for_period(t.params)
+                               for t in profile.tasks):
+            synced_day = self.ledger.roster_sync_day(profile, now)
+        return CompiledQueue(calls, messages, before_dispatch, source_dir, now, goals, synced_day)
 
     def preview(self, profile: Profile, *, manual: ManualReview | None = None,
                 context_profile: Profile | None = None, at: datetime | None = None) -> dict[str, Any]:
@@ -567,11 +574,17 @@ class MaaRunnerService:
         return bool(self.ledger and self.ledger.tools_root is not None
                     and not isinstance(self._adapter, DryRunMaaAdapter) and yituliu_queue.available(identity))
 
-    def _queue_blocker(self, profile: Profile, calls: list[AppendCall]) -> str:
+    def _queue_blocker(self, profile: Profile, plan: CompiledQueue) -> str:
+        calls = plan.calls
         if any(c.type == "Yituliu" for c in calls):
             if isinstance(self._adapter, DryRunMaaAdapter):
                 return "模拟模式不会请求一图流，请切回游戏识别或仅预检。"
-            if not self.sync_available(profile_identity(profile)):
+            sources = _userdata_sources(profile)
+            day = game_day(profile.adb.client_type, plan.now).isoformat()
+            reads = [sources[c.task_id].params for c in calls if c.type == "Yituliu"]
+            due = any(not use_sync_for_period(p) or roster_due(plan.synced_day, day, p["trigger_interval"])
+                      for p in reads)
+            if due and not self.sync_available(profile_identity(profile)):
                 return yituliu_queue.UNAVAILABLE
         return self._switch_blocker(calls)
 
@@ -585,14 +598,10 @@ class MaaRunnerService:
                         manual: ManualReview | None) -> dict[str, Any]:
         # In particular, do not prepare on the live ledger or touch pending approvals.
         state = self.ledger.planning_state(profile) if self.ledger else {}
-        synced_day = None
-        if self.ledger and any(t.enabled and t.type == "UserDataUpdate" and use_sync_for_period(t.params)
-                               for t in profile.tasks):
-            synced_day = self.ledger.roster_sync_day(profile, plan.now)
         preview = queue_preview(profile, plan.calls, state=state, source_dir=plan.source_dir,
                                 now=plan.now, messages=plan.messages, post_action=action, stock_goals=plan.stock_goals,
-                                synced_day=synced_day)
-        if blocker := self._queue_blocker(profile, plan.calls):
+                                synced_day=plan.synced_day)
+        if blocker := self._queue_blocker(profile, plan):
             preview["blocker"] = blocker
             preview["warnings"].append(blocker)
         if limit := self._queue_limit(profile, manual):
@@ -631,7 +640,7 @@ class MaaRunnerService:
             raise ValueError("月度兑换仅限手动确认，不能定时或远程执行。")
         if remote and any(c.type == "Yituliu" for c in calls):
             raise ValueError("远程任务不能触发一图流自动同步。")
-        if blocker := self._queue_blocker(profile, calls):
+        if blocker := self._queue_blocker(profile, plan):
             raise ValueError(blocker)
         reviewed_action = self.post_action
         if manual:
@@ -660,7 +669,7 @@ class MaaRunnerService:
                 # advanced a daily limit, a shift, or the current game day.
                 plan = self._compile_queue(profile, context=context)
                 calls = plan.calls
-                if blocker := self._queue_blocker(profile, calls):
+                if blocker := self._queue_blocker(profile, plan):
                     raise ValueError(blocker)
                 self._approvals.check(profile, calls, "", interactive=False)
                 if not calls:

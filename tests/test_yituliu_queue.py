@@ -3,6 +3,7 @@ import os
 import tempfile
 import threading
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -77,6 +78,45 @@ class QueueImportTest(unittest.IsolatedAsyncioTestCase):
         self.runner._execute_post_action.assert_not_awaited()
         self.assertFalse(self.adapter.is_connected or self.adapter.calls or self.adapter.stop_calls)
         self.assertNotIn("fixture-secret", str((self.events.recent(), preview, run, self.record())))
+
+    async def test_complete_sync_does_not_require_credentials_to_scan_the_depot(self):
+        await self.execute()
+        self.file.unlink()
+        self.params["update_depot"] = True
+        self.fetch.reset_mock()
+        with patch("app.yituliu_queue.available", side_effect=AssertionError), \
+                patch("app.yituliu_queue._token", side_effect=AssertionError):
+            for interval in ("Daily", "Weekly"):
+                self.params["trigger_interval"] = interval
+                preview = self.runner.preview(self.profile)
+                self.assertNotIn("blocker", preview)
+                self.assertEqual([s["status"] for s in preview["rows"]], ["ready", "skipped"])
+            status = await self.execute(schedule={"slot":1, "time":"04:00", "mode":"follow", "force":False, "once":False})
+            self.assertEqual(status.state, "Completed")
+            self.assertEqual(self.adapter.batches, [["Depot"]])
+            self.assertEqual([s["status"] for s in self.history()["steps"]], ["completed", "skipped"])
+            self.assertEqual((await self.execute()).state, "Stopped")
+        self.fetch.assert_not_called()
+
+    async def test_missing_binding_still_blocks_due_steps_and_future_periods(self):
+        await self.execute()
+        self.file.unlink()
+        for interval, delta in (("Daily", 1), ("Weekly", 7)):
+            self.params["trigger_interval"] = interval
+            self.assertNotIn("blocker", self.runner.preview(self.profile))
+            later = datetime.now(timezone.utc) + timedelta(days=delta)
+            preview = self.runner.preview(self.profile, at=later)
+            self.assertIn("凭据", preview["blocker"])
+        self.profile.tasks.append(TaskDefinition(id="always", type="UserDataUpdate",
+                                                 params={**self.params, "trigger_interval":"EveryTime"}))
+        with self.assertRaisesRegex(ValueError, "凭据"):
+            await self.execute()
+        self.profile.tasks.pop()
+        save_yituliu(self.root, self.identity, None, self.record()["version"])
+        with self.assertRaisesRegex(ValueError, "凭据"):
+            await self.execute()
+        self.assertFalse(self.adapter.is_connected)
+        self.fetch.assert_called_once()
 
     async def test_mixed_steps_do_not_dispatch_api_to_core_or_repeat_after_receipt(self):
         self.params["update_depot"] = True

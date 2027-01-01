@@ -136,12 +136,17 @@ def use_sync_for_period(params: dict) -> bool:
             and params.get("trigger_interval") in ("Daily", "Weekly"))
 
 
+def roster_due(synced_day: str | None, day: str, interval: str) -> bool:
+    """Only the complete external record, never a previous game scan, can satisfy this read."""
+    return not synced_day or synced_day > day or userdata_due(synced_day, day, interval)
+
+
 def scan_skip_reason(state: dict, task_id: str, kind: str, day: str, interval: str,
                      *, synced_day: str | None = None) -> str | None:
     """Use the same server game day for the decision and its displayed boundary."""
     record = "（沿用旧任务记录）" if "userdata_sync" not in state else ""
     if kind == "Yituliu" or scan_due(state, task_id, kind, day, interval):
-        if kind not in ("OperBox", "Yituliu") or not synced_day or synced_day > day or userdata_due(synced_day, day, interval):
+        if kind not in ("OperBox", "Yituliu") or roster_due(synced_day, day, interval):
             return None
         record = "（已同步一图流练度）" if kind == "Yituliu" else "（已同步一图流练度，跳过游戏识别）"
     current = date.fromisoformat(day)
