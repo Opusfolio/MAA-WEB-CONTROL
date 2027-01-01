@@ -148,6 +148,7 @@ function wireCopilotView() {
   root.addEventListener("contextmenu", onCopilotContextMenu);
   root.addEventListener("change", onCopilotChange);
   root.addEventListener("input", onCopilotInput);
+  for (const type of ["dragover", "dragleave", "drop"]) root.addEventListener(type, onCopilotFileDrag);
   root.addEventListener("keydown", event => {
     if (event.key === "Enter" && !event.isComposing && event.target.id === "copilotFilenameInput") {
       event.preventDefault();
@@ -168,7 +169,7 @@ function renderCopilotPathRow() {
   const s = COPILOT_STATE;
   return `<div class="copilotPathRow">
       <div class="copilotPathBox">
-        <input id="copilotFilenameInput" value="${escapeHtml(s.filename)}" aria-label="作业路径或神秘代码" placeholder="作业路径/神秘代码" autocomplete="off"${idleDisabledAttr()} />
+        <input id="copilotFilenameInput" value="${escapeHtml(s.filename)}" aria-label="作业路径或神秘代码，也可拖入 JSON 文件" placeholder="路径、代码或拖入 JSON" autocomplete="off"${idleDisabledAttr()} />
         <button class="pathDropButton" type="button" data-copilot-action="toggleFiles" aria-label="选择服务端作业" aria-expanded="${s.filePopupOpen}"${idleDisabledAttr()}>${s.filePopupOpen ? "⌃" : "⌄"}</button>
         ${s.filePopupOpen ? renderFilePopup() : ""}
       </div>

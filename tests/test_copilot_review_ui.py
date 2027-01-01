@@ -209,6 +209,56 @@ class CopilotReviewTest(unittest.TestCase):
           leaveCopilotView();assert.equal(s.resolvedSet,null);
         """)
 
+    def test_file_drop_confirms_before_reading_and_uses_the_right_destination(self):
+        self.js(r"""
+          const file={name:'A.JSON',size:2,arrayBuffer:async()=>{calls.push('read');return new TextEncoder().encode('{}')}};
+          const second={...file,name:'b.json'}, prompts=[];
+          api=async(path,options)=>{
+            const body=JSON.parse(options.body);
+            calls.push(path);
+            if(path==='/api/copilot/upload') return {ok:true,path:'/'+body.name};
+            if(path==='/api/copilot/resolve') return {ok:true,path:body.code,info:{operation_type:s.tab===1?'SSSCopilot':'Copilot'}};
+            assert.fail(path);
+          };
+          window.confirm=msg=>{prompts.push(msg);return false;};
+          s.useCopilotList=s.importDeclaredDifficulty=true;
+          await confirmCopilotDrop([file,second]);
+          assert.match(prompts[0],/2 份 JSON.*4 字节/);
+          assert.match(prompts[0],/作业列表/);
+          assert.equal(s.importDeclaredDifficulty,true);
+          assert.equal(s.filename,job.filename);
+          assert.deepEqual(calls,[]);
+          window.confirm=msg=>{prompts.push(msg);return true;};
+          s.useCopilotList=s.importDeclaredDifficulty=false;
+          await confirmCopilotDrop([file]);
+          assert.match(prompts.at(-1),/替换当前输入/);
+          assert.equal(s.filename,'/A.JSON');
+          assert.deepEqual(calls,['read','/api/copilot/upload','/api/copilot/resolve']);
+          await confirmCopilotDrop([second,file]);
+          assert.deepEqual(s.tasks.map(t=>t.path),['/b.json','/A.JSON']);
+          assert.ok(s.useCopilotList);
+          s.tab=1;s.useCopilotList=false;s.tasks=[];
+          await confirmCopilotDrop([file,second]);
+          assert.match(prompts.at(-1),/作业收藏/);
+          assert.equal(s.tasks.length,2);assert.equal(s.useCopilotList,false);
+        """)
+
+    def test_unsupported_or_busy_drops_cannot_upload_or_change_selection(self):
+        self.js(r"""
+          const file={name:'good.json',size:2*1024*1024};
+          window.confirm=()=>assert.fail('unexpected confirmation');
+          api=()=>assert.fail('unexpected upload');
+          for(const files of [[],Array(65).fill(file),Array(9).fill(file),[{...file,size:0}],
+              [{...file,size:file.size+1}],[file,{...file,name:'bad.txt'}]]) await confirmCopilotDrop(files);
+          s.tasks=Array(64).fill({path:'old.json'});s.useCopilotList=true;
+          await confirmCopilotDrop([file]);
+          assert.equal(notices.length,7);
+          assert.equal(s.filename,job.filename);assert.equal(s.tasks.length,64);
+          s.tasks=[];s.resolveBusy=true;await confirmCopilotDrop([file]);
+          s.resolveBusy=false;s.idle=false;await confirmCopilotDrop([file]);
+          assert.equal(notices.length,7);
+        """)
+
     def test_batch_lock_cancellation_and_file_limits_use_fakes(self):
         self.js(r"""
           const wait=defer();api=async(url,opts)=>{calls.push(url);return wait.promise};

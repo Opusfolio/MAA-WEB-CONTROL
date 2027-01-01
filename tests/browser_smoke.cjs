@@ -1127,6 +1127,25 @@ async function exercise() {
     const fill = (selector,value,type='input') => {
       const node=document.querySelector(selector);node.value=value;node.dispatchEvent(new Event(type,{bubbles:true}));
     };
+    {
+      const dt=new DataTransfer(), confirm=window.confirm, prompts=[];
+      dt.items.add(new File(['{"example":true}'],'example.json',{type:'application/json'}));
+      const drag=type=>document.querySelector('#copilotFilenameInput').dispatchEvent(
+        new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer:dt}));
+      try {
+        window.confirm=text=>prompts.push(text)>1;
+        if(drag('dragover') || !document.querySelector('.cpDropActive')) throw Error('Missing file drop target');
+        await inspect('copilot-drop');
+        if(drag('drop') || document.querySelector('.cpDropActive') || copilotBatch || JSON.stringify(cp)!==saved) throw Error('Drop cancel');
+        if(!prompts[0]?.includes('1 份 JSON') || !prompts[0].includes('替换当前输入')) throw Error('Missing upload warning');
+        drag('drop');
+        if(!copilotBatch) throw Error('Drop not accepted');
+        await until(()=>!copilotBatch);
+        if(!cp.resolvedPath || cp.tasks.length || document.querySelector('[data-cp-rate],[data-copilot-action="refreshSource"]')) throw Error('Local job drop');
+        await inspect('copilot-drop-local');
+        fill('#copilotFilenameInput','');
+      } finally {window.confirm=confirm;}
+    }
     click(field('useCopilotList'));
     if(cp.form) throw Error('Multi-job must not silently turn on formation');
     click('[data-list-difficulty]');

@@ -87,6 +87,12 @@
   max-width: 100%;
 }
 
+.copilotPathRow.cpDropActive {
+  outline: 2px dashed var(--blue);
+  outline-offset: 2px;
+  background: var(--blue-soft);
+}
+
 .copilotLayout.withList .copilotPathRow {
   width: 590px;
 }

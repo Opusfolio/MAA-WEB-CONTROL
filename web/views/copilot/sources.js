@@ -136,6 +136,50 @@ function pickCopilotFiles(multiple) {
   picker.click();
 }
 
+function onCopilotFileDrag(event) {
+  const target = event.target.closest(".copilotPathRow");
+  if (event.type === "dragleave") {
+    if (target && !target.contains(event.relatedTarget)) target.classList.remove("cpDropActive");
+    return;
+  }
+  const transfer = event.dataTransfer;
+  if (!transfer || !Array.from(transfer.types).includes("Files")) return;
+  event.preventDefault(); // Never navigate away or let the path field accept a local file URL.
+  const allowed = target && state.currentView === "copilot" && !copilotEditingLocked() && !COPILOT_STATE.resolveBusy;
+  if (event.type === "dragover") {
+    transfer.dropEffect = allowed ? "copy" : "none";
+    target?.classList.toggle("cpDropActive", Boolean(allowed));
+    return;
+  }
+  target?.classList.remove("cpDropActive");
+  if (!allowed) return;
+  if (Array.from(transfer.items || []).some(item => item.webkitGetAsEntry?.()?.isDirectory)) {
+    return showNotice("请拖入作业 JSON 文件，不支持文件夹。", "warning");
+  }
+  return confirmCopilotDrop(Array.from(transfer.files));
+}
+
+function confirmCopilotDrop(files) {
+  const s = COPILOT_STATE, tab = s.tab;
+  if (state.currentView !== "copilot" || copilotEditingLocked() || s.resolveBusy) return;
+  const warn = text => showNotice(text, "warning");
+  if (!files.length || files.length > 64) return warn("每次可拖入 1 至 64 份作业。");
+  if (files.some(file => !/\.json$/i.test(file.name) || !file.size || file.size > 2 * 1024 * 1024)) {
+    return warn("请只拖入非空 JSON 文件，每份不超过 2 MiB。本次未上传。");
+  }
+  const bytes = files.reduce((total, file) => total + file.size, 0);
+  if (bytes > 16 * 1024 * 1024) return warn("拖入文件合计超过 16 MiB，本次未上传。");
+  const multiple = files.length > 1;
+  const list = [0,2].includes(tab) && (multiple || s.useCopilotList);
+  if (list && s.tasks.filter(task => task.checked !== false).length + files.length > 64) {
+    return warn("加入后已选作业将超过 64 条，请先取消部分勾选。");
+  }
+  const destination = list ? "按顺序加入作业列表并勾选" : multiple ? "加入作业收藏" : "替换当前输入";
+  const size = bytes < 1024 ? `${bytes} 字节` : `${(bytes / 1024).toFixed(1)} KiB`;
+  if (!window.confirm(`向当前 MAA 服务器上传 ${files.length} 份 JSON（共 ${size}）？\n${destination}。不会自动开始战斗。`)) return;
+  if (s.tab === tab && !s.resolveBusy) return importCopilotSources(files, multiple);
+}
+
 async function uploadCopilotSource(file, signal) {
   if (!/\.json$/i.test(file.name) || file.size > 2 * 1024 * 1024) throw Error("须为不超过 2 MiB 的 JSON。");
   const content = new TextDecoder("utf-8", {fatal:true}).decode(await file.arrayBuffer());
