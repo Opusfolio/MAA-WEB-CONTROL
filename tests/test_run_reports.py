@@ -47,6 +47,19 @@ class RunReportTests(unittest.TestCase):
     def latest(self):
         return self.history.snapshot(self.identity)['runs'][0]
 
+    def test_native_drain_leaves_a_parallel_host_sync_for_its_own_terminal_or_finalization(self):
+        depot, roster = call('Depot', 'depot'), call('Yituliu', 'roster')
+        self.begin(depot, roster)
+        self.history.roster_sync('roster', 'running')
+        self.append(1, depot)
+        self.history.dispatch()
+        self.emit(10001, chain='Depot')
+        self.history.drained()
+        self.assertEqual([s['status'] for s in self.latest()['steps']], ['unconfirmed', 'running'])
+        self.history.finish('Completed', None)
+        self.history.roster_sync('roster', 'completed')
+        self.assertEqual([s['status'] for s in self.latest()['steps']], ['unconfirmed'] * 2)
+
     def test_annihilation_skip_is_local_to_selected_stage_and_survives_reload(self):
         for stage, mixed in (('Annihilation', False), ('LungmenDowntown@Annihilation', True)):
             fight = call(stage=stage, stage_plan=['CE-6', stage])

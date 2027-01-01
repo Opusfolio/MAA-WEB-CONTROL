@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable
 from copy import deepcopy
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -142,8 +143,8 @@ def _encoded(row: dict) -> bytes:
     return json.dumps(row, separators=(',', ':'), allow_nan=False).encode('ascii')
 
 
-def _close_steps(row: dict, reason: str, *, final: bool = True) -> None:
-    for step in row['steps']:
+def _close_steps(steps: Iterable[dict], reason: str, *, final: bool = True) -> None:
+    for step in steps:
         if step['status'] in ('queued', 'running'):
             step.update(status='unconfirmed', reason=reason)
         elif final and step['status'] == 'not_run' and not step['reason']:
@@ -182,7 +183,7 @@ class RunReports:
             # Do not fabricate an end time or resume the previous process's queue.
             old = self._rows[0]
             old.update(status='interrupted', reason='interrupted', ended_at=None)
-            _close_steps(old, 'interrupted')
+            _close_steps(old['steps'], 'interrupted')
             self._cache_prior()
             self._save()
         events.add_listener(self._observe)
@@ -444,12 +445,13 @@ class RunReports:
                 return  # The report could not be persisted.
         self._dispatching = False
         self._stage = 'task_error' if returned else 'dispatch'
+        # A concurrent host-side sync outlives this native batch.
+        _close_steps(self._pending.values(), 'simulated' if self._active['simulated'] else 'missing_receipt', final=False)
         self._pending.clear()
         self._infrast.clear()
         self._fights.clear()
         self._step_issues.clear()
         self._queue.reset()
-        _close_steps(self._active, 'simulated' if self._active['simulated'] else 'missing_receipt', final=False)
 
     def copilot_progress(self, key: int, progress: CopilotProgress) -> None:
         # The runner subscribes after the report listener admits the chain start.
@@ -570,7 +572,7 @@ class RunReports:
             return
         if self._appending and state == 'Failed':
             self._appending.update(status='failed', reason='append', ended_at=self._stamp())
-        _close_steps(row, 'simulated' if row['simulated'] else 'missing_receipt')
+        _close_steps(row['steps'], 'simulated' if row['simulated'] else 'missing_receipt')
         outcomes = {s['status'] for s in row['steps']}
         if review:
             status, reason = 'review', review.get('reason', 'unknown')

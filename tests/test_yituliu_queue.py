@@ -146,6 +146,121 @@ class QueueImportTest(unittest.IsolatedAsyncioTestCase):
         self.params["skip_if_yituliu_synced"] = True
         self.assertEqual(self.runner.preview(self.profile)["rows"][0]["status"], "skipped")
 
+    def paired_queue(self):
+        self.params["update_depot"] = True
+        self.profile.tasks.append(TaskDefinition(id="after", type="Fight", params={"stage":"1-7", "times":1}))
+
+    async def test_same_task_reads_overlap_and_followers_wait_for_both(self):
+        self.paired_queue()
+        self.profile.tasks.insert(0, TaskDefinition(id="prior", type="Award"))
+        started, release, scanned = threading.Event(), threading.Event(), asyncio.Event()
+        start = self.adapter.start
+        order = []
+        def receive(token):
+            order.append("read")
+            started.set()
+            release.wait(6)
+            return self.fetch.return_value
+        async def run(wait=True):
+            kind = self.adapter.queue[0][1].type
+            if kind == "Depot":
+                self.assertTrue(await asyncio.to_thread(started.wait, 3))
+            ok = await start(wait)
+            order.append(kind)
+            if kind == "Depot":
+                scanned.set()
+            return ok
+        self.fetch.side_effect, self.adapter.start = receive, run
+        try:
+            await self.runner.run(self.profile)
+            await asyncio.wait_for(scanned.wait(), 4)
+            self.assertEqual(order, ["Award", "read", "Depot"])
+            self.assertTrue(self.runner.is_running())
+            self.assertIsNone(self.record())
+            self.assertEqual(self.adapter.batches, [["Award"], ["Depot"]])
+        finally:
+            release.set()
+        self.assertEqual((await self.runner.wait_for_completion()).state, "Completed")
+        self.assertEqual(order[-1], "Fight")
+        self.assertEqual(self.record()["operators"][0]["level"], 60)
+        self.assertEqual([s["status"] for s in self.history()["steps"]], ["completed"] * 4)
+
+    async def test_host_finishes_first_but_followers_wait_for_depot(self):
+        self.paired_queue()
+        finished = asyncio.Event()
+        self.events.add_listener(lambda event: finished.set() if event.type == "maa.tools.yituliu" else None)
+        start = self.adapter.start
+
+        async def hold(wait=True):
+            if self.adapter.queue[0][1].type == "Depot":
+                await asyncio.wait_for(finished.wait(), 3)
+                self.assertEqual([s["status"] for s in self.history()["steps"]],
+                                 ["queued", "completed", "not_run"])
+                self.assertEqual(self.adapter.batches, [])
+            return await start(wait)
+
+        self.adapter.start = hold
+        self.assertEqual((await self.execute()).state, "Completed")
+        self.assertEqual(self.adapter.batches, [["Depot"], ["Fight"]])
+        self.assertEqual([s["status"] for s in self.history()["steps"]], ["completed"] * 3)
+
+    async def test_network_failure_keeps_the_depot_receipt_and_stops_followers(self):
+        self.paired_queue()
+        self.fetch.side_effect = OSError("fixture-secret")
+        result = await self.execute()
+        self.assertEqual(result.state, "Failed")
+        self.assertEqual(self.adapter.batches, [["Depot"]])
+        self.assertIsNone(self.record())
+        self.assertEqual([s["status"] for s in self.history()["steps"]], ["completed", "failed", "not_run"])
+        self.assertNotIn("fixture-secret", str((result, self.history(), self.events.recent())))
+        self.assertEqual([s["status"] for s in self.runner.preview(self.profile)["rows"][:2]], ["skipped", "ready"])
+
+    async def test_missing_depot_data_preserves_successful_external_step_without_starting_fight(self):
+        self.paired_queue()
+        self.adapter.depot_data = False
+        result = await self.execute()
+        self.assertEqual(result.state, "Failed")
+        self.assertIn("仓库识别", result.last_error)
+        self.assertEqual(self.adapter.batches, [["Depot"]])
+        self.assertEqual(self.record()["operators"][0]["level"], 60)
+        self.assertEqual([s["status"] for s in self.history()["steps"]], ["unconfirmed", "completed", "not_run"])
+        self.assertEqual([s["status"] for s in self.runner.preview(self.profile)["rows"][:2]], ["ready", "skipped"])
+
+    async def test_stopping_a_pair_discards_late_network_data(self):
+        self.paired_queue()
+        started, release, returned = threading.Event(), threading.Event(), threading.Event()
+        def receive(token):
+            started.set()
+            release.wait(6)
+            returned.set()
+            return self.fetch.return_value
+        self.fetch.side_effect = receive
+        try:
+            await self.runner.run(self.profile)
+            self.assertTrue(await asyncio.to_thread(started.wait, 3))
+            await self.runner.stop()
+            status = await asyncio.wait_for(self.runner.wait_for_completion(), 2)
+            self.assertEqual(status.state, "Stopped")
+        finally:
+            release.set()
+        self.assertTrue(await asyncio.to_thread(returned.wait, 2))
+        self.assertIsNone(self.record())
+        self.assertNotIn("Fight", [c.type for c in self.adapter.calls])
+        self.assertEqual(self.history()["steps"][1]["status"], "stopped")
+
+    async def test_unconfirmed_account_switch_never_starts_either_read(self):
+        self.paired_queue()
+        self.profile.tasks.insert(0, TaskDefinition(id="wake", type="StartUp", params={"account":"private-account"}))
+        path = self.file.with_name("yituliu-" + profile_identity(self.profile))
+        path.write_bytes(b"fixture-secret\n")
+        path.chmod(0o600)
+        self.adapter.emit = lambda *args, **kwargs: None
+        self.adapter.task_completed = lambda key: True
+        result = await self.execute()
+        self.assertEqual(result.state, "Failed")
+        self.assertEqual(self.adapter.batches, [["StartUp"]])
+        self.fetch.assert_not_called()
+
     async def test_auto_import_rejects_partial_records_and_stops_before_later_tasks(self):
         await self.execute()
         first = self.record()

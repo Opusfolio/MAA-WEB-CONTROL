@@ -1342,7 +1342,7 @@ class MaaRunnerService:
         self._events.publish(EventRecord.now("runner.running", "MaaCore start requested."))
         return await self._execute_native()
 
-    async def _sync_roster(self, call: AppendCall) -> None:
+    async def _sync_roster(self, call: AppendCall, *, parallel: bool = False) -> None:
         assert self.ledger and self._profile and self.ledger.tools_root is not None
         if self._stop_requested:
             raise RunStopped("一图流同步已停止。")
@@ -1351,7 +1351,8 @@ class MaaRunnerService:
         identity, root = profile_identity(self._profile), self.ledger.tools_root
         client = self._profile.adb.client_type
         source = resolve_maa_root(adapter=self._adapter)
-        self._status.state, self._status.current_task = "Running", call.task_id
+        if not parallel:
+            self._status.state, self._status.current_task = "Running", call.task_id
         if self._deadline:
             self._deadline.arm()
         self.reports.roster_sync(call.task_id, "running")
@@ -1390,6 +1391,27 @@ class MaaRunnerService:
         self._events.emit("maa.tools.yituliu", message, detail={"identity": identity})
         if self._stop_requested:
             raise RunStopped("同步后已停止后续任务。")
+
+    async def _sync_with_depot(self, roster: AppendCall, depot: AppendCall,
+                               scan: Callable[[], Awaitable[None]]) -> None:
+        """Overlap only the two reads of one task. The native scan owns device state and stop handling."""
+        assert self.ledger
+        if not self.ledger.account_verified:
+            raise ValueError("尚未确认切换账号，未请求一图流。")
+        sync = asyncio.create_task(self._sync_roster(roster, parallel=True))
+        try:
+            # A failed network read must not interrupt a native chain in progress.
+            await scan()
+            if self._stop_requested:
+                raise RunStopped("更新用户数据已停止。")
+            if not sync.done():
+                self._status.current_task = roster.task_id
+            await sync
+            if not self.ledger.task_succeeded(depot.task_id):
+                raise RuntimeError("仓库识别缺少完整回执，已保留一图流结果并停止后续任务。")
+        finally:
+            sync.cancel()
+            await asyncio.gather(sync, return_exceptions=True)
 
     async def _run_tracked_calls(self, profile: Profile, calls: list[AppendCall],
                                  goals: dict[str, StockGoal], login: ScheduledLogin | None) -> None:
@@ -1437,6 +1459,15 @@ class MaaRunnerService:
             source = sources.get(call.task_id)
             if source:
                 interval = str(source.params.get("trigger_interval", "EveryTime"))
+                if (call.type == "Depot" and source.params.get("oper_box_source") == "yituliu"
+                        and source.params.get("update_oper_box", True)):
+                    # Drain preceding work, including a possible account switch, before either read.
+                    await flush()
+                if (call.type == "Yituliu" and len(batch) == 1 and batch[0].type == "Depot"
+                        and sources.get(batch[0].task_id) is source
+                        and not self.ledger.scan_skip_reason(source, call.type)):
+                    await self._sync_with_depot(call, batch[0], flush)
+                    continue
                 # Resolve a previous scan of this kind before checking its
                 # period. The other half of a combined scan is independent.
                 if call.type == "Yituliu" or (interval in ("Daily", "Weekly") and any(c.type == call.type for c in batch)):

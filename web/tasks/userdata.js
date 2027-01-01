@@ -60,7 +60,7 @@ function renderUserDataUpdateGeneral(p) {
       ${checkRow("skip_if_yituliu_synced", "本周期已同步一图流时跳过干员箱识别",
         canUseSyncedRoster(p) && p.skip_if_yituliu_synced === true, "", !canUseSyncedRoster(p))}
       <p id="userDataSummary" class="formNote" role="status">${userDataSummary(p)}</p>
-      <p class="formNote">游戏识别可按周期免扫。一图流自动同步使用主机凭据读取练度，失败时保留旧记录并停止后续任务。仅同步练度时不连接游戏，不执行后置动作。</p>
+      <p class="formNote">游戏识别可按周期免扫。一图流自动同步使用主机凭据读取练度。同一任务的仓库和一图流均到期时并行更新，分别保存成功结果，失败则停止后续任务。仅同步练度时不连接游戏，不执行后置动作。</p>
       <p class="formNote">同一配置、设备、区服与账号下，手动工具和队列共用识别记录。选每日或每周时，若只成功更新了仓库，周期内下次只补干员箱。</p>
     </div>
   `;
