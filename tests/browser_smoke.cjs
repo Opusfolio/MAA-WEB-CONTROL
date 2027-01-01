@@ -1891,6 +1891,7 @@ async function exercise() {
       click('[data-yituliu-open]');
       const training=document.querySelector('dialog[aria-label="一图流练度"]');
       if (!training?.open || training.querySelector('[data-assist]').checked || !training.textContent.includes('试排干员')) throw Error('Training record');
+      if (training.querySelector('[data-host-sync]')) throw Error('Unexpected host sync without a binding');
       training.querySelector('[data-assist]').click();
       if (s.yituliuReview!=='sample' || JSON.stringify(s.operOwnList)!==prior) throw Error('Training scope');
       await inspect('one-time training and lineup preview');
@@ -1913,6 +1914,32 @@ async function exercise() {
         if(syncTables.length!==1 || training.open) throw Error('Stale training exported');
       } finally {window.downloadTextFile=syncDownload;}
       await until(()=>!training.isConnected);
+      {
+        const originalApi=api, binding=s.yituliuQueueAvailable;
+        let request, resolveRead;
+        try {
+          s.yituliuQueueAvailable=true;
+          click('[data-yituliu-open]');
+          const hostDialog=document.querySelector('dialog[aria-label="一图流练度"]');
+          const host=hostDialog.querySelector('[data-host-sync]'), manual=hostDialog.querySelector('[data-sync]');
+          const password=hostDialog.querySelector('input[type=password]');
+          if(!host || host.disabled || manual.disabled) throw Error('Missing bound credential choice');
+          await inspect('bound roster read and one-time token alternative');
+          password.value='must-not-send';
+          api=(path,options)=>new Promise(resolve=>{request={path,...options};resolveRead=resolve;});
+          host.click();
+          if(!request?.path.startsWith('/api/tools/yituliu?') || request.method!=='POST' ||
+             request.headers['X-MAA-Tools-Identity']!==toolsIdentity || request.headers['If-Match']!==profileSession.tag ||
+             request.body!==JSON.stringify({version:'changed',use_host:true}) || JSON.stringify(request).includes('must-not-send') ||
+             password.value || !password.disabled || !host.disabled || !manual.disabled) throw Error('Invalid host read request');
+          resolveRead({identity:toolsIdentity,yituliu:{...s.yituliu,skipped:0,version:'refreshed'}});
+          await until(()=>!host.disabled);
+          if(s.yituliu.version!=='refreshed' || s.yituliuReview || s.yituliuAssist || manual.disabled ||
+             JSON.stringify(s.operOwnList)!==prior) throw Error('Stale roster choice or game data changed');
+          hostDialog.close();
+          await until(()=>!hostDialog.isConnected);
+        } finally {api=originalApi;s.yituliuQueueAvailable=binding;}
+      }
       s.yituliu=oldTraining;s.yituliuReview='';
       click('[data-oper-local]');
       const opDialog=document.querySelector('dialog.operFile[open]');

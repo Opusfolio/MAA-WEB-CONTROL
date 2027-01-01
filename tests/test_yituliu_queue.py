@@ -336,6 +336,67 @@ class QueueImportTest(unittest.IsolatedAsyncioTestCase):
         self.fetch.assert_not_called()
         self.assertFalse(self.adapter.is_connected)
 
+    def host_client(self, runner=None):
+        store = ProfileStore(self.root / "data/profiles")
+        store.save(self.profile)
+        store.save(Profile(name="other"))
+        app = FastAPI()
+        app.include_router(create_api_router(store, runner or self.runner, self.events, project_root=self.root))
+        client = self.enterContext(TestClient(app))
+        def submit(data, name="daily", identity=None):
+            headers = {"If-Match": client.get("/api/profiles/" + name).headers["etag"],
+                       "X-MAA-Tools-Identity": identity or self.identity}
+            response = client.post("/api/tools/yituliu?profile_name=" + name, headers=headers, json=data)
+            self.assertNotIn("fixture-secret", response.text)
+            self.assertFalse(self.adapter.is_connected)
+            return response
+        return submit
+
+    def test_tool_host_read_reuses_scoped_binding_and_rejects_stale_or_ambiguous_requests(self):
+        submit = self.host_client()
+        request = {"use_host": True, "version": ""}
+        for data in ({"use_host": 1}, {"use_host": False}, {"clear": True}, {"token": "fixture-secret"},
+                     {"path": "fixture-secret"}, {"url": "fixture-secret"}):
+            self.assertEqual(submit({**request, **data}).status_code, 400)
+        self.assertEqual(submit(request, "other").status_code, 409)
+        self.assertEqual(submit(request, "other", profile_identity(Profile(name="other"))).status_code, 400)
+        self.fetch.assert_not_called()
+        response = submit(request)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.fetch.assert_called_once_with("fixture-secret")
+        record = self.record()
+        self.assertEqual(record["operators"][0]["level"], 60)
+        self.assertEqual(submit(request).status_code, 409)
+        self.assertEqual(self.fetch.call_count, 1)
+        self.fetch.return_value.append(dict(id="char_future", level=1))
+        self.assertEqual(submit({**request, "version": record["version"]}).status_code, 400)
+        self.assertEqual(self.record(), record)
+        self.assertNotIn("fixture-secret", str(self.events.recent()))
+
+    def test_simulated_tool_cannot_use_host_credentials(self):
+        submit = self.host_client(MaaRunnerService(DryRunMaaAdapter(), self.events, ledger=self.ledger))
+        self.assertEqual(submit({"use_host": True, "version": ""}).status_code, 400)
+        self.fetch.assert_not_called()
+
+    def test_host_button_cannot_overwrite_a_newer_record_or_read_a_revoked_binding(self):
+        submit = self.host_client()
+        request = {"use_host": True, "version": ""}
+
+        def concurrent_change(_token):
+            save_yituliu(self.root, self.identity, {"skipped": 0, "operators": [
+                {"id": "char_a", "name": "A", "level": 78}]}, "")
+            return self.fetch.return_value
+
+        self.fetch.side_effect = concurrent_change
+        self.assertEqual(submit(request).status_code, 409)
+        saved = self.record()
+        self.assertEqual(saved["operators"][0]["level"], 78)
+        self.file.unlink()
+        self.assertEqual(submit({**request, "version": saved["version"]}).status_code, 400)
+        self.assertEqual(self.record(), saved)
+        self.assertEqual(self.fetch.call_count, 1)
+
     def test_host_availability_is_scoped_and_portable_profiles_do_not_grant_access(self):
         store = ProfileStore(self.root / "data/profiles")
         store.save(self.profile)

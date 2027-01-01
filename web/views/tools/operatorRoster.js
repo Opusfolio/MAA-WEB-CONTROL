@@ -34,12 +34,15 @@ function openYituliu(trigger) {
   dialog.setAttribute("aria-label", "一图流练度");
   dialog.innerHTML = `<div class="operFileHead"><h3>一图流练度</h3><button type="button" data-close>关闭</button></div>
     <p>当前配置 · <bdi>${escapeHtml(profile.name)}</bdi> · ${escapeHtml(profile.adb?.client_type || "")}</p>
-    <p>请确认令牌对应当前游戏账号。Web 服务端仅在本次请求中向一图流读取练度，不保存令牌。练度单独保存在当前配置下，不覆盖游戏识别。</p>
+    <p>请确认令牌对应当前游戏账号。手动输入的令牌仅本次使用。练度单独保存在当前配置下，不覆盖游戏识别。</p>
+    ${TOOLS_STATE.yituliuQueueAvailable === true ? `<div class="operFileControls">
+      <button type="button" data-host-sync>使用主机凭据同步</button><span>使用当前配置的凭据，立即读取练度。</span></div>` : ""}
     <div class="operFileControls"><input type="password" autocomplete="off" maxlength="1024" aria-label="一图流 OpenAPI 令牌" placeholder="有读取权限的 OpenAPI 令牌">
       <button type="button" data-sync>验证并同步</button></div>
     <p role="status"></p><div data-record></div>`;
   document.body.append(dialog);
   const field = dialog.querySelector("input"), sync = dialog.querySelector("[data-sync]");
+  const host = dialog.querySelector("[data-host-sync]");
   const status = dialog.querySelector('[role="status"]'), block = dialog.querySelector("[data-record]");
   let snapshot = TOOLS_STATE.yituliu;
   const draw = () => {
@@ -66,18 +69,27 @@ function openYituliu(trigger) {
       TOOLS_STATE.yituliuReview = e.target.checked ? snapshot.version : "";
     };
     block.querySelector("[data-clear]").onclick = () => {
-      if (window.confirm("清除当前配置的一图流练度记录？游戏识别结果会保留。")) submit(true);
+      if (window.confirm("清除当前配置的一图流练度记录？游戏识别结果会保留。")) submit("clear");
     };
   };
-  async function submit(clear) {
+  function setBusy(busy) {
+    block.inert = busy;
+    field.disabled = sync.disabled = busy || !window.isSecureContext;
+    if (host) host.disabled = sync.disabled;
+  }
+  async function submit(mode) {
+    const clear = mode === "clear", useHost = mode === "host";
+    if (block.inert || (!clear && !window.isSecureContext)) return;
     if (!current() || snapshot?.version !== TOOLS_STATE.yituliu?.version) return dialog.close();
-    if (!clear && !field.value.trim()) {
+    if (useHost && TOOLS_STATE.yituliuQueueAvailable !== true) return dialog.close();
+    if (mode === "token" && !field.value.trim()) {
       status.textContent = "请填写一图流 OpenAPI 令牌。";
       return;
     }
-    const body = JSON.stringify({version:snapshot?.version || "", ...(clear ? {clear:true} : {token:field.value.trim()})});
+    const action = clear ? {clear:true} : useHost ? {use_host:true} : {token:field.value.trim()};
+    const body = JSON.stringify({version:snapshot?.version || "", ...action});
     field.value = "";
-    field.disabled = sync.disabled = block.inert = true;
+    setBusy(true);
     status.textContent = clear ? "正在清除…" : "正在核对令牌并拉取练度…";
     try {
       const result = await api(`/api/tools/yituliu?profile_name=${encodeURIComponent(profile.name)}`, {
@@ -104,16 +116,15 @@ function openYituliu(trigger) {
         } catch {}
       }
     } finally {
-      field.disabled = block.inert = false;
-      sync.disabled = !window.isSecureContext;
+      setBusy(false);
     }
   }
-  sync.disabled = !window.isSecureContext;
+  setBusy(false);
   if (sync.disabled) {
-    field.disabled = true;
     status.textContent = "请通过 HTTPS 或本机地址打开控制台后同步。";
   }
-  sync.onclick = () => submit(false);
+  sync.onclick = () => submit("token");
+  if (host) host.onclick = () => submit("host");
   dialog.querySelector("[data-close]").onclick = () => dialog.close();
   dialog.onclose = () => {
     field.value = "";

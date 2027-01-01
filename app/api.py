@@ -103,6 +103,7 @@ from .storage import CopyTargetChanged, ProfileConflict, ProfileStore, _replace_
 from .task_copy import CopyError
 from .mini_preferences import PreferenceConflict, validate_preference
 from .tools_state import read_completed_roster, read_tools_state, save_mini_preference, save_yituliu, write_tools_state
+from . import yituliu_queue
 from .yituliu import SyncError, import_roster
 from .update_service import UpdateService
 from .web_releases import ReleaseBusy, ReleaseError, ReleaseLimited, ReleaseProxyError, WebReleaseChecks
@@ -1193,8 +1194,10 @@ def create_api_router(
             payload = await request.json()
         except (ValueError, RecursionError):
             raise HTTPException(400, "请检查同步请求格式。") from None
-        if (not isinstance(payload, dict) or set(payload) not in ({"token", "version"}, {"clear", "version"})
-                or not isinstance(payload["version"], str) or ("clear" in payload and payload["clear"] is not True)):
+        operations = ({"token", "version"}, {"clear", "version"}, {"use_host", "version"})
+        if (not isinstance(payload, dict) or set(payload) not in operations
+                or not isinstance(payload["version"], str)
+                or any(key in payload and payload[key] is not True for key in ("clear", "use_host"))):
             raise HTTPException(400, "请重新核对同步操作。")
         try:
             profile = store.load(profile_name, expected=if_match)
@@ -1202,6 +1205,14 @@ def create_api_router(
             if "token" in payload:
                 root = resolve_maa_root(adapter=runner.adapter, project_root=project_root)
                 record = await asyncio.to_thread(import_roster, payload["token"], root, profile.adb.client_type)
+            elif "use_host" in payload:
+                if not runner.sync_available(identity):
+                    raise SyncError(yituliu_queue.UNAVAILABLE)
+                root = resolve_maa_root(adapter=runner.adapter, project_root=project_root)
+                _, record = await asyncio.to_thread(
+                    yituliu_queue.fetch_update, project_root, root, identity, profile.adb.client_type,
+                    expected_version=payload["version"],
+                )
             if identity != tools_identity(profile_name, if_match):
                 raise HTTPException(409, "配置已变化，本次结果已丢弃。")
             saved = await asyncio.to_thread(save_yituliu, project_root, identity, record, payload["version"])

@@ -50,16 +50,19 @@ def _token(identity: str) -> str:
         return stream.read(1027).removesuffix(b"\n").removesuffix(b"\r").decode("ascii")
 
 
-def fetch_update(root: Path, source: Path, identity: str, client: str) -> tuple[str, dict]:
+def fetch_update(root: Path, source: Path, identity: str, client: str, *,
+                 expected_version: str | None = None) -> tuple[str, dict]:
     """Blocking read only. A stopped or timed-out worker cannot publish late results."""
     try:
         prior = read_tools_state(root, identity=identity).get("yituliu")
         expected = prior["version"] if prior is not None else ""
+        if expected_version is not None and expected_version != expected:
+            raise PreferenceConflict()
         record = import_roster(_token(identity), source, client)
         if record["skipped"]:
             raise SyncError("一图流返回了本区服未收录的干员，请更新资源并核对账号。")
         return expected, record
-    except SyncError:
+    except (SyncError, PreferenceConflict):
         raise
     except Exception:
         raise SyncError("一图流自动同步失败，请核对主机凭据、工具数据与网络。") from None
