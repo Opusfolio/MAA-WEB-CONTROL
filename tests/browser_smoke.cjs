@@ -1514,6 +1514,13 @@ async function exercise() {
       if (!renderLogItem(logItem).includes('pixelLogSwatch')) throw Error('Missing pixel color swatch');
       logItem.raw.pixel_color='#abc" onclick="bad';
       if (renderLogItem(logItem).includes('pixelLogSwatch')) throw Error('Untrusted pixel color accepted');
+      const card = document.createElement('div');
+      card.innerHTML = renderLogItem(normalizeMaaLogItem({
+        content:'任务出错: 理智作战', queue_label:'第 3 项 · <img src=x> & 深夜理智'
+      }));
+      if (card.querySelector('img') || card.querySelector('.maaQueueLabel')?.textContent !== '第 3 项 · <img src=x> & 深夜理智' ||
+          !card.textContent.includes('任务出错: 理智作战') || renderLogItem(logItem).includes('maaQueueLabel'))
+        throw Error('Unsafe or stale queue task label');
     }
     if (i===5) {
       const original = UI_OPTIONS.by_client, client = activeClientType();

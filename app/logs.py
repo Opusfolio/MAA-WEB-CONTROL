@@ -8,6 +8,8 @@ from uuid import uuid4
 from fastapi import HTTPException, Response
 from pydantic import BaseModel, Field
 
+from .profile_metadata import display_label, task_step_ids
+
 from .events import EventBus
 from .image_codec import EncodedImage, IMAGE_PNG, detect_media_type, encode_log_preview
 from .models import EventRecord
@@ -36,6 +38,7 @@ class MaaLogItem(BaseModel):
     id: str
     time: str
     content: str
+    queue_label: str = ""
     color_key: str = "MessageLogBrush"
     weight: LogWeight = "Regular"
     show_time: bool = True
@@ -71,6 +74,8 @@ class MaaLogService:
         self._cards: list[MaaLogCard] = []
         self._thumbnails: dict[str, ThumbnailEntry] = {}
         self._run_id = "current"
+        self._queue_labels: dict[str, str] = {}
+        self._native_labels: dict[int, tuple[str, str]] = {}
         self._max_thumbnails = max_thumbnails
         self._run_started_at: datetime | None = None
         self._on_thumbnail_needed: Callable[[str], None] | None = None
@@ -82,6 +87,33 @@ class MaaLogService:
         later calls attach_real_thumbnail() to replace the placeholder.
         """
         self._on_thumbnail_needed = callback
+
+    def set_queue(self, tasks=()) -> None:
+        # Snapshot only display names from this run. A saved profile may be
+        # edited while its immutable queue is still running.
+        self._native_labels.clear()
+        self._queue_labels.clear()
+        for position, task in enumerate(tasks, 1):
+            if not task.enabled:
+                continue
+            try:
+                name = display_label(task.name)
+            except ValueError:
+                name = ""
+            label = f"第 {position} 项" + (f" · {name}" if name and name != task.type else "")
+            for key in task_step_ids(task.id, task.type, task.params):
+                # Ambiguous legacy IDs must never borrow a different name.
+                self._queue_labels[key] = label if key not in self._queue_labels else ""
+
+    def bind_queue_step(self, task_id: int, key: str, kind: str) -> None:
+        if type(task_id) is int and task_id > 0:
+            self._native_labels[task_id] = (kind, self._queue_labels.get(key, ""))
+
+    def _queue_label(self, chain) -> str:
+        if not isinstance(chain, dict) or type(chain.get("taskid")) is not int:
+            return ""
+        kind, label = self._native_labels.get(chain["taskid"], (None, ""))
+        return label if kind == chain.get("taskchain") else ""
 
     def clear(self, run_id: str = "current") -> None:
         self._run_id = run_id or "current"
@@ -113,13 +145,14 @@ class MaaLogService:
         thumbnail: dict[str, Any] | None = None,
         raw: Any = None,
         show_time: bool = True,
+        chain: dict | None = None,
     ) -> MaaLogItem | None:
         wants_thumbnail = bool((thumbnail or {}).get("capture"))
         if split_mode in {"Before", "Both"}:
             self._create_new_card()
         if not self._cards and (content or wants_thumbnail):
             self._create_new_card()
-        item = self._append_item(content, color_key, weight, tooltip, raw, show_time, split_mode)
+        item = self._append_item(content, color_key, weight, tooltip, raw, show_time, split_mode, self._queue_label(chain))
         if wants_thumbnail and self._cards:
             self._attach_thumbnail(self._cards[-1], placeholder=bool((thumbnail or {}).get("placeholder")))
         if split_mode in {"After", "Both"}:
@@ -162,6 +195,7 @@ class MaaLogService:
         raw: Any,
         show_time: bool,
         split_mode: LogSplitMode,
+        queue_label: str,
     ) -> MaaLogItem | None:
         if not content or not self._cards:
             return None
@@ -169,6 +203,7 @@ class MaaLogService:
             id=f"{self._run_id}-item-{uuid4().hex[:10]}",
             time=datetime.now(timezone.utc).isoformat(),
             content=content,
+            queue_label=queue_label,
             color_key=color_key,
             weight=weight,
             tooltip=tooltip,

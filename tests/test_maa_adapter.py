@@ -138,6 +138,38 @@ class OfficialMaaAdapterTest(unittest.IsolatedAsyncioTestCase):
         FakeAsst.reset()
         self.enterContext(patch("app.maa_adapter.subprocess.run"))  # never invoke local ADB
 
+    async def test_named_queue_rows_with_the_same_native_type_are_distinguished_on_failure(self):
+        from app.runner import MaaRunnerService
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        events = EventBus()
+        logs = MaaLogService(events)
+        class TwoAwards(FakeAsst):
+            def append_task(self, kind, params):
+                super().append_task(kind, params)
+                return 100 + len(self.append_calls)
+
+            def start(self):
+                for key, terminal in [(101, 10002), (102, 10000)]:
+                    payload = json.dumps({"taskid": key, "taskchain": "Award"}).encode()
+                    self.callback(10001, payload, None)
+                    self.callback(terminal, payload, None)
+                self.callback(3, b'{"finished_tasks":[101,102]}', None)
+                return True
+
+        adapter = OfficialMaaAdapter(core_dir=root, user_dir=root, asst_cls=TwoAwards,
+                                     events=events, log_service=logs, poll_interval=.01)
+        runner = MaaRunnerService(adapter, events, logs)
+        profile = Profile(name="test", tasks=[
+            TaskDefinition(id="first", type="Award", name="日常领取"),
+            TaskDefinition(id="last", type="Award", name="活动领取")])
+        await runner.run(profile)
+        await runner.wait_for_completion()
+        rows = [item for card in logs.cards() for item in card["items"] if item.get("queue_label")]
+        self.assertEqual([item["queue_label"] for item in rows], ["第 1 项 · 日常领取"] * 2 + ["第 2 项 · 活动领取"] * 2)
+        self.assertIn("任务出错", rows[-1]["content"])
+        self.assertNotIn("活动领取", str(TwoAwards.instances[-1].append_calls))
+        self.assertFalse(logs.append("后续工具", chain={"taskid": 102, "taskchain": "Award"}).queue_label)
+
     async def test_fatal_inference_error_holds_the_queue_and_only_gpu_loss_requires_restart(self):
         from app.run_guard import ReviewRequired, RunGuard
         from app.runner import MaaRunnerService
@@ -152,6 +184,8 @@ class OfficialMaaAdapterTest(unittest.IsolatedAsyncioTestCase):
             runner = MaaRunnerService(adapter, events, logs, guard=RunGuard(path))
             await adapter.connect(Profile(name="test"))
             await adapter.append_task(AppendCall(task_id="one", type="Fight", params={}))
+            logs.set_queue([TaskDefinition(id="one", type="Fight", name="夜间作战")])
+            logs.bind_queue_step(123, "one", "Fight")
             native = FakeAsst.instances[-1]
 
             def fail():
@@ -170,6 +204,8 @@ class OfficialMaaAdapterTest(unittest.IsolatedAsyncioTestCase):
             await adapter.stop()
             self.assertEqual(adapter.task_chain_status, "Failed")
             self.assertIn(label, str(logs.cards()))
+            self.assertTrue(any(item["queue_label"] == "第 1 项 · 夜间作战" and label in item["content"]
+                                for card in logs.cards() for item in card["items"]))
             self.assertTrue(any(label in event.message and event.type == "maa.task_chain.error" for event in events.recent()))
             review = runner.status().review
             self.assertEqual(review["reason"], reason)

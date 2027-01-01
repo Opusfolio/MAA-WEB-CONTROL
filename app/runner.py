@@ -389,6 +389,7 @@ class MaaRunnerService:
         # An HTTP stop may still be running after the queue coroutine returns.
         if self._ownership.locked() or self._stop_tasks:
             return
+        self._logs.set_queue()
         self.guard.finish()
         self.reports.finish(self._status.state, self.guard.review(idle=True), partial=self._run_had_errors)
         if self.guard.blocked:
@@ -673,6 +674,7 @@ class MaaRunnerService:
             self._appended_work = False
             self._last_close = None
             self._logs.clear()
+            self._logs.set_queue(profile.tasks)
             self._logs.append(_build_resource_log(), color_key="TraceLogBrush")
             for warning in plan.messages:
                 self._logs.append(warning, color_key="WarningLogBrush")
@@ -1752,6 +1754,7 @@ class MaaRunnerService:
             raise RunStopped("任务已停止，未启动刚追加的任务。")
         if type(core_id) is not int or core_id <= 0:
             raise RuntimeError(f"MaaCore append failed: {target.type}")
+        self._logs.bind_queue_step(core_id, call.task_id, target.type)
         if target.params.get("enable", True) is not False:
             if target.type != "StartUp":
                 self._appended_work = True

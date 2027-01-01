@@ -74,6 +74,19 @@
   line-height: 1.4;
 }
 
+.maaQueueLabel {
+  display: inline-block;
+  max-width: 100%;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--line-soft);
+  color: inherit;
+  font-size: .92em;
+  font-weight: 600;
+  white-space: normal;
+  unicode-bidi: isolate;
+}
+
 .maaLogTooltipButton {
   display: inline-grid;
   place-items: center;

@@ -1,10 +1,50 @@
+from io import BytesIO
 import unittest
+from zipfile import ZipFile
 
 from app.events import EventBus
 from app.logs import MaaLogService, PLACEHOLDER_PNG
+from app.diagnostics import build_log_archive
+from app.models import TaskDefinition
 
 
 class MaaLogServiceTest(unittest.TestCase):
+    def test_expanded_steps_and_retries_retain_the_original_queue_position(self):
+        events = EventBus()
+        logs = MaaLogService(events)
+        tasks = [TaskDefinition(id="a", type="Award", enabled=False),
+                 TaskDefinition(id="b", name="本周芯片", type="DepotMaintain", params={"targets":[{}, {}]}),
+                 TaskDefinition(id="c", name="账号数据", type="UserDataUpdate")]
+        logs.set_queue(tasks)
+        tasks[1].name = "稍后更改"
+        for number, key, kind, label in [(1, "b:depot", "Depot", "第 2 项 · 本周芯片"),
+                                         (2, "b:fight-1", "Fight", "第 2 项 · 本周芯片"),
+                                         (3, "b:fight-1", "Fight", "第 2 项 · 本周芯片"),
+                                         (4, "c:operbox", "OperBox", "第 3 项 · 账号数据")]:
+            logs.bind_queue_step(number, key, kind)
+            item = logs.append("任务出错", chain={"taskid": number, "taskchain": kind})
+            self.assertEqual(item.queue_label, label)
+            event = events.recent()[-1]
+            self.assertEqual(event.detail["item"]["queue_label"], label)
+            self.assertEqual(event.detail["item"]["content"], "任务出错")
+            self.assertEqual(event.message, "任务出错")
+        logs.set_queue()
+        self.assertFalse(logs.append("结束", chain={"taskid": 2, "taskchain": "Fight"}).queue_label)
+        self.assertIn("本周芯片", str(logs.cards()))
+        with ZipFile(BytesIO(build_log_archive(logs.cards(), [], None))) as archive:
+            self.assertNotIn("本周芯片", archive.read("web-logs.json").decode())
+
+    def test_no_guessing_from_unknown_malformed_or_ambiguous_ids(self):
+        logs = MaaLogService(EventBus())
+        logs.set_queue([TaskDefinition(id="dup", type="Fight", name="重复"),
+                        TaskDefinition(id="dup", type="Fight", name="另一项"),
+                        TaskDefinition(id="safe", type="Fight", name="不可见\u202e")])
+        logs.bind_queue_step(1, "safe", "Fight")
+        logs.bind_queue_step(2, "dup", "Fight")
+        for key, kind in [(True, "Fight"), ("1", "Fight"), (1, "Mall"), (2, "Fight"), (3, "Fight")]:
+            self.assertFalse(logs.append("开始", chain={"taskid":key, "taskchain":kind}).queue_label)
+        self.assertEqual(logs.append("开始", chain={"taskid":1, "taskchain":"Fight"}).queue_label, "第 3 项")
+
     def test_split_modes_match_card_state_machine(self):
         events = EventBus()
         logs = MaaLogService(events)

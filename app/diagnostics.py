@@ -26,7 +26,7 @@ URL = re.compile(r"(?:https?|wss?)://[^\s<>\"']+", re.I)
 
 def redact(value: Any) -> Any:
     if isinstance(value, dict):
-        return {key: "[REDACTED]" if SECRET_KEYS.search(str(key)) or key in ("raw", "detail", "details", "tooltip")
+        return {key: "[REDACTED]" if SECRET_KEYS.search(str(key)) or key in ("raw", "detail", "details", "tooltip", "queue_label")
                 else redact(item) for key, item in value.items()}
     if isinstance(value, list):
         return [redact(item) for item in value]

@@ -168,6 +168,20 @@ class CompletionWithErrorsTest(unittest.IsolatedAsyncioTestCase):
             self.service = NotificationService(Path("unused.json"))
         self.post = self.enterContext(patch.object(self.service, "_post_sync"))
 
+    async def test_queue_label_is_not_part_of_notification_log_text(self):
+        from app.logs import MaaLogService
+        from app.models import TaskDefinition
+        bus = EventBus()
+        bus.add_listener(self.service._on_event)
+        logs = MaaLogService(bus)
+        logs.set_queue([TaskDefinition(id="a", type="Fight", name="我的私人名称")])
+        logs.bind_queue_step(27, "a", "Fight")
+        with patch.object(self.service, "_consume_log") as consume:
+            item = logs.append("任务出错: 理智作战", chain={"taskid":27, "taskchain":"Fight"})
+        self.assertIn("我的私人名称", item.queue_label)
+        consume.assert_called_once_with("任务出错: 理智作战")
+        self.post.assert_not_called()
+
     async def test_disabled_complete_policy_is_not_overridden_by_error_policy(self):
         self.config.send_on_complete = False
         self.config.send_on_error = True

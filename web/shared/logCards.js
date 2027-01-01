@@ -32,6 +32,7 @@ function normalizeMaaLogItem(item = {}) {
     id: item.id || "",
     time: item.time || "",
     content: item.content || "",
+    queue_label: typeof item.queue_label === "string" ? item.queue_label : "",
     color_key: item.color_key || "MessageLogBrush",
     weight: item.weight || "Regular",
     show_time: item.show_time !== false,
@@ -72,6 +73,7 @@ function renderLogCard(card) {
 }
 
 function renderLogItem(item) {
+  const label = item.queue_label ? `<span class="maaQueueLabel">${logEscape(item.queue_label)}</span> ` : "";
   // color_key (e.g. "SuccessLogBrush") drives all visual styling via CSS.
   // LOG_LEVEL_CLASS is only consulted for a raw numeric level embedded in the
   // callback detail, which some adapters populate. The color_key itself is not
@@ -86,7 +88,7 @@ function renderLogItem(item) {
     ? `<span class="pixelLogSwatch" aria-hidden="true" style="background-color:${color}"></span>` : "";
   return `<div class="maaLogItem ${logEscape(item.color_key)}${levelClass ? ` ${levelClass}` : ""}">
     <div class="maaLogItemBody">
-      <div class="maaLogItemLine"${docStyle}>${swatch}${renderLogContent(item.content)}</div>
+      <div class="maaLogItemLine"${docStyle}>${label}${swatch}${renderLogContent(item.content)}</div>
       ${renderLogTooltipButton(item)}
     </div>
   </div>`;

@@ -940,7 +940,7 @@ class OfficialMaaAdapter:
             if message == 10000 and self.uncertain_reason in NATIVE_FATAL:
                 text = NATIVE_FATAL[self.uncertain_reason]
                 if self._log_service is not None:
-                    self._log_service.append(text, color_key="ErrorLogBrush", weight="Bold", split_mode="Both")
+                    self._log_service.append(text, color_key="ErrorLogBrush", weight="Bold", split_mode="Both", chain=details)
                 return [EventRecord.now("maa.task_chain.error", text, level="error", detail=detail)]
             if self._receipts.interrupt_requested and message in (10002, 10004, 3):
                 # Preserve the raw native receipt, not its misleading green
@@ -1023,6 +1023,7 @@ class OfficialMaaAdapter:
         if what == "TaskChainStart":
             self._log_service.append(
                 f"开始任务: {task_name}",
+                chain=details,
                 color_key="MessageLogBrush",
                 split_mode="Before",
                 raw=raw_detail,
@@ -1030,10 +1031,10 @@ class OfficialMaaAdapter:
             return
         if what == "TaskChainCompleted":
             if details.get("taskchain") == "Copilot":
-                self._log_service.append("自动战斗任务链结束，通关结果请以结算回执为准。", color_key="MessageLogBrush", raw=raw_detail)
+                self._log_service.append("自动战斗任务链结束，通关结果请以结算回执为准。", color_key="MessageLogBrush", raw=raw_detail, chain=details)
                 return
             if details.get("taskchain") == "Infrast":
-                self._log_service.append("基建任务链结束，换班结果以房间和助理回执为准。", color_key="MessageLogBrush", raw=raw_detail)
+                self._log_service.append("基建任务链结束，换班结果以房间和助理回执为准。", color_key="MessageLogBrush", raw=raw_detail, chain=details)
                 return
             chain = details.get("taskchain")
             color = "MessageLogBrush"
@@ -1046,13 +1047,14 @@ class OfficialMaaAdapter:
             sanity = _sanity_suffix(details)
             if sanity:
                 message = f"{message}\n{sanity}"
-            self._log_service.append(message, color_key=color, raw=raw_detail)
+            self._log_service.append(message, color_key=color, raw=raw_detail, chain=details)
             return
         if what == "TaskChainError":
             # A failed login can leave the list of accounts visible on the device.
             capture = self._thumbnail_epoch is not None and bool(details.get("taskchain")) and not login_callback(details)
             self._log_service.append(
                 f"任务出错: {task_name}",
+                chain=details,
                 color_key="ErrorLogBrush",
                 weight="Bold",
                 split_mode="Both",
@@ -1061,7 +1063,7 @@ class OfficialMaaAdapter:
             )
             return
         if what == "TaskChainStopped":
-            self._log_service.append("已停止", color_key="WarningLogBrush", split_mode="Both", raw=raw_detail)
+            self._log_service.append("已停止", color_key="WarningLogBrush", split_mode="Both", raw=raw_detail, chain=details)
             return
         if what == "AllTasksCompleted":
             return
