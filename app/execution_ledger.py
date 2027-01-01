@@ -93,7 +93,7 @@ class ExecutionLedger:
         self._started: set[int] = set()
         self._succeeded: dict[str, bool] = {}
         self._task_issues: set[int] = set()
-        self._growth: dict[str, set[tuple[str, str, str]]] = {}
+        self._growth: dict[str, set[str]] = {}
         self._publication_errors: set[str] = set()
         self._roster_payloads: set[str] = set()
         self._stock_steps: set[int] = set()
@@ -189,6 +189,7 @@ class ExecutionLedger:
         self._bindings[core_id] = call.model_copy(deep=True)
         self._progression.pop(core_id, None)
         if call.type == "OperProgress":
+            self._growth.pop(call.task_id, None)
             self._verified_growth.pop(call.task_id, None)
             self._progression[core_id] = ProgressionReceipt(call.params.get("plans", []))
         self._task_issues.discard(core_id)
@@ -321,6 +322,23 @@ class ExecutionLedger:
             return {}
         return deepcopy(self._verified_growth)
 
+    def growth_training_started(self) -> bool:
+        return any(row["training"] for row in self._verified_growth.values())
+
+    def growth_note(self, task_id: str) -> str:
+        results = self._growth.get(task_id, set())
+        if "Failed" in results:
+            return "干员培养有操作失败，请检查材料和任务明细"
+        if "Skipped" in results:
+            return "干员培养有操作跳过，请检查训练室和任务明细"
+        evidence = self._verified_growth.get(task_id)
+        if not evidence:
+            return "干员培养明细与汇总未核实，请复核后再执行"
+        pending = evidence["total"] - len(evidence["cleared"]) - evidence["training"]
+        if pending:
+            return f"干员培养还有 {pending} 个目标未核实，请检查训练室和任务明细"
+        return ""
+
     def snapshot(self, profile: Profile) -> dict[str, Any]:
         result = deepcopy(self._data["profiles"].get(profile_identity(profile), {}))
         if (self._error or not self.available) and isinstance(result.get("inventory"), dict):
@@ -373,16 +391,10 @@ class ExecutionLedger:
         if call.type in ("Depot", "OperBox") and not self.task_succeeded(call.task_id):
             return "missing_receipt"
         if call.type == "OperProgress":
-            actions = self._growth.get(call.task_id, set())
-            results = {result for _, _, result in actions}
-            if "Failed" in results:
+            if "Failed" in self._growth.get(call.task_id, set()):
                 return "task_error"
-            if not results or "Skipped" in results:
+            if self.growth_note(call.task_id):
                 return "missing_receipt"
-            observed = {(name, role) for name, role, _ in actions}
-            for plan in call.params.get("plans", []):
-                if not any(plan['name'] == name and plan.get('role', role) == role for name, role in observed):
-                    return "missing_receipt"
         return ""
 
     def planning_state(self, profile: Profile) -> dict[str, Any]:
@@ -801,7 +813,7 @@ class ExecutionLedger:
             detail = progress_action(detail, call.params.get("plans", []))
             if not detail:
                 return
-            self._growth.setdefault(call.task_id, set()).add((detail['name'], detail['role'], detail['result']))
+            self._growth.setdefault(call.task_id, set()).add(detail['result'])
             detail['run_id'] = self._run
             progress = state.setdefault("progress", {})
             name = str(detail.get("name", ""))

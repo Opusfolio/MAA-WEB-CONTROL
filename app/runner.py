@@ -1077,6 +1077,11 @@ class MaaRunnerService:
                 await self._finish_non_device_action(plan, login, reviewed_action)
 
     async def _finish_non_device_action(self, plan: CompiledQueue, login: ScheduledLogin | None, action: PostAction) -> None:
+        if self._status.state == "Partial" and any(c.type == "OperProgress" and c.params.get("enable", True)
+                                                   for c in plan.calls):
+            if action.type == "run_command":
+                self._events.emit("runner.post_action.skipped", "培养队列部分完成，未执行自定义命令。")
+            return
         stopped = self._stop_requested or self._battle_wait
         if action.type == "run_command" and (stopped or self._status.state == "Stopped"):
             policy = action.command_stop_policy
@@ -1606,7 +1611,12 @@ class MaaRunnerService:
             for call in calls:
                 reason = self.ledger.missing_evidence(call)
                 self.reports.evidence(call.task_id, reason)
-                if reason and call.type in ("Award", "Infrast"):
+                if (reason and call.type == "OperProgress" and call.params.get("enable", True)
+                        and not isinstance(self._adapter, DryRunMaaAdapter) and not (receipt and receipt.offline)):
+                    self._run_had_errors = True
+                    self._partial_warning = self.ledger.growth_note(call.task_id) or "干员培养记录未核实"
+                    self._logs.append(self._partial_warning, color_key="WarningLogBrush")
+                elif reason and call.type in ("Award", "Infrast"):
                     self._run_had_errors = True
                     self._partial_warning = (self.ledger.monthly_warning(call) if call.type == "Award"
                                              else self.ledger.shift_warning(call.task_id))
@@ -1941,7 +1951,9 @@ class MaaRunnerService:
             self._events.publish(EventRecord.now("runner.completed_with_errors", message, level="warning"))
             await self._fire_run_event("completed_with_errors", message)
             return
-        self._logs.complete_run(f"任务已全部完成！\n(用时 {self._logs.elapsed_text()})")
+        training = self.ledger and self.ledger.growth_training_started()
+        message = "本轮操作已完成，专精已开训，等级仍需核实。" if training else "任务已全部完成！"
+        self._logs.complete_run(f"{message}\n(用时 {self._logs.elapsed_text()})")
         self._events.publish(EventRecord.now("runner.completed", "Run completed."))
         await self._fire_run_event("complete", "Run completed.")
 

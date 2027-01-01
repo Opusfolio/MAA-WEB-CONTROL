@@ -10,7 +10,7 @@ from app.events import EventBus
 from app.execution_ledger import ExecutionLedger, profile_identity
 from app.manual_queue import prepare_manual
 from app.manual_review import ManualPlanChanged, ManualReview
-from app.models import AppendCall, EventRecord, Profile, TaskDefinition
+from app.models import AppendCall, EventRecord, PostAction, Profile, TaskDefinition
 from app.run_safety import ConfirmationRequired, check_scheduled_profile
 from app.runner import DryRunMaaAdapter, MaaRunnerService
 from app.storage import ProfileStore
@@ -487,16 +487,21 @@ class TrackedRunnerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([c.type for c in self.adapter.calls], ["Depot", "Depot"])
         self.assertIsNone(self.ledger.stock_reading(Profile(name="daily"), "30011"))
 
-    async def run_growth(self, *, enabled=True, change=None, training=False, summary=True, **kwargs):
+    async def run_growth(self, *, enabled=True, change=None, training=False, summary=True,
+                         second=None, command=False, **kwargs):
         store = ProfileStore(Path(self.temp.name) / "profiles")
         target = dict(name="甲", role="Caster", **({"skill_mastery": [1, 0, 0]} if training else {"elite": 1}))
-        params = {"plans": [target]}
+        params = {"plans": [dict(target, skill_level=7) if second else target]}
         if enabled:
             params["remove_finished"] = True
         profile = Profile(name="daily", tasks=[TaskDefinition(id="grow", type="OperProgress", params=params)])
         store.save(profile)
         before = store.load_versioned("daily")[1]
         runner = MaaRunnerService(self.adapter, self.events, ledger=self.ledger, profile_store=store)
+        self.runner = runner
+        runner._execute_post_action = AsyncMock(return_value=None)
+        if command:
+            runner.set_post_action(PostAction(type="run_command", command="echo test"))
 
         async def start(wait=True):
             core_id, call = self.adapter.queue.pop()
@@ -505,9 +510,14 @@ class TrackedRunnerTest(unittest.IsolatedAsyncioTestCase):
             self.adapter.emit(10001, core_id)
             self.adapter.emit(20003, core_id, what="OperProgressDetail",
                               details=dict(target, result="Success", result_detail="Completed"))
+            if second in ("Failed", "Skipped"):
+                self.adapter.emit(20003, core_id, what="OperProgressDetail", details=dict(
+                    name="甲", role="Caster", result=second, skill_level=7,
+                    result_detail="ResourceInsufficient" if second == "Failed" else "PrerequisiteNotMet"))
             if summary:
                 self.adapter.emit(20003, core_id, what="OperProgressSummary",
-                                  details=dict(success=1, failed=0, skipped=0, finished=[target]))
+                                  details=dict(success=1, failed=int(second == "Failed"),
+                                               skipped=int(second == "Skipped"), finished=[target]))
             if change:
                 store.save(profile.model_copy(update={"description": "changed"}))
             self.adapter.emit(10002, core_id)
@@ -525,6 +535,42 @@ class TrackedRunnerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status.progression_cleanup, dict(removed=1, disabled=1, previous=before, revision=after))
         self.assertFalse(saved.tasks[0].enabled)
         self.assertEqual(saved.tasks[0].params, {"plans": [], "remove_finished": True})
+
+    async def test_growth_uses_each_target_for_queue_report_and_notification(self):
+        cases = [
+            (dict(second="Failed"), "操作失败", "task_error"),
+            (dict(second="Skipped"), "操作跳过", "missing_receipt"),
+            (dict(second="absent"), "1 个目标未核实", "missing_receipt"),
+            (dict(summary=False), "汇总未核实", "missing_receipt"),
+        ]
+        for kwargs, why, reason in cases:
+            with self.subTest(kwargs=kwargs):
+                status, saved, before, after = await self.run_growth(command=True, **kwargs)
+                self.assertEqual(status.state, "Partial")
+                self.assertIn(why, status.last_error)
+                self.runner._execute_post_action.assert_not_awaited()
+                self.assertTrue(any(e.type == "runner.post_action.skipped" for e in self.events.recent()))
+                self.assertTrue(saved.tasks[0].enabled)
+                if "second" in kwargs:
+                    self.assertEqual(saved.tasks[0].params["plans"], [dict(name="甲", role="Caster", skill_level=7)])
+                    self.assertEqual(status.progression_cleanup["removed"], 1)
+                else:
+                    self.assertEqual(before, after)
+                row = next(item for item in self.history() if item["id"] == status.run_id)
+                self.assertEqual(row["steps"][0]["reason"], reason)
+                self.assertTrue(any(e.type == "runner.completed_with_errors" and why in e.message
+                                    for e in self.events.recent()))
+                self.assertFalse(any(e.type == "runner.completed" for e in self.events.recent()))
+
+    async def test_training_only_is_an_executed_action_not_a_finished_goal(self):
+        status, saved, before, after = await self.run_growth(training=True, command=True)
+        self.runner._execute_post_action.assert_awaited_once()
+        self.assertEqual(status.state, "Completed")
+        self.assertIsNone(status.last_error)
+        self.assertEqual(before, after)
+        messages = [e.message for e in self.events.recent() if e.type == "maa.log.run.completed"]
+        self.assertIn("专精已开训", messages[-1])
+        self.assertNotIn("任务已全部完成", messages[-1])
 
     async def test_growth_cleanup_preserves_concurrent_edits(self):
         status, saved, before, after = await self.run_growth(change=True)
@@ -563,6 +609,20 @@ class TrackedRunnerTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ConfirmationRequired) as changed:
             await self.runner.run(profile, confirmation=ask.exception.token)
         self.assertFalse(self.adapter.is_connected)
+
+        async def replay(wait=True):
+            key, call = self.adapter.queue.pop()
+            plan = dict(call.params["plans"][0], role="Caster")
+            self.adapter.emit(10001, key)
+            for field in (dict(elite=2), dict(skill_level=6), dict(skill_mastery=[1, 0, 0]), dict(skill_mastery=[0, 0, 2])):
+                self.adapter.emit(20003, key, what="OperProgressDetail",
+                                  details=dict(name=plan["name"], role="Caster", result="Success",
+                                               result_detail="AlreadySatisfied", **field))
+            self.adapter.emit(20003, key, what="OperProgressSummary",
+                              details=dict(success=4, failed=0, skipped=0, finished=[plan]))
+            self.adapter.emit(10002, key)
+            return True
+        self.adapter.start = replay
         await self.runner.run(profile, confirmation=changed.exception.token)
         self.assertEqual((await self.runner.wait_for_completion()).state,"Completed")
         with self.assertRaises(ConfirmationRequired):

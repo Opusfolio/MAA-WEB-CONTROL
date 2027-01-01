@@ -372,7 +372,8 @@ class ExecutionLedgerTest(unittest.TestCase):
             self.emit(20003, what='OperProgressDetail', details=dict(name='甲',role='Warrior',elite=1,result='Success'))
         self.assertEqual(self.ledger.missing_evidence(call), 'missing_receipt')
         self.emit(20003, what='OperProgressDetail', details=dict(name='甲',role='Medic',elite=1,result='Success'))
-        self.assertEqual(self.ledger.missing_evidence(call), '')
+        # Even a success for every operator cannot stand in for each target and the final summary.
+        self.assertEqual(self.ledger.missing_evidence(call), 'missing_receipt')
         self.emit(20003, what='OperProgressDetail', details=dict(name='甲',role='Warrior',result='Failed'))
         self.assertEqual(self.ledger.missing_evidence(call), 'task_error')
         self.emit(10002)
@@ -402,7 +403,7 @@ class ExecutionLedgerTest(unittest.TestCase):
         send("PrerequisiteTraining", [1, 0, 0], elite=1)
         self.assertNotIn("progress", self.ledger.snapshot(self.profile))
         send("PrerequisiteTraining", [1, 0, 0])
-        self.assertEqual(self.ledger.missing_evidence(self.ledger._bindings[1]), "")
+        self.assertEqual(self.ledger.missing_evidence(self.ledger._bindings[1]), "missing_receipt")
         send("Completed", [2, 0, 0])
         item = self.ledger.snapshot(self.profile)["progress"]["Medic:甲"]
         self.assertNotIn("skill_mastery", item)
@@ -420,8 +421,10 @@ class ExecutionLedgerTest(unittest.TestCase):
             self.emit(20003, what="OperProgressDetail", details={**common, **fields})
         self.emit(20003, what="OperProgressSummary", details=dict(success=2, failed=0, skipped=0, finished=[plan]))
         self.assertFalse(self.ledger.verified_growth())
+        call = self.ledger._bindings[1]
         self.emit(10002)
         evidence = self.ledger.verified_growth()
+        self.assertEqual(self.ledger.missing_evidence(call), "")
         self.assertEqual(evidence["test-1"]["cleared"], [(0, "elite")])
         self.assertEqual(evidence["test-1"]["training"], 1)
         evidence["test-1"]["plans"].clear()
