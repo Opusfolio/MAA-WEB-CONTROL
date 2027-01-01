@@ -2483,6 +2483,24 @@ async function exercise() {
       clearWebReleases();
     } finally {window.confirm=originalConfirm;}
   }
+  {
+    const saved = SETTINGS_STATE.updateState, source = SETTINGS_STATE.updateSource;
+    try {
+      SETTINGS_STATE.updateSource = 'Github';
+      SETTINGS_STATE.updateState = {...saved, github_access:'rejected',
+        core:{...saved.core,source:'GithubManifest',package_available:false}};
+      renderSettingsView();
+      const hint = document.querySelector('[data-core-github-access]');
+      const candidate = document.querySelector('[data-version-review="candidate"]');
+      if(!hint?.textContent.includes('更换令牌') || !candidate?.textContent.includes('GitHub 官方清单') ||
+         !candidate.textContent.includes('Linux 安装包')) throw Error('Missing GitHub host status or Linux build warning');
+      await inspect('host update credential and missing Linux package');
+    } finally {
+      Object.assign(SETTINGS_STATE, {updateState:saved,updateSource:source});
+      renderSettingsView();
+    }
+    if(document.querySelector('[data-core-github-access]')) throw Error('Stale host credential warning');
+  }
   const support = document.querySelector('#supportDialog');
   click('#settingsViewRoot [data-support-open]');
   await until(()=>support.open && !support.querySelector('#supportDownload').disabled);

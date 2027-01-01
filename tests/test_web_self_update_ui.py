@@ -241,6 +241,20 @@ class WebSelfUpdateUI(unittest.TestCase):
           assert.match(resourceCandidateText(resource),/CNB 备用版本 2026-12-28.*镜像可能延迟/);
         """)
 
+    def test_host_github_access_only_displays_known_server_states(self):
+        self.node(r"""
+          assert.equal(githubAccessText(undefined), "");
+          assert.equal(githubAccessText("<private>"), "");
+          for (const [status, text] of Object.entries({configured:"尚未验证",accepted:"上次",rejected:"更换令牌",
+                                                       limited:"稍后再试",unavailable:"文件不可用"})) {
+            applyUpdateResult("check", {github_access:status});
+            assert.ok(githubAccessText(SETTINGS_STATE.updateState.github_access).includes(text));
+            assert.equal(updateConfigPayload().github_access, undefined);
+          }
+          applyUpdateResult("check", {});
+          assert.equal(githubAccessText(SETTINGS_STATE.updateState.github_access), "");
+        """)
+
     def test_manual_check_preserves_draft_but_requires_fresh_authority_to_install(self):
         self.node(r"""
           await load({...local,snapshot:null,can_install:false});

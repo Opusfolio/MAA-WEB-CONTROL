@@ -21,6 +21,7 @@ from .models import AdbConfig, EventRecord, Profile, UpdateConfig
 from .resource_paths import DEFAULT_CLIENT_TYPE, resolve_maa_root
 from .runner import MaaRunnerService
 from .update_checking import VERSION_FEEDS, UpdateChecker
+from .update_github import GitHubUpdateAccess
 from .update_sources import fetch_core, fetch_resource
 from .update_history import UpdateHistory
 from .update_progress import UpdateProgress
@@ -78,6 +79,7 @@ class UpdateService:
         self._resource_action: dict[str, Any] = {}
         # Core and resource operations are mutually exclusive.
         self._progress = UpdateProgress()
+        self._github = GitHubUpdateAccess()
         self._last_transfer: dict[str, UpdateProgress] = {}
         self._stopping = False
         self._checking = False
@@ -98,6 +100,10 @@ class UpdateService:
             result['checking'] = True
         if os.environ.get('MAA_UPDATE_PROXY', '').strip():
             result['host_proxy'] = True
+        if status := self._github.status():
+            result['github_access'] = status
+        else:
+            result.pop('github_access', None)
         if self._core_action:
             result["core_action"] = dict(self._core_action)
         if self._resource_action:
@@ -216,6 +222,8 @@ class UpdateService:
         self._checking = True
         try:
             result = await asyncio.to_thread(self._check_updates_sync, client_type, trigger)
+            if status := self._github.status():
+                result['github_access'] = status
             self._last_result = _public(result)
             self._publish_result(self._last_result)
             return result
@@ -524,7 +532,8 @@ class UpdateService:
         self._progress.stage("connect", source="MirrorChyan" if core.get("source") == "MirrorChyan" else "Github")
         if core.get('source') in ('MaaApi', 'MaaApi2', 'GithubManifest'):
             return fetch_core(core, package_path, fetch=self._fetch_json, proxy=self._proxy_url(),
-                              direct=self._config.force_github_global_source, blocked=self._blocked, progress=self._progress)
+                              direct=self._config.force_github_global_source, blocked=self._blocked, progress=self._progress,
+                              github=self._github)
         return self._download_file(asset['browser_download_url'], package_path)
 
     def _install_core_package(self, core_dir: Path, core: dict[str, Any]) -> dict[str, Any]:
@@ -770,10 +779,10 @@ class UpdateService:
     def _download_file(self, url: str, target: Path) -> int:
         if url in VERSION_FEEDS and target.suffix == '.json':
             # Prefer the next independent endpoint to repeatedly waiting on the same one.
-            return download(url, target, self._proxy_url(), attempts=1, timeout=5,
+            return download(url, target, self._proxy_url(), attempts=1, timeout=5, github=self._github,
                             deadline=monotonic() + 10, limit=2 * 1024**2)
         if target.suffix == '.json':
-            return download(url, target, self._proxy_url())
+            return download(url, target, self._proxy_url(), github=self._github)
         return download(url, target, self._proxy_url(), blocked=self._blocked, progress=self._progress)
 
     def _fetch_json(self, url: str) -> dict[str, Any]:

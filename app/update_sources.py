@@ -15,6 +15,7 @@ import zipfile
 import zlib
 
 from .update_checking import github_package
+from .update_github import RESOURCE_TREE
 from .update_git import MirrorUnavailable, public_ref
 from .update_helpers import GITHUB_RESOURCE_ZIP
 from .update_transport import InvalidPackage, MaintenanceConflict, classify_failure, download, verified_cache
@@ -30,7 +31,7 @@ def _fallback(progress, source, exc):
     progress.fallback(source, reason, status)
 
 
-def fetch_core(core: dict, target: Path, *, fetch, proxy, direct, blocked, progress) -> int:
+def fetch_core(core: dict, target: Path, *, fetch, proxy, direct, blocked, progress, github=None) -> int:
     # Resolve the exact package and its digest before contacting any accelerator.
     endpoint, digest = github_package(core, fetch)
     asset = core['asset']
@@ -56,7 +57,7 @@ def fetch_core(core: dict, target: Path, *, fetch, proxy, direct, blocked, progr
             return download(url, target, proxy, size=asset['size'], sha256=digest,
                             blocked=blocked, progress=progress, previous=previous,
                             attempts=1 if mirror else 2, timeout=20 if mirror else 60,
-                            deadline=cutoff)
+                            deadline=cutoff, github=None if mirror else github)
         except (*NETWORK_ERRORS, ValueError) as exc:
             # The failed candidate cannot replace the cache. Never retry the
             # installation, only the transfer of the same GitHub-pinned asset.
@@ -65,7 +66,6 @@ def fetch_core(core: dict, target: Path, *, fetch, proxy, direct, blocked, progr
             _fallback(progress, source, exc)
 
 
-RESOURCE_TREE = 'https://api.github.com/repos/MaaAssistantArknights/MaaResource/git/trees/main'
 CNB_RESOURCE = 'https://cnb.cool/opusfolio-maa/MaaResource.git'
 PROXY_RESOURCE = GH_PROXY + 'https://github.com/MaaAssistantArknights/MaaResource/archive/refs/heads/main.zip'
 PREFIX = 'MaaResource-main/resource/'

@@ -263,8 +263,20 @@ function refreshUpdateProgress(kind) {
   if (node) node.innerHTML = updateProgressContent(kind);
 }
 
+function githubAccessText(status) {
+  switch (status) {
+    case "configured": return "主机已配置 GitHub 凭据，尚未验证。";
+    case "accepted": return "上次 GitHub 请求已使用主机凭据。";
+    case "unavailable": return "主机 GitHub 凭据文件不可用，使用匿名请求。";
+    case "rejected": return "GitHub 拒绝了主机凭据，已改用匿名请求。请在主机更换令牌。";
+    case "limited": return "GitHub 限制了带凭据的请求，请稍后再试或核对访问权限。";
+    default: return "";
+  }
+}
+
 function renderUpdateSection() {
   const isGithub = SETTINGS_STATE.updateSource === "Github";
+  const githubAccess = isGithub && githubAccessText(SETTINGS_STATE.updateState?.github_access);
   const isMirror = SETTINGS_STATE.updateSource === "MirrorChyan";
   const busy = Boolean(SETTINGS_STATE.updateBusy);
   const status = updateStatusText();
@@ -289,6 +301,7 @@ function renderUpdateSection() {
         ], SETTINGS_STATE.updateSource, "updateSource", "settingsControlL"))}
         ${isGithub ? `<p class="webSourceHint">${SETTINGS_STATE.forceGithubGlobalSource ? "核心与资源直接从 GitHub 下载" :
           "稳定版核心和资源优先用 CNB，其次用 GH-Proxy，最后回退 GitHub。"}</p>` : ""}
+        ${githubAccess ? `<p class="webSourceHint" data-core-github-access>${githubAccess}</p>` : ""}
         ${isMirror ? fieldRow("Mirror酱 CDK", textBox(SETTINGS_STATE.mirrorChyanCdk, "settingsControlL", "mirrorChyanCdk", ' type="password" autocomplete="off"'), "CDK 保存在服务端，不写入浏览器本地存储。") : ""}
         <h3 class="settingsUpdateTitle">Web 更新设置</h3>
         <div data-web-options>${web ? webUpdateOptions() : ""}</div>
@@ -632,7 +645,8 @@ function applyUpdateResult(kind, result) {
   if (kind === "check") {
     if (!result?.checking) {
       SETTINGS_STATE.updateState = {
-        ...SETTINGS_STATE.updateState, core: result?.core, resource: result?.resource, checked_at: result?.checked_at
+        ...SETTINGS_STATE.updateState, core: result?.core, resource: result?.resource, checked_at: result?.checked_at,
+        github_access: result?.github_access
       };
     }
     SETTINGS_STATE.updateStatus = result?.checking ? "检查或维护正在进行，请稍候。" : "";

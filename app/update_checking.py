@@ -11,6 +11,7 @@ from typing import Any
 
 from .maa_versions import MISSING_VERSION
 from .models import UpdateConfig
+from .update_github import CORE_REPO, GITHUB_RESOURCE_CONTENT
 from .update_transport import InvalidPackage
 from .update_helpers import (
     GITHUB_CORE_MANIFESTS,
@@ -30,8 +31,6 @@ from .update_helpers import (
 
 GITHUB_RESOURCE_VERSION = 'https://raw.githubusercontent.com/MaaAssistantArknights/MaaResource/main/resource/version.json'
 CNB_RESOURCE_VERSION = 'https://cnb.cool/opusfolio-maa/MaaResource/-/git/raw/main/resource/version.json'
-GITHUB_RESOURCE_CONTENT = 'https://api.github.com/repos/MaaAssistantArknights/MaaResource/contents/resource/version.json?ref=main'
-CORE_REPO = 'MaaAssistantArknights/MaaAssistantArknights'
 CORE_FEEDS = (('MaaApi', MAA_API_BASE), ('MaaApi2', MAA_API_FALLBACK_BASE))
 VERSION_FEEDS = frozenset({
     GITHUB_RESOURCE_VERSION, CNB_RESOURCE_VERSION, GITHUB_RESOURCE_CONTENT,

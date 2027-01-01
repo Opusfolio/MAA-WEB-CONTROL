@@ -130,7 +130,7 @@ def verified_cache(target: Path, size: int, sha256: str, progress, limit=1024**3
 
 
 def download(url: str, target: Path, proxy: str, *, size=None, sha256=None, blocked=None, progress=None,
-             deadline=None, attempts=2, previous=0, timeout=None, limit=None) -> int:
+             deadline=None, attempts=2, previous=0, timeout=None, limit=None, github=None) -> int:
     """Do not truncate the last good file, retry a signed URL or replay an installation."""
     _validate(url)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -164,7 +164,10 @@ def download(url: str, target: Path, proxy: str, *, size=None, sha256=None, bloc
                 request.add_header('Accept', 'application/octet-stream')
             elif url in GITHUB_CORE_MANIFESTS.values():
                 request.add_header('Accept', 'application/vnd.github.raw+json')
-            with opener.open(request, timeout=timeout or (15 if small else 60)) as response, part.open('xb') as output:
+            wait = timeout or (15 if small else 60)
+            response = (github.open(opener, request, timeout=wait, deadline=deadline)
+                        if github is not None else opener.open(request, timeout=wait))
+            with response, part.open('xb') as output:
                 length = response.headers.get('Content-Length')
                 if length is not None and not re.fullmatch(r'[0-9]{1,16}', length):
                     raise InvalidPackage
