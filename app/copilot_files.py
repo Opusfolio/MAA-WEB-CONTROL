@@ -114,6 +114,22 @@ def store_document(directory: Path, raw: bytes, *, name: str | None = None) -> P
         raise CopilotFileError("作业副本无法安全保存，请检查空间、权限和已有文件。") from exc
 
 
+def publish_cache_index(directory: Path, operation: int, metadata: dict[str, Any]) -> None:
+    """Only the small lookup record is mutable. Never replace a reviewed operation."""
+    index = directory / f"maa-prts-{operation}.latest.json"
+    _local(index)
+    temp = tempfile.NamedTemporaryFile(dir=directory, delete=False)
+    staging = Path(temp.name)
+    try:
+        with temp as stream:
+            stream.write(json.dumps(metadata, ensure_ascii=False).encode())
+            stream.flush()
+            os.fsync(stream.fileno())
+        staging.replace(index)
+    finally:
+        staging.unlink(missing_ok=True)
+
+
 def save_upload(directory: Path, name: str, text: str) -> dict[str, Any]:
     try:
         raw = text.encode('utf-8')

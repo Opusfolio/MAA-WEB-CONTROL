@@ -196,8 +196,13 @@ function mockApi(url, request) {
     if (query==='copilot/resolve') {
       assert.ok([cpPath,'maa://1010','prts://1010'].includes(job.code));
       const online=job.code!==cpPath;
+      if(job.refresh) {
+        assert.deepEqual(job,{code:'prts://1010',refresh:true});
+        return {ok:true,path:'/sample/refreshed.json',rating_action:{status:'sent'},
+          info:{operation_type:'Copilot',source:'prts.plus',retrieval:'refreshed',upstream_id:1010,stage_name:'1-7',action_count:4}};
+      }
       return {ok:true,path:cpPath,rating_action:online?{status:'available',token:'a'.repeat(32)}:null,
-        info:{operation_type:'Copilot',source:online?'prts.plus':'local',stage_name:'1-7',title:'<img src="unexpected">',
+        info:{operation_type:'Copilot',source:online?'prts.plus':'local',retrieval:online?'cached':'local',stage_name:'1-7',title:'<img src="unexpected">',
         upstream_id:1010,difficulty:3,minimum_required:'v6.23.5',details:'x'.repeat(120),opers:[{name:'模拟干员',skill:0}],action_count:3}};
     }
     if (query==='copilot/rating') {
@@ -1170,6 +1175,25 @@ async function exercise() {
         await inspect('copilot-rating-sent');
       } finally {window.confirm=confirm;}
     }
+    {
+      const selector='[data-copilot-action="refreshSource"]';
+      const original=JSON.stringify(cp.tasks), realApi=api;
+      if(!document.querySelector('.copilotInfoBlock').textContent.includes('已读取缓存')) throw Error('Missing cache status');
+      try {
+        api=async()=>({ok:true,info:{source:'prts.plus',upstream_id:1010,retrieval:'cached'},path:'/sample/stale.json'});
+        click(selector);
+        await until(()=>cp.resolveError && !cp.resolveBusy);
+        if(cp.resolvedPath || document.querySelector('[data-cp-rate]') || !document.querySelector(selector)) throw Error('Stale refresh');
+        await inspect('copilot-refresh-rejected');
+      } finally {api=realApi;}
+      click(selector);
+      await until(()=>cp.resolvedInfo?.retrieval==='refreshed' && !cp.resolveBusy);
+      if(copilotFilePath()!=='/sample/refreshed.json' || JSON.stringify(cp.tasks)!==original ||
+         !document.querySelector('.copilotInfoBlock').textContent.includes('已重新获取')) throw Error('Updated original job');
+      await inspect('copilot-refreshed');
+      click('[data-copilot-action="resolve"]');
+      await until(()=>cp.resolvedInfo?.retrieval==='cached' && !cp.resolveBusy);
+    }
     fill('#copilotTaskNameInput','1-7');click('[data-list-action="raid"]');
     click('[data-list-row="1"] [data-list-action="first"]');
     click('[data-list-check="1"]');click('[data-list-action="clean"]');click('[data-list-action="undo"]');click('[data-list-action="all"]');
@@ -1283,6 +1307,7 @@ async function exercise() {
     await until(()=>cp.resolvedSet);
     if(cp.tasks.length!==2 || document.querySelector('.cpSet img') || !document.querySelector('.cpSet').textContent.includes('重复编号'))
       throw Error('Unexpected collection preview');
+    if(document.querySelector('[data-cp-rate],[data-copilot-action="refreshSource"]')) throw Error('Single controls on collection');
     click('.cpSet summary');await inspect('copilot-set');
     click('[data-copilot-action="importSet"]');await until(()=>!copilotBatch);
     if(cp.tasks.length!==4 || cp.resolvedSet || !cp.batchNotice.includes('成功 2 / 2')) throw Error('Unexpected collection import');

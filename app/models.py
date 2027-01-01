@@ -350,6 +350,7 @@ class CopilotInfo(BaseModel):
     difficulty: int = 0
     minimum_required: str = ""
     source: Literal["local", "prts.plus"] = "local"
+    retrieval: Literal["local", "cached", "downloaded", "refreshed"] = "local"
     upstream_id: int | None = None
     rating_level: int | None = None
     uploader: str = ""
@@ -366,6 +367,10 @@ class CopilotResolveRequest(BaseModel):
     code: str = Field(max_length=4096)
 
 
+class CopilotFetchRequest(CopilotResolveRequest):
+    refresh: bool = Field(default=False, strict=True)
+
+
 class CopilotRatingRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     id: int = Field(ge=1, le=999999999)
@@ -380,6 +385,7 @@ class CopilotResolveResponse(BaseModel):
     info: CopilotInfo | None = None
     message: str = ""
     rating_action: dict[str, str] | None = None
+    retry_id: int | None = None
 
 
 class ToolRequest(BaseModel):

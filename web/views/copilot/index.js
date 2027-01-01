@@ -102,7 +102,7 @@ function renderCopilotView() {
         ${renderCopilotPathRow()}
         <div class="cpSourceActions">
           <button type="button" data-copilot-action="resolve"${idleDisabledAttr()}>解析</button>
-          <small>可填服务端 JSON 路径。解析代码或链接会访问作业站，单份用 prts://123，作业集用 s123。</small>
+          <small>可填服务端 JSON 路径。单份代码如 prts://123，解析时优先使用缓存。作业集用 s123。</small>
           ${copilotBatch ? '<button type="button" data-copilot-action="cancelImport">停止导入</button>' : ""}
         </div>
         <div class="copilotInfoBlock" role="status">${renderCopilotInfoBlock()}</div>
@@ -187,6 +187,23 @@ function renderCopilotRunButton() {
   return `<button class="copilotStartButton" type="button" data-copilot-action="${mine ? "stop" : "start"}"${disabled ? " disabled" : ""}>${label}</button>`;
 }
 
+function copilotRefreshId() {
+  const s = COPILOT_STATE;
+  if (s.resolveBusy || s.resolvedSet || !s.resolvedFor || s.resolvedFor !== s.filename.trim()) return null;
+  const id = s.resolveError ? s.retryId : s.resolvedInfo?.source === "prts.plus" && s.resolvedInfo.upstream_id;
+  return Number.isSafeInteger(id) && id > 0 && id <= 999999999 ? id : null;
+}
+
+function copilotRefreshLine() {
+  const id = copilotRefreshId();
+  if (!id) return "";
+  const mode = COPILOT_STATE.resolvedInfo?.retrieval;
+  const hint = mode === "cached" ? "已读取缓存" : mode === "downloaded" ? "已从作业站下载" :
+    mode === "refreshed" ? "已重新获取。列表和收藏仍保留原文件" : "";
+  return `<div class="cpSourceActions"><button type="button" data-copilot-action="refreshSource"${idleDisabledAttr()}>重新获取 #${id}</button>
+    <small>${hint || "从作业站读取最新内容"}</small></div>`;
+}
+
 function currentCopilotRating() {
   const s = COPILOT_STATE, info = s.resolvedInfo;
   if (info?.source !== "prts.plus" || info.validation || s.resolveBusy || s.resolveError || s.resolvedSet ||
@@ -238,7 +255,7 @@ function renderCopilotInfoBlock() {
   const s = COPILOT_STATE;
   const notice = s.batchNotice ? `<div class="cpBatch">${escapeHtml(s.batchNotice)}</div>` : "";
   if (s.resolveBusy) return '<div class="copilotInfoLine loading">正在解析作业…</div>';
-  if (s.resolveError) return `<div class="copilotInfoLine error">${escapeHtml(s.resolveError)}</div>`;
+  if (s.resolveError) return `<div class="copilotInfoLine error">${escapeHtml(s.resolveError)}</div>${copilotRefreshLine()}`;
   if (s.resolvedSet && s.resolvedFor === s.filename.trim() && s.tab === 0) {
     const {id, name, ids} = s.resolvedSet;
     const repeats = ids.length - new Set(ids).size;
@@ -260,7 +277,7 @@ function renderCopilotInfoBlock() {
     info.uploader && `by ${info.uploader}`].filter(Boolean);
   const error = info.validation || ((info.operation_type === "SSSCopilot") !== (s.tab === 1) ? "请切换到匹配的作业模式。" : "");
   return `${notice}<div class="copilotInfoLine"><span class="copilotInfoMain">${segments.map(v => escapeHtml(String(v))).join(" · ")}</span><span class="copilotInfoSource">${escapeHtml(source)}</span></div>
-    ${copilotRatingLine()}
+    ${copilotRefreshLine()}${copilotRatingLine()}
     ${info.minimum_required ? `<p>${copilotVersionNotice(info.minimum_required)}</p>` : ""}
     ${s.tab === 0 ? copilotDifficultyNotice(info.difficulty) : ""}
     ${error ? `<p class="cpDanger">${escapeHtml(error)}</p>` : ""}
@@ -415,6 +432,11 @@ async function runCopilotAction(action, payload = {}) {
   if (copilotEditingLocked()) return;
   if (action === "start") return copilotUnavailable() ? undefined : openCopilotReview();
   if (action === "resolve") return scheduleCopilotResolve(true);
+  if (action === "refreshSource") {
+    const id = copilotRefreshId();
+    if (id) return triggerCopilotResolve(COPILOT_STATE.resolvedFor, id);
+    return;
+  }
   if (action === "importSet" && COPILOT_STATE.resolvedSet) return importCopilotSources(null, true, COPILOT_STATE.resolvedSet);
   if (action === "dismissSet" && COPILOT_STATE.resolvedSet) {
     resetCopilotResolve();

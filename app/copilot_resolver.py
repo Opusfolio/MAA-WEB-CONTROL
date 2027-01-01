@@ -1,13 +1,18 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+import threading
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any
 from urllib import request as urlrequest
 from urllib.error import URLError
 
-from .copilot_files import MAX_FILE, MAX_JOBS, CopilotFileError, decode_document, read_document, store_document
+from .copilot_files import (
+    MAX_FILE, MAX_JOBS, CopilotFileError, decode_document, publish_cache_index, read_document, store_document,
+)
 from .copilot_review import declared_difficulty, inspect_job
 from .models import CopilotInfo, CopilotOperatorInfo
 
@@ -26,6 +31,24 @@ PRTS_PLUS_URL_PATTERNS = [
 
 class CopilotResolveError(RuntimeError):
     """Raised when a copilot code cannot be resolved into a usable file."""
+
+
+_refresh_lock = threading.Lock()
+_refreshing: set[tuple[Path, int]] = set()
+
+
+@contextmanager
+def _single_refresh(cache_dir: Path, operation: int):
+    key = cache_dir.absolute(), operation
+    with _refresh_lock:
+        if key in _refreshing:
+            raise CopilotResolveError("其他页面正在重新获取这份作业，请稍后再解析。")
+        _refreshing.add(key)
+    try:
+        yield
+    finally:
+        with _refresh_lock:
+            _refreshing.discard(key)
 
 
 class _NoRedirect(urlrequest.HTTPRedirectHandler):
@@ -77,7 +100,7 @@ def extract_copilot_id(code: str) -> int | None:
     return None
 
 
-def resolve(code: str, cache_dir: Path) -> tuple[Path, CopilotInfo]:
+def resolve(code: str, cache_dir: Path, *, refresh: bool = False) -> tuple[Path, CopilotInfo]:
     """Resolve a mystery code or local path to a JSON file + extracted metadata.
 
     - "maa://12345" / "12345" / "https://prts.plus/copilot/12345" → download from prts.plus.
@@ -87,13 +110,17 @@ def resolve(code: str, cache_dir: Path) -> tuple[Path, CopilotInfo]:
     if not raw:
         raise CopilotResolveError("作业路径或神秘代码不能为空。")
     copilot_id = extract_copilot_id(raw)
+    if refresh and not copilot_id:
+        raise CopilotResolveError("只能重新获取单份在线作业。")
     if copilot_id is not None:
         try:
-            path = _download_copilot(copilot_id, cache_dir)
+            with _single_refresh(cache_dir, copilot_id) if refresh else nullcontext():
+                path, meta, retrieval = _download_copilot(copilot_id, cache_dir, refresh=refresh)
+                info = _parse_copilot_metadata(path, meta)
         except (CopilotFileError, OSError, UnicodeError) as exc:
             raise CopilotResolveError("无法读取或保存有效的作业缓存。") from exc
-        info = _parse_copilot_metadata(path)
         info.source = "prts.plus"
+        info.retrieval = retrieval
         info.upstream_id = copilot_id
         return path, info
     candidate = Path(raw)
@@ -102,14 +129,24 @@ def resolve(code: str, cache_dir: Path) -> tuple[Path, CopilotInfo]:
     return candidate, info
 
 
-def _download_copilot(copilot_id: int, cache_dir: Path) -> Path:
+def _download_copilot(copilot_id: int, cache_dir: Path, *, refresh: bool) -> tuple[Path, dict | None, str]:
     target = cache_dir / f"maa-prts-{copilot_id}.json"
-    if target.exists() and target.stat().st_size > 0:
-        return target
+    index = target.with_suffix(".latest.json")
+    if not refresh and index.exists():
+        _, meta = read_document(index)
+        digest = meta.get("sha256")
+        if meta.get("id") != copilot_id or not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+            raise CopilotResolveError("作业缓存索引无效，请从作业站重新获取。")
+        snapshot = cache_dir / f"maa-prts-{copilot_id}-{digest}.json"
+        return snapshot, meta, "cached"
+    if not refresh and target.exists() and target.stat().st_size > 0:
+        return target, None, "cached"
     url = PRTS_PLUS_API.format(id=copilot_id)
     req = urlrequest.Request(url, headers={"User-Agent": "maa-web-control/1.0"})
     try:
-        with urlrequest.urlopen(req, timeout=15) as response:
+        if refresh:
+            req.add_header("Cache-Control", "no-cache")
+        with urlrequest.build_opener(_NoRedirect()).open(req, timeout=15) as response:
             payload_bytes = response.read(2 * MAX_FILE + 1)
     except URLError as exc:
         raise CopilotResolveError('作业站请求失败，请检查连接。') from exc
@@ -128,6 +165,8 @@ def _download_copilot(copilot_id: int, cache_dir: Path) -> Path:
         raise CopilotResolveError("作业站返回缺少 data 字段。")
     if 'id' in data and str(data['id']) != str(copilot_id):
         raise CopilotResolveError("作业编号与请求不符。")
+    if refresh and (status_code is None or "id" not in data or data.get("available", True) is not True):
+        raise CopilotResolveError("未能确认作业站返回的版本，已保留原缓存。")
     content = data.get("content")
     if isinstance(content, str):
         if not content.strip():
@@ -141,27 +180,43 @@ def _download_copilot(copilot_id: int, cache_dir: Path) -> Path:
     else:
         raise CopilotResolveError(f"作业 #{copilot_id} content 字段类型未知。")
     raw = json.dumps(copilot_json, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
-    target = store_document(cache_dir, raw, name=target.name)
     sidecar_payload: dict[str, Any] = {"id": copilot_id}
-    if isinstance(data.get("rating_level"), int):
+    if type(data.get("rating_level")) is int:
         sidecar_payload["rating_level"] = data["rating_level"]
     if isinstance(data.get("uploader"), str):
-        sidecar_payload["uploader"] = data["uploader"]
+        sidecar_payload["uploader"] = _str(data["uploader"])
     if isinstance(copilot_json, dict) and isinstance(copilot_json.get("stage_name"), str):
-        sidecar_payload["stage_name"] = copilot_json["stage_name"]
+        sidecar_payload["stage_name"] = _str(copilot_json["stage_name"])
+    if refresh:
+        try:
+            inspect_job(copilot_json, _operation_type(copilot_json))
+        except CopilotFileError as exc:
+            raise CopilotResolveError("新版作业未通过校验，已保留原缓存。") from exc
+        digest = hashlib.sha256(raw).hexdigest()
+        snapshot = store_document(cache_dir, raw, name=f"maa-prts-{copilot_id}-{digest}.json")
+        sidecar_payload["sha256"] = digest
+        publish_cache_index(cache_dir, copilot_id, sidecar_payload)
+        return snapshot, sidecar_payload, "refreshed"
+    target = store_document(cache_dir, raw, name=target.name)
     if len(sidecar_payload) > 1:
         store_document(cache_dir, json.dumps(sidecar_payload, ensure_ascii=False).encode('utf-8'),
                        name=target.with_suffix('.meta.json').name)
-    return target
+    return target, None, "downloaded"
 
 
-def _parse_copilot_metadata(path: Path) -> CopilotInfo:
+def _operation_type(data: dict) -> str:
+    return 'SSSCopilot' if 'stages' in data or data.get('type') == 'SSS' else 'Copilot'
+
+
+def _parse_copilot_metadata(path: Path, meta: dict | None = None) -> CopilotInfo:
     try:
-        _, data = read_document(path)
+        raw, data = read_document(path)
     except CopilotFileError as exc:
         raise CopilotResolveError(str(exc)) from exc
+    if meta is not None and hashlib.sha256(raw).hexdigest() != meta["sha256"]:
+        raise CopilotResolveError("作业缓存内容已变化，请从作业站重新获取。")
     info = CopilotInfo()
-    info.operation_type = 'SSSCopilot' if 'stages' in data or data.get('type') == 'SSS' else 'Copilot'
+    info.operation_type = _operation_type(data)
     try:
         overview = inspect_job(data, info.operation_type)
         info.action_count = overview['actions']
@@ -190,11 +245,11 @@ def _parse_copilot_metadata(path: Path) -> CopilotInfo:
         info.group_count = sum(1 for item in data["groups"] if isinstance(item, dict))
     if isinstance(data.get("actions"), list) and info.operation_type != 'SSSCopilot':
         info.action_count = sum(1 for item in data["actions"] if isinstance(item, dict))
-    sidecar = path.with_suffix(".meta.json")
-    try:
-        _, meta = read_document(sidecar)
-    except CopilotFileError:
-        meta = {}
+    if meta is None:
+        try:
+            _, meta = read_document(path.with_suffix(".meta.json"))
+        except CopilotFileError:
+            meta = {}
     if isinstance(meta.get("rating_level"), int):
         info.rating_level = int(meta["rating_level"])
     info.uploader = _str(meta.get("uploader"))

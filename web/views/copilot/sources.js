@@ -11,6 +11,7 @@ function resetCopilotResolve() {
   copilotResolveRequest?.abort();
   copilotResolveRequest = null;
   COPILOT_STATE.ratingAction = null;
+  COPILOT_STATE.retryId = null;
   Object.assign(COPILOT_STATE, {resolvedFor:"", resolvedInfo:null, resolvedSet:null, resolvedPath:"", resolveError:"", resolveBusy:false});
 }
 
@@ -59,18 +60,25 @@ async function readCopilotSet(text, signal) {
     ids:Object.freeze(ids.slice())});
 }
 
-async function resolveCopilotSource(text, signal) {
+async function resolveCopilotSource(text, signal, refreshId = null) {
   if (copilotSetId(text)) throw Error("请单独解析作业集代码，再选择导入。");
+  const body = refreshId ? {code:`prts://${refreshId}`, refresh:true} : {code:text};
   const result = await api("/api/copilot/resolve", {
-    method:"POST", body:JSON.stringify({code:text}), signal, redirect:"error"
+    method:"POST", body:JSON.stringify(body), signal, redirect:"error"
   });
   if (result?.ok !== true || !result.info || typeof result.path !== "string" || !copilotLocalPath(result.path)) {
-    throw Error(result?.message || "未取得有效的服务端作业路径。");
+    const error = Error(result?.message || "未取得有效的服务端作业路径。");
+    error.retryId = result?.retry_id;
+    throw error;
+  }
+  if (refreshId && (result.info.source !== "prts.plus" || result.info.upstream_id !== refreshId ||
+      result.info.retrieval !== "refreshed" || result.info.validation)) {
+    throw Error("未确认作业站返回的新版，请重新解析。");
   }
   return result;
 }
 
-async function triggerCopilotResolve(text) {
+async function triggerCopilotResolve(text, refreshId = null) {
   const s = COPILOT_STATE;
   if (!text || s.filename.trim() !== text || state.currentView !== "copilot" || copilotBatch) return;
   resetCopilotResolve();
@@ -85,14 +93,18 @@ async function triggerCopilotResolve(text) {
       if (current()) Object.assign(s, {resolvedSet:index, resolvedFor:text});
       return;
     }
-    const result = await resolveCopilotSource(text, controller.signal);
+    const result = await resolveCopilotSource(text, controller.signal, refreshId);
     if (!current()) return;
     s.resolvedFor = text;
     s.resolvedInfo = result.info;
     s.ratingAction = result.rating_action;
     s.resolvedPath = result.path;
   } catch (error) {
-    if (current()) s.resolveError = `解析失败：${copilotRequestError(error)}`;
+    if (current()) {
+      s.resolvedFor = text;
+      s.retryId = refreshId || error?.retryId;
+      s.resolveError = `${refreshId ? "重新获取失败" : "解析失败"}：${copilotRequestError(error)}`;
+    }
   } finally {
     if (current()) {
       copilotResolveRequest = null;

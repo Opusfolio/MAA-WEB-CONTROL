@@ -251,7 +251,7 @@ class CopilotApiTest(unittest.TestCase):
                 def __exit__(self, exc_type, exc, tb):
                     return False
 
-            with patch("app.copilot_resolver.urlrequest.urlopen", return_value=_Response()):
+            with patch("app.copilot_resolver.urlrequest.OpenerDirector.open", return_value=_Response()):
                 client = TestClient(app)
                 response = client.post("/api/copilot/resolve", json={"code": "maa://24680"})
 
@@ -316,6 +316,37 @@ class ReviewedCopilotTest(unittest.TestCase):
         self.path = self.root / 'sensitive-path.json'
         self.path.write_text(json.dumps(self.doc), encoding='utf-8')
         self.job = {'profile_name': 'daily', 'filename': str(self.path)}
+
+    def test_explicit_refresh_preserves_existing_plan_and_cached_versions(self):
+        old = self.root / 'data' / 'copilot_cache' / 'maa-prts-55.json'
+        old.parent.mkdir(parents=True, exist_ok=True)
+        old.write_text(json.dumps(dict(self.doc, stage_name='1-8')), encoding='utf-8')
+        old_job = dict(self.job, filename=str(old))
+        old_plan = self.preview(old_job)
+        code = {'code': 'prts://55', 'refresh': True}
+        endpoint = '/api/copilot/resolve'
+        with patch('app.copilot_resolver.urlrequest.build_opener') as opener:
+            self.assertEqual(self.client.post(endpoint, json={**code, 'refresh': 'false'}).status_code, 400)
+            opener.assert_not_called()
+            response = opener.return_value.open.return_value.__enter__.return_value
+            response.read.return_value = json.dumps({'status_code': 200, 'data': {'id': 55, 'content': self.doc}}).encode()
+            result = self.client.post(endpoint, json=code).json()
+            self.assertEqual(result['info']['retrieval'], 'refreshed')
+            path = Path(result['path'])
+            self.assertTrue(path.is_file())
+            response.read.return_value = b'{"status_code":404}'
+            rejected = self.client.post(endpoint, json=code).json()
+            self.assertFalse(rejected['ok'])
+            self.assertEqual(rejected['retry_id'], 55)
+            self.assertFalse(rejected['path'])
+            self.assertIsNone(rejected['rating_action'])
+            cached = self.client.post(endpoint, json={'code': '55'}).json()
+            self.assertEqual(cached['info']['retrieval'], 'cached')
+            self.assertEqual(cached['path'], str(path))
+            self.assertEqual(opener.return_value.open.call_count, 2)
+        self.assertEqual(self.preview(old_job)['plan_id'], old_plan['plan_id'])
+        self.assertNotEqual(self.preview(dict(self.job, filename=str(path)))['plan_id'], old_plan['plan_id'])
+        self.assertEqual(self.adapter.connect_calls + self.adapter.start_calls, 0)
 
     def test_online_rating_needs_resolved_id_and_separate_consent(self):
         cache = self.root / 'data' / 'copilot_cache' / 'maa-prts-123.json'

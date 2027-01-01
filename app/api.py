@@ -19,7 +19,7 @@ from .capabilities import build_capabilities
 from .copilot_files import CopilotFileError, save_upload
 from .copilot_operbox import check_operbox_core, native_roster
 from .copilot_rating import CopilotRatings
-from .copilot_resolver import CopilotResolveError, resolve as resolve_copilot, resolve_set
+from .copilot_resolver import CopilotResolveError, extract_copilot_id, resolve as resolve_copilot, resolve_set
 from .copilot_review import CopilotChanged, review_copilot
 from .daily_overview import daily_overview
 from .default_profiles import BUILTIN_TASK_ORDER, complete_profile_tasks
@@ -56,6 +56,7 @@ from .models import (
     RemoteControlConfig,
     AppendCall,
     CopilotJob,
+    CopilotFetchRequest,
     CopilotRatingRequest,
     CopilotResolveRequest,
     CopilotResolveResponse,
@@ -1365,13 +1366,13 @@ def create_api_router(
         return {"ok": True, **index}
 
     @router.post("/copilot/resolve")
-    async def resolve_copilot_endpoint(request: CopilotResolveRequest, response: Response):
+    async def resolve_copilot_endpoint(request: CopilotFetchRequest, response: Response):
         response.headers["Cache-Control"] = "no-store"
         cache_dir = (project_root / "data" / "copilot_cache") if project_root else Path("data/copilot_cache")
         try:
-            path, info = await asyncio.to_thread(resolve_copilot, request.code, cache_dir)
+            path, info = await asyncio.to_thread(resolve_copilot, request.code, cache_dir, refresh=request.refresh)
         except CopilotResolveError as exc:
-            return CopilotResolveResponse(ok=False, message=str(exc))
+            return CopilotResolveResponse(ok=False, message=str(exc), retry_id=extract_copilot_id(request.code))
         return CopilotResolveResponse(ok=True, path=str(path), info=info, rating_action=ratings.offer(info))
 
     @router.post("/copilot/rating")

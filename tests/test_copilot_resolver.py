@@ -145,7 +145,7 @@ class ResolveTest(unittest.TestCase):
                     "content": json.dumps(SAMPLE_COPILOT),
                 }
             }
-            with patch("app.copilot_resolver.urlrequest.urlopen", side_effect=_api_response_factory(wrapper)) as urlopen:
+            with patch("app.copilot_resolver.urlrequest.OpenerDirector.open", side_effect=_api_response_factory(wrapper)) as urlopen:
                 path, info = resolve("maa://12345", cache)
                 self.assertTrue(path.exists())
                 self.assertEqual(path.name, "maa-prts-12345.json")
@@ -168,9 +168,9 @@ class ResolveTest(unittest.TestCase):
                     "content": json.dumps(SAMPLE_COPILOT),
                 }
             }
-            with patch("app.copilot_resolver.urlrequest.urlopen", side_effect=_api_response_factory(wrapper)):
+            with patch("app.copilot_resolver.urlrequest.OpenerDirector.open", side_effect=_api_response_factory(wrapper)):
                 resolve("999", cache)
-            with patch("app.copilot_resolver.urlrequest.urlopen") as urlopen2:
+            with patch("app.copilot_resolver.urlrequest.OpenerDirector.open") as urlopen2:
                 path2, info2 = resolve("999", cache)
                 self.assertTrue(path2.exists())
                 self.assertEqual(info2.upstream_id, 999)
@@ -199,7 +199,7 @@ class ResolveTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             cache = Path(directory) / "cache"
-            with patch("app.copilot_resolver.urlrequest.urlopen", side_effect=_factory):
+            with patch("app.copilot_resolver.urlrequest.OpenerDirector.open", side_effect=_factory):
                 resolve("maa://91671", cache)
 
         self.assertEqual(captured["url"], "https://prts.maa.plus/copilot/get/91671")
@@ -215,7 +215,7 @@ class ResolveTest(unittest.TestCase):
                     "content": SAMPLE_COPILOT,
                 },
             }
-            with patch("app.copilot_resolver.urlrequest.urlopen", side_effect=_api_response_factory(wrapper)):
+            with patch("app.copilot_resolver.urlrequest.OpenerDirector.open", side_effect=_api_response_factory(wrapper)):
                 path, info = resolve("maa://1234", cache)
                 self.assertEqual(info.stage_name, "1-7")
                 self.assertEqual(info.upstream_id, 1234)
@@ -224,7 +224,7 @@ class ResolveTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             cache = Path(directory) / "cache"
             wrapper = {"status_code": 404, "message": "作业不存在"}
-            with patch("app.copilot_resolver.urlrequest.urlopen", side_effect=_api_response_factory(wrapper)):
+            with patch("app.copilot_resolver.urlrequest.OpenerDirector.open", side_effect=_api_response_factory(wrapper)):
                 with self.assertRaises(CopilotResolveError) as ctx:
                     resolve("maa://9999999", cache)
                 self.assertIn("作业不存在", str(ctx.exception))
@@ -233,7 +233,7 @@ class ResolveTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             cache = Path(directory) / "cache"
             wrapper = {"data": {"id": 1, "content": ""}}
-            with patch("app.copilot_resolver.urlrequest.urlopen", side_effect=_api_response_factory(wrapper)):
+            with patch("app.copilot_resolver.urlrequest.OpenerDirector.open", side_effect=_api_response_factory(wrapper)):
                 with self.assertRaises(CopilotResolveError):
                     resolve("maa://1", cache)
 
@@ -242,7 +242,7 @@ class ResolveTest(unittest.TestCase):
             file = Path(directory) / 'copilot_id=92.json'
             file.write_text(json.dumps({'doc': {'title': {'private': 'hidden'}}, 'stage_name': 'A',
                                         'actions': [{}]}), encoding='utf-8-sig')
-            with patch('app.copilot_resolver.urlrequest.urlopen') as remote:
+            with patch('app.copilot_resolver.urlrequest.OpenerDirector.open') as remote:
                 path, info = resolve(str(file), Path(directory) / 'cache')
                 remote.assert_not_called()
             self.assertEqual(path, file)
@@ -254,10 +254,100 @@ class ResolveTest(unittest.TestCase):
             cache = Path(directory) / 'cache'
             for wrapper in ({'data': {'id': 2, 'content': SAMPLE_COPILOT}}, {'status_code': {}},
                             {'data': {'content': '{"actions":[], "actions":[]}' }}, {'data': {'content': 'x' * 4200000}}):
-                with patch('app.copilot_resolver.urlrequest.urlopen', side_effect=_api_response_factory(wrapper)):
+                with patch('app.copilot_resolver.urlrequest.OpenerDirector.open', side_effect=_api_response_factory(wrapper)):
                     with self.assertRaises(CopilotResolveError):
                         resolve('maa://1', cache)
                 self.assertFalse(cache.exists())
+
+
+class RefreshTest(unittest.TestCase):
+    def setUp(self):
+        self.cache = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.old = self.cache / "maa-prts-7.json"
+        self.old.write_text(json.dumps(SAMPLE_COPILOT), encoding="utf-8")
+        self.before = self.old.read_bytes()
+        self.index = self.old.with_suffix(".latest.json")
+        self.job = {"stage_name": "1-7", "actions": [{"type": "SpeedUp"}]}
+        self.payload = {"id": 7, "content": self.job, "uploader": "author", "rating_level": 3}
+        self.opener = self.enterContext(patch("app.copilot_resolver.urlrequest.build_opener"))
+        self.remote = self.opener.return_value.open
+
+    def refresh(self, data=None, status=200):
+        wrapper = {"status_code": status, "data": self.payload if data is None else data}
+        self.remote.side_effect = _api_response_factory(wrapper)
+        return resolve("prts://7", self.cache, refresh=True)
+
+    def test_snapshots_preserve_previous_files_and_reuse_latest(self):
+        path, info = resolve("7", self.cache)
+        self.assertEqual((path, info.retrieval), (self.old, "cached"))
+        self.remote.assert_not_called()
+        new, info = self.refresh()
+        self.assertEqual(info.retrieval, "refreshed")
+        self.assertEqual(info.uploader, "author")
+        self.assertNotEqual(new, self.old)
+        req = self.remote.call_args.args[0]
+        self.assertEqual(req.full_url, "https://prts.maa.plus/copilot/get/7")
+        self.assertEqual(req.get_header("Cache-control"), "no-cache")
+        self.assertIsNone(self.opener.call_args.args[0].redirect_request(None, None, 302, "", {}, "https://example.org/"))
+        again, _ = self.refresh({**self.payload, "rating_level": 4})
+        self.assertEqual(new, again)
+        cached, info = resolve("maa://7", self.cache)
+        self.assertEqual((cached, info.retrieval, info.rating_level), (new, "cached", 4))
+        self.assertEqual(self.remote.call_count, 2)
+        newest, _ = self.refresh({**self.payload, "content": {**self.job, "stage_name": "1-8"}})
+        self.assertNotEqual(newest, new)
+        self.assertEqual(resolve("7", self.cache)[0], newest)
+        self.assertEqual(json.loads(new.read_bytes()), self.job)
+        self.assertEqual(self.old.read_bytes(), self.before)
+
+    def test_invalid_and_unavailable_refresh_preserve_known_copy(self):
+        path, _ = self.refresh()
+        marker = self.index.read_bytes()
+        for data, status in [
+            (self.payload, 404), (self.payload, None), ({**self.payload, "id": 8}, 200),
+            ({"content": self.job}, 200), ({**self.payload, "available": False}, 200),
+            ({**self.payload, "content": {"actions": [{}]}}, 200),
+        ]:
+            with self.assertRaises(CopilotResolveError):
+                self.refresh(data, status)
+        self.remote.side_effect = TimeoutError()
+        with self.assertRaises(CopilotResolveError):
+            resolve("7", self.cache, refresh=True)
+        with patch("app.copilot_files.Path.replace", side_effect=OSError("full")):
+            with self.assertRaises(CopilotResolveError):
+                self.refresh({**self.payload, "content": {**self.job, "stage_name": "1-8"}})
+        self.assertEqual(self.index.read_bytes(), marker)
+        self.assertEqual(resolve("7", self.cache)[0], path)
+        self.assertEqual(self.old.read_bytes(), self.before)
+
+    def test_overlapping_refresh_cannot_replace_the_same_index(self):
+        def overlap(*args, **kwargs):
+            with self.assertRaisesRegex(CopilotResolveError, "其他页面"):
+                resolve("maa://7", self.cache, refresh=True)
+            self.assertEqual(resolve("7", self.cache)[0], self.old)
+            return _api_response_factory({"status_code": 200, "data": self.payload})()
+
+        self.remote.side_effect = overlap
+        new, _ = resolve("7", self.cache, refresh=True)
+        self.remote.assert_called_once()
+        self.assertEqual(self.refresh()[0], new)
+
+    def test_local_and_collection_refresh_never_contact_server(self):
+        for code in (str(self.old), "s7", "prts://s7", "0"):
+            with self.assertRaises(CopilotResolveError):
+                resolve(code, self.cache, refresh=True)
+        self.remote.assert_not_called()
+
+    def test_damaged_index_and_unexpected_snapshot_never_fall_back_silently(self):
+        path, _ = self.refresh()
+        self.index.write_text('{"id":7,"sha256":"../../other"}', encoding="utf-8")
+        with self.assertRaises(CopilotResolveError):
+            resolve("7", self.cache)
+        self.assertEqual(self.refresh()[0], path)
+        path.write_bytes(self.before)
+        with self.assertRaises(CopilotResolveError):
+            resolve("7", self.cache)
+        self.assertEqual(self.remote.call_count, 2)
 
 
 if __name__ == "__main__":
