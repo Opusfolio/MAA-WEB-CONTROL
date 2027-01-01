@@ -587,7 +587,8 @@ function mockApi(url, request) {
       {kind:'Mall',run_id,day:'2026-12-24',steps:['visit_friends','credit_fight','mall','shopping','only_buy_discount'],visit_failed:true,
         seen:['credit_fight','mall'],confirmed_days:{credit_fight:'2026-12-25'},credit_full:true,status:'failed'},
       {kind:'Award',day:'2026-12-24',steps:['mail','mining','<img src="unexpected">'],seen:['mail','signinevent'],status:'completed'}
-    ],progress:{sample:{name:'模拟干员',role:'Caster',result:'Success',result_detail:'Completed',
+    ],progression_runs:[{run_id,verified:true,total:5,reached:2,training:1}],
+    progress:{sample:{name:'模拟干员',role:'Caster',result:'Success',result_detail:'Completed',
         actions:[{run_id,name:'模拟干员',role:'Caster',result:'Success',result_detail:'Completed',training_mastery:[0,2,0]},
         {run_id:'b'.repeat(32),name:'other-run',role:'Caster',result:'Failed'}]}},
     recruit_receipts:[{run_id,status:'completed',ended_at:'2026-12-24T12:00:00+08:00',events:[
@@ -2078,6 +2079,7 @@ async function exercise() {
       }
       click('[data-run-action="receipts"]');
       const linked = panel().querySelector('[data-run-receipts]');
+      if(!linked.textContent.includes('培养目标 · 已达到 2 / 5 · 已开训 1 · 其余待核对 2')) throw Error('Missing growth totals');
       for(const text of ['源岩 × 2','尝试点选','信用收支','模拟干员（术师）','技能 2 专精 · 已启动训练 2']) if(!linked.textContent.includes(text)) throw Error('Missing linked receipt: '+text);
       if(linked.textContent.includes('other-run') || linked.querySelector('[data-routine="Award"]')) throw Error('Unrelated receipt rendered');
       await inspect('scheduled run receipts');

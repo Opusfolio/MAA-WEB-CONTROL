@@ -412,6 +412,45 @@ class ExecutionLedgerTest(unittest.TestCase):
         self.assertEqual(stored["skill_mastery"], [0, 3, 0])
         self.assertEqual(stored["actions"][-1]["skill_mastery"], [0, 3, 0])
 
+    def test_only_admitted_growth_chain_can_authorize_this_runs_cleanup(self):
+        plan = dict(name="甲", role="Caster", elite=2, skill_mastery=[0, 2, 0])
+        self.start("OperProgress", plans=[plan])
+        common = dict(name="甲", role="Caster", result="Success", result_detail="Completed")
+        for fields in (dict(elite=2), dict(skill_mastery=[0, 2, 0])):
+            self.emit(20003, what="OperProgressDetail", details={**common, **fields})
+        self.emit(20003, what="OperProgressSummary", details=dict(success=2, failed=0, skipped=0, finished=[plan]))
+        self.assertFalse(self.ledger.verified_growth())
+        self.emit(10002)
+        evidence = self.ledger.verified_growth()
+        self.assertEqual(evidence["test-1"]["cleared"], [(0, "elite")])
+        self.assertEqual(evidence["test-1"]["training"], 1)
+        evidence["test-1"]["plans"].clear()
+        self.assertEqual(self.ledger.verified_growth()["test-1"]["plans"], [plan])
+        self.emit(20003, what="OperProgressDetail", details={**common, "elite": 2})
+        self.emit(10002)
+        self.ledger.end()
+        self.assertFalse(self.ledger.verified_growth())
+        restored = ExecutionLedger(self.path, EventBus())
+        self.assertEqual(restored.snapshot(self.profile)["progression_runs"], [
+            dict(run_id=self.ledger._run, verified=True, total=2, reached=1, training=1)])
+        restored.begin(self.profile)
+        self.assertFalse(restored.verified_growth())
+        other = self.profile.model_copy(deep=True)
+        other.adb.address = "other"
+        self.assertNotIn("progression_runs", restored.snapshot(other))
+
+    def test_incomplete_and_failed_growth_chains_never_reuse_a_past_success(self):
+        plan = dict(name="甲", role="Caster", elite=1)
+        for terminal, summary in [(10000, True), (10004, True), (10002, False)]:
+            self.ledger.begin(self.profile)
+            self.start("OperProgress", plans=[plan])
+            self.emit(20003, what="OperProgressDetail", details=dict(plan, result="Success", result_detail="Completed"))
+            if summary:
+                self.emit(20003, what="OperProgressSummary", details=dict(success=1, failed=0, skipped=0, finished=[plan]))
+            self.emit(terminal)
+            self.assertFalse(self.ledger.verified_growth())
+            self.assertFalse(self.ledger.snapshot(self.profile)["progression_runs"][-1]["verified"])
+
     def test_progress_aggregates_actions_and_separates_roles(self):
         self.start("OperProgress", plans=[dict(name="阿米娅", role="Caster", elite=2, skill_level=7, skill_mastery=[1, 3, 0]),
                                          dict(name="阿米娅", role="Warrior", elite=1)])

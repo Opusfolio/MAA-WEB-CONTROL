@@ -112,15 +112,24 @@ function renderProgressRecords(progress) {
       <td>${escapeHtml(item.updated_at || "")}</td></tr>`).join("")}</tbody></table>`;
 }
 
+function progressionReceiptText(row) {
+  const {total,reached,training} = row;
+  if (row.verified !== true || ![total,reached,training].every(n => Number.isSafeInteger(n) && n >= 0) ||
+      !total || reached + training > total) return "培养目标未核实，请核对本轮回执。";
+  return `培养目标 · 已达到 ${reached} / ${total} · 已开训 ${training} · 其余待核对 ${total-reached-training}`;
+}
+
 // Join by the server-issued run ID only. Never infer a link by time, plan or game day.
 function renderLinkedReceipts(data, id) {
   const links = rows => Array.isArray(rows) ? rows.filter(row => row?.run_id === id) : [];
   const fights = links(data.reports), recruit = links(data.recruit_receipts), routine = links(data.routine_receipts);
   const actions = Object.values(data.progress || {}).flatMap(row => links(row?.actions));
-  if (!fights.length && !recruit.length && !routine.length && !actions.length) return "<p>没有仍可关联的明细，不代表本轮没有执行或消耗。</p>";
+  const growth = links(data.progression_runs);
+  if (!fights.length && !recruit.length && !routine.length && !actions.length && !growth.length) return "<p>没有仍可关联的明细，不代表本轮没有执行或消耗。</p>";
   return `<p>仅显示仍在各类保留范围内的明细，不随逐轮摘要导出。</p>
     ${fights.map(s => `<p>${recordFightSummary(s)} · ${recordDrops(s)}</p>`).join("")}
     ${recruit.length ? renderRecruitHistory(recruit) : ""}${routine.length ? renderRoutineHistory(routine) : ""}
+    ${growth.map(row => `<p>${progressionReceiptText(row)}</p>`).join("")}
     ${actions.map(action => {
       // Never borrow levels from another run or the cumulative table.
       const levels = action.result === "Success" ? recordProgressLevels({...action, actions:[action]}) : "";

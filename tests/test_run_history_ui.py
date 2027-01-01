@@ -301,6 +301,19 @@ assert.doesNotMatch(legacy,/private|constructor|__proto__|精英化 7|已确认/
 assert.doesNotMatch(JSON.stringify(exported()),/甲|training_mastery|skill_mastery|Caster/);
 """)
 
+    def test_growth_summary_requires_same_run_valid_numbers_and_positive_evidence(self):
+        self.check_js(r"""
+snapshot.progression_runs = [{run_id:sample.id,verified:true,total:5,reached:2,training:1},
+ {run_id:'other',verified:true,total:41,reached:40,training:1}];
+const linked=renderLinkedReceipts(snapshot,sample.id);
+assert.match(linked,/已达到 2 \/ 5 · 已开训 1 · 其余待核对 2/);
+assert.doesNotMatch(linked,/40 \/ 41/);
+for(const invalid of [{verified:false},{total:0},{training:-1},{reached:5},{total:'<img>'},{reached:1.5}]){
+ const text=progressionReceiptText({...snapshot.progression_runs[0],...invalid});
+ assert.match(text,/未核实/);assert.doesNotMatch(text,/已达到|<img>/);
+}
+""")
+
     def test_linked_partial_costs_retries_and_omissions(self):
         self.check_js(r"""
 assert.match(renderRunHistory(snapshot),/消耗未知/);

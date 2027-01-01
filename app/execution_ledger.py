@@ -22,6 +22,7 @@ from .infrast_receipts import InfrastReceipts, infrast_warning
 from .infrast_plans import InfrastPlan, native_schedule
 from .mall_policy import daily_for, has_daily_limit
 from .progression import progress_action
+from .progression_receipts import ProgressionReceipt, read_growth_runs
 from .queue_rules import game_day, mall_params, scan_due, scan_skip_reason, selected_plan, use_sync_for_period, userdata_due
 from .recruit_receipts import RecruitReceipts, daily_recruit, read_receipts
 from .recruit_recognition import RecognitionResult
@@ -80,6 +81,8 @@ class ExecutionLedger:
                         record["routine_receipts"] = read_routines(record["routine_receipts"])
                     if "monthly_exchanges" in record:
                         record["monthly_exchanges"] = read_monthly(record["monthly_exchanges"])
+                    if "progression_runs" in record:
+                        record["progression_runs"] = read_growth_runs(record["progression_runs"])
                 self._data = loaded
             except (OSError, ValueError, TypeError, RecursionError):
                 self.available = False
@@ -107,6 +110,8 @@ class ExecutionLedger:
         self._recruits = RecruitReceipts()
         self._routines = RoutineReceipts()
         self._monthly_rows: dict[str, dict] = {}
+        self._progression: dict[int, ProgressionReceipt] = {}
+        self._verified_growth: dict[str, dict] = {}
         self._recognition: RecognitionResult | None = None
         self._pending_rosters: set[str] = set()
         self._prior_roster: tuple[RecognitionResult, set[str]] | None = None
@@ -125,6 +130,8 @@ class ExecutionLedger:
         self._task_issues.clear()
         self._shift_warnings.clear()
         self._growth.clear()
+        self._progression.clear()
+        self._verified_growth.clear()
         self._publication_errors.clear()
         self._roster_payloads.clear()
         self._stock_steps.clear()
@@ -146,6 +153,8 @@ class ExecutionLedger:
         self.account_verified = self._switch_task is None
 
     def end(self) -> None:
+        self._progression.clear()
+        self._verified_growth.clear()
         self.account_verified = False
         self._profile = None
         self._discard_recognition()
@@ -178,6 +187,10 @@ class ExecutionLedger:
             self._bindings.pop(core_id, None)
             return
         self._bindings[core_id] = call.model_copy(deep=True)
+        self._progression.pop(core_id, None)
+        if call.type == "OperProgress":
+            self._verified_growth.pop(call.task_id, None)
+            self._progression[core_id] = ProgressionReceipt(call.params.get("plans", []))
         self._task_issues.discard(core_id)
         if call.type != "StartUp" or self._switch_task is None:
             self._batch.bind(core_id, call.params.get("enable", True) is not False)
@@ -302,6 +315,11 @@ class ExecutionLedger:
                 info["write_failed"] = True
                 self._publication_errors.update(pending)
         return info
+
+    def verified_growth(self) -> dict[str, dict]:
+        if not self.account_verified or not self.available or self._error:
+            return {}
+        return deepcopy(self._verified_growth)
 
     def snapshot(self, profile: Profile) -> dict[str, Any]:
         result = deepcopy(self._data["profiles"].get(profile_identity(profile), {}))
@@ -694,6 +712,8 @@ class ExecutionLedger:
         if self._recognition:
             self._recognition.observe(message, outer)
         detail = outer.get("details", {})
+        if call.type == "OperProgress" and message == 20003 and core_id in self._progression:
+            self._progression[core_id].observe(outer.get("what"), detail)
         if not isinstance(detail, dict):
             if call.type in ("Recruit", "OperBox", "Mall", "Award", "OperProgress"):
                 return  # Invalid optional evidence must not invalidate unrelated inventory.
@@ -836,6 +856,14 @@ class ExecutionLedger:
             if plan and verified and message == 10002 and self.account_verified and call.params.get("enable", True):
                 self._completed_shifts[call.task_id] = plan
             self._succeeded[call.task_id] = verified and message == 10002 and call.type != "Depot"
+            if call.type == "OperProgress" and (chain := self._progression.pop(core_id, None)):
+                result = chain.result() if self._succeeded[call.task_id] else None
+                row = {"run_id": self._run, "verified": result is not None}
+                if result is not None:
+                    self._verified_growth[call.task_id] = result
+                    row.update(total=result["total"], reached=len(result["cleared"]), training=result["training"])
+                state["progression_runs"] = [*state.get("progression_runs", []), row][-100:]
+                changed = True
             if call.type == "OperBox":
                 self._succeeded[call.task_id] = False
                 if admitted and message == 10002 and self._recognition:
