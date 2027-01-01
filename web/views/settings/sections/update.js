@@ -152,6 +152,16 @@ function coreFeatureReview(loaded, update) {
   return `${features}已达到版本要求，仍需核对区服、导航和商店资源`;
 }
 
+function resourceMetadataDetails(action) {
+  return [["stage_activity", "活动关卡表"], ["incremental_tasks", "任务增量"]].map(([key, label]) => {
+    const result = action?.[key];
+    if (typeof result?.ok !== "boolean") return "";
+    const origin = updateCode(UPDATE_SOURCES, result.source);
+    const text = result.ok ? "同步成功" + (origin ? " · " + origin : "") : "同步失败，请核对缓存";
+    return `<dt>${label}</dt><dd${result.ok ? "" : ' class="err"'} data-version-review="${key}">${text}</dd>`;
+  }).join("");
+}
+
 function renderVersionReview() {
   const update = SETTINGS_STATE.updateState;
   const loaded = reviewVersion(SETTINGS_STATE.coreVersion);
@@ -176,6 +186,7 @@ function renderVersionReview() {
       <dt>资源检查</dt><dd${updateCheckFailed(update?.resource) ? ' class="err"' : ""} data-version-review="resource">${escapeHtml(resourceCandidateText(update?.resource) + (update?.resource ? checked : ""))}</dd>
       ${action ? `<dt>核心操作</dt><dd${update?.core_action?.state === "failed" ? ' class="err"' : ""} data-version-review="action">${escapeHtml(action)}</dd>` : ""}
       ${resourceFailed ? `<dt>资源操作</dt><dd class="err" data-version-review="resource-action">失败 · ${escapeHtml(updateFailureText(resource, "请核对本机状态"))}</dd>` : ""}
+      ${resourceMetadataDetails(resource)}
       <dt>本地回滚</dt><dd data-version-review="rollback">${rollback}</dd>
     </dl>
     <p>未独立核验磁盘版本。候选不代表已安装或已验证兼容，切换渠道或来源后请重新检查。</p>

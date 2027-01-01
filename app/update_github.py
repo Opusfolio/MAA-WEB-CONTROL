@@ -8,12 +8,12 @@ import stat
 from time import monotonic
 from urllib.error import HTTPError
 
-from .update_helpers import GITHUB_CORE_MANIFESTS
+from .update_helpers import GITHUB_RAW_FEEDS
 
 CORE_REPO = 'MaaAssistantArknights/MaaAssistantArknights'
 GITHUB_RESOURCE_CONTENT = 'https://api.github.com/repos/MaaAssistantArknights/MaaResource/contents/resource/version.json?ref=main'
 RESOURCE_TREE = 'https://api.github.com/repos/MaaAssistantArknights/MaaResource/git/trees/main'
-_METADATA = frozenset((*GITHUB_CORE_MANIFESTS.values(), GITHUB_RESOURCE_CONTENT, RESOURCE_TREE))
+_METADATA = GITHUB_RAW_FEEDS | {GITHUB_RESOURCE_CONTENT, RESOURCE_TREE}
 _RELEASE = re.compile(re.escape(f'https://api.github.com/repos/{CORE_REPO}/releases/') +
                       r'(?:assets/[1-9][0-9]{0,18}|tags/v?\d{1,6}(?:\.\d{1,6}){2,3}(?:[-+][0-9A-Za-z.+_-]{1,64})?)')
 _FILE = 'MAA_WEB_UPDATE_GITHUB_TOKEN_FILE'

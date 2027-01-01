@@ -22,6 +22,7 @@ from .resource_paths import DEFAULT_CLIENT_TYPE, resolve_maa_root
 from .runner import MaaRunnerService
 from .update_checking import VERSION_FEEDS, UpdateChecker
 from .update_github import GitHubUpdateAccess
+from .update_metadata import METADATA_SOURCES, sync_metadata
 from .update_sources import fetch_core, fetch_resource
 from .update_history import UpdateHistory
 from .update_progress import UpdateProgress
@@ -29,8 +30,7 @@ from .update_transport import InvalidPackage, download, failure
 from .version import WEB_VERSION
 from .update_helpers import (
     GITHUB_RESOURCE_ZIP,
-    GUI_STAGE_ACTIVITY_URLS,
-    INCREMENTAL_TASKS_URLS,
+    RESOURCE_METADATA_URLS,
     core_package_path,
     extract_archive,
     extract_zip,
@@ -621,11 +621,7 @@ class UpdateService:
         self._progress.stage("install")
         if self._blocked() or not install_resources(source, core_dir, lambda: not self._blocked()):
             return _late_conflict()
-        stage_activity = self._sync_stage_activity_metadata(core_dir)
-        incremental_tasks = self._sync_incremental_tasks(core_dir)
-        return dict(self._resource_updated(
-            client_type, stage_activity=stage_activity, incremental_tasks=incremental_tasks
-        ), attempts=attempts, source=self._progress.snapshot()["source"])
+        return self._finish_resource_install(core_dir, client_type, attempts)
 
     @staticmethod
     def _verify_resource(source, core_dir):
@@ -656,66 +652,16 @@ class UpdateService:
             return _late_conflict()
         shutil.rmtree(extract_dir, ignore_errors=True)
         package_path.unlink(missing_ok=True)
-        stage_activity = self._sync_stage_activity_metadata(core_dir)
-        incremental_tasks = self._sync_incremental_tasks(core_dir)
+        return self._finish_resource_install(core_dir, client_type, attempts)
+
+    def _finish_resource_install(self, core_dir: Path, client_type: str, attempts: int) -> dict[str, Any]:
+        # The package and the two supplements use independent sources.
+        package = self._progress.snapshot()
+        stage_activity = sync_metadata(core_dir, self._download_file, self._progress, calendar=True)
+        incremental_tasks = sync_metadata(core_dir, self._download_file, self._progress, calendar=False)
         return dict(self._resource_updated(
-            client_type, stage_activity=stage_activity, incremental_tasks=incremental_tasks
-        ), attempts=attempts)
-
-    def _sync_stage_activity_metadata(self, core_dir: Path) -> dict[str, Any]:
-        self._progress.stage("metadata")
-        target = core_dir / "cache" / "gui" / "StageActivityV2.json"
-        errors: list[str] = []
-        for url in GUI_STAGE_ACTIVITY_URLS:
-            temp = self._cache_dir / f"StageActivityV2-{uuid4().hex}.json"
-            try:
-                self._download_file(url, temp)
-                data = json.loads(temp.read_text(encoding="utf-8"))
-                if not isinstance(data, dict) or not data:
-                    raise RuntimeError("响应不是有效的关卡元数据 JSON")
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(temp, target)
-                return {"ok": True, "source": url, "path": str(target)}
-            except Exception as exc:
-                errors.append(failure('resource', 'download', exc)['message'])
-            finally:
-                temp.unlink(missing_ok=True)
-        return {"ok": False, "path": str(target), "message": "关卡列表元数据同步失败", "errors": errors}
-
-    def _sync_incremental_tasks(self, core_dir: Path) -> dict[str, Any]:
-        """同步官方 API 的在线资源增量（tasks.json）。
-
-        MaaCore 只在「已加载的资源里存在该关卡的任务定义」时接受这个关卡名
-        （StageNavigationTask::set_stage_name -> Task.get(name) 命中，或名字匹配主线正则）。
-        新活动关卡（例如 YW-8）两个条件都不满足：定义既不在 MaaResource 资源包里
-        （它只有数据层），也不在 core 自带的 resource/tasks/Stages/ 里（那份随内核包发布）。
-
-        MaaWpfGui 的做法是：把官方 API 的 resource/tasks.json 落到 cache/resource/tasks/tasks.json，
-        再把 cache 目录当作增量资源根加载（见 MaaWpfGui AsstProxy.LoadResource / CopyTasksJson）。
-        本项目的 resource_incremental_roots() 在 core_dir/cache/resource/ 存在时已经会把
-        core_dir/cache 交给 Asst.load(incremental_path=...)，这里只差把文件放进去。
-
-        注意：目标必须是 tasks/tasks.json（v5.15.4 起的新目录结构），不能只放 tasks.json；
-        父目录必须真的建出来，resource_incremental_roots() 的判定就是 cache/resource/ 是不是目录。
-        """
-        self._progress.stage("tasks")
-        target = core_dir / "cache" / "resource" / "tasks" / "tasks.json"
-        errors: list[str] = []
-        for url in INCREMENTAL_TASKS_URLS:
-            temp = self._cache_dir / f"tasks-{uuid4().hex}.json"
-            try:
-                self._download_file(url, temp)
-                data = json.loads(temp.read_text(encoding="utf-8"))
-                if not isinstance(data, dict) or not data:
-                    raise RuntimeError("响应不是有效的任务增量 JSON")
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(temp, target)
-                return {"ok": True, "source": url, "path": str(target)}
-            except Exception as exc:
-                errors.append(failure('resource', 'download', exc)['message'])
-            finally:
-                temp.unlink(missing_ok=True)
-        return {"ok": False, "path": str(target), "message": "任务增量同步失败", "errors": errors}
+            client_type, stage_activity=stage_activity, incremental_tasks=incremental_tasks, package=package
+        ), attempts=attempts, source=package['source'])
 
     def _resource_updated(
         self,
@@ -723,6 +669,7 @@ class UpdateService:
         *,
         stage_activity: dict[str, Any] | None = None,
         incremental_tasks: dict[str, Any] | None = None,
+        package: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         # Do not implicitly initialise MaaCore just to read the installed version.
         root = resolve_maa_root(adapter=self._runner.adapter, project_root=self._project_root)
@@ -746,7 +693,7 @@ class UpdateService:
                 level="warning",
                 detail=_project(incremental_tasks),
             ))
-        self._progress.stage("reload")
+        self._progress.stage("reload", source=(package or {}).get('source', ''), attempt=(package or {}).get('attempt'))
         try:
             reloaded = self._reload_resources_when_possible(client_type)
         except Exception:
@@ -777,6 +724,9 @@ class UpdateService:
         return load_resources(asst_cls, profile) is True
 
     def _download_file(self, url: str, target: Path) -> int:
+        if url in RESOURCE_METADATA_URLS:
+            return download(url, target, self._proxy_url(), attempts=1, timeout=5, github=self._github,
+                            deadline=monotonic() + 10, limit=16 * 1024**2)
         if url in VERSION_FEEDS and target.suffix == '.json':
             # Prefer the next independent endpoint to repeatedly waiting on the same one.
             return download(url, target, self._proxy_url(), attempts=1, timeout=5, github=self._github,
@@ -858,6 +808,9 @@ def _action_view(item: dict) -> dict:
     for key in ('stage_activity', 'incremental_tasks'):
         if key in item:
             view[key] = {'ok': item[key].get('ok') is True}
+            source = item[key].get('source')
+            if view[key]['ok'] and source in METADATA_SOURCES:
+                view[key]['source'] = source
     return view
 
 

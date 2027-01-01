@@ -18,8 +18,9 @@ from .core_rollback import FULL_PACKAGE_KEEP, _entries, install_package
 
 MAA_API_BASE = "https://api.maa.plus/MaaAssistantArknights/api"
 MAA_API_FALLBACK_BASE = "https://api2.maa.plus/MaaAssistantArknights/api"
+GITHUB_MAA_API = "https://api.github.com/repos/MaaAssistantArknights/MaaRelease/contents/MaaAssistantArknights/api"
 GITHUB_CORE_MANIFESTS = {
-    channel: f"https://api.github.com/repos/MaaAssistantArknights/MaaRelease/contents/MaaAssistantArknights/api/version/{channel}.json?ref=main"
+    channel: f"{GITHUB_MAA_API}/version/{channel}.json?ref=main"
     for channel in ("stable", "beta", "alpha")
 }
 MIRROR_CHYAN_CORE = "https://mirrorchyan.com/api/resources/MAA/latest"
@@ -29,6 +30,7 @@ GUI_STAGE_ACTIVITY_API = "gui/StageActivityV2.json"
 GUI_STAGE_ACTIVITY_URLS = (
     f"{MAA_API_BASE}/{GUI_STAGE_ACTIVITY_API}",
     f"{MAA_API_FALLBACK_BASE}/{GUI_STAGE_ACTIVITY_API}",
+    f"{GITHUB_MAA_API}/{GUI_STAGE_ACTIVITY_API}?ref=main",
 )
 # 在线资源增量：官方 API 的 tasks.json（MaaWpfGui 的 StageManager/MaaApiService 取的是同一个地址）。
 # 新活动关卡（如 YW-8）的任务定义不在 MaaResource 资源包里、也不在 core 自带的
@@ -37,7 +39,10 @@ INCREMENTAL_TASKS_API = "resource/tasks.json"
 INCREMENTAL_TASKS_URLS = (
     f"{MAA_API_BASE}/{INCREMENTAL_TASKS_API}",
     f"{MAA_API_FALLBACK_BASE}/{INCREMENTAL_TASKS_API}",
+    f"{GITHUB_MAA_API}/{INCREMENTAL_TASKS_API}?ref=main",
 )
+RESOURCE_METADATA_URLS = frozenset((*GUI_STAGE_ACTIVITY_URLS, *INCREMENTAL_TASKS_URLS))
+GITHUB_RAW_FEEDS = frozenset((*GITHUB_CORE_MANIFESTS.values(), GUI_STAGE_ACTIVITY_URLS[-1], INCREMENTAL_TASKS_URLS[-1]))
 MIRROR_USER_AGENT = "MaaWpfGui"
 MIRROR_SP_ID = "maa-web-control"
 MAA_CLI_UPDATE_TIMEOUT_SECONDS = 1800

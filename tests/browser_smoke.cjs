@@ -2488,6 +2488,7 @@ async function exercise() {
     try {
       SETTINGS_STATE.updateSource = 'Github';
       SETTINGS_STATE.updateState = {...saved, github_access:'rejected',
+        resource_action:{stage_activity:{ok:true,source:'GithubManifest'},incremental_tasks:{ok:false}},
         core:{...saved.core,source:'GithubManifest',package_available:false}};
       renderSettingsView();
       const hint = document.querySelector('[data-core-github-access]');
@@ -2495,6 +2496,10 @@ async function exercise() {
       if(!hint?.textContent.includes('更换令牌') || !candidate?.textContent.includes('GitHub 官方清单') ||
          !candidate.textContent.includes('Linux 安装包')) throw Error('Missing GitHub host status or Linux build warning');
       await inspect('host update credential and missing Linux package');
+      if(!document.querySelector('[data-version-review="stage_activity"]')?.textContent.includes('GitHub 官方清单') ||
+         !document.querySelector('[data-version-review="incremental_tasks"].err')?.textContent.includes('同步失败'))
+        throw Error('Resource metadata did not distinguish success and partial failure');
+      await inspect('resource metadata sources and partial failures');
     } finally {
       Object.assign(SETTINGS_STATE, {updateState:saved,updateSource:source});
       renderSettingsView();

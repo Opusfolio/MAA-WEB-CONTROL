@@ -8,6 +8,7 @@
 
 | 能力 | Web 行为 | 兼容与授权 |
 |---|---|---|
+| [活动表与任务增量](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Services/StageManager.cs) | 资源包安装后分别同步活动表和任务增量。每项按顺序尝试 MAA 两个接口与 GitHub 官方清单，详情中分别显示来源或失败。 | 校验基础结构后在目标目录原子替换单个文件。单项失败时不覆盖已有缓存，也不改变资源包的下载来源。 |
 | [GitHub 更新凭据](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Helper/GitHubUpdateHelper.cs) | 仅主机可以给核心、资源更新配置只读凭据。设置页显示凭据状态。 | 默认匿名。仅指定官方 API 接收，镜像、重定向和独立 Web 自更新不携带它。令牌被拒绝时仍可匿名读取公开内容。 |
 | [核心渠道清单](https://github.com/MaaAssistantArknights/MaaAssistantArknights/commit/53870a7a) | MAA 两个接口查版失败后，从官方 MaaRelease 读取同渠道清单。界面区分发现新版本与本机有可用安装包。 | 有明确附件列表但缺少本机 Linux 完整包时，跳过自动下载和 CLI 安装。旧版仅返回版本号的接口仍支持 CLI。下载仍校验上游附件和 SHA-256。 |
 | [高级设置分区](https://github.com/MaaAssistantArknights/MaaAssistantArknights/commit/d1e83e11) | 切换配置、性能设置和远程控制移至可收起的高级分区。搜索仍覆盖所有分区，选中后显示目标。 | 保留旧版分区序号和各自折叠状态。切换显示不重建表单，不保存任务。Web 的第三方上报仍在运行设置中。 |

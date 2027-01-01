@@ -18,7 +18,7 @@ from app.models import UpdateConfig
 from app.storage import ProfileStore
 from app.update_checking import CNB_RESOURCE_VERSION, GITHUB_RESOURCE_CONTENT, GITHUB_RESOURCE_VERSION, UpdateChecker
 from app.update_history import UpdateHistory
-from app.update_helpers import GITHUB_CORE_MANIFESTS, install_resources
+from app.update_helpers import GITHUB_CORE_MANIFESTS, GITHUB_RAW_FEEDS, install_resources
 from app.update_progress import UpdateProgress
 from app.update_transport import InvalidPackage, download, failure
 from test_versions_update import make_service, resource_json, write_json
@@ -165,13 +165,13 @@ class Updates(TestCase):
 
     def test_only_fixed_manifest_paths_negotiate_raw_contents(self):
         with patch('urllib.request.build_opener') as builder:
-            for url in [*GITHUB_CORE_MANIFESTS.values(), GITHUB_RESOURCE_CONTENT, GITHUB_CORE_MANIFESTS['beta'] + '2']:
+            for url in [*GITHUB_RAW_FEEDS, GITHUB_RESOURCE_CONTENT, GITHUB_CORE_MANIFESTS['beta'] + '2']:
                 builder.return_value.open.return_value = Response()
                 self.service._download_file(url, self.root / 'check.json')
                 call = builder.return_value.open.call_args
                 self.assertEqual(call.args[0].get_header('Accept'),
-                                 'application/vnd.github.raw+json' if url in GITHUB_CORE_MANIFESTS.values() else None)
-                if url in GITHUB_CORE_MANIFESTS.values():
+                                 'application/vnd.github.raw+json' if url in GITHUB_RAW_FEEDS else None)
+                if url in GITHUB_RAW_FEEDS:
                     self.assertEqual(call.kwargs['timeout'], 5)
 
     def test_remote_403_does_not_lose_core_result_or_trigger_an_install(self):

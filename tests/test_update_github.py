@@ -8,7 +8,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 
 from app.update_github import CORE_REPO, GITHUB_RESOURCE_CONTENT, RESOURCE_TREE, _identity
-from app.update_helpers import GITHUB_CORE_MANIFESTS
+from app.update_helpers import GITHUB_RAW_FEEDS
 from app.update_transport import _TLSRedirect
 from test_update_diagnostics import Response
 from test_versions_update import make_service
@@ -52,7 +52,7 @@ class GitHubUpdateAccessTests(TestCase):
                         prefix + 'tags/v1.2.3/extra', prefix + 'assets/0', prefix + 'assets/432?x=1'):
                 self.get(url)
                 self.assertEqual(self.seen[-1], (url, None))
-        for url in [GITHUB_RESOURCE_CONTENT, RESOURCE_TREE, *GITHUB_CORE_MANIFESTS.values(),
+        for url in [GITHUB_RESOURCE_CONTENT, RESOURCE_TREE, *GITHUB_RAW_FEEDS,
                     prefix + 'tags/v6.24.1-alpha.1.d001.g88e654690e']:
             self.get(url)
             self.assertEqual(self.seen[-1], (url, 'Bearer ' + self.value))

@@ -241,6 +241,18 @@ class WebSelfUpdateUI(unittest.TestCase):
           assert.match(resourceCandidateText(resource),/CNB 备用版本 2026-12-28.*镜像可能延迟/);
         """)
 
+    def test_update_supplements_only_show_public_source_labels(self):
+        self.node(r"""
+          assert.equal(resourceMetadataDetails({}), "");
+          const markup = resourceMetadataDetails({
+            stage_activity:{ok:true,source:"MaaApi2"},
+            incremental_tasks:{ok:false,source:"private-host",message:"private-message"}
+          });
+          assert.match(markup,/活动关卡表.*同步成功.*MAA 备用接口.*任务增量.*同步失败/);
+          assert.doesNotMatch(markup,/private/);
+          assert.doesNotMatch(resourceMetadataDetails({stage_activity:{ok:true,source:"<private>"}}),/private/);
+        """)
+
     def test_host_github_access_only_displays_known_server_states(self):
         self.node(r"""
           assert.equal(githubAccessText(undefined), "");
