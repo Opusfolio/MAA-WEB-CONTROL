@@ -3490,6 +3490,13 @@ async function exercise() {
   renderTasks();
   click('[data-task-select="8"]');
   const grow = () => state.profile.tasks[8].params.plans;
+  if (document.querySelector('#progressRemoveFinished').checked) throw Error('Unexpected cleanup by default');
+  click('#progressRemoveFinished');
+  if (!state.profile.tasks[8].params.remove_finished || !document.querySelector('#progressRemoveFinished').checked)
+    throw Error('Missing opt-in for completed progression goals');
+  await inspect('growth cleanup opt-in');
+  click('#progressRemoveFinished');
+  if (state.profile.tasks[8].params.remove_finished !== false) throw Error('Growth cleanup stayed enabled');
   const editPlan = (key,value) => setValue(document.querySelector(`[data-progress-draft] [data-plan-field="${key}"]`),value);
   const progressButton = action => click(`[data-progress-action="${action}"]`);
   progressButton('add');

@@ -123,6 +123,43 @@ function persistSelectedTask() {
   MaaStorage.writeObject(SELECTED_TASK_KEY, values);
 }
 
+async function syncProgressionCleanup(status) {
+  const session = profileSession, change = status.progression_cleanup;
+  if (!session || !["Completed", "Partial"].includes(status.state) || status.review ||
+      status.current_profile !== session.name || !session.tag || session.tag !== change.previous ||
+      !/^"[0-9a-f]{64}"$/.test(change.revision) || change.revision === change.previous ||
+      !Number.isSafeInteger(change.removed) || change.removed < 1 || session.cleanup === change.revision) return;
+  const version = profileEditVersion, request = profileLoadRequest;
+  const safe = () => session === profileSession && session.name === state.profile?.name &&
+    version === profileEditVersion && version === session.savedVersion && request === profileLoadRequest &&
+    session.tag === change.previous && !session.conflict && !session.pending && !session.deferred &&
+    !isProfileEditingLocked() && !manualQueueActive() && !document.querySelector("[data-progress-draft]") &&
+    (selectedTask()?.type !== "OperProgress" || lastTaskForm === taskFormValues());
+  const warn = () => {
+    if (session === profileSession && session.tag === change.previous) {
+      showNotice("服务器已清理培养目标。已保留本地内容，请核对草稿后重新载入配置。", "warning");
+    }
+  };
+  session.cleanup = change.revision;
+  if (!safe()) return warn();
+  let tag, loaded;
+  try {
+    loaded = await api(profileUrl(session.name), { cache: "no-store" }, r => { tag = responseRevision(r); });
+  } catch { return warn(); }
+  if (!safe() || tag !== change.revision || loaded?.name !== session.name ||
+      loaded.tasks?.length !== state.profile.tasks.length ||
+      !loaded.tasks.every((t, i) => t.id === state.profile.tasks[i].id && t.type === state.profile.tasks[i].type)) return warn();
+  // Keep unrelated forms and their drafts mounted. Only the verified revision can advance this tab's ETag.
+  loaded.tasks.forEach((task, i) => {
+    if (task.type === "OperProgress") state.profile.tasks[i] = task;
+  });
+  session.tag = tag;
+  session.savedVersion = bumpProfileEditVersion();
+  renderTasks();
+  if (selectedTask()?.type === "OperProgress") renderEditor();
+  showNotice(`已同步培养计划，清理了 ${change.removed} 个已达目标。`);
+}
+
 async function loadProfile(name) {
   const request = ++profileLoadRequest;
   const version = profileEditVersion;

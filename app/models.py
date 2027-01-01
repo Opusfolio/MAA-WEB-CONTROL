@@ -168,6 +168,7 @@ class RunnerStatus(BaseModel):
     run_id: str | None = None
     copilot: bool = False
     copilot_progress: CopilotProgress | None = None
+    progression_cleanup: dict[str, Any] | None = None
     battle_stop: BattleStopView | None = None
     duration_remaining_seconds: int | None = None
     start_token: str | None = None

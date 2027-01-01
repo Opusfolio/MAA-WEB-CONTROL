@@ -246,8 +246,12 @@ function renderOperProgressGeneral(p, esc) {
   const operators = progressionOperators();
   const plans = Array.isArray(p.plans) ? p.plans : [];
   const invalidList = "plans" in p && !Array.isArray(p.plans);
-  const unknown = Object.keys(p).filter(k => !["plans", "enable"].includes(k));
+  const unknown = Object.keys(p).filter(k => !["plans", "enable", "remove_finished"].includes(k));
+  const invalidCleanup = "remove_finished" in p && typeof p.remove_finished !== "boolean";
   return `<section class="wideForm progressionForm">
+    <label class="toggleRow"><input type="checkbox" id="progressRemoveFinished"${p.remove_finished === true ? " checked" : ""}${invalidCleanup ? " disabled" : ""}> 完成后自动清理已达目标</label>
+    <small>仅清理本轮核实的目标，专精开训仍保留。全部达成后保留任务并取消勾选。临时队列不写回。</small>
+    ${invalidCleanup ? '<div class="progressionError">旧档 remove_finished 不是布尔值，请核对原配置。</div>' : ""}
     <p class="formNote">按顺序消耗龙门币与材料，缺料时可能自动合成，不会自动刷取。不指定的目标不会自动补齐。专精需要精二、技能 7 级；开始训练或训练室占用后，本轮跳过后续专精。</p>
     ${operators.length ? "" : '<small>当前客户端未加载干员目录，可手填中文名和职业，由核心核对。</small>'}
     ${unknown.length ? `<div class="progressionError">保留了不支持的旧字段：${esc(unknown.join("、"))}。运行前请核对原配置。</div>` : ""}
@@ -309,7 +313,12 @@ function progressionRows(previous, validate) {
 
 function collectOperProgressParams(previous = selectedTask()?.params || {}) {
   if (!Array.isArray(previous.plans)) return previous;
-  return { ...previous, plans: progressionRows(previous.plans, true) };
+  const params = { ...previous, plans: progressionRows(previous.plans, true) };
+  const cleanup = document.querySelector("#progressRemoveFinished");
+  if (cleanup && !cleanup.disabled && (cleanup.checked || typeof previous.remove_finished === "boolean")) {
+    params.remove_finished = cleanup.checked;
+  }
+  return params;
 }
 
 function refreshProgressionPreview() {

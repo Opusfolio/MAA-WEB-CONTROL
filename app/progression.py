@@ -57,8 +57,10 @@ def compile_progression(
     params: dict[str, Any], operators: Iterable[dict[str, Any]] | None = None
 ) -> dict[str, Any]:
     """Compile a Core payload. A missing/empty resource catalog leaves lookup to Core."""
-    if not isinstance(params, dict) or params.keys() - {"plans", "enable"}:
+    if not isinstance(params, dict) or params.keys() - {"plans", "enable", "remove_finished"}:
         raise ValueError("干员培养参数格式错误或含不支持的字段。")
+    if type(params.get("remove_finished", False)) is not bool:
+        raise ValueError("干员培养自动清理选项必须是布尔值。")
     enable = params.get("enable", True)
     if type(enable) is not bool:
         raise ValueError("干员培养 enable 必须是布尔值。")
@@ -98,6 +100,44 @@ def compile_progression(
         roles.add(role)
         plans.append(item)
     return {"plans": plans, "enable": enable}
+
+
+def prune_growth_tasks(tasks: list[dict], receipts: dict[str, dict]) -> tuple[int, int]:
+    """Edit only a private copy of the exact stored revision, preserving raw legacy fields."""
+    removed = disabled = 0
+    ids = [task.get("id") for task in tasks]
+    for task in tasks:
+        key, params = task.get("id"), task.get("params", {})
+        if (task.get("type") != "OperProgress" or task.get("enabled", True) is not True
+                or not key or key not in receipts or ids.count(key) != 1
+                or params.get("remove_finished") is not True or params.get("enable", True) is not True):
+            continue
+        receipt = receipts[key]
+        if compile_progression(params)["plans"] != receipt["plans"]:
+            continue
+        cleared = set(receipt["cleared"])
+        if not cleared:
+            continue
+        remaining = []
+        for index, plan in enumerate(params["plans"]):
+            for field in ("elite", "skill_level"):
+                if (index, field) in cleared:
+                    del plan[field]
+                    removed += 1
+            levels = plan.get("skill_mastery", [])
+            for slot, value in enumerate(levels):
+                if value and (index, str(slot)) in cleared:
+                    levels[slot] = 0
+                    removed += 1
+            if "elite" in plan or "skill_level" in plan or any(levels):
+                remaining.append(plan)
+        params["plans"] = remaining
+        if remaining:
+            compile_progression(params)
+        else:
+            task["enabled"] = False
+            disabled += 1
+    return removed, disabled
 
 
 _DETAILS = ("Completed", "AlreadySatisfied", "ResourceInsufficient", "OperatorNotFound", "PrerequisiteNotMet",

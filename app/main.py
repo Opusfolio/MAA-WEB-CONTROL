@@ -74,6 +74,7 @@ runner = MaaRunnerService(
     event_bus,
     log_service,
     userdata_state_path=USERDATA_STATE_PATH,
+    profile_store=profile_store,
     run_event_callback=notification_service.dispatch_run_event,
     task_timeout_minutes=_initial_task_timeout_minutes(),
     guard=RunGuard(PROJECT_ROOT / "data" / "run_guard.json"),

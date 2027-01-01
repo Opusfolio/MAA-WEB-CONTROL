@@ -17,6 +17,7 @@ from .callback_safety import TASK_ISSUES
 from .custom_policy import RED_MODULES, YELLOW_MODULES
 from .events import EventBus
 from .execution_ledger import ExecutionLedger, profile_identity
+from .storage import ProfileStore
 from .fight_stages import LOWER_SUPPLIES, ORDINARY_STAGE, SUPPLY_CALENDAR
 from .fight_targets import StockGoal, bind_stock_goals
 from .fight_limits import FightLimit, LimitConflict, ReduceFight
@@ -241,12 +242,15 @@ class MaaRunnerService:
         sleep: SleepRunner | None = None,
         ledger: ExecutionLedger | None = None,
         guard: RunGuard | None = None,
+        profile_store: ProfileStore | None = None,
     ) -> None:
         self._adapter = adapter
         self._events = events
         self._logs = log_service or MaaLogService(events)
         self._status = RunnerStatus()
         self._profile: Profile | None = None
+        self._profile_store = profile_store
+        self._growth_binding: tuple[str, set[str]] | None = None
         self._task: asyncio.Task[None] | None = None
         self._stop_requested = False
         self._host_only = False
@@ -679,6 +683,9 @@ class MaaRunnerService:
             for warning in plan.messages:
                 self._logs.append(warning, color_key="WarningLogBrush")
             self._status = RunnerStatus(state="Connecting", current_profile=profile.name, run_id=run_id)
+            self._growth_binding = None
+            if manual is None and not remote and (schedule is None or schedule.get("mode") == "follow"):
+                self._bind_growth(profile, context)
             source = ("scheduled" if schedule is not None else "remote" if remote else "manual" if manual
                       else "single" if context_profile is not None else "queue")
             self._fight_limits.clear()
@@ -1191,6 +1198,40 @@ class MaaRunnerService:
         if info.get("write_failed"):
             return "storage_error"
         return "" if info["saved"] else "missing_receipt"
+
+    def _bind_growth(self, profile: Profile, context: Profile) -> None:
+        if not self._profile_store or not self.ledger or isinstance(self._adapter, DryRunMaaAdapter):
+            return
+        requested = {t.id: t.params for t in profile.tasks if t.type == "OperProgress" and t.enabled
+                     and t.params.get("remove_finished") is True and t.params.get("enable", True) is True}
+        if not requested:
+            return
+        try:
+            saved, revision = self._profile_store.load_versioned(profile.name)
+            targets = {t.id for t in saved.tasks if t.type == "OperProgress" and t.enabled
+                       and t.params.get("remove_finished") is True and requested.get(t.id) == t.params}
+            if targets and profile_identity(saved) == profile_identity(context):
+                self._growth_binding = revision, targets
+        except (ValueError, OSError, TypeError, RecursionError, OverflowError):
+            self._logs.append("无法核对已保存的培养计划，本轮不自动清理。", color_key="WarningLogBrush")
+
+    def _prune_growth(self, profile: Profile) -> None:
+        if (not self._growth_binding or not self._profile_store or not self.ledger or self._stop_requested
+                or self._timed_out or self.guard.blocked or getattr(self._adapter, "uncertain_reason", None)):
+            return
+        revision, targets = self._growth_binding
+        self._growth_binding = None
+        receipts = {k: v for k, v in self.ledger.verified_growth().items() if k in targets and v["cleared"]}
+        if not receipts:
+            return
+        try:
+            result = self._profile_store.prune_growth(profile.name, revision, receipts)
+        except (ValueError, OSError, TypeError, RecursionError, OverflowError):
+            self._logs.append("配置已变更或写入失败，未自动清理培养计划。", color_key="WarningLogBrush")
+            return
+        if result:
+            self._status.progression_cleanup = result
+            self._logs.append(f"已清理 {result['removed']} 个已达培养目标，取消勾选 {result['disabled']} 个空任务。")
 
     async def _run_calls_and_finish(self, profile: Profile, plan: CompiledQueue, login: ScheduledLogin | None,
                                     action: PostAction) -> None:
@@ -1869,6 +1910,8 @@ class MaaRunnerService:
         if final_status not in ("Completed", "Failed", "Stopped"):
             self.guard.protect("missing_receipt")
             raise ReviewRequired("未收到明确的结束回执，结果待复核。")
+        if final_status == "Completed" and self._profile is not None:
+            self._prune_growth(self._profile)
         if final_status == "Failed" and getattr(self._adapter, "completed_with_errors", False) is True:
             self._run_had_errors = True
             final_status = "Completed"

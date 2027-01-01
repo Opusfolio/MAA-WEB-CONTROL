@@ -126,6 +126,9 @@ function applyRunnerStatus(status) {
   syncRunnerControls();
   const listChanged = typeof applyCopilotProgress === "function" && applyCopilotProgress(status);
   if (typeof syncCopilotRunState === "function") syncCopilotRunState(state.runnerState, true, listChanged);
+  if (status.progression_cleanup && typeof syncProgressionCleanup === "function") {
+    syncProgressionCleanup(status).catch(showError);
+  }
   // A terminal task-chain event may precede cleanup or a long post-action.
   if (state.runnerStartToken === null && !state.runReview && !isRunnerBusy() && !settleTimer) {
     settleTimer = setTimeout(() => {

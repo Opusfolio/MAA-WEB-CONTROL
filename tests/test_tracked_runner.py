@@ -13,6 +13,7 @@ from app.manual_review import ManualPlanChanged, ManualReview
 from app.models import AppendCall, EventRecord, Profile, TaskDefinition
 from app.run_safety import ConfirmationRequired, check_scheduled_profile
 from app.runner import DryRunMaaAdapter, MaaRunnerService
+from app.storage import ProfileStore
 from app.tools_state import save_yituliu
 
 
@@ -485,6 +486,63 @@ class TrackedRunnerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status.state, "Failed")
         self.assertEqual([c.type for c in self.adapter.calls], ["Depot", "Depot"])
         self.assertIsNone(self.ledger.stock_reading(Profile(name="daily"), "30011"))
+
+    async def run_growth(self, *, enabled=True, change=None, training=False, summary=True, **kwargs):
+        store = ProfileStore(Path(self.temp.name) / "profiles")
+        target = dict(name="甲", role="Caster", **({"skill_mastery": [1, 0, 0]} if training else {"elite": 1}))
+        params = {"plans": [target]}
+        if enabled:
+            params["remove_finished"] = True
+        profile = Profile(name="daily", tasks=[TaskDefinition(id="grow", type="OperProgress", params=params)])
+        store.save(profile)
+        before = store.load_versioned("daily")[1]
+        runner = MaaRunnerService(self.adapter, self.events, ledger=self.ledger, profile_store=store)
+
+        async def start(wait=True):
+            core_id, call = self.adapter.queue.pop()
+            self.assertNotIn("remove_finished", call.params)
+            self.adapter.task_chain_status = "Completed"
+            self.adapter.emit(10001, core_id)
+            self.adapter.emit(20003, core_id, what="OperProgressDetail",
+                              details=dict(target, result="Success", result_detail="Completed"))
+            if summary:
+                self.adapter.emit(20003, core_id, what="OperProgressSummary",
+                                  details=dict(success=1, failed=0, skipped=0, finished=[target]))
+            if change:
+                store.save(profile.model_copy(update={"description": "changed"}))
+            self.adapter.emit(10002, core_id)
+            return True
+        self.adapter.start = start
+        await runner.run(profile, **kwargs)
+        status = await runner.wait_for_completion()
+        saved, revision = store.load_versioned("daily")
+        return status, saved, before, revision
+
+    async def test_growth_cleanup_only_disables_the_fully_completed_task(self):
+        status, saved, before, after = await self.run_growth()
+        self.assertEqual(status.state, "Completed")
+        self.assertNotEqual(before, after)
+        self.assertEqual(status.progression_cleanup, dict(removed=1, disabled=1, previous=before, revision=after))
+        self.assertFalse(saved.tasks[0].enabled)
+        self.assertEqual(saved.tasks[0].params, {"plans": [], "remove_finished": True})
+
+    async def test_growth_cleanup_preserves_concurrent_edits(self):
+        status, saved, before, after = await self.run_growth(change=True)
+        self.assertEqual(status.state, "Completed")
+        self.assertIsNone(status.progression_cleanup)
+        self.assertNotEqual(before, after)
+        self.assertEqual(saved.description, "changed")
+        self.assertEqual(saved.tasks[0].params["plans"][0]["elite"], 1)
+
+    async def test_growth_cleanup_requires_opt_in_and_current_evidence(self):
+        for kwargs in (dict(enabled=False), dict(summary=False), dict(training=True),
+                       dict(schedule=dict(mode="snapshot", slot=1, time="08:00", once=False, force=False)),
+                       dict(remote=True)):
+            with self.subTest(kwargs=kwargs):
+                status, saved, before, after = await self.run_growth(**kwargs)
+                self.assertIsNone(status.progression_cleanup)
+                self.assertEqual(before, after)
+                self.assertTrue(saved.tasks[0].enabled)
 
     async def test_progression_preview_and_challenge_bind_full_plan_without_exposing_names(self):
         task = TaskDefinition(id="growth", type="OperProgress", params={"plans":[

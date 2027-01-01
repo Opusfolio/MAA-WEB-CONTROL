@@ -10,6 +10,7 @@ from threading import Lock
 from typing import TYPE_CHECKING
 
 from .profile_metadata import display_label, profile_key
+from .progression import prune_growth_tasks
 from .task_copy import CopyError, insert_copy, review_copy
 
 if TYPE_CHECKING:
@@ -143,6 +144,23 @@ class ProfileStore:
                 raise CopyError("插入后配置超过 1 MiB，未写入。")
             _replace_bytes(self._path_for(target), content)
             return {"target": target, "position": position, "enabled": False, "target_etag": _etag(content)}
+
+    def prune_growth(self, name: str, expected: str, receipts: dict[str, dict]) -> dict | None:
+        """Apply a verified run once, only while its stored profile is unchanged."""
+        if not expected:
+            raise ProfileConflict()
+        with self._write_lock:
+            raw, _ = self._copy_input(name, expected)
+            removed, disabled = prune_growth_tasks(raw.get("tasks", []), receipts)
+            if not removed:
+                return None
+            content = (json.dumps(raw, ensure_ascii=False, allow_nan=False, indent=2) + "\n").encode("utf-8")
+            if len(content) > 1024 * 1024:
+                raise ValueError("更新后的配置超过大小限制。")
+            path = self._path_for(name)
+            _require_version(path, expected)
+            _replace_bytes(path, content)
+            return {"previous": expected, "revision": _etag(content), "removed": removed, "disabled": disabled}
 
     def _copy_input(self, name: str, expected: str | None) -> tuple[dict, str]:
         path = self._path_for(name)

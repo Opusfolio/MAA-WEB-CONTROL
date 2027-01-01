@@ -1,10 +1,34 @@
 import unittest
 from copy import deepcopy
 
-from app.progression import compile_progression
+from app.progression import compile_progression, prune_growth_tasks
 
 
 class ProgressionPolicyTest(unittest.TestCase):
+    def test_cleanup_flag_stays_local_and_never_coerces_old_values(self):
+        params = {"plans": [{"name": "甲", "skill_level": 5}]}
+        for enabled in (True, False):
+            self.assertEqual(compile_progression(dict(params, remove_finished=enabled)), compile_progression(params))
+        for flag in (0, 1, "true", None):
+            with self.assertRaises(ValueError):
+                compile_progression(dict(params, remove_finished=flag))
+
+    def test_cleanup_requires_matching_task_and_plan_and_preserves_other_slots(self):
+        plans = [dict(name=" 甲 ", role="Caster", elite=2, skill_level=7, skill_mastery=[1, 0, 3]),
+                 dict(name="甲", role="Warrior", elite=1)]
+        params = dict(plans=plans, remove_finished=True)
+        receipt = dict(plans=compile_progression(params)["plans"], cleared=[(0, "elite"), (0, "0")])
+        task = dict(id="t", type="OperProgress", params=params)
+        for tasks in ([task, task], [dict(task, enabled=False)], [dict(task, id="other")],
+                      [dict(task, params=dict(params, plans=plans[::-1]))],
+                      [dict(task, params=dict(params, remove_finished=False))]):
+            before = deepcopy(tasks)
+            self.assertEqual(prune_growth_tasks(tasks, {"t": receipt}), (0, 0))
+            self.assertEqual(tasks, before)
+        self.assertEqual(prune_growth_tasks([task], {"t": receipt}), (2, 0))
+        self.assertEqual(params["plans"], [dict(name=" 甲 ", role="Caster", skill_level=7, skill_mastery=[0, 0, 3]),
+                                           dict(name="甲", role="Warrior", elite=1)])
+
     def test_wpf_omission_and_legacy_zeros_preserve_order_and_input(self):
         params = {"enable": False, "plans": [
             {"name": " 甲 ", "role": "", "elite": 1, "skill_mastery": [0, 0, 0]},
