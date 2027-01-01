@@ -390,6 +390,26 @@ class CopilotReviewTest(unittest.TestCase):
           assert.equal(copilotRecord(copilotRoster(),guard),null);
         """)
 
+    def test_empty_groups_are_disclosed_without_using_slots_or_inventing_support_needs(self):
+        self.js(r"""
+          const settings={formation:true,add_trust:true};
+          Object.assign(plan.settings,settings);
+          Object.assign(job,settings);
+          const review=()=>copilotReviewMarkup(plan,job);
+          row.empty_groups=['<img>', '备用'];
+          const html=review();
+          assert.match(html,/0 个有效干员组/);
+          assert.match(html,/跳过 2 个空组，不占名额/);
+          assert.match(html,/&lt;img&gt;/);
+          assert.match(html,/自有余位 11/);
+          assert.doesNotMatch(html,/<img>|借一人|助战补缺试排/);
+          for(const bad of [null,[false],[''],[' '.repeat(2)],['a'.repeat(257)],Array(129).fill('甲')]){
+            row.empty_groups=bad; assert.throws(review);
+          }
+          delete row.empty_groups;
+          assert.doesNotMatch(review(),/空组/);
+        """)
+
     def test_training_assist_is_distinct_from_preview_and_bound_to_the_record(self):
         self.js(r"""
           globalThis.toolsReady=()=>true;

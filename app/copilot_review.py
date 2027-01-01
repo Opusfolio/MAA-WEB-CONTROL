@@ -204,21 +204,28 @@ def inspect_job(data: dict, kind: str) -> dict:
     groups = data.get('groups', [])
     if not isinstance(groups, list) or len(groups) > 128:
         raise CopilotFileError('干员组格式或数量不正确。')
-    choices = []
+    choices, empty_groups = [], []
     candidates = 0
     for group in groups:
-        if not isinstance(group, dict) or not group.get('opers'):
+        if not isinstance(group, dict) or 'opers' not in group:
             raise CopilotFileError('干员组必须含有名称和候选干员。')
+        name = _text(group.get('name'))
         options = _operators(group['opers'])
+        # BattleFormationTask and OperBoxData precheck both skip an explicit
+        # empty array. It must not consume a slot or trigger a support loan.
+        if not options:
+            empty_groups.append(name)
+            continue
         candidates += len(options)
         if candidates > 256:
             raise CopilotFileError('单份作业干员组候选合计不能超过 256 人。')
-        choices.append({'name': _text(group.get('name')), 'operators': options})
+        choices.append({'name': name, 'operators': options})
     opers = _operators(data.get('opers', []))
-    names = [item['name'] for item in opers + choices]
+    names = [item['name'] for item in opers + choices] + empty_groups
     if len(names) != len(set(names)):
         raise CopilotFileError('干员与干员组名称重复，请检查编队。')
-    return {'stage': stage, 'actions': actions, 'groups': len(groups), 'operators': opers,
+    return {'stage': stage, 'actions': actions, 'groups': len(choices), 'operators': opers,
+            **({'empty_groups': empty_groups} if empty_groups else {}),
             'stage_names': stage_names, 'direct_inputs': inputs, 'set_locations': locations, 'choices': choices,
             'action_review': _action_review(stages if sss else [data]),
             'difficulty': declared_difficulty(data),

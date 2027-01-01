@@ -120,6 +120,8 @@ function validCopilotRow(row, sss) {
     Array.isArray(row.stage_names) && sss === Boolean(row.stage_names.length) && row.stage_names.every(name => typeof name === "string" && name.trim()) &&
     validCopilotActionReview(row) &&
     operators(row.operators) && Array.isArray(row.choices) && row.choices.length <= 128 && row.choices.length === row.groups &&
+    (row.empty_groups === undefined || (Array.isArray(row.empty_groups) && row.groups + row.empty_groups.length <= 128 &&
+      row.empty_groups.every(name => typeof name === "string" && name.trim() && name.length <= 256))) &&
     row.choices.every(group => named(group) && operators(group.operators) && group.operators.length) &&
     row.choices.reduce((count, group) => count + group.operators.length, 0) <= 256;
 }
@@ -160,7 +162,8 @@ function copilotReviewMarkup(plan, job) {
     return `<li><bdi>${escapeHtml(row.stage)}</bdi>${row.is_raid ? ' · <strong class="cpWarn">突袭</strong>' : row.is_raid === false ? ' · 普通' : ""}
       ${row.nav_name_override ? ` · 导航 ${escapeHtml(row.nav_name_override)}` : ""}
       ${row.duplicate ? '<strong class="cpWarn"> · 内容重复，仍会执行</strong>' : ""}
-      <p>声明 ${row.actions} 个动作 · ${row.groups} 个干员组 · 文件标记 ${row.fingerprint}</p>
+      <p>声明 ${row.actions} 个动作 · ${row.groups} 个${row.empty_groups?.length ? "有效" : ""}干员组 · 文件标记 ${row.fingerprint}</p>
+      ${row.empty_groups?.length ? `<p class="cpWarn">编队跳过 ${row.empty_groups.length} 个空组，不占名额。请核对动作是否引用了这些组。<br>${row.empty_groups.map(name=>`<bdi>${escapeHtml(name)}</bdi>`).join("、")}</p>` : ""}
       ${row.minimum ? `<p>${copilotVersionNotice(row.minimum)}</p>` : ""}
       ${job.task_type === "Copilot" ? copilotDifficultyNotice(row.difficulty, row.is_raid) : ""}
       ${job.task_type === "ParadoxCopilot" ? copilotParadoxNotice(row.paradox) : ""}

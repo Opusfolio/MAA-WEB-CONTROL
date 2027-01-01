@@ -12,6 +12,7 @@
 | 用户数据更新结果 | 仓库或干员箱只收到链结束、没有完整快照或写入失败时，队列与战报均提示部分完成，指出受影响的识别项目。 | 仅核对实际下发的识别，跳过项和模拟运行不受影响。保留另一项的有效周期，取消依赖成功的设备动作。 |
 | 用户数据分项战报 | 实时监控、历史步骤和筛选区分一图流练度同步、仓库与干员箱识别，分别提示周期免扫、未确认结果和存储异常。 | 复用原有步骤类型与导出格式，一图流同步不要求核心回执。 |
 | [辅助编队可用性](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Helper/OperBoxAssistHelper.cs) | 一图流记录中至少一名干员有技能列表才能交给核心辅助编队。专精 0 级有效。 | 窗口和服务端都检查。缺少技能不影响查询、导出与只读试排。 |
+| [空候选组](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaCore/Config/Miscellaneous/OperBoxDataConfig.cpp#L187-L193) | 核对页列出空组，名额与助战估算仅考虑有候选的组。 | 仅接受明确的空列表，保留文件原文、内容校验和原有授权。 |
 | 手动使用主机凭据 | 小工具和自动战斗共用的练度窗口支持立即使用当前配置已绑定的一图流凭据，也保留一次性令牌输入。 | 两种请求互斥，检查配置身份与记录版本，主机凭据不返回浏览器。刷新后重新确认是否启用辅助编队。 |
 | [练度 JSON 与剪贴板](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Models/OperBoxData.cs) | 一图流按筛选条件跨页导出或复制桌面端样式的干员数组，可在本地文件窗口核对。 | 只导出公开字段，不补造编号。不完整的明细按组省略并提示人数，避免技能错位。旧记录仍可导出基础数据。 |
 | 一图流按到期状态检查凭据 | 对照 UserDataUpdateTaskUserControlModel。练度已更新时允许独立补扫仓库。队列预览、定时试算及启动按同一条完整同步记录判断本次需求。 | 只有全部同步项均未到期才跳过凭据检查。实际执行再次检查周期，模拟和远程限制保持不变。 |

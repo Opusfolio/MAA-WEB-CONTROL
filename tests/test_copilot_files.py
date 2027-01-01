@@ -131,9 +131,32 @@ class CopilotFilesTest(unittest.TestCase):
             with self.subTest(extra=extra), self.assertRaises(CopilotFileError):
                 review_copilot({**self.job, **extra}, 'v1')
         for extra in ({'actions': [{}]}, {'actions': []}, {'actions': ['bad']}, {'stage_name': ' '}, {'groups': [{}]},
-                      {'groups': [{'name': 'group', 'opers': []}]}, {'opers': [{'name': '甲', 'skill': -1}]}):
+                      {'groups': [{'name': 'group', 'opers': None}]}, {'opers': [{'name': '甲', 'skill': -1}]}):
             with self.subTest(extra=extra), self.assertRaises(CopilotFileError):
                 inspect_job({**self.doc, **extra}, 'Copilot')
+
+    def test_empty_groups_do_not_consume_slots_but_are_bound_to_the_review(self):
+        empty = {'name': '备用', 'opers': []}
+        active = {'name': '候选', 'opers': [{'name': '乙', 'skill': 2}]}
+        raw = json.dumps(dict(self.doc, groups=[empty, active])).encode()
+        self.path.write_bytes(raw)
+        plan = review_copilot(self.job, 'v1')
+        row = plan.summary['rows'][0]
+        self.assertEqual(row['groups'], 1)
+        self.assertEqual(row['empty_groups'], ['备用'])
+        self.assertEqual(row['choices'], [{'name': '候选', 'operators': active['opers']}])
+        self.assertEqual(plan.sources[0][0], raw)
+        self.assertEqual(self.path.read_bytes(), raw)
+        self.path.write_text(json.dumps(dict(self.doc, groups=[active])), encoding='utf-8')
+        self.assertNotEqual(review_copilot(self.job, 'v1').plan_id, plan.plan_id)
+        only = inspect_job(dict(self.doc, groups=[empty]), 'Copilot')
+        self.assertEqual((only['groups'], only['choices'], only['empty_groups']), (0, [], ['备用']))
+        for groups in ([{'name':'备用'}], [{'opers':[]}], [dict(empty, name=' ')], [empty]*2,
+                       [dict(empty, name='样例')], [dict(empty, name='候选'), active],
+                       *[[dict(empty, opers=value)] for value in (False, 0, {}, '', None, [None])],
+                       [dict(empty, name=str(i)) for i in range(129)]):
+            with self.subTest(groups=groups), self.assertRaises(CopilotFileError):
+                inspect_job(dict(self.doc, groups=groups), 'Copilot')
 
     def test_action_notes_respect_native_aliases_and_skipped_steps(self):
         actions = [
