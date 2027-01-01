@@ -187,6 +187,53 @@ function renderCopilotRunButton() {
   return `<button class="copilotStartButton" type="button" data-copilot-action="${mine ? "stop" : "start"}"${disabled ? " disabled" : ""}>${label}</button>`;
 }
 
+function currentCopilotRating() {
+  const s = COPILOT_STATE, info = s.resolvedInfo;
+  if (info?.source !== "prts.plus" || info.validation || s.resolveBusy || s.resolveError || s.resolvedSet ||
+      !s.resolvedFor || s.resolvedFor !== s.filename.trim() || !Number.isSafeInteger(info.upstream_id) ||
+      info.upstream_id <= 0 || (info.operation_type === "SSSCopilot") !== (s.tab === 1)) return null;
+  return s.ratingAction;
+}
+
+function copilotRatingLine() {
+  const action = currentCopilotRating();
+  if (!action) return "";
+  const id = COPILOT_STATE.resolvedInfo.upstream_id;
+  let controls;
+  if (action.status === "available" && /^[a-f0-9]{32}$/.test(action.token)) {
+    controls = `<button type="button" data-cp-rate="Like"${idleDisabledAttr()}>赞</button>
+      <button type="button" data-cp-rate="Dislike"${idleDisabledAttr()}>踩</button>`;
+  } else if (action.status === "pending") controls = "正在提交，请勿重复操作";
+  else if (action.status === "sent") controls = "作业站已接收评价";
+  else if (action.status === "unavailable") controls = "本次未提交，请重新解析并核对状态";
+  else if (action.status === "unknown") controls = "结果未确认，未自动重试";
+  else return "";
+  return `<div class="cpRating" role="status"><span>评价作业 #${id}</span>${controls}</div>`;
+}
+
+async function rateCopilot(rating) {
+  const s = COPILOT_STATE, action = currentCopilotRating();
+  if (state.currentView !== "copilot" || copilotEditingLocked() || action?.status !== "available" ||
+      !/^[a-f0-9]{32}$/.test(action.token) || !["Like","Dislike"].includes(rating)) return;
+  const id = s.resolvedInfo.upstream_id, label = rating === "Like" ? "赞" : "踩";
+  if (!window.confirm(`确认给作业 #${id} 点“${label}”？\n服务器将向 prts.maa.plus 发送作业编号和本次评价。\n不会发送作业文件或游戏账号信息。`)) return;
+  if (action !== currentCopilotRating() || copilotEditingLocked()) return;
+  const pending = s.ratingAction = {status:"pending"};
+  refreshCopilotInfoBlock();
+  let status = "unknown";
+  try {
+    const result = await api("/api/copilot/rating", {
+      method:"POST", redirect:"error", cache:"no-store",
+      body:JSON.stringify({id, rating, token:action.token, confirmed:true})
+    });
+    if (result?.id === id && result.ok === true && result.status === "sent") status = "sent";
+    if (result?.id === id && result.ok === false && result.status === "unavailable") status = "unavailable";
+  } catch { /* A lost response does not mean a vote was rejected. */ }
+  if (pending !== s.ratingAction) return;
+  s.ratingAction = {status};
+  refreshCopilotInfoBlock();
+}
+
 function renderCopilotInfoBlock() {
   const s = COPILOT_STATE;
   const notice = s.batchNotice ? `<div class="cpBatch">${escapeHtml(s.batchNotice)}</div>` : "";
@@ -213,6 +260,7 @@ function renderCopilotInfoBlock() {
     info.uploader && `by ${info.uploader}`].filter(Boolean);
   const error = info.validation || ((info.operation_type === "SSSCopilot") !== (s.tab === 1) ? "请切换到匹配的作业模式。" : "");
   return `${notice}<div class="copilotInfoLine"><span class="copilotInfoMain">${segments.map(v => escapeHtml(String(v))).join(" · ")}</span><span class="copilotInfoSource">${escapeHtml(source)}</span></div>
+    ${copilotRatingLine()}
     ${info.minimum_required ? `<p>${copilotVersionNotice(info.minimum_required)}</p>` : ""}
     ${s.tab === 0 ? copilotDifficultyNotice(info.difficulty) : ""}
     ${error ? `<p class="cpDanger">${escapeHtml(error)}</p>` : ""}
@@ -289,6 +337,7 @@ function onCopilotClick(event) {
   if (onCopilotListClick(event) || onCopilotFormationClick(event)) return;
   const target = event.target.closest("button");
   if (!target || !target.isConnected || target.disabled) return;
+  if (target.dataset.cpRate) return rateCopilot(target.dataset.cpRate);
   const {copilotAction:action, copilotTab:tab, copilotFolder:folder, copilotFile:file} = target.dataset;
   if (action) return runCopilotAction(action, {event});
   if (copilotEditingLocked()) return;

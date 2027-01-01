@@ -8,6 +8,7 @@
 
 | 能力 | Web 行为 | 兼容与授权 |
 |---|---|---|
+| 作业站手动评价 | 单份在线作业解析通过后可点「赞」或「踩」，确认时核对编号。 | 只发送编号和评价。服务进程内限制重复提交，结果不明时不重试。批量导入和任务完成均不自动评价。 |
 | [队列自定义任务名](https://github.com/MaaAssistantArknights/MaaAssistantArknights/commit/6b6be722) | 任务链日志按本轮队列序号和名称区分同类任务，包含内存不足和推理设备失效。库存保持和用户数据更新的子步骤保留原行名称。 | 仅匹配本轮核心任务编号及类型。标签独立于通知文本，详细日志包遮盖名称，不改原生参数或完成判定。 |
 | [活动表与任务增量](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Services/StageManager.cs) | 资源包安装后分别同步活动表和任务增量。每项按顺序尝试 MAA 两个接口与 GitHub 官方清单，详情中分别显示来源或失败。 | 校验基础结构后在目标目录原子替换单个文件。单项失败时不覆盖已有缓存，也不改变资源包的下载来源。 |
 | [GitHub 更新凭据](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/88e654690eace45535588fba9efd904277d7384a/src/MaaWpfGui/Helper/GitHubUpdateHelper.cs) | 仅主机可以给核心、资源更新配置只读凭据。设置页显示凭据状态。 | 默认匿名。仅指定官方 API 接收，镜像、重定向和独立 Web 自更新不携带它。令牌被拒绝时仍可匿名读取公开内容。 |
@@ -417,7 +418,7 @@ Web 已支持按场等待停止。对照 `RoguelikeBattleTaskPlugin.cpp` 和 `Ta
 
 **桌面端专属，浏览器天然做不到**：托盘图标与最小化到托盘、隐藏关闭按钮、窗口标题滚动、开机自启、启动后最小化、系统通知弹窗、软件渲染、热键、GPU 推理、背景图与主题/语言切换、开始前/结束后脚本、运行时阻止休眠。
 
-**有价值但还没做**：远程控制协议、SMTP/ServerChan/Discord/DingTalk/Telegram/Bark/Qmsg/Gotify 专用通知渠道、日志打包下载、`SingleStep`、`VideoRecognition`、MiniGame 动态活动列表、作业评分上报。
+**历史清单补充**　远程控制、专用通知渠道、日志打包和作业站手动评价已陆续接入，具体能力见上方开发进展。当前官方桌面端已停用视频识别，不能仅凭枚举中仍有 `VideoRecognition` 和 `SingleStep` 判定有可对齐的用户入口。
 
 ## 主要任务逐项状态
 

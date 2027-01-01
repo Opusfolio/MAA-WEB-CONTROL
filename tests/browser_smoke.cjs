@@ -195,8 +195,14 @@ function mockApi(url, request) {
     }
     if (query==='copilot/resolve') {
       assert.ok([cpPath,'maa://1010','prts://1010'].includes(job.code));
-      return {ok:true,path:cpPath,info:{operation_type:'Copilot',source:'local',stage_name:'1-7',title:'<img src="unexpected">',
+      const online=job.code!==cpPath;
+      return {ok:true,path:cpPath,rating_action:online?{status:'available',token:'a'.repeat(32)}:null,
+        info:{operation_type:'Copilot',source:online?'prts.plus':'local',stage_name:'1-7',title:'<img src="unexpected">',
         upstream_id:1010,difficulty:3,minimum_required:'v6.23.5',details:'x'.repeat(120),opers:[{name:'模拟干员',skill:0}],action_count:3}};
+    }
+    if (query==='copilot/rating') {
+      assert.deepEqual(job,{id:1010,rating:'Like',confirmed:true,token:'a'.repeat(32)});
+      return {ok:true,id:1010,status:'sent'};
     }
     assert.equal(headers['if-match'],profileTag());
     if(job.task_type==='ParadoxCopilot'){
@@ -1133,6 +1139,37 @@ async function exercise() {
     await until(()=>cp.resolvedInfo);
     if(document.querySelector('#copilotFilenameInput').value!=='maa://1010' || document.querySelector('.copilotInfoBlock img')) throw Error('Unsafe resolution');
     if(!document.querySelector('.copilotInfoBlock')?.textContent.includes('v6.23.3 低于作业要求')) throw Error('Missing resolved version notice');
+    {
+      const confirm=window.confirm, messages=[];
+      try {
+        window.confirm=msg=>messages.push(msg)>1;
+        await inspect('copilot-rating');
+        click('[data-cp-rate="Dislike"]');
+        if(!messages[0]?.includes('#1010') || !messages[0].includes('踩') || !messages[0].includes('prts.maa.plus') ||
+           cp.ratingAction.status!=='available') throw Error('Rating cancellation');
+        persistCopilotState();
+        if(JSON.stringify(MaaStorage.readObject(COPILOT_STORAGE_KEY)).includes('a'.repeat(32))) throw Error('Persisted rating ticket');
+        const realApi=api, offer=cp.ratingAction;
+        try {
+          let reply;
+          api=()=>new Promise(resolve=>{reply=resolve;});
+          const late=rateCopilot('Dislike');
+          const newer=cp.ratingAction={status:'available',token:'b'.repeat(32)};
+          reply({ok:true,id:1010,status:'sent'});
+          await late;
+          if(cp.ratingAction!==newer) throw Error('Old response changed newer resolution');
+          api=async()=>({ok:true,id:99,status:'sent'});
+          await rateCopilot('Like');
+          if(cp.ratingAction.status!=='unknown') throw Error('Mismatched operation accepted');
+        } finally {
+          api=realApi;cp.ratingAction=offer;refreshCopilotInfoBlock();
+        }
+        click('[data-cp-rate="Like"]');
+        if(!messages[3]?.includes('赞') || document.querySelector('[data-cp-rate]')) throw Error('Rating repeated');
+        await until(()=>document.querySelector('.cpRating')?.textContent.includes('已接收'));
+        await inspect('copilot-rating-sent');
+      } finally {window.confirm=confirm;}
+    }
     fill('#copilotTaskNameInput','1-7');click('[data-list-action="raid"]');
     click('[data-list-row="1"] [data-list-action="first"]');
     click('[data-list-check="1"]');click('[data-list-action="clean"]');click('[data-list-action="undo"]');click('[data-list-action="all"]');

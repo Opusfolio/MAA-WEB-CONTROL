@@ -317,6 +317,37 @@ class ReviewedCopilotTest(unittest.TestCase):
         self.path.write_text(json.dumps(self.doc), encoding='utf-8')
         self.job = {'profile_name': 'daily', 'filename': str(self.path)}
 
+    def test_online_rating_needs_resolved_id_and_separate_consent(self):
+        cache = self.root / 'data' / 'copilot_cache' / 'maa-prts-123.json'
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_bytes(self.path.read_bytes())
+        def resolve(code):
+            result = self.client.post('/api/copilot/resolve', json={'code': code})
+            self.assertEqual(result.headers['cache-control'], 'no-store')
+            return result.json()['rating_action']
+
+        with patch('app.copilot_rating._send', return_value='sent') as send:
+            self.assertIsNone(resolve(str(cache)))
+            offer = resolve('prts://123')
+            self.assertEqual(offer['status'], 'available')
+            job = dict(id=123, token=offer['token'], rating='Like', confirmed=True)
+            for invalid in (dict(id=True), dict(id='123'), dict(rating='None'), dict(confirmed=1),
+                            dict(filename=str(cache)), dict(token='invalid')):
+                result = self.client.post('/api/copilot/rating', json={**job, **invalid})
+                self.assertEqual(result.status_code, 400)
+                self.assertNotIn(job['token'], result.text)
+            for invalid in (dict(id=124), dict(confirmed=False), dict(token='f'*32)):
+                result = self.client.post('/api/copilot/rating', json={**job, **invalid})
+                self.assertFalse(result.json()['ok'])
+            send.assert_not_called()
+            result = self.client.post('/api/copilot/rating', json=job)
+            self.assertEqual(result.headers['cache-control'], 'no-store')
+            self.assertEqual(result.json(), {'id': 123, 'ok': True, 'status': 'sent'})
+            self.assertEqual(resolve('123'), {'status': 'sent'})
+            self.assertFalse(self.client.post('/api/copilot/rating', json=job).json()['ok'])
+            send.assert_called_once_with(123, 'Like')
+        self.assertEqual(self.adapter.connect_calls + self.adapter.start_calls, 0)
+
     def preview(self, job):
         with patch('app.api.resolve_copilot', side_effect=AssertionError('no network')):
             response = self.client.post('/api/copilot/preview', json=job, headers=self.headers)

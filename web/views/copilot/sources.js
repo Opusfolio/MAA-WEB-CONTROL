@@ -10,6 +10,7 @@ function resetCopilotResolve() {
   clearTimeout(copilotResolveTimer);
   copilotResolveRequest?.abort();
   copilotResolveRequest = null;
+  COPILOT_STATE.ratingAction = null;
   Object.assign(COPILOT_STATE, {resolvedFor:"", resolvedInfo:null, resolvedSet:null, resolvedPath:"", resolveError:"", resolveBusy:false});
 }
 
@@ -88,6 +89,7 @@ async function triggerCopilotResolve(text) {
     if (!current()) return;
     s.resolvedFor = text;
     s.resolvedInfo = result.info;
+    s.ratingAction = result.rating_action;
     s.resolvedPath = result.path;
   } catch (error) {
     if (current()) s.resolveError = `解析失败：${copilotRequestError(error)}`;
@@ -210,6 +212,7 @@ async function importCopilotSources(files, multiple, collection = null) {
         if (collection && info.upstream_id !== collection.ids[i]) throw Error("作业编号与清单不符。");
         if (!multiple) {
           Object.assign(s, {filename:file?.path || item, resolvedFor:file?.path || item, resolvedPath:path, resolvedInfo:info});
+          s.ratingAction = result.rating_action;
           s.taskName = "";
         }
         if (info.validation || (info.operation_type === "SSSCopilot") !== (tab === 1)) {

@@ -366,11 +366,20 @@ class CopilotResolveRequest(BaseModel):
     code: str = Field(max_length=4096)
 
 
+class CopilotRatingRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    id: int = Field(ge=1, le=999999999)
+    rating: Literal["Like", "Dislike"]
+    token: str = Field(pattern=r"^[0-9a-f]{32}$")
+    confirmed: bool
+
+
 class CopilotResolveResponse(BaseModel):
     ok: bool
     path: str = ""
     info: CopilotInfo | None = None
     message: str = ""
+    rating_action: dict[str, str] | None = None
 
 
 class ToolRequest(BaseModel):

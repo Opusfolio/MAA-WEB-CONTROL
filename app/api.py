@@ -18,6 +18,7 @@ from .backup import _document, backup_scope
 from .capabilities import build_capabilities
 from .copilot_files import CopilotFileError, save_upload
 from .copilot_operbox import check_operbox_core, native_roster
+from .copilot_rating import CopilotRatings
 from .copilot_resolver import CopilotResolveError, resolve as resolve_copilot, resolve_set
 from .copilot_review import CopilotChanged, review_copilot
 from .daily_overview import daily_overview
@@ -55,6 +56,7 @@ from .models import (
     RemoteControlConfig,
     AppendCall,
     CopilotJob,
+    CopilotRatingRequest,
     CopilotResolveRequest,
     CopilotResolveResponse,
     CopilotStartRequest,
@@ -125,6 +127,8 @@ class PrivateValidationRoute(APIRoute):
                     raise HTTPException(400, "请核对材料列表和配置来源。") from exc
                 if self.path.startswith("/api/profiles/{name}/task-copy/"):
                     raise HTTPException(status_code=400, detail="请核对任务、插入位置和目标版本。") from exc
+                if self.path == "/api/copilot/rating":
+                    raise HTTPException(status_code=400, detail="请核对作业编号和评价，再重新解析。") from exc
                 if self.path.startswith("/api/copilot/"):
                     raise HTTPException(status_code=400, detail="请检查作业来源、编队、技能和循环次数。") from exc
                 if self.path.startswith("/api/profile-import/"):
@@ -158,6 +162,7 @@ def create_api_router(
     router = APIRouter(prefix="/api", route_class=PrivateValidationRoute)
     logs = log_service or runner.log_service
     support = SupportPreviews()
+    ratings = CopilotRatings()
     device_scan: asyncio.Task | None = None
     web_checks = WebReleaseChecks() if web_update is None else None
     if scheduler is not None:
@@ -1360,13 +1365,20 @@ def create_api_router(
         return {"ok": True, **index}
 
     @router.post("/copilot/resolve")
-    async def resolve_copilot_endpoint(request: CopilotResolveRequest):
+    async def resolve_copilot_endpoint(request: CopilotResolveRequest, response: Response):
+        response.headers["Cache-Control"] = "no-store"
         cache_dir = (project_root / "data" / "copilot_cache") if project_root else Path("data/copilot_cache")
         try:
             path, info = await asyncio.to_thread(resolve_copilot, request.code, cache_dir)
         except CopilotResolveError as exc:
             return CopilotResolveResponse(ok=False, message=str(exc))
-        return CopilotResolveResponse(ok=True, path=str(path), info=info)
+        return CopilotResolveResponse(ok=True, path=str(path), info=info, rating_action=ratings.offer(info))
+
+    @router.post("/copilot/rating")
+    async def rate_copilot(request: CopilotRatingRequest, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        status = await asyncio.to_thread(ratings.submit, request)
+        return {"ok": status == "sent", "id": request.id, "status": status}
 
     # ── Scheduler ──────────────────────────────────────────────────
 

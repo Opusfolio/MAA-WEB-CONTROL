@@ -455,6 +455,18 @@
   color: var(--blue-fg);
 }
 
+.cpRating {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-block: 3px;
+}
+.cpRating button { min-width: 44px; min-height: 36px; }
+@media (pointer: coarse) {
+  .cpRating button { min-height: 44px; }
+}
+
 .copilotInfoBlock {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
