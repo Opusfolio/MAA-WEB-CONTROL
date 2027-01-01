@@ -406,6 +406,52 @@ class TrackedRunnerTest(unittest.IsolatedAsyncioTestCase):
     def log_text(self):
         return "\n".join(item["content"] for card in self.runner._logs.cards() for item in card["items"])
 
+    async def test_later_depot_warns_once_for_previously_skipped_goals_without_extra_fights(self):
+        emit = self.adapter.emit
+        def replay(message, key, **outer):
+            if outer.get("what") == "DepotInfo" and key == 1:
+                outer["details"]["data"] = {"30011": 12, "30012": 8}
+            emit(message, key, **outer)
+        self.adapter.emit = replay
+        scan = TaskDefinition(id="sync", type="UserDataUpdate", params={"update_oper_box":False})
+        status = await self.run_profile([self.inventory_task(sort_by_progress=True, only_first=True), scan])
+        self.assertEqual(status.state, "Completed")
+        self.assertEqual([c.type for c in self.adapter.calls], ["Depot", "Depot"])
+        self.assertIn("#2 30012 此前按库存 8 跳过，重新识别后为 1/8，还差 7", self.log_text())
+        self.assertEqual(self.log_text().count("本轮不自动补刷"), 1)
+        await self.run_profile([scan])
+        self.assertNotIn("本轮不自动补刷", self.log_text())
+
+    async def test_skips_are_rechecked_after_another_inventory_tasks_scan(self):
+        emit = self.adapter.emit
+        def replay(message, key, **outer):
+            if outer.get("what") == "DepotInfo" and key == 1:
+                outer["details"]["data"] = {"30011": 11, "30012": 10}
+            emit(message, key, **outer)
+        self.adapter.emit = replay
+        second = self.inventory_task(targets=[dict(item_id="30012", quantity=1, stage="1-7")])
+        second.id = "other"
+        status = await self.run_profile([self.inventory_task(), second])
+        self.assertEqual(status.state, "Completed")
+        self.assertEqual(self.log_text().count("本轮不自动补刷"), 2)
+        self.assertEqual([c.type for c in self.adapter.calls], ["Depot", "Depot"])
+
+    async def test_unconfirmed_follow_up_scan_never_warns_about_stock(self):
+        emit = self.adapter.emit
+        def replay(message, key, **outer):
+            if outer.get("what") == "DepotInfo":
+                if key == 1:
+                    outer["details"]["data"] = {"30011": 11, "30012": 10}
+                else:
+                    outer["details"]["done"] = False
+            emit(message, key, **outer)
+        self.adapter.emit = replay
+        scan = TaskDefinition(id="sync", type="UserDataUpdate", params={"update_oper_box":False})
+        await self.run_profile([self.inventory_task(), scan])
+        self.assertIn("库存已达标", self.log_text())
+        self.assertNotIn("本轮不自动补刷", self.log_text())
+        self.assertEqual([c.type for c in self.adapter.calls], ["Depot", "Depot"])
+
     async def test_inventory_logs_keep_editor_indices_after_sort_and_reconcile_drops(self):
         self.adapter.fight_drops = 7
         items = {"30011": {"name": "错误\n伪造行"}, "30012": {"name": "固源岩"}}

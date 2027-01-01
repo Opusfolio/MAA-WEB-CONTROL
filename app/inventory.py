@@ -273,3 +273,20 @@ def inventory_plan(params: dict, items: dict[str, int] | None, context: dict) ->
         else:
             row["priority"] = priority
     return rows
+
+
+def inventory_recheck(params: dict, skipped: dict[int, int], items: dict[str, int] | None, context: dict) -> list[str]:
+    """A later scan may invalidate a previous skip. Only warn, never re-dispatch a reviewed budget."""
+    rows = inventory_plan({**params, "only_first": False}, items, context)
+    changed = [row for row in rows if row["index"] in skipped and row["status"] == "run"
+               and skipped[row["index"]] >= row["quantity"]]
+    changed.sort(key=lambda row: row["priority"])
+    notes = []
+    for row in changed:
+        label = inventory_target_label(row, context.get("items", {}))
+        new = inventory_reading(row, row["current"], row["raw"])
+        notes.append(f"库存保持：{label} 此前按库存 {skipped[row['index']]} 跳过，"
+                     f"重新识别后为 {new}，还差 {row['deficit']}，本轮不自动补刷。")
+        if params.get("only_first"):
+            break
+    return notes

@@ -24,7 +24,7 @@ from .fight_limits import FightLimit, LimitConflict, ReduceFight
 from .host_commands import spawn_command, stop_redroid, validate_command
 from .inventory import (
     inventory_context, inventory_medicine_days, inventory_paused, inventory_plan,
-    inventory_reading, inventory_stage_closed, inventory_target_label, stock_with_dual_chips,
+    inventory_reading, inventory_recheck, inventory_stage_closed, inventory_target_label, stock_with_dual_chips,
 )
 from .login_recovery import ChainReceipt, ScheduledLogin, monitored_chain
 from .resource_paths import CLIENT_OPTIONS, normalize_client_type, resolve_maa_root
@@ -251,6 +251,7 @@ class MaaRunnerService:
         self._profile: Profile | None = None
         self._profile_store = profile_store
         self._growth_binding: tuple[str, set[str]] | None = None
+        self._inventory_skips: list[tuple[dict, dict[int, int]]] = []
         self._task: asyncio.Task[None] | None = None
         self._stop_requested = False
         self._host_only = False
@@ -1066,6 +1067,7 @@ class MaaRunnerService:
             self._adjustable.clear()
             self._fight_limits.clear()
             self._battle_ids.clear()
+            self._inventory_skips.clear()
             self._battle = None
             if self.ledger:
                 self.ledger.end()
@@ -1607,6 +1609,10 @@ class MaaRunnerService:
             self.guard.check_receipts(self.ledger.check)
         if self.ledger and any(c.type == "OperBox" for c in calls):
             self._finish_recognition('Failed' if receipt and receipt.offline else status)
+        if (self._inventory_skips and self.ledger and self.ledger.account_verified and status == "Completed"
+                and not (receipt and receipt.offline) and any(c.type == "Depot" and self.ledger.task_succeeded(c.task_id)
+                                                             for c in calls)):
+            await self._review_inventory_skips()
         if self.ledger:
             for call in calls:
                 reason = self.ledger.missing_evidence(call)
@@ -1627,6 +1633,23 @@ class MaaRunnerService:
                                       color_key="WarningLogBrush")
         return status
 
+    async def _review_inventory_skips(self) -> None:
+        assert self.ledger and self._profile
+        skipped, self._inventory_skips = self._inventory_skips, []
+        if not any(previous for _, previous in skipped):
+            return
+        items, _ = self.ledger.confirmed_inventory(self._profile)
+        if not items:
+            return
+        try:
+            root = resolve_maa_root(adapter=self._adapter)
+            context = await asyncio.to_thread(inventory_context, root, self._profile.adb.client_type)
+            for params, previous in skipped:
+                for note in inventory_recheck(params, previous, items, context):
+                    self._logs.append(note, color_key="WarningLogBrush")
+        except (ValueError, OSError, TypeError, RuntimeError):
+            self._logs.append("无法复核此前跳过的库存目标，请手动核对仓库。", color_key="WarningLogBrush")
+
     async def _maintain_inventory(self, call: AppendCall, login: ScheduledLogin | None) -> None:
         assert self.ledger is not None
         assert self._profile is not None
@@ -1643,6 +1666,8 @@ class MaaRunnerService:
             if status != "Completed" or not self.ledger.task_succeeded(key):
                 raise RuntimeError("本次仓库识别缺少完整成功回执，未执行库存保持。")
         rows = inventory_plan(params, self.ledger.inventory(), context)
+        skipped = {row["index"]: row["current"] for row in rows if row["status"] == "met"}
+        self._inventory_skips.append((params, skipped))
         expiry_cap = inventory_medicine_days(params, params.get("medicine_expire_days", 0))
         pending = sorted((r for r in rows if r["priority"]), key=lambda r: r["priority"])
         labels = [inventory_target_label(row, context["items"]) for row in rows]
@@ -1681,6 +1706,7 @@ class MaaRunnerService:
             reading = inventory_reading(row, current, stock[row["item_id"]])
             deficit = row["quantity"] - current
             if deficit <= 0:
+                skipped[row["index"]] = current
                 self.reports.skip(key, "stock_met")
                 self._logs.append(f"{label} 复核库存已达标，{reading}。")
                 continue

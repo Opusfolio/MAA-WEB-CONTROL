@@ -3,7 +3,7 @@ import copy
 import unittest
 
 from app.inventory import (
-    CORE_UNLIMITED_TIMES, inventory_paused, inventory_plan, normalize_inventory_params,
+    CORE_UNLIMITED_TIMES, inventory_paused, inventory_plan, inventory_recheck, normalize_inventory_params,
     stock_with_dual_chips,
 )
 from app.inventory_presets import inventory_presets
@@ -14,6 +14,32 @@ def target(key="30011", goal=10, stage="1-7", **fields):
 
 
 class InventoryPolicyTests(unittest.TestCase):
+    def test_recheck_limits_to_eligible_prior_skips_in_new_progress_order(self):
+        params = dict(targets=[target(), target("30012"), target("30013", stage="CE-6"),
+                               target("30014"), target("30015"), target("30016"), target("30017")],
+                      only_first=True, sort_by_progress=True, skip_during_activity=True)
+        context = dict(known_stages={"CE-6", "1-7"}, open_stages={"1-7"})
+        previous = {0: 11, 1: 10, 2: 20, 3: 10, 4: 10, 6: 9}
+        current = dict(zip(("30011", "30012", "30013", "30014", "30016", "30017"), (6, 3, 0, 12, 0, 0)))
+        before = copy.deepcopy((params, previous, current))
+        note, = inventory_recheck(params, previous, current, context)
+        self.assertIn("#2 30012", note)
+        self.assertIn("3/10，还差 7", note)
+        self.assertEqual(inventory_recheck(params, previous, current, dict(context, activity_open=True)), [])
+        notes = inventory_recheck(dict(params, only_first=False), previous, current, context)
+        self.assertEqual(len(notes), 2)
+        self.assertEqual(notes[0], note)
+        self.assertIn("#1 30011", notes[1])
+        self.assertEqual((params, previous, current), before)
+
+    def test_recheck_requires_confirmed_dual_chip_inputs(self):
+        params = dict(targets=[target("3212")], count_dual_chips=True)
+        context = dict(items={"3213": {"formula": {"3212": 2, "32001": 1}}})
+        for items in (None, {}, {"3212": 3}, {"3212": 3, "3213": 4}):
+            self.assertEqual(inventory_recheck(params, {0: 11}, items, context), [])
+        note, = inventory_recheck(params, {0: 11}, {"3212": 3, "3213": 2}, context)
+        self.assertIn("7/10（原有 3 + 折算 4），还差 3", note)
+
     def test_desktop_presets_are_ordered_and_use_no_recovery_by_default(self):
         presets = inventory_presets()
         self.assertEqual([p["label"] for p in presets], ["芯片", "芯片组", "龙门币", "采购凭证", "技巧概要·卷3"])
