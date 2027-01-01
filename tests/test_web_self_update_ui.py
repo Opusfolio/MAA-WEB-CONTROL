@@ -232,6 +232,10 @@ class WebSelfUpdateUI(unittest.TestCase):
           assert.ok(actions.install.disabled);
           const core = {current:'v6.23.4',latest:'v6.23.5',source:'MaaApi2',has_update:true};
           assert.match(coreCandidateText(core,core.current),/v6\.23\.5.*MAA 备用接口/);
+          const manifest = {...core, source:'GithubManifest', package_available:false};
+          assert.match(coreCandidateText(manifest,core.current),/v6\.23\.5.*暂无.*Linux 安装包.*GitHub 官方清单/);
+          assert.match(coreCandidateText({...manifest,package_available:true},core.current),/候选.*GitHub 官方清单/);
+          assert.doesNotMatch(coreCandidateText({...manifest,has_update:false},core.current),/暂无/);
           const stamp = '2026-12-28 01:02:03.000';
           const resource = {current:stamp,latest:stamp,source:'CNB',has_update:false};
           assert.match(resourceCandidateText(resource),/CNB 备用版本 2026-12-28.*镜像可能延迟/);

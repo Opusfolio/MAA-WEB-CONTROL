@@ -8,6 +8,7 @@
 
 | 能力 | Web 行为 | 兼容与授权 |
 |---|---|---|
+| [核心渠道清单](https://github.com/MaaAssistantArknights/MaaAssistantArknights/commit/53870a7a) | MAA 两个接口查版失败后，从官方 MaaRelease 读取同渠道清单。界面区分发现新版本与本机有可用安装包。 | 有明确附件列表但缺少本机 Linux 完整包时，跳过自动下载和 CLI 安装。旧版仅返回版本号的接口仍支持 CLI。下载仍校验上游附件和 SHA-256。 |
 | [高级设置分区](https://github.com/MaaAssistantArknights/MaaAssistantArknights/commit/d1e83e11) | 切换配置、性能设置和远程控制移至可收起的高级分区。搜索仍覆盖所有分区，选中后显示目标。 | 保留旧版分区序号和各自折叠状态。切换显示不重建表单，不保存任务。Web 的第三方上报仍在运行设置中。 |
 | [回收站收获](https://github.com/MaaAssistantArknights/MaaAssistantArknights/commit/7b3fe576) | 基建日志按核心回调顺序逐项显示材料名与数量。缺名称时用物品 ID，异常数量标为待核对。 | 角标识别失败时官方核心可能按 1 件返回。仅显示识别结果，不累加到库存、作战掉落或房间访问记录。 |
 | [任务转换失败定位](https://github.com/MaaAssistantArknights/MaaAssistantArknights/commit/789ba64f) | 校验按原始队列计数，停用、跳过和展开步骤不影响定位。普通队列点按钮切换任务，手动队列标出临时调整的对应行。 | 保留错误文字，旧服务无序号时只提示原因。配置变化后须重新校验。定位不启动任务，不产生消费授权。 |

@@ -36,7 +36,7 @@ function updateDiagnostic(item, message = "") {
   ].filter(part => part && !message.includes(part)).join(" · ");
 }
 
-const UPDATE_SOURCES = {MaaApi:"Maa API", MaaApi2:"MAA 备用接口", GithubContents:"GitHub 备用接口", CNB:"CNB", Github:"GitHub", GHProxy:"GH-Proxy", MirrorChyan:"Mirror酱", cli:"maa-cli"};
+const UPDATE_SOURCES = {MaaApi:"Maa API", MaaApi2:"MAA 备用接口", GithubManifest:"GitHub 官方清单", GithubContents:"GitHub 备用接口", CNB:"CNB", Github:"GitHub", GHProxy:"GH-Proxy", MirrorChyan:"Mirror酱", cli:"maa-cli"};
 
 function updateSourceName(source) {
   return updateCode(UPDATE_SOURCES, source) || "来源未知";
@@ -96,6 +96,7 @@ function coreCandidateText(core, loaded) {
   if (!current || !latest || typeof core.has_update !== "boolean") return `版本信息不足，无法判断（${source}）`;
   if (!loaded || current.replace(/^v/, "") !== loaded.replace(/^v/, "")) return `基于 ${current}，请重新检查（${source}）`;
   if (core.has_update && current.replace(/^v/, "") === latest.replace(/^v/, "")) return "检查结果冲突，请重新检查";
+  if (core.has_update && core.package_available === false) return `${latest} 暂无适合本机的 Linux 安装包（${source}）`;
   const status = core.has_update ? "候选" : "未发现更新，源版本";
   return `${status} ${latest}（${source}）${core.requires_cdk ? " · 需配置 CDK" : ""}`;
 }
@@ -286,7 +287,7 @@ function renderUpdateSection() {
           { label: "自动加速（GitHub）", value: "Github" },
           { label: "Mirror酱", value: "MirrorChyan" }
         ], SETTINGS_STATE.updateSource, "updateSource", "settingsControlL"))}
-        ${isGithub ? `<p class="webSourceHint">${SETTINGS_STATE.forceGithubGlobalSource ? "核心与资源仅使用 GitHub" :
+        ${isGithub ? `<p class="webSourceHint">${SETTINGS_STATE.forceGithubGlobalSource ? "核心与资源直接从 GitHub 下载" :
           "稳定版核心和资源优先用 CNB，其次用 GH-Proxy，最后回退 GitHub。"}</p>` : ""}
         ${isMirror ? fieldRow("Mirror酱 CDK", textBox(SETTINGS_STATE.mirrorChyanCdk, "settingsControlL", "mirrorChyanCdk", ' type="password" autocomplete="off"'), "CDK 保存在服务端，不写入浏览器本地存储。") : ""}
         <h3 class="settingsUpdateTitle">Web 更新设置</h3>

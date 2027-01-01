@@ -898,7 +898,7 @@ Windows 外部核心更新器若已启动，会等待当前进程退出。此时
 **检查版本**与**下载安装**分开处理。检查失败时会在同一轮内尝试备用来源。
 
 - Web 遇到 GitHub API 拒绝请求或限流时，依次查 GH-Proxy 的公开发行列表和 CNB 的 Git 标签。页面会标明备用来源。镜像可能滞后，标签也可能先于正式发行出现。此时只显示版本号，待 GitHub 恢复后重新检查才能安装。
-- 核心先查 `api.maa.plus`，失败后查 `api2.maa.plus` 的同一渠道。两个接口都不消耗 GitHub API 的查版额度。下载前仍须从 GitHub 获取附件摘要。
+- 核心依次查询 `api.maa.plus`、`api2.maa.plus`。两者都失败时才通过 GitHub API 读取官方 `MaaRelease` 的同渠道清单，显示「GitHub 官方清单」。若新版本的附件列表缺少本机架构的 Linux 完整包，页面会说明原因，自动下载会跳过，手动更新也不会转用 CLI 安装其他版本。下载前仍须从 GitHub 获取附件摘要。
 - 资源先查 GitHub Raw 的 `MaaResource/main/resource/version.json`，失败后查 CNB 同路径文件，最后尝试 GitHub Contents API。「强制使用 GitHub」会跳过 CNB。CNB 的资源时间仅供参考，该轮不触发自动安装。Mirror酱授权信息不会发送给其他来源。
 
 自动加速按 CNB → GH-Proxy → GitHub 选择可验证的下载源，进度条显示实际来源和尝试次数。勾选「强制使用 GitHub」可跳过核心与资源镜像，Web 更新仍自动选源。

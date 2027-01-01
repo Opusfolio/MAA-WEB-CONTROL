@@ -231,7 +231,8 @@ class UpdateService:
         if (any(result[k].get('ok') is not True for k in ('core', 'resource'))
                 or result['resource'].get('source') == 'CNB'):
             return _public(result)
-        if result.get("core", {}).get("has_update") and self._config.auto_download_update_package:
+        if (result['core'].get('has_update') and result['core'].get('package_available') is not False
+                and self._config.auto_download_update_package):
             result["core_action"] = await self.update_core(client_type, checked=result, manual=False)
         if self._should_auto_update_resource(result):
             result["resource_action"] = await self.update_resource(client_type, checked=result)
@@ -503,6 +504,8 @@ class UpdateService:
             return _project(core) if core else {'ok': False, 'message': '缺少核心检查结果，未执行更新。'}
         if not core.get("has_update"):
             return {"ok": True, "message": core.get("message", "核心已是最新"), 'reason': 'no_update'}
+        if core.get('package_available') is False:
+            return {'ok': False, 'message': core['message'], 'reason': 'no_package'}
         if self._runner.status().state in CORE_UPDATE_BUSY_STATES:
             return {"ok": False, "message": "任务正在运行，无法更新核心"}
         core_dir = _require_core_dir(self._runner, self._project_root)
@@ -519,7 +522,7 @@ class UpdateService:
     def _fetch_core(self, core: dict, package_path: Path):
         asset = core['asset']
         self._progress.stage("connect", source="MirrorChyan" if core.get("source") == "MirrorChyan" else "Github")
-        if core.get('source') in ('MaaApi', 'MaaApi2'):
+        if core.get('source') in ('MaaApi', 'MaaApi2', 'GithubManifest'):
             return fetch_core(core, package_path, fetch=self._fetch_json, proxy=self._proxy_url(),
                               direct=self._config.force_github_global_source, blocked=self._blocked, progress=self._progress)
         return self._download_file(asset['browser_download_url'], package_path)
@@ -834,7 +837,7 @@ def _project(item: dict) -> dict:
     # Keep signed package URLs, release bodies and upstream credentials out of
     # the API, event stream, diagnostic log and persisted history.
     return {k: item[k] for k in ('ok', 'current', 'current_version', 'latest', 'has_update', 'source',
-                                  'requires_cdk', 'reason', 'message', 'stage', 'http_status', 'attempts') if k in item}
+                                  'requires_cdk', 'package_available', 'reason', 'message', 'stage', 'http_status', 'attempts') if k in item}
 
 
 def _action_view(item: dict) -> dict:

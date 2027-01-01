@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 import zipfile
 
-from .update_helpers import MIRROR_USER_AGENT
+from .update_helpers import GITHUB_CORE_MANIFESTS, MIRROR_USER_AGENT
 
 
 class InvalidPackage(ValueError):
@@ -162,6 +162,8 @@ def download(url: str, target: Path, proxy: str, *, size=None, sha256=None, bloc
                 request.add_header('Range', f'bytes={offset}-')
             if sha256 and urlsplit(url).hostname == 'api.github.com':
                 request.add_header('Accept', 'application/octet-stream')
+            elif url in GITHUB_CORE_MANIFESTS.values():
+                request.add_header('Accept', 'application/vnd.github.raw+json')
             with opener.open(request, timeout=timeout or (15 if small else 60)) as response, part.open('xb') as output:
                 length = response.headers.get('Content-Length')
                 if length is not None and not re.fullmatch(r'[0-9]{1,16}', length):

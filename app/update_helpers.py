@@ -18,6 +18,10 @@ from .core_rollback import FULL_PACKAGE_KEEP, _entries, install_package
 
 MAA_API_BASE = "https://api.maa.plus/MaaAssistantArknights/api"
 MAA_API_FALLBACK_BASE = "https://api2.maa.plus/MaaAssistantArknights/api"
+GITHUB_CORE_MANIFESTS = {
+    channel: f"https://api.github.com/repos/MaaAssistantArknights/MaaRelease/contents/MaaAssistantArknights/api/version/{channel}.json?ref=main"
+    for channel in ("stable", "beta", "alpha")
+}
 MIRROR_CHYAN_CORE = "https://mirrorchyan.com/api/resources/MAA/latest"
 MIRROR_CHYAN_RESOURCE = "https://mirrorchyan.com/api/resources/MaaResource/latest"
 GITHUB_RESOURCE_ZIP = "https://codeload.github.com/MaaAssistantArknights/MaaResource/zip/refs/heads/main"

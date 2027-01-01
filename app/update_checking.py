@@ -13,6 +13,7 @@ from .maa_versions import MISSING_VERSION
 from .models import UpdateConfig
 from .update_transport import InvalidPackage
 from .update_helpers import (
+    GITHUB_CORE_MANIFESTS,
     MAA_API_BASE,
     MAA_API_FALLBACK_BASE,
     MIRROR_CHYAN_CORE,
@@ -34,7 +35,8 @@ CORE_REPO = 'MaaAssistantArknights/MaaAssistantArknights'
 CORE_FEEDS = (('MaaApi', MAA_API_BASE), ('MaaApi2', MAA_API_FALLBACK_BASE))
 VERSION_FEEDS = frozenset({
     GITHUB_RESOURCE_VERSION, CNB_RESOURCE_VERSION, GITHUB_RESOURCE_CONTENT,
-    *(f'{base}/version/{channel}.json' for _, base in CORE_FEEDS for channel in ('stable', 'beta', 'alpha')),
+    *(f'{base}/version/{channel}.json' for _, base in CORE_FEEDS for channel in GITHUB_CORE_MANIFESTS),
+    *GITHUB_CORE_MANIFESTS.values(),
 })
 
 
@@ -183,12 +185,24 @@ class UpdateChecker:
         }
 
     def _check_core_maa_api(self, current_version: str) -> dict[str, Any]:
-        path = f"/version/{self._config.update_channel}.json"
+        channel = self._config.update_channel
+        path = f"/version/{channel}.json"
 
         def parse(doc):
             return _release(doc.get('version')), doc
 
-        source, (latest, detail) = self._version([(name, base + path, parse) for name, base in CORE_FEEDS])
+        def parse_manifest(doc):
+            version, _ = parse(doc)
+            details = doc.get('details')
+            if (not isinstance(details, dict) or details.get('tag_name') != version
+                    or details.get('draft') is not False or not isinstance(details.get('assets'), list)
+                    or (channel == 'stable' and (details.get('prerelease') is not False or '-' in version))):
+                raise ValueError('核心发布清单无效')
+            return version, doc
+
+        sources = [(name, base + path, parse) for name, base in CORE_FEEDS]
+        sources.append(('GithubManifest', GITHUB_CORE_MANIFESTS[channel], parse_manifest))
+        source, (latest, detail) = self._version(sources)
         has_update = bool(latest) and semver_less(current_version, latest)
         details = detail.get("details", {}) if isinstance(detail.get("details"), dict) else {}
         assets = details.get('assets', [])
@@ -198,6 +212,10 @@ class UpdateChecker:
                       str(x.get('name', '')).lower().endswith(('.tar.gz', '.tgz', '.zip')) and
                       'ota' not in str(x.get('name', '')).lower()]
         asset = select_platform_asset(assets, current_version, latest)
+        # Legacy version-only feeds allow maa-cli. A published file list explicitly
+        # lacking a Linux build must not install an unrelated channel via the CLI.
+        known = package_os() == 'linux' and isinstance(details.get('assets'), list)
+        missing = known and not asset.get('browser_download_url')
         return {
             "source": source,
             "has_update": has_update,
@@ -206,7 +224,9 @@ class UpdateChecker:
             "url": details.get("html_url", ""),
             "body": details.get("body", ""),
             "asset": asset,
-            "message": f"发现新核心版本: {latest}" if has_update else "核心已是最新",
+            **({"package_available": not missing} if known else {}),
+            "message": (f"核心 {latest} 暂无适合本机的 Linux 安装包" if has_update and missing else
+                        f"发现新核心版本: {latest}" if has_update else "核心已是最新"),
         }
 
 

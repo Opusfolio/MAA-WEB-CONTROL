@@ -18,7 +18,7 @@ from app.models import UpdateConfig
 from app.storage import ProfileStore
 from app.update_checking import CNB_RESOURCE_VERSION, GITHUB_RESOURCE_CONTENT, GITHUB_RESOURCE_VERSION, UpdateChecker
 from app.update_history import UpdateHistory
-from app.update_helpers import install_resources
+from app.update_helpers import GITHUB_CORE_MANIFESTS, install_resources
 from app.update_progress import UpdateProgress
 from app.update_transport import InvalidPackage, download, failure
 from test_versions_update import make_service, resource_json, write_json
@@ -119,6 +119,61 @@ class Updates(TestCase):
         pin.assert_called_once()
         self.assertFalse((self.root / 'pkg').exists())
 
+    def test_channel_manifest_is_last_and_assets_still_require_upstream_verification(self):
+        for channel in ('stable', 'beta', 'alpha'):
+            with self.subTest(channel=channel), patch('platform.system', return_value='Linux'), \
+                    patch('platform.machine', return_value='aarch64'):
+                self.service._config.update_channel = channel
+                asset = dict(name='MAA-v6.23.5-linux-aarch64.tar.gz', browser_download_url='https://example.invalid/')
+                details = dict(CORE['details'], tag_name=CORE['version'], assets=[asset], draft=False, prerelease=False)
+                fetch = Mock(side_effect=[denied(), {}, dict(CORE, details=details)])
+                core = UpdateChecker(self.service._config, fetch).check_core('v6.23.4')
+                self.assertEqual(core['source'], 'GithubManifest')
+                self.assertEqual(core['asset'], asset)
+                self.assertTrue(core['package_available'])
+                self.assertEqual(fetch.call_args.args[0],
+                                 'https://api.github.com/repos/MaaAssistantArknights/MaaRelease/contents/'
+                                 f'MaaAssistantArknights/api/version/{channel}.json?ref=main')
+                with patch.object(self.service, '_download_file', side_effect=AssertionError), self.assertRaises(InvalidPackage):
+                    self.service._fetch_core(core, self.root / 'pkg')
+
+    def test_invalid_manifest_preserves_first_error_and_resource_check(self):
+        base = dict(CORE['details'], tag_name=CORE['version'], draft=False, prerelease=False)
+        for corrupt in ({'draft': True}, {'draft': 0}, {'prerelease': True}, {'tag_name': 'v1.0.0'}, {'assets': {}}):
+            self.service._fetch_json.side_effect = [denied(), {}, dict(CORE, details=dict(base, **corrupt)), RESOURCE]
+            result = asyncio.run(self.service.check_updates())
+            self.assertEqual(result['core']['http_status'], 403)
+            self.assertTrue(result['resource']['ok'])
+            self.assertNotIn('sensitive-url', str(result))
+
+    @patch('platform.system', return_value='Linux')
+    def test_no_linux_build_is_visible_and_does_not_fall_back_to_cli(self, _system):
+        release = 'v6.24.1-alpha.1.d001.g88e654690e'
+        details = dict(CORE['details'], tag_name=release, draft=False, prerelease=True,
+                       assets=[dict(name=f'MAA-{release}-win-x64.zip', browser_download_url='https://example.invalid/')])
+        service = self.service
+        service._config.update_channel = 'alpha'
+        service._config.auto_install_update_package = service._config.auto_download_update_package = True
+        service._fetch_json.side_effect = [denied(), TimeoutError(), dict(version=release, details=details), RESOURCE]
+        with patch.object(service, 'update_core', side_effect=AssertionError):
+            result = asyncio.run(service.check_and_auto_update('Official', reason='scheduled'))
+        self.assertTrue(result['core']['has_update'])
+        self.assertIs(result['core']['package_available'], False)
+        self.assertNotIn('sensitive-url', str(result))
+        with patch('app.update_service._can_update_with_maa_cli', side_effect=AssertionError):
+            self.assertEqual(service._update_core_sync('Official', result, True)['reason'], 'no_package')
+
+    def test_only_fixed_manifest_paths_negotiate_raw_contents(self):
+        with patch('urllib.request.build_opener') as builder:
+            for url in [*GITHUB_CORE_MANIFESTS.values(), GITHUB_RESOURCE_CONTENT, GITHUB_CORE_MANIFESTS['beta'] + '2']:
+                builder.return_value.open.return_value = Response()
+                self.service._download_file(url, self.root / 'check.json')
+                call = builder.return_value.open.call_args
+                self.assertEqual(call.args[0].get_header('Accept'),
+                                 'application/vnd.github.raw+json' if url in GITHUB_CORE_MANIFESTS.values() else None)
+                if url in GITHUB_CORE_MANIFESTS.values():
+                    self.assertEqual(call.kwargs['timeout'], 5)
+
     def test_remote_403_does_not_lose_core_result_or_trigger_an_install(self):
         self.service._fetch_json.side_effect = [CORE, denied(), denied(), denied()] * 2
         self.service._config.auto_install_update_package = self.service._config.auto_download_update_package = True
@@ -174,7 +229,7 @@ class Updates(TestCase):
         self.assertEqual(service.state['resource_action']['fallbacks'], routes)
 
     def test_manual_core_never_depends_on_resource_check(self):
-        self.service._fetch_json.side_effect = [{'version': 'v6.9.5'}, denied(), denied()]
+        self.service._fetch_json.side_effect = [{'version': 'v6.9.5'}, denied(), denied(), denied()]
         result = asyncio.run(self.service.update_core())
         self.assertTrue(result['ok'])
         self.service._fetch_json.assert_called_once()
@@ -186,9 +241,9 @@ class Updates(TestCase):
 
     def test_broken_core_and_invalid_resource_do_not_look_current(self):
         self.service._fetch_json.side_effect = [
-            TimeoutError(), denied(), RESOURCE,
-            {}, {}, {}, {}, {},
-            denied(), TimeoutError(), RESOURCE]
+            TimeoutError(), denied(), denied(), RESOURCE,
+            {}, {}, {}, {}, {}, {},
+            denied(), TimeoutError(), denied(), RESOURCE]
         for reason, resource_ok in [('timeout', True), ('invalid_response', False), ('http', True)]:
             result = asyncio.run(self.service.check_updates())
             self.assertEqual(result['core']['reason'], reason)
