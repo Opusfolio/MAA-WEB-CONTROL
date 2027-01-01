@@ -3,11 +3,11 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from app.events import EventBus
 from app.execution_ledger import ExecutionLedger, profile_identity
-from app.models import AppendCall, Profile, TaskDefinition
+from app.models import AppendCall, PostAction, Profile, TaskDefinition
 from app.run_reports import RunReports, read_run_history
 from app.runner import MaaRunnerService
 from app.tools_state import read_tools_state, record_depot
@@ -138,11 +138,45 @@ class RecognitionFaults(unittest.IsolatedAsyncioTestCase):
             connect.assert_not_awaited()
         self.assertEqual(self.scan_logs(runner), [preview['detail'] + '。'])
 
+    async def test_missing_depot_payload_warns_and_holds_device_action_until_a_confirmed_retry(self):
+        runner = self.runner()
+        runner.set_post_action(PostAction(type="stop_redroid"))
+        runner._execute_post_action = AsyncMock(return_value=None)
+        self.adapter.depot_data = False
+        await runner.run(self.profile)
+        status = await runner.wait_for_completion()
+        self.assertEqual(status.state, 'Partial')
+        self.assertIn('仓库识别', status.last_error)
+        self.assertEqual(self.latest()['status'], 'partial')
+        self.assertEqual(self.latest()['steps'][0]['reason'], 'missing_receipt')
+        self.assertTrue(any(e.type == 'runner.completed_with_errors' for e in self.events.recent()))
+        self.assertFalse(any(e.type == 'runner.completed' for e in self.events.recent()))
+        runner._execute_post_action.assert_not_awaited()
+        self.adapter.depot_data = True
+        await runner.run(self.profile)
+        self.assertEqual((await runner.wait_for_completion()).state, 'Completed')
+        self.assertEqual(self.latest()['status'], 'completed')
+        runner._execute_post_action.assert_awaited_once()
+
+    async def test_both_missing_scan_results_are_named_once(self):
+        runner = self.runner()
+        self.adapter.depot_data = False
+        self.profile.tasks[0].params['update_oper_box'] = True
+        await runner.run(self.profile)
+        status = await runner.wait_for_completion()
+        self.assertEqual(status.state, 'Partial')
+        self.assertEqual(status.last_error.count('仓库识别'), 1)
+        self.assertEqual(status.last_error.count('干员箱识别'), 1)
+        self.assertEqual([s['status'] for s in self.latest()['steps']], ['unconfirmed'] * 2)
+
     async def test_partial_success_only_retries_missing_kind_then_skips_before_connection(self):
         runner = self.runner()
         self.profile.tasks[0].params['update_oper_box'] = True
         await runner.run(self.profile)
-        await runner.wait_for_completion()
+        status = await runner.wait_for_completion()
+        self.assertEqual(status.state, 'Partial')
+        self.assertIn('干员箱识别', status.last_error)
+        self.assertNotIn('仓库识别', status.last_error)
         self.assertEqual(self.adapter.batches, [['Depot', 'OperBox']])
         self.assertEqual(list(self.ledger.snapshot(self.profile)['userdata_sync']), ['Depot'])
         self.assertNotIn('scan', self.ledger.snapshot(self.profile).get('userdata', {}))
@@ -236,6 +270,9 @@ class RecognitionFaults(unittest.IsolatedAsyncioTestCase):
         self.assertEqual('Depot' in restored.snapshot(self.profile).get('userdata_sync', {}), not failure)
         if failure:
             writer.assert_called_once()
+            self.assertEqual(status.state, 'Partial')
+            self.assertIn('仓库识别', status.last_error)
+            self.assertIn('写入失败', status.last_error)
             self.assertEqual((row['status'], step['status'], step['reason'], marked),
                              ('partial', 'failed', 'storage_error', False))
             self.assertTrue(status.last_error)

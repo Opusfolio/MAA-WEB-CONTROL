@@ -1423,6 +1423,7 @@ class MaaRunnerService:
             if call.task_id in sources:
                 userdata_steps.setdefault(sources[call.task_id].id, []).append(call.task_id)
         batch_sources: set[str] = set()
+        scan_warnings: dict[str, str] = {}
 
         async def flush(*, final: bool = False) -> None:
             if not batch:
@@ -1435,6 +1436,18 @@ class MaaRunnerService:
                     status = await self._run_scheduled_chain(group[0], login)
                 else:
                     status = await self._run_batch(group)
+                # Inspect final receipts after any login recovery. A native
+                # success alone cannot confirm a saved user-data snapshot.
+                if (status == "Completed" and self.ledger.tools_root is not None
+                        and not isinstance(self._adapter, DryRunMaaAdapter)):
+                    for step in group:
+                        if step.task_id in sources and (reason := self.ledger.missing_evidence(step)):
+                            self._run_had_errors = True
+                            name = "仓库识别" if step.type == "Depot" else "干员箱识别"
+                            if reason == "storage_error":
+                                scan_warnings[name] = "结果或周期写入失败"
+                            else:
+                                scan_warnings.setdefault(name, "缺少完整回执")
                 failed |= status != 'Completed'
                 succeeded |= status == 'Completed' or getattr(self._adapter, 'completed_with_errors', False) is True
             batch.clear()
@@ -1521,6 +1534,10 @@ class MaaRunnerService:
             if source:
                 batch_sources.add(source.id)
         await flush(final=True)
+        if scan_warnings:
+            warning = "、".join(name + detail for name, detail in scan_warnings.items())
+            self._partial_warning = "，".join(filter(None, (self._partial_warning, warning)))
+            self._logs.append(warning, color_key="WarningLogBrush")
 
     async def _run_segment(self, call: AppendCall, login: ScheduledLogin | None) -> str:
         if login:
